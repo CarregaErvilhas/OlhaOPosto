@@ -66,7 +66,7 @@ Resposta: `{ "id", "code", "name", "operator": { "id", "name" }, "address", "mun
   "id": "ext_7b817c1c57b3392533da706f",
   "external": true,
   "origin": "osm_panoramax",
-  "thumb": "https://nap.ocarroeletrico.com/photos/5354aeece5480a4d.jpg",
+  "thumb": "https://postos.ocarroeletrico.com/photos/5354aeece5480a4d.jpg",
   "credit": "5R-MFT",
   "license": "CC-BY-SA-4.0",
   "source": "https://api.panoramax.xyz/#focus=pic&pic=b0a380da-9b5f-43c8-8037-72d109137120",

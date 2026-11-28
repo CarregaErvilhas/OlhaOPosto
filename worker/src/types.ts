@@ -233,7 +233,7 @@ export type RecentStation = {
   photos: { id: string; credit: string | null; panoramax_id: string }[];
 };
 
-// One published main photo, for apps that copy them (nap.ocarroeletrico.com).
+// One published main photo, for apps that copy them (postos.ocarroeletrico.com).
 export type MainPhotoRow = {
   target: string;
   station_id: string;

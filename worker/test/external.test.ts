@@ -44,7 +44,7 @@ test('toExternalPhotos: Panoramax and Commons become references, the rest is lef
     ['osm_panoramax', PANO_UUID],
     ['commons', 'File:Posto EZ.jpg'],
   ]);
-  assert.equal(rows[0].external_src, 'https://nap.ocarroeletrico.com/photos/b0a380da.jpg');
+  assert.equal(rows[0].external_src, 'https://postos.ocarroeletrico.com/photos/b0a380da.jpg');
   assert.equal(rows[0].taken_at, '2021-11-09');
   assert.equal(rows[1].source_url, 'https://commons.wikimedia.org/wiki/File:Posto_EZ.jpg');
   assert.match(rows[0].id, /^ext_[0-9a-f]{24}$/);
@@ -119,7 +119,7 @@ test('station page and API show external photos, marked as external, with author
   assert.equal(api.externalPhotos.length, 2);
   assert.deepEqual(api.externalPhotos.find((p: any) => p.origin === 'osm_panoramax'), {
     id: api.externalPhotos.find((p: any) => p.origin === 'osm_panoramax').id, external: true, origin: 'osm_panoramax',
-    thumb: 'https://nap.ocarroeletrico.com/photos/b0a380da.jpg', credit: 'Alexmol', license: 'CC-BY-SA-4.0',
+    thumb: 'https://postos.ocarroeletrico.com/photos/b0a380da.jpg', credit: 'Alexmol', license: 'CC-BY-SA-4.0',
     source: `https://api.panoramax.xyz/#focus=pic&pic=${PANO_UUID}`, takenAt: '2021-11-09',
   });
 
@@ -134,7 +134,7 @@ test('station page and API show external photos, marked as external, with author
     assert.ok(page.includes(`href="https://api.panoramax.xyz/#focus=pic&amp;pic=${PANO_UUID}"`));
     // The page still has no main photo, and no external one is offered as a static link.
     assert.ok(!page.includes(`pictures.ocarroeletrico.com/${ST}.jpg"`));
-    assert.match(res.headers.get('content-security-policy') ?? '', /img-src 'self' https:\/\/nap\.ocarroeletrico\.com https:\/\/pictures/);
+    assert.match(res.headers.get('content-security-policy') ?? '', /img-src 'self' https:\/\/postos\.ocarroeletrico\.com https:\/\/nap\.ocarroeletrico\.com https:\/\/pictures/);
   }
 });
 

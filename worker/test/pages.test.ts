@@ -168,7 +168,7 @@ test('stationPage: main photo with credit, socket thumbnails, upload link when e
 
 test('stationPage: see also links to the NAP dashboard, and to Panoramax once there is a photo', () => {
   const none = stationPage('pt', station(), [point()]);
-  assert.ok(none.includes('href="https://nap.ocarroeletrico.com/?posto=AMD-00051"'));
+  assert.ok(none.includes('href="https://postos.ocarroeletrico.com/?posto=AMD-00051"'));
   assert.ok(!none.includes('panoramax.ocarroeletrico.com/viewer'));
   const withPhoto = stationPage('en', station(), [point()], {
     'EZC-AMD-00051': { credit: 'Ana', panoramax_id: '0f0e-"x"' },
@@ -177,7 +177,7 @@ test('stationPage: see also links to the NAP dashboard, and to Panoramax once th
     'href="https://panoramax.ocarroeletrico.com/viewer?focus=map&amp;map=19/38.78791/-9.226767&amp;pic=0f0e-%22x%22"'));
   // Gone from the NAP: the dashboard has nothing to show, and no photo means no card at all.
   const gone = stationPage('pt', station({ status: 'missing_from_nap' }), []);
-  assert.ok(!gone.includes('nap.ocarroeletrico.com/?posto='));
+  assert.ok(!gone.includes('postos.ocarroeletrico.com/?posto='));
   assert.ok(!gone.includes('Ver também'));
 });
 
@@ -206,7 +206,7 @@ test('station under construction: banner, codes, gallery, no static links or soc
   assert.match(empty, /enviar\?posto=OSM-w1551836005/);
   assert.ok(!empty.includes('Links estáticos'));
   assert.ok(!empty.includes('pictures.ocarroeletrico.com/OSM-w1551836005'));
-  assert.ok(!empty.includes('nap.ocarroeletrico.com/?posto='));
+  assert.ok(!empty.includes('postos.ocarroeletrico.com/?posto='));
   assert.match(empty, /<meta name="robots" content="noindex">/);
   const withPhotos = stationPage('en', s, [], {}, [], [{ id: 'ph1', credit: 'Ana', panoramax_id: 'pano-1' }]);
   assert.match(withPhotos, /panoramax\.ocarroeletrico\.com\/api\/pictures\/pano-1\/thumb\.jpg/);

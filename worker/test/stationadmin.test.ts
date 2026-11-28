@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { tokenHash } from '../src/auth.ts';
 import worker from '../src/index.ts';
 import { stationAdminAction } from '../src/stationadmin.ts';
-import { drainPurgeQueue } from '../src/publish.ts';
+import { chooseMain, drainPurgeQueue } from '../src/publish.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { d1 } from './d1.ts';
@@ -238,6 +238,17 @@ test('a purge that fails is queued, told to the moderator, and retried by the cr
     w.env.CF_CACHE_PURGE_TOKEN = undefined;
     const r2 = await stationAdminAction(post({ action: 'promote', station: 'EZC-AMD-00051', target: 'EZC-AMD-00051', photo: A, lang: 'pt' }), w.env as never, fetcher as never, NOW);
     assert.match(r2.headers.get('location')!, /\?r=cache/);
+    // The API and the MCP tool get the reason, never the token.
+    const chosen = await chooseMain(w.env as never, 'EZC-AMD-00051', B, 'mod', fetcher as never, NOW);
+    assert.equal(chosen.cachePending, true);
+    assert.match(chosen.cacheError!, /^not configured/);
+    w.env.CF_CACHE_PURGE_TOKEN = 'purge';
+    cloudflare = 'down';
+    const refused = await chooseMain(w.env as never, 'EZC-AMD-00051', A, 'mod', fetcher as never, NOW);
+    assert.equal(refused.cacheError, 'HTTP 403: 10000 Authentication error');
+    cloudflare = 'up';
+    const fine = await chooseMain(w.env as never, 'EZC-AMD-00051', B, 'mod', fetcher as never, NOW);
+    assert.deepEqual(fine, { targets: ['EZC-AMD-00051'], cachePending: false });
     assert.equal(queued().length, 3);
     assert.ok(errors.some((e) => String(e).includes('not configured')));
   } finally {

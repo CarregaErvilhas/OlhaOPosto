@@ -206,6 +206,7 @@ export function openApiSpec() {
               properties: {
                 targets: { type: 'array', items: str },
                 cachePending: { type: 'boolean', description: 'True when the edge cache could not be purged: the static links keep the old photo until a retry (every 6 hours) succeeds.' },
+                cacheError: { type: 'string', description: 'Only with `cachePending`: why the purge failed (`not configured`, or Cloudflare\'s HTTP status and error codes).' },
               },
             }, 'The targets published (empty if the photo does not fit that target).'),
             400: err('`bad_body` or `bad_photo`.'),

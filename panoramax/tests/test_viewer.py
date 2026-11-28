@@ -249,3 +249,78 @@ def test_viewer_links_to_olhaoposto_and_postos(base_url):
     assert merged == [oop + "MOB-LSB-00001"]
     assert unknown == [oop + "XYZ-ABC-00001"]
     assert untagged == []
+
+
+def test_viewer_hides_camera_and_quality(base_url):
+    """The Worker strips EXIF, so the Camera tab is all "?" and the Quality
+    score is E for every photo: both are hidden (templates/viewer.html)."""
+    version = map_override.viewer_version()
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 1024, "height": 768}, locale="en-GB")
+        page.route(
+            re.compile(r"^http://127\.0\.0\.1:\d+/api/?(\?.*)?$"),
+            lambda route: route.fulfill(status=200, content_type="application/json", body=LANDING.replace("{base}", base_url)),
+        )
+        page.goto(f"{base_url}/viewer")
+        try:
+            page.wait_for_function(
+                "() => window.oopHideTabs && (window.oopHideTabs.hooked || window.oopHideTabs.error)"
+                " && document.getElementById('viewer')._t",
+                timeout=60_000,
+            )
+        except PlaywrightError:
+            fail("O script que esconde as tabs Câmara e Qualidade do /viewer não correu.", "ver se há erros de JavaScript no /viewer.")
+        state = page.evaluate("() => window.oopHideTabs")
+        if not state.get("hooked"):
+            fail(
+                f"O visualizador {version} já não tem `_onCaptureDateClick` ({state.get('error')}).",
+                "ver no visualizador novo como a data da foto abre a tab Câmara e ajustar o script das tabs em panoramax/templates/viewer.html.",
+            )
+        # A metadata panel of its own, with a picture like ours: no EXIF, but a
+        # pixel density so the viewer shows the Quality tab.
+        tabs = page.evaluate(
+            """async () => {
+                const v = document.getElementById('viewer');
+                const el = document.createElement('pnx-picture-metadata');
+                el._parent = v;
+                document.body.appendChild(el);
+                el._meta = {
+                    id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+                    gps: [-8.6, 41.1],
+                    horizontalFov: 70,
+                    sequence: { id: 'ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee' },
+                    caption: { date: new Date(), tz: 'UTC', producer: ['Alguém'] },
+                    properties: {
+                        'pers:interior_orientation': { sensor_array_dimensions: [1920, 1080] },
+                        'panoramax:horizontal_pixel_density': 27,
+                    },
+                };
+                await el.updateComplete;
+                const root = el.shadowRoot;
+                const shown = (n) => getComputedStyle(n).display !== 'none';
+                const tabs = [...root.querySelectorAll('pnx-tabs > h4[slot=title]')];
+                const blocks = [...root.querySelectorAll('pnx-tabs > div[slot=content]')][0]
+                    .querySelectorAll(':scope > .data-block > h5');
+                const t = v._t.pnx;
+                return {
+                    names: [t.metadata_camera, t.metadata_quality, t.semantics_title],
+                    tabs: tabs.map((h) => [h.textContent.trim(), shown(h)]),
+                    blocks: [...blocks].map((h) => [h.textContent.trim(), shown(h.parentNode)]),
+                    tagsIndex: tabs.findIndex((h) => h.textContent.trim() === t.semantics_title),
+                };
+            }"""
+        )
+        browser.close()
+
+    camera, quality, tags = tabs["names"]
+    titles = [name for name, _ in tabs["tabs"]]
+    if camera not in titles or quality not in titles or tabs["tagsIndex"] != 4:
+        fail(
+            f"As tabs do visualizador {version} mudaram: {titles}.",
+            "ver as tabs do painel de metadados no visualizador novo (Tags tem de continuar no índice 4) e ajustar o script das tabs em panoramax/templates/viewer.html.",
+        )
+    assert [(name, shown) for name, shown in tabs["tabs"] if not shown] == [(camera, False), (quality, False)]
+    assert [tags, True] in tabs["tabs"]
+    hidden_blocks = sorted(name for name, shown in tabs["blocks"] if not shown)
+    assert hidden_blocks == sorted([camera, quality])

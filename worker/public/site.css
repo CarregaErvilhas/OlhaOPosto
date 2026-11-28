@@ -69,6 +69,9 @@
   --dashed: #A9B2BD;
   --warn: #7A4A08;
   --warn-soft: #FBF0DC;
+/* The alert bell: red, apart from the blue accent and the amber brand. */
+--alert: #C0262D;
+--on-alert: #FFFFFF;
   --brand: #F2B33D;
   --sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --display: "Space Grotesk", var(--sans);
@@ -96,6 +99,8 @@
     --dashed: #4A535F;
     --warn: #F2C46B;
     --warn-soft: #2E2613;
+    --alert: #FF7A7A;
+    --on-alert: #0F131A;
   }
 }
 :root[data-theme="dark"] {
@@ -118,6 +123,8 @@
   --dashed: #4A535F;
   --warn: #F2C46B;
   --warn-soft: #2E2613;
+  --alert: #FF7A7A;
+  --on-alert: #0F131A;
 }
 :root[data-theme="light"] { color-scheme: light; }
 /* Users who ask for more contrast get the soft lines and grey text pushed up. */
@@ -160,6 +167,12 @@ code, .mono { font-family: var(--mono); font-size: 0.8125rem; }
 .brand-name { font-family: var(--display); font-weight: 600; font-size: 1.25rem; letter-spacing: -0.01em; }
 .lang-switch, .header-link { font-size: 0.875rem; padding: 10px 4px; }
 .header-link { font-weight: 600; }
+/* The alert bell (src/alerts.ts): shown by alerts.js only when there is news. */
+.alerts-bell:not([hidden]) { display: inline-flex; align-items: center; gap: 2px; min-height: 44px; padding: 0 4px; color: var(--alert); text-decoration: none; }
+.alerts-bell:hover { color: var(--alert); }
+.alerts-n, .alert-badge { background: var(--alert); color: var(--on-alert); border-radius: 999px; font-size: 0.75rem; font-weight: 700; line-height: 1; padding: 3px 7px; }
+.alert-badge { margin-left: 8px; }
+@media (forced-colors: active) { .alerts-bell { color: LinkText; } .alerts-n, .alert-badge { border: 1px solid CanvasText; } }
 /* Shown by theme.js: without JavaScript the picker could not do anything. */
 .theme:not([hidden]) { display: flex; align-items: center; gap: 6px; font-size: 0.875rem; color: var(--muted); }
 .theme select {

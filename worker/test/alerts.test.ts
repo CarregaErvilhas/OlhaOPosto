@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { alertCounts, alertsJson, alertTotal, clearAlerts, type AlertsDb } from '../src/alerts.ts';
+import type { AuthEnv } from '../src/auth.ts';
+import type { PublishEnv } from '../src/publish.ts';
+import { accountPage } from '../src/pages.ts';
+import { d1 } from './d1.ts';
+
+const T0 = '2026-01-01T00:00:00.000Z';
+const SEEN = '2026-02-01T00:00:00.000Z';
+const AFTER = '2026-03-01T00:00:00.000Z';
+
+function fixture() {
+  const db = d1();
+  db.sql.exec(`
+    INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES
+      ('mod', 1, 'Mod', 'moderator', '${T0}', '${T0}'),
+      ('old', 2, 'Old', 'contributor', '${T0}', '${T0}'),
+      ('new', 3, 'New', 'contributor', '${AFTER}', '${AFTER}');
+    INSERT INTO stations (id, lat, lon, status, updated_at) VALUES
+      ('S1', 38.7, -9.2, 'active', '${T0}'),
+      ('GONE-OLD', 38.7, -9.2, 'missing_from_nap', '${T0}'),
+      ('GONE-NEW', 38.7, -9.2, 'missing_from_nap', '${AFTER}'),
+      ('GONE-BARE', 38.7, -9.2, 'missing_from_nap', '${AFTER}');
+    INSERT INTO photos (id, station_id, uploader_id, panoramax_id, status, created_at) VALUES
+      ('p-old', 'S1', 'old', 'x1', 'pending', '${T0}'),
+      ('p-new', 'S1', 'new', 'x2', 'pending', '${AFTER}'),
+      ('p-done', 'S1', 'new', 'x3', 'published', '${AFTER}'),
+      ('p-g1', 'GONE-OLD', 'old', 'x4', 'published', '${T0}'),
+      ('p-g2', 'GONE-NEW', 'old', 'x5', 'published', '${T0}');
+    INSERT INTO selections (target, station_id, photo_id, chosen_at, published_at, lost_at) VALUES
+      ('S1', 'S1', 'p-done', '${T0}', '${T0}', '${AFTER}');
+  `);
+  return db;
+}
+
+test('alertCounts: a first look sets the mark and counts nothing', async () => {
+  const db = fixture();
+  const now = new Date('2026-04-01T00:00:00Z');
+  assert.equal(alertTotal(await alertCounts(db as unknown as AlertsDb, 'mod', now)), 0);
+  assert.equal(db.sql.prepare(`SELECT alerts_seen_at AS s FROM users WHERE id = 'mod'`).get()?.s, now.toISOString());
+});
+
+test('alertCounts: only what came in after the mark and still needs someone', async () => {
+  const db = fixture();
+  db.sql.exec(`UPDATE users SET alerts_seen_at = '${SEEN}' WHERE id = 'mod'`);
+  // Panoramax writes its times with an offset; one before the mark, one after.
+  const reports = [
+    { id: 'r1', issue: 'privacy', status: 'open', ts_opened: '2026-01-15T10:00:00+00:00' },
+    { id: 'r2', issue: 'privacy', status: 'open', ts_opened: '2026-02-01T01:00:00+01:00' },
+    { id: 'r3', issue: 'privacy', status: 'open', ts_opened: '2026-02-20T10:00:00.123+00:00' },
+  ];
+  const c = await alertCounts(db as unknown as AlertsDb, 'mod', new Date(), reports);
+  // GONE-BARE has no photos, so it is not in the list at all.
+  assert.deepEqual(c, { queue: 1, users: 1, takedowns: 1, noMain: 1, missing: 1 });
+  await clearAlerts(db as unknown as AlertsDb, 'mod', new Date('2026-04-01T00:00:00Z'));
+  assert.equal(alertTotal(await alertCounts(db as unknown as AlertsDb, 'mod', new Date(), reports)), 0);
+});
+
+test('alertCounts: a new photo on a station already missing counts', async () => {
+  const db = fixture();
+  db.sql.exec(`UPDATE users SET alerts_seen_at = '${SEEN}' WHERE id = 'mod';
+    INSERT INTO photos (id, station_id, uploader_id, panoramax_id, status, created_at) VALUES ('p-g3', 'GONE-OLD', 'old', 'x6', 'published', '${AFTER}')`);
+  assert.equal((await alertCounts(db as unknown as AlertsDb, 'mod')).missing, 2);
+});
+
+test('alertsJson: 403 and the hint cleared without a staff session', async () => {
+  const db = fixture();
+  const env = { DB: db } as unknown as AuthEnv & PublishEnv;
+  const anon = await alertsJson(new Request('https://x/conta/alertas.json'), env);
+  assert.equal(anon.status, 403);
+  assert.match(anon.headers.get('set-cookie') ?? '', /__Host-oop_staff=; .*Max-Age=0/);
+});
+
+test('accountPage: badges on the lists with news and the clear button', () => {
+  const html = accountPage('pt', {
+    user: { name: 'Mod', role: 'moderator' }, enabled: true,
+    alerts: { queue: 2, users: 0, takedowns: 1, noMain: 0, missing: 0 },
+  });
+  assert.equal(html.match(/class="alert-badge"/g)?.length, 2);
+  assert.ok(html.includes('2 novas'));
+  assert.ok(html.includes('name="action" value="clear_alerts"'));
+  assert.ok(html.includes('id="alertas"'));
+  const quiet = accountPage('pt', { user: { name: 'Mod', role: 'moderator' }, enabled: true, alerts: { queue: 0, users: 0, takedowns: 0, noMain: 0, missing: 0 } });
+  assert.ok(!quiet.includes('clear_alerts'));
+  const contributor = accountPage('pt', { user: { name: 'Ana', role: 'contributor' }, enabled: true });
+  assert.ok(!contributor.includes('id="alertas"'));
+});

@@ -213,5 +213,52 @@
 			})(0);
 		})();
 	</script>
+	<script>
+		// olh'o'posto: the Worker strips EXIF before upload, so the Camera tab
+		// only shows "?" and the Quality score is E for every photo (no GPS
+		// accuracy, no focal length to work out the resolution score, and the
+		// viewer counts a missing value as the worst grade). This hides both
+		// tabs and their blocks in the Summary tab. The tabs are hidden, not
+		// removed: the viewer opens Tags by its index (4). Clicking the capture
+		// date in the Summary would open the hidden Camera tab, so it does
+		// nothing. test_viewer.py fails if a new viewer changes any of this.
+		(function () {
+			var state = { hooked: false, hidden: [] };
+			window.oopHideTabs = state;
+			customElements.whenDefined("pnx-picture-metadata").then(function () {
+				var proto = customElements.get("pnx-picture-metadata").prototype;
+				if (typeof proto._onCaptureDateClick !== "function") {
+					state.error = "_onCaptureDateClick not found";
+					return;
+				}
+				var updated = proto.updated;
+				proto._onCaptureDateClick = function () {};
+				proto.updated = function () {
+					if (updated) updated.apply(this, arguments);
+					var t = this._parent && this._parent._t && this._parent._t.pnx;
+					var root = this.shadowRoot;
+					if (!t || !root) return;
+					var names = [t.metadata_camera, t.metadata_quality];
+					function hide(el, label) {
+						var off = names.indexOf(label.trim()) >= 0;
+						el.style.display = off ? "none" : "";
+						return off ? label.trim() : null;
+					}
+					var hidden = [];
+					root.querySelectorAll("pnx-tabs > h4[slot=title]").forEach(function (h) {
+						var name = hide(h, h.textContent);
+						if (name) hidden.push("tab:" + name);
+					});
+					root.querySelectorAll("pnx-tabs > div[slot=content] > .data-block").forEach(function (b) {
+						var h = b.querySelector(":scope > h5");
+						var name = h && hide(b, h.textContent);
+						if (name) hidden.push("block:" + name);
+					});
+					state.hidden = hidden;
+				};
+				state.hooked = true;
+			});
+		})();
+	</script>
 </body>
 </html>

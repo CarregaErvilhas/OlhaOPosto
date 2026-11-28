@@ -217,6 +217,10 @@ export interface Chosen {
   targets: string[];
   // The edge still serves the old copies: the purge failed and is queued.
   cachePending: boolean;
+  // Why the purge failed: "not configured" or Cloudflare's own error codes,
+  // never the token. Moderators see it, so a broken secret is found without
+  // the Worker logs.
+  cacheError?: string;
 }
 
 export async function chooseMain(
@@ -290,15 +294,15 @@ export async function chooseMain(
     // photo for up to 30 days, under the new credit: a failure is queued for
     // the cron (drainPurgeQueue) and told to the caller.
     const urls = targets.flatMap(pictureUrls);
-    const purged = await purgeUrls(env, urls, fetcher).catch(() => false);
-    if (!purged) await queuePurge(env, urls, now).catch(() => {});
+    const cacheError = await purge(env, urls, fetcher).catch((err) => String(err));
+    if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
 
     // +2 for the author when the replaced main photo was over 12 months old.
     // A lost main photo has published_at NULL: filling a gap is no refresh.
     if (old && old.photo_id !== photoId) {
       await awardRefresh(env.DB as unknown as PointsDb, photoId, old.published_at, now).catch(() => false);
     }
-    return { targets, cachePending: !purged };
+    return cacheError === null ? { targets, cachePending: false } : { targets, cachePending: true, cacheError };
   } catch (err) {
     await pictures.delete(written).catch(() => {});
     throw err;

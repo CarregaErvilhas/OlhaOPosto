@@ -87,3 +87,17 @@ test('accountPage: badges on the lists with news and the clear button', () => {
   const contributor = accountPage('pt', { user: { name: 'Ana', role: 'contributor' }, enabled: true });
   assert.ok(!contributor.includes('id="alertas"'));
 });
+
+test('alertCounts: a site under construction counts only when the missing page lists it', async () => {
+  const db = fixture();
+  db.sql.exec(`UPDATE users SET alerts_seen_at = '${SEEN}' WHERE id = 'mod';
+    INSERT INTO stations (id, source, lat, lon, status, updated_at) VALUES ('OSM-w1', 'osm', 41.1, -8.6, 'active', '${T0}');
+    INSERT INTO photos (id, station_id, uploader_id, panoramax_id, status, created_at) VALUES ('p-osm', 'OSM-w1', 'old', 'x7', 'published', '${AFTER}')`);
+  const missing = async () => (await alertCounts(db as unknown as AlertsDb, 'mod')).missing;
+  // Nothing in the NAP near it yet: the page leaves it out. The 1 is GONE-NEW.
+  assert.equal(await missing(), 1);
+  db.sql.exec(`INSERT INTO stations (id, lat, lon, status, updated_at) VALUES ('NAP-NEAR', 41.1, -8.6, 'active', '${T0}')`);
+  assert.equal(await missing(), 2);
+  db.sql.exec(`DELETE FROM stations WHERE id = 'NAP-NEAR'; UPDATE stations SET status = 'missing_from_osm' WHERE id = 'OSM-w1'`);
+  assert.equal(await missing(), 2);
+});

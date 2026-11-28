@@ -23,7 +23,7 @@ export const PICTURES = 'https://pictures.ocarroeletrico.com';
 export const shownPicture = (target: string, suffix: '' | '.thumb' | '.full', photoId?: string | null) =>
   `${PICTURES}/${encodeURIComponent(target)}${suffix}.jpg${photoId ? `?v=${encodeURIComponent(photoId.slice(0, 8))}` : ''}`;
 export const PANORAMAX_URL = 'https://panoramax.ocarroeletrico.com';
-export const NAP_DASHBOARD = 'https://nap.ocarroeletrico.com';
+export const NAP_DASHBOARD = 'https://postos.ocarroeletrico.com';
 
 export type Lang = 'pt' | 'en';
 export const LANGS: readonly Lang[] = ['pt', 'en'];

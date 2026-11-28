@@ -32,7 +32,7 @@ export interface FeedSite {
 // A photo the NAP dashboard found through OSM tags (charger_photos.py). The
 // thumbnail is published next to the dashboard; `page` is the source page.
 export interface FeedPhoto {
-  src?: string | null;       // photos/<hash>.jpg on nap.ocarroeletrico.com
+  src?: string | null;       // photos/<hash>.jpg on postos.ocarroeletrico.com
   credit?: string | null;
   license?: string | null;
   page?: string | null;
@@ -125,7 +125,7 @@ export const EXTERNAL_FIELDS = ['external_src', 'source_url', 'credit', 'license
 export const EXTERNAL_COLUMNS = ['id', 'station_id', 'origin', 'external_ref', ...EXTERNAL_FIELDS] as const;
 
 // Where the NAP dashboard publishes the thumbnails it copies.
-export const THUMB_BASE = 'https://nap.ocarroeletrico.com/';
+export const THUMB_BASE = 'https://postos.ocarroeletrico.com/';
 const THUMB_SRC = /^photos\/[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Our own pages and Panoramax server: those photos are ours, not external.

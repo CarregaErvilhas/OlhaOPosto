@@ -27,7 +27,7 @@ import {
 } from './lib/construction.ts';
 import { d1, type Target } from './lib/wrangler.ts';
 
-const FEED_URL = 'https://nap.ocarroeletrico.com/ohmigo/chargers.json';
+const FEED_URL = 'https://postos.ocarroeletrico.com/ohmigo/chargers.json';
 
 const { values } = parseArgs({
   options: {

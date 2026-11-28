@@ -103,7 +103,9 @@ const CREDIT_HEADERS = {
 // The station page shows thumbnails of external photos, which the NAP
 // dashboard publishes on its own domain (same owner). Only a page that has
 // some gets the host.
-const EXTERNAL_THUMBS = 'https://nap.ocarroeletrico.com';
+// The old host stays: rows imported before the move still point there, and the
+// CSP also checks the target of its redirect.
+const EXTERNAL_THUMBS = 'https://postos.ocarroeletrico.com https://nap.ocarroeletrico.com';
 
 // 429 from the request limits (src/ratelimit.ts): JSON for the API, a short
 // bilingual line for pages (the page may be the OSM callback, with no language).

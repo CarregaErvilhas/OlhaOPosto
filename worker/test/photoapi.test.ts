@@ -131,7 +131,7 @@ const EXT = '00000000-0000-0000-0000-000000000005';
 
 function withExternal(w: World) {
   w.db.sql.exec(`INSERT INTO photos (id, origin, station_id, credit, license, status, external_ref, external_src, source_url, taken_at, created_at)
-    VALUES ('${EXT}', 'commons', 'EZC-AMD-00051', 'Rui', 'CC-BY-4.0', 'published', 'File:A.jpg', 'https://nap.ocarroeletrico.com/photos/a.jpg',
+    VALUES ('${EXT}', 'commons', 'EZC-AMD-00051', 'Rui', 'CC-BY-4.0', 'published', 'File:A.jpg', 'https://postos.ocarroeletrico.com/photos/a.jpg',
             'https://commons.wikimedia.org/wiki/File:A.jpg', '2025-05-01', '2026-05-01')`);
 }
 
@@ -144,7 +144,7 @@ test('external photos: in the export and GET with their own shape, never removab
   assert.equal(ext.origin, 'commons');
   assert.equal(ext.license, 'CC-BY-4.0');
   assert.equal(ext.sourceUrl, 'https://commons.wikimedia.org/wiki/File:A.jpg');
-  assert.deepEqual(ext.sizes, { thumb: { url: 'https://nap.ocarroeletrico.com/photos/a.jpg', maxPx: null } });
+  assert.deepEqual(ext.sizes, { thumb: { url: 'https://postos.ocarroeletrico.com/photos/a.jpg', maxPx: null } });
   assert.equal(ext.attribution, '© Rui, CC-BY-4.0');
   assert.equal(ext.isMain, false);
   assert.equal(ext.creditPage, null);

@@ -10,6 +10,7 @@
 // visit. The bell links to the account page, which shows each count next to
 // its list and the button that clears them all (ACCOUNT_ACTION, clear_alerts).
 
+import { missingStationsWithPhotos } from './aliases.ts';
 import { currentUser, parseCookies, SESSION_COOKIE, SESSION_TTL, type AuthEnv } from './auth.ts';
 import { canModerate } from './moderation.ts';
 import type { PublishEnv } from './publish.ts';
@@ -44,17 +45,14 @@ export const alertReports = (env: PublishEnv, fetcher: typeof fetch = fetch) =>
 // only what arrived after `seen`. Removal requests are Panoramax reports, not
 // rows (src/takedown.ts), so they come in as `reports`; when Panoramax cannot
 // be read they count as none, as the bell is a hint and the page says more. Accounts have no "done", so every new one
-// counts until cleared. A station missing from the NAP counts when it went
-// missing (the import sets updated_at then) or got a photo after `seen`.
+// counts until cleared. Stations missing from the NAP come from the page's own
+// list (src/aliases.ts), which drops sites under construction with nothing to
+// do: one counts when it changed (the import sets updated_at) or got a photo
+// after `seen`.
 const COUNTS = `SELECT
   (SELECT COUNT(*) FROM photos WHERE status = 'pending' AND created_at > ?1) AS queue,
   (SELECT COUNT(*) FROM users WHERE created_at > ?1) AS users,
-  (SELECT COUNT(*) FROM selections WHERE lost_at IS NOT NULL AND lost_at > ?1) AS noMain,
-  (SELECT COUNT(*) FROM stations s
-    WHERE (s.status = 'missing_from_nap' OR (s.source = 'osm' AND s.status IN ('active', 'missing_from_osm')))
-      AND EXISTS (SELECT 1 FROM photos p WHERE p.station_id = s.id AND p.origin = 'olhaoposto' AND p.status IN ('pending', 'published', 'hidden'))
-      AND (s.updated_at > ?1 OR EXISTS (SELECT 1 FROM photos p WHERE p.station_id = s.id AND p.origin = 'olhaoposto'
-        AND p.status IN ('pending', 'published', 'hidden') AND p.created_at > ?1))) AS missing`;
+  (SELECT COUNT(*) FROM selections WHERE lost_at IS NOT NULL AND lost_at > ?1) AS noMain`;
 
 const ZERO: AlertCounts = { queue: 0, users: 0, takedowns: 0, noMain: 0, missing: 0 };
 
@@ -68,11 +66,12 @@ export async function alertCounts(db: AlertsDb, userId: string, now = new Date()
     await clearAlerts(db, userId, now);
     return { ...ZERO };
   }
-  const c = await db.prepare(COUNTS).bind(row.alerts_seen_at).first<Omit<AlertCounts, 'takedowns'>>();
+  const c = await db.prepare(COUNTS).bind(row.alerts_seen_at).first<Omit<AlertCounts, 'takedowns' | 'missing'>>();
+  const missing = (await missingStationsWithPhotos({ DB: db as unknown as D1Database }, row.alerts_seen_at)).length;
   // Panoramax writes ts_opened with an offset, ours ends in Z: compare times.
   const seen = Date.parse(row.alerts_seen_at);
   const takedowns = (reports ?? []).filter((r) => Date.parse(r.ts_opened) > seen).length;
-  const got = { ...ZERO, ...c, takedowns } as AlertCounts;
+  const got = { ...ZERO, ...c, takedowns, missing } as AlertCounts;
   return Object.fromEntries(ALERT_KINDS.map((k) => [k, Number(got[k]) || 0])) as AlertCounts;
 }
 

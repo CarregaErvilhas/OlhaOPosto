@@ -65,9 +65,10 @@ async function suggestion(env: Env, r: { osm_ref: string | null; codes: string |
 
 // Stations gone from the NAP with photos, and stations under construction
 // with photos that the import did not merge: gone from OSM, or with a NAP
-// station that looks like them.
-export async function missingStationsWithPhotos(env: Env): Promise<MissingStation[]> {
-  const { results } = await db(env).prepare(
+// station that looks like them. With `since` (the alert bell), only those
+// that changed or got a photo after it.
+export async function missingStationsWithPhotos(env: Env, since?: string): Promise<MissingStation[]> {
+  const query = db(env).prepare(
     `SELECT s.id, s.name, s.operator, s.source, s.status, s.osm_ref, s.codes, s.lat, s.lon,
             (SELECT COUNT(*) FROM photos p WHERE p.station_id = s.id AND p.origin = 'olhaoposto' AND p.status IN ('pending', 'published', 'hidden')) AS photo_count,
             a.new_id AS alias
@@ -75,8 +76,11 @@ export async function missingStationsWithPhotos(env: Env): Promise<MissingStatio
        LEFT JOIN station_aliases a ON a.old_id = s.id
       WHERE (s.status = 'missing_from_nap' OR (s.source = 'osm' AND s.status IN ('active', 'missing_from_osm')))
         AND ${WITH_PHOTOS}
+        ${since === undefined ? '' : `AND (s.updated_at > ?1 OR EXISTS (SELECT 1 FROM photos p WHERE p.station_id = s.id AND p.origin = 'olhaoposto'
+          AND p.status IN ('pending', 'published', 'hidden') AND p.created_at > ?1))`}
       ORDER BY s.id`,
-  ).all<Omit<MissingStation, 'suggest'> & { osm_ref: string | null; codes: string | null; lat: number; lon: number }>();
+  );
+  const { results } = await (since === undefined ? query : query.bind(since)).all<Omit<MissingStation, 'suggest'> & { osm_ref: string | null; codes: string | null; lat: number; lon: number }>();
   const out: MissingStation[] = [];
   for (const r of results) {
     const suggest = r.source === 'osm' ? await suggestion(env, r) : null;

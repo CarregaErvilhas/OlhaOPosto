@@ -174,3 +174,78 @@ def test_viewer_report_button_opens_our_form(base_url):
         )
         browser.close()
     assert url == "https://olhaoposto.ocarroeletrico.com/report?alvo=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+
+STATIONS = {
+    # Active in the NAP: both links, olh'o'posto with the id the API answers.
+    "GLP-AMD-00109": {"id": "GLP-AMD-00109", "code": "AMD-00109", "status": "active"},
+    # Under construction (OpenStreetMap only): no postos link.
+    "OSM-w123": {"id": "OSM-w123", "code": None, "status": "active", "lifecycle": "construction"},
+    # Merged into its NAP station: olh'o'posto link to the new id.
+    "OSM-w456": {"id": "MOB-LSB-00001", "code": "LSB-00001", "status": "missing_from_nap"},
+}
+
+
+def test_viewer_links_to_olhaoposto_and_postos(base_url):
+    """Photos tagged OlhaOPosto|site get buttons to the station on olh'o'posto
+    and on postos.ocarroeletrico.com, in the legend's `editors` slot."""
+    version = map_override.viewer_version()
+
+    def station(route):
+        sid = route.request.url.rsplit("/", 1)[1]
+        body = STATIONS.get(sid)
+        route.fulfill(
+            status=200 if body else 404,
+            content_type="application/json",
+            headers={"access-control-allow-origin": "*"},
+            body=json.dumps(body or {"error": "not found"}),
+        )
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 1024, "height": 768}, locale="pt-PT")
+        page.route(
+            re.compile(r"^http://127\.0\.0\.1:\d+/api/?(\?.*)?$"),
+            lambda route: route.fulfill(status=200, content_type="application/json", body=LANDING.replace("{base}", base_url)),
+        )
+        page.route(re.compile(r"^https://olhaoposto\.ocarroeletrico\.com/api/v1/stations/[^/]+$"), station)
+        page.goto(f"{base_url}/viewer")
+        try:
+            page.wait_for_function("() => window.oopLinks && (window.oopLinks.hooked || window.oopLinks.error)", timeout=60_000)
+        except PlaywrightError:
+            fail("O script dos links para o olh'o'posto e o postos do /viewer não correu.", "ver se há erros de JavaScript no /viewer.")
+        state = page.evaluate("() => window.oopLinks")
+        if not state.get("hooked"):
+            fail(
+                f"O visualizador {version} já não tem `viewer.legend` ou `viewer.psv` ({state.get('error')}).",
+                "procurar no visualizador novo onde fica a legenda da foto e ajustar o script dos links em panoramax/templates/viewer.html.",
+            )
+        slot = page.evaluate(
+            """() => {
+                const box = document.getElementById('viewer').legend.querySelector(':scope > [slot=editors]');
+                return box && box.assignedSlot ? box.assignedSlot.name : null;
+            }"""
+        )
+        if slot != "editors":
+            fail(
+                f"A legenda da foto do visualizador {version} já não tem o slot `editors`, onde ficam o iD, o JOSM e os nossos links.",
+                "procurar no visualizador novo onde ficam os botões iD e JOSM e ajustar o script dos links em panoramax/templates/viewer.html.",
+            )
+
+        def links(tags):
+            meta = {"id": "x", "properties": {"semantics": [{"key": k, "value": v} for k, v in tags]}}
+            return page.evaluate("(meta) => window.oopLinks.update(meta)", meta)
+
+        active = links([("OlhaOPosto|author", "Alguém"), ("OlhaOPosto|site", "GLP-AMD-00109")])
+        building = links([("OlhaOPosto|site", "OSM-w123")])
+        merged = links([("OlhaOPosto|site", "OSM-w456")])
+        unknown = links([("OlhaOPosto|site", "XYZ-ABC-00001")])
+        untagged = links([("highway", "street_lamp")])
+        browser.close()
+
+    oop = "https://olhaoposto.ocarroeletrico.com/postos/"
+    assert active == [oop + "GLP-AMD-00109", "https://postos.ocarroeletrico.com/?posto=AMD-00109"]
+    assert building == [oop + "OSM-w123"]
+    assert merged == [oop + "MOB-LSB-00001"]
+    assert unknown == [oop + "XYZ-ABC-00001"]
+    assert untagged == []

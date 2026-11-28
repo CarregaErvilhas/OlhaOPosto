@@ -20,6 +20,11 @@
 			left: 0;
 			right: 0;
 		}
+		/* Our links in the picture legend: same height as iD and JOSM,
+		   which the viewer's OSM editors widget sets the same way. */
+		pnx-link-button.oop-link::part(btn) {
+			height: auto;
+		}
 	</style>
 </head>
 <body>
@@ -107,6 +112,105 @@
 				};
 				state.hooked = true;
 			});
+		})();
+	</script>
+	<script>
+		// olh'o'posto: photos sent through olh'o'posto carry the tag
+		// OlhaOPosto|site=<station id>, and the viewer shows tag values as
+		// plain text. This adds two buttons next to iD and JOSM: the station
+		// page on olh'o'posto and, for stations the NAP lists today, the
+		// station on postos.ocarroeletrico.com (same rule as the "also on"
+		// links of the station page, worker/src/pages.ts). The postos
+		// dashboard needs the NAP code, which only the olh'o'posto API knows.
+		// The picture legend has an `editors` slot for "any tool that may be
+		// helpful"; filling it replaces the default iD/JOSM widget, so it is
+		// put back first. test_viewer.py fails if a new viewer drops the slot.
+		(function () {
+			var OOP = "https://olhaoposto.ocarroeletrico.com";
+			var POSTOS = "https://postos.ocarroeletrico.com";
+			var TAG = "OlhaOPosto|site";
+			var state = { hooked: false, site: null, links: [] };
+			window.oopLinks = state;
+			var viewer = document.getElementById("viewer");
+			var pt = /^pt\b/i.test(navigator.language || "");
+			var box, oopBtn, postosBtn, seq = 0;
+
+			function button(label, title) {
+				var b = document.createElement("pnx-link-button");
+				b.className = "oop-link";
+				b.setAttribute("size", "sm");
+				b.setAttribute("target", "_blank");
+				b.setAttribute("title", title);
+				b.textContent = label;
+				b.hidden = true;
+				return b;
+			}
+
+			function siteOf(meta) {
+				var tags = (meta && meta.properties && meta.properties.semantics) || [];
+				for (var i = 0; i < tags.length; i++) {
+					if (tags[i] && tags[i].key === TAG && tags[i].value) return String(tags[i].value);
+				}
+				return null;
+			}
+
+			function show() {
+				oopBtn.hidden = !oopBtn.href;
+				postosBtn.hidden = !postosBtn.href;
+				state.links = [oopBtn, postosBtn].filter(function (b) { return !b.hidden; })
+					.map(function (b) { return b.href; });
+			}
+
+			// Returns a promise, so the test can wait for the API answer.
+			state.update = function (meta) {
+				var mine = ++seq;
+				var site = siteOf(meta);
+				state.site = site;
+				oopBtn.href = site ? OOP + (pt ? "/postos/" : "/en/stations/") + encodeURIComponent(site) : "";
+				postosBtn.href = "";
+				show();
+				if (!site) return Promise.resolve(state.links);
+				return fetch(OOP + "/api/v1/stations/" + encodeURIComponent(site))
+					.then(function (r) { return r.ok ? r.json() : null; })
+					.catch(function () { return null; })
+					.then(function (s) {
+						if (mine !== seq) return state.links;
+						if (s && s.id) {
+							// Merged or renamed stations answer with their current id.
+							oopBtn.href = OOP + (pt ? "/postos/" : "/en/stations/") + encodeURIComponent(s.id);
+						}
+						if (s && s.status === "active" && s.code && s.lifecycle !== "construction") {
+							postosBtn.href = POSTOS + "/?posto=" + encodeURIComponent(s.code);
+						}
+						show();
+						return state.links;
+					});
+			};
+
+			(function hook(tries) {
+				var legend = viewer && viewer.legend;
+				var psv = viewer && viewer.psv;
+				if (legend && psv && typeof psv.addEventListener === "function") {
+					box = document.createElement("span");
+					box.setAttribute("slot", "editors");
+					box.style.display = "contents";
+					var osm = document.createElement("pnx-widget-osmeditors");
+					osm._parent = viewer;
+					oopBtn = button("olh'o'posto", pt ? "Ver o posto no olh'o'posto" : "See the station on olh'o'posto");
+					postosBtn = button("postos", pt ? "Ver o posto em postos.ocarroeletrico.com" : "See the station on postos.ocarroeletrico.com");
+					box.append(osm, oopBtn, postosBtn);
+					legend.appendChild(box);
+					function changed() { state.update(psv.getPictureMetadata()); }
+					psv.addEventListener("picture-loaded", changed);
+					psv.addEventListener("sequence-stopped", changed);
+					changed();
+					state.hooked = true;
+				} else if (tries < 300) {
+					setTimeout(function () { hook(tries + 1); }, 100);
+				} else {
+					state.error = "viewer.legend or viewer.psv not found";
+				}
+			})(0);
 		})();
 	</script>
 </body>

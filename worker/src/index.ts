@@ -8,6 +8,7 @@ import { OWN_THUMB_PREFIX, ownThumbnail, uploadsHtml } from './uploads.ts';
 import { DECIDE_ACTION, STAGING_PREFIX, decide, queueHtml, stagingImage } from './moderation.ts';
 import { afterMerges } from './construction.ts';
 import { ALIAS_ACTION, aliasPath, aliasesHtml, getStationAlias, rekey } from './aliases.ts';
+import { ALERTS_JSON, alertsJson } from './alerts.ts';
 import { ACCOUNT_ACTION, accountAction, accountHtml } from './account.ts';
 import { callback, login, logout } from './auth.ts';
 import { apiCaller, canChooseMain } from './tokens.ts';
@@ -58,7 +59,8 @@ const HTML_HEADERS = {
   'content-type': 'text/html; charset=utf-8',
   'content-security-policy':
     "default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; " +
-    "img-src 'self' https://pictures.ocarroeletrico.com; manifest-src 'self'; " +
+    // connect-src: the alert bell's count (src/alerts.ts, public/alerts.js).
+    "connect-src 'self'; img-src 'self' https://pictures.ocarroeletrico.com; manifest-src 'self'; " +
     "base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'strict-origin-when-cross-origin',
@@ -79,7 +81,7 @@ const UPLOAD_HEADERS = {
   ...HTML_HEADERS,
   'content-security-policy': HTML_HEADERS['content-security-policy']
     .replace("img-src 'self'", "img-src 'self' blob: https://tile.openstreetmap.org")
-    .replace("default-src 'none';", "default-src 'none'; connect-src 'self'; frame-src https://challenges.cloudflare.com;")
+    .replace("default-src 'none';", "default-src 'none'; frame-src https://challenges.cloudflare.com;")
     .replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com"),
 };
 
@@ -87,7 +89,7 @@ const UPLOAD_HEADERS = {
 const TURNSTILE_HEADERS = {
   ...HTML_HEADERS,
   'content-security-policy': HTML_HEADERS['content-security-policy']
-    .replace("default-src 'none';", "default-src 'none'; connect-src 'self'; frame-src https://challenges.cloudflare.com;")
+    .replace("default-src 'none';", "default-src 'none'; frame-src https://challenges.cloudflare.com;")
     .replace("script-src 'self'", "script-src 'self' https://challenges.cloudflare.com"),
 };
 
@@ -223,8 +225,8 @@ function stationHtml(lang: Lang) {
     // Each image host only on a page that shows it: the external thumbnails,
     // and Panoramax for the gallery of a station under construction.
     const hosts = [found.externals.length ? EXTERNAL_THUMBS : '', found.own.length ? PANORAMAX_IMAGES : ''].filter(Boolean);
-    // connect-src 'self': site.js asks /api/v1/me whether to show «Moderar fotos».
-    const csp = HTML_HEADERS['content-security-policy'].replace("default-src 'none';", "default-src 'none'; connect-src 'self';");
+    // connect-src 'self' (in HTML_HEADERS) also lets site.js ask /api/v1/me whether to show «Moderar fotos».
+    const csp = HTML_HEADERS['content-security-policy'];
     const headers = {
       ...HTML_HEADERS,
       'content-security-policy': hosts.length ? csp.replace("img-src 'self'", `img-src 'self' ${hosts.join(' ')}`) : csp,
@@ -478,6 +480,7 @@ export default {
     if (pathname === '/en/group') return html('en', groupPage('en'));
     if (pathname === '/conta') return accountHtml('pt', request, env, HTML_HEADERS, undefined, await agentGrants(env));
     if (pathname === '/en/account') return accountHtml('en', request, env, HTML_HEADERS, undefined, await agentGrants(env));
+    if (pathname === ALERTS_JSON) return alertsJson(request, env);
     if (pathname === '/conta/envios') return uploadsHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/account/uploads') return uploadsHtml('en', request, env, HTML_HEADERS);
     if (pathname.startsWith(OWN_THUMB_PREFIX)) return ownThumbnail(request, env, pathname.slice(OWN_THUMB_PREFIX.length));

@@ -260,5 +260,6 @@ export async function logout(request: Request, env: AuthEnv): Promise<Response> 
   if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await tokenHash(token)).run();
   const next = safeNext(new URL(request.url).searchParams.get('next'));
   // 303: the browser follows a POST with a GET.
-  return redirect(next, [clearCookie(SESSION_COOKIE)], 303);
+  // And the bell's hint (src/alerts.ts), written out here to keep auth.ts free of it.
+  return redirect(next, [clearCookie(SESSION_COOKIE), '__Host-oop_staff=; Path=/; Max-Age=0; Secure; SameSite=Lax'], 303);
 }

@@ -8,6 +8,8 @@ import { accountPage, accountPath, esc, medalBadge, rankingPath, termsPath, type
 import {
   MAX_LEN, MIN_LEN, changeCredit, creditState, nextChangeAt, syncCredits, type CreditDb,
 } from './credit.ts';
+import { alertCounts, alertReports, clearAlerts, staffCookie, type AlertsDb } from './alerts.ts';
+import { canModerate } from './moderation.ts';
 import type { PublishEnv } from './publish.ts';
 import { MEDALS, myPoints, setRankingOptOut, type MyPoints, type PointsDb } from './points.ts';
 import type { AgentGrant, AgentGrants } from './mcpauth.ts';
@@ -265,7 +267,13 @@ async function render(
       + (grants ? agentsSection(lang, grants) : '');
   }
   const loginError = notes.error && !user ? notes.error : undefined;
-  return page(lang, accountPage(lang, { user, enabled, error: loginError, sections }), status, headers);
+  // The bell (src/alerts.ts): counts for moderators and admins, and the hint
+  // that tells alerts.js to ask, set or cleared on every visit.
+  const staff = Boolean(user && canModerate(user.role));
+  const alerts = staff
+    ? await alertCounts(env.DB as unknown as AlertsDb, user!.id, now, await alertReports(env as unknown as PublishEnv)).catch(() => undefined)
+    : undefined;
+  return page(lang, accountPage(lang, { user, enabled, error: loginError, sections, alerts }), status, headers, [staffCookie(staff)]);
 }
 
 // `agents`: the OAuth grants of the MCP server (src/oauth.ts), when OAuth is on.
@@ -303,6 +311,10 @@ export async function accountAction(
     // The copies and the Panoramax tags: a first batch now, the rest by the cron.
     ctx?.waitUntil(syncCredits(env, fetcher));
     return back(lang, 'ok=credit', 'h-credit');
+  }
+  if (action === 'clear_alerts') {
+    if (canModerate(user.role)) await clearAlerts(env.DB as unknown as AlertsDb, user.id, now);
+    return new Response(null, { status: 303, headers: { location: `${accountPath(lang)}#alertas`, 'cache-control': 'no-store' } });
   }
   if (action === 'ranking_out' || action === 'ranking_in') {
     await setRankingOptOut(db, user.id, action === 'ranking_out');

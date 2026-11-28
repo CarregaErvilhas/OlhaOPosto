@@ -5,6 +5,7 @@
 // Portuguese whatever the page language, and English pages mark it as such
 // (lang="pt-PT") so screen readers read it with the right voice.
 import { MAX_QUERY, underConstruction, type EvseMatch, type ExternalPhoto, type MainPhotos, type OwnPhoto, type PointRow, type RecentStation, type SearchRow, type StationRow } from './types.ts';
+import type { AlertCounts, AlertKind } from './alerts.ts';
 import { MEDALS, POINTS, SAME_TARGET_DAYS, type Medal, type RankingRow } from './points.ts';
 
 // The brand as written. The apostrophes keep it out of every technical name
@@ -221,6 +222,12 @@ const T = {
     withoutMain: 'Sem foto principal',
     missingStations: 'Postos fora do NAP',
     moderationQueue: 'Fila de moderação',
+    alertsLabel: 'Novidades',
+    alertsBell: (n: number) => (n === 1 ? '1 novidade na administração' : `${n} novidades na administração`),
+    alertsNew: (n: number) => (n === 1 ? '1 nova' : `${n} novas`),
+    alertsSince: (n: number) => (n === 1 ? '1 novidade desde a última vez que limpaste.' : `${n} novidades desde a última vez que limpaste.`),
+    alertsClear: 'Limpar novidades',
+    alertsNone: 'Sem novidades desde a última vez que limpaste.',
     loginErrors: {
       denied: 'O início de sessão foi cancelado no OpenStreetMap.',
       expired: 'O pedido expirou ou foi aberto noutro separador. Tenta outra vez.',
@@ -383,6 +390,12 @@ const T = {
     withoutMain: 'Without a main photo',
     missingStations: 'Stations missing from the NAP',
     moderationQueue: 'Moderation queue',
+    alertsLabel: 'News',
+    alertsBell: (n: number) => (n === 1 ? '1 new item in the admin' : `${n} new items in the admin`),
+    alertsNew: (n: number) => `${n} new`,
+    alertsSince: (n: number) => (n === 1 ? '1 new item since you last cleared.' : `${n} new items since you last cleared.`),
+    alertsClear: 'Clear news',
+    alertsNone: 'Nothing new since you last cleared.',
     loginErrors: {
       denied: 'Signing in was cancelled on OpenStreetMap.',
       expired: 'The request expired or was opened in another tab. Try again.',
@@ -439,6 +452,8 @@ export function osmEditUrl(row: { evse_compact: string | null; osm_ref: string |
 }
 
 const ICON_CAMERA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="3.5"/><path d="M8 6l1.5-2h5L16 6"/></svg>';
+// The alert bell in the header (src/alerts.ts); alerts.js shows it.
+const ICON_BELL = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const ICON_COPY = '<svg class="idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 012-2h10"/></svg>';
 // Shown after a copy, so success is a shape change and not only a colour change.
 const ICON_CHECK = '<svg class="done" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
@@ -537,6 +552,7 @@ ${head.join('\n')}
 <meta name="theme-color" content="#F2B33D">
 <script src="/theme.js"></script>
 <script src="/install.js" defer></script>
+<script src="/alerts.js" defer></script>
 ${p.script ? '<script src="/site.js" defer></script>\n' : ''}${p.module ? `<script type="module" src="${esc(p.module)}"></script>\n` : ''}</head>
 <body>
 <header class="site-header">
@@ -547,6 +563,7 @@ ${p.script ? '<script src="/site.js" defer></script>\n' : ''}${p.module ? `<scri
     </a>
     <a class="header-link" href="${uploadPath(p.lang)}">${t.uploadLink}</a>
     <a class="header-link" href="${accountPath(p.lang)}">${t.accountTitle}</a>
+    <a class="alerts-bell" href="${accountPath(p.lang)}#alertas" hidden data-one="${esc(t.alertsBell(1))}" data-many="${esc(t.alertsBell(2).replace('2', '{n}'))}">${ICON_BELL}<span class="alerts-n" aria-hidden="true"></span></a>
     <div class="theme" hidden>
       <label for="theme">${t.theme}</label>
       <select id="theme">
@@ -845,6 +862,32 @@ export function notFoundPage(lang: Lang, what: string): string {
   });
 }
 
+// The admin lists, each with what came in since the bell was last cleared,
+// and the button that clears it (src/alerts.ts). #alertas is where the bell
+// in the header points.
+const STAFF_LINKS: [AlertKind, Record<Lang, string>, 'moderationQueue' | 'manageUsers' | 'takedowns' | 'withoutMain' | 'missingStations'][] = [
+  ['queue', { pt: '/admin/fila', en: '/en/admin/queue' }, 'moderationQueue'],
+  ['users', { pt: '/admin/utilizadores', en: '/en/admin/users' }, 'manageUsers'],
+  ['takedowns', { pt: '/admin/remocoes', en: '/en/admin/takedowns' }, 'takedowns'],
+  ['noMain', { pt: '/admin/sem-principal', en: '/en/admin/no-main' }, 'withoutMain'],
+  ['missing', { pt: '/admin/postos-fora-do-nap', en: '/en/admin/stations-missing' }, 'missingStations'],
+];
+
+function staffLinks(lang: Lang, alerts?: AlertCounts): string {
+  const t = T[lang];
+  const links = STAFF_LINKS.map(([kind, href, label]) => {
+    const n = alerts?.[kind] ?? 0;
+    const badge = n ? ` <span class="alert-badge">${t.alertsNew(n)}</span>` : '';
+    return `<p><a class="button secondary" href="${href[lang]}">${t[label]}${badge}</a></p>`;
+  });
+  const total = alerts ? Object.values(alerts).reduce((a, b) => a + b, 0) : 0;
+  const clear = total
+    ? `<form method="post" action="/conta/acao"><input type="hidden" name="lang" value="${lang}"><input type="hidden" name="action" value="clear_alerts">` +
+      `<p>${t.alertsSince(total)} <button type="submit" class="button secondary">${t.alertsClear}</button></p></form>`
+    : `<p class="muted">${t.alertsNone}</p>`;
+  return `<section id="alertas" aria-label="${esc(t.alertsLabel)}">\n${clear}\n${links.join('\n')}\n</section>`;
+}
+
 export interface AccountView {
   name: string;
   role: string;
@@ -855,7 +898,8 @@ export interface AccountView {
 export function accountPage(
   lang: Lang,
   // sections: the signed-in parts that need D1 (points, tokens), from src/account.ts.
-  p: { user: AccountView | null; enabled: boolean; error?: string; sections?: string },
+  // alerts: what came in since the bell was last cleared (src/alerts.ts), moderators and admins only.
+  p: { user: AccountView | null; enabled: boolean; error?: string; sections?: string; alerts?: AlertCounts },
 ): string {
   const t = T[lang];
   const here = accountPath(lang);
@@ -868,15 +912,7 @@ export function accountPage(
       `<p>${t.signedIn} <strong lang="">${esc(p.user.name)}</strong>.</p>`,
       `<p>${t.roleLabel} ${esc(t.roles[p.user.role] ?? p.user.role)}</p>`,
       `<p><a class="button" href="${uploadPath(lang)}">${t.uploadLink}</a> <a class="button secondary" href="${lang === 'pt' ? '/conta/envios' : '/en/account/uploads'}">${lang === 'pt' ? 'Os meus envios' : 'My uploads'}</a></p>`,
-      ...(p.user.role === 'moderator' || p.user.role === 'admin'
-        ? [
-          `<p><a class="button secondary" href="${lang === 'pt' ? '/admin/fila' : '/en/admin/queue'}">${t.moderationQueue}</a></p>`,
-          `<p><a class="button secondary" href="${lang === 'pt' ? '/admin/utilizadores' : '/en/admin/users'}">${t.manageUsers}</a></p>`,
-          `<p><a class="button secondary" href="${lang === 'pt' ? '/admin/remocoes' : '/en/admin/takedowns'}">${t.takedowns}</a></p>`,
-          `<p><a class="button secondary" href="${lang === 'pt' ? '/admin/sem-principal' : '/en/admin/no-main'}">${t.withoutMain}</a></p>`,
-          `<p><a class="button secondary" href="${lang === 'pt' ? '/admin/postos-fora-do-nap' : '/en/admin/stations-missing'}">${t.missingStations}</a></p>`,
-        ]
-        : []),
+      ...(p.user.role === 'moderator' || p.user.role === 'admin' ? [staffLinks(lang, p.alerts)] : []),
       ...(p.sections ? [p.sections] : []),
       `<form method="post" action="/auth/logout?next=${encodeURIComponent(here)}">` +
         `<button type="submit" class="button">${t.logout}</button></form>`,

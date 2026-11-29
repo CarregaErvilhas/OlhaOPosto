@@ -222,6 +222,7 @@ const T = {
     takedowns: 'Pedidos de remoção',
     withoutMain: 'Sem foto principal',
     changedLocations: 'Locais que mudaram',
+    placePhotos: 'Fotos de um local ou posto',
     missingStations: 'Postos fora do NAP',
     moderationQueue: 'Fila de moderação',
     alertsLabel: 'Novidades',
@@ -392,6 +393,7 @@ const T = {
     takedowns: 'Removal requests',
     withoutMain: 'Without a main photo',
     changedLocations: 'Changed locations',
+    placePhotos: 'Photos of a location or station',
     missingStations: 'Stations missing from the NAP',
     moderationQueue: 'Moderation queue',
     alertsLabel: 'News',
@@ -887,6 +889,7 @@ function staffLinks(lang: Lang, alerts?: AlertCounts): string {
   });
   // No bell for this one: every import can change a few locations.
   links.push(`<p><a class="button secondary" href="${lang === 'pt' ? '/admin/locais-mudados' : '/en/admin/changed-locations'}">${t.changedLocations}</a></p>`);
+  links.push(`<p><a class="button secondary" href="${lang === 'pt' ? '/admin/fotos' : '/en/admin/photos'}">${t.placePhotos}</a></p>`);
   const total = alerts ? Object.values(alerts).reduce((a, b) => a + b, 0) : 0;
   const clear = total
     ? `<form method="post" action="/conta/acao"><input type="hidden" name="lang" value="${lang}"><input type="hidden" name="action" value="clear_alerts">` +

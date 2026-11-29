@@ -121,6 +121,16 @@ test('the page of a merged station redirects; the API says lifecycle and lists t
   assert.deepEqual(missing.results.map((r) => r.id), ['MOT-ALM-00114']);
 });
 
+test('sitemap.xml: stations, locations and photo pages; none under construction', async () => {
+  const w = await world();
+  const res = await worker.fetch(new Request(`${SITE}/sitemap.xml`), w.env as never, { waitUntil() {} } as never);
+  assert.equal(res.status, 200);
+  const xml = await res.text();
+  assert.ok(xml.includes(`<loc>${SITE}/postos/MOT-ALM-00114</loc>`));
+  assert.ok(!xml.includes('/postos/OSM-w1<'));
+  assert.ok(xml.includes(`<loc>${SITE}/p/${A}</loc>`));
+});
+
 test('the moderator page suggests the NAP station; merging by hand moves the photos', async () => {
   const w = await world();
   const rows = await missingStationsWithPhotos(w.env as never);

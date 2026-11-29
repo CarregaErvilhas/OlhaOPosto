@@ -51,8 +51,8 @@ export const takedownFormPath = (lang: Lang) => (lang === 'pt' ? '/report' : '/e
 export const takedownsPath = (lang: Lang) => (lang === 'pt' ? '/admin/remocoes' : '/en/admin/takedowns');
 export const TAKEDOWN_DECIDE = '/admin/remocao';
 export const DEADLINE_H = 72;
-// Lists of photos by id, cached by the Worker for a day (src/photoapi.ts).
-export const EXPORT_URLS = [`${SITE}/api/v1/photos.json`];
+// Lists of photos by id, cached by the Worker for a day (src/photoapi.ts, the sitemap).
+export const EXPORT_URLS = [`${SITE}/api/v1/photos.json`, `${SITE}/sitemap.xml`];
 
 // The Panoramax issues its trigger hides at once (migration report_visibility).
 export const AUTO_HIDE = ['blur_missing', 'inappropriate', 'privacy', 'copyright'];

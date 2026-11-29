@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { creditPage, getCredit, osmEditUrl, type CreditRow } from '../src/photopage.ts';
+import { creditPage, getCredit, listSitemapPhotos, osmEditUrl, type CreditRow } from '../src/photopage.ts';
 import { stationPage } from '../src/pages.ts';
+import { listActiveLocations, listStations } from '../src/data.ts';
 import { d1 } from './d1.ts';
 
 function world() {
@@ -108,4 +109,17 @@ test('credit row shape is what the page needs', () => {
   const page = creditPage('pt', r);
   assert.ok(page.includes("olh'o'posto"));
   assert.ok(page.includes('datetime="2026-01-02"'));
+});
+
+test('sitemap queries: public published photos, photo dates in lastmod; ImageObject licence', async () => {
+  const env = world();
+  assert.deepEqual((await listSitemapPhotos(env)).map((p) => [p.id, p.is_main]), [['main1', 1], ['other', 0], ['sock', 1]]);
+  // S1 is the only public station; its newest change is a photo, not the row.
+  (env.DB as unknown as { sql: { exec(q: string): void } }).sql.exec("UPDATE stations SET source = 'nap' WHERE id = 'S1'; UPDATE photos SET approved_at = '2026-05-01' WHERE id = 'other'");
+  assert.deepEqual((await listStations(env as never)).map((r) => [r.id, r.lastmod]), [['S1', '2026-05-01']]);
+  assert.deepEqual(await listActiveLocations(env as never), []);
+  const page = creditPage('pt', (await getCredit(env, 'main1'))!);
+  const data = JSON.parse(page.match(/<script type="application\/ld\+json">(.*?)<\/script>/)![1]);
+  assert.equal(data.acquireLicensePage, 'https://olhaoposto.ocarroeletrico.com/p/main1');
+  assert.equal(data.creator.name, 'Ana <script>');
 });

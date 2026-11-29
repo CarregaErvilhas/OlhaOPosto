@@ -18,7 +18,7 @@ import { submitPhoto, uploadHtml, type PhotoEnv } from './photos.ts';
 import { chooseMain, drainPurgeQueue } from './publish.ts';
 import { syncCredits } from './credit.ts';
 import { RETRY_AFTER, allowed, clientIp, type RateEnv } from './ratelimit.ts';
-import { filterStations, findEvse, getStation, listMainPhotos, listStations, nearStations, recentPhotoStations, searchStations, type Env } from './data.ts';
+import { filterStations, findEvse, getStation, listMainPhotos, listActiveLocations, listStations, nearStations, recentPhotoStations, searchStations, type Env } from './data.ts';
 import { deletePhoto, exportPhotos, getPhoto, optionalCaller } from './photoapi.ts';
 import { openApiSpec } from './openapi.ts';
 import { noPhotoData, noPhotoPage } from './nophoto.ts';
@@ -30,7 +30,7 @@ import { privacyPage } from './privacy.ts';
 import { termsPage } from './terms.ts';
 import { groupPage } from './grupo.ts';
 import { evseBody, mainPhotoBody, searchBody, stationBody } from './bodies.ts';
-import { creditPage, getCredit } from './photopage.ts';
+import { creditPage, getCredit, listSitemapPhotos } from './photopage.ts';
 import { PROMOTE_ACTION, lostHtml, promoteMain } from './mains.ts';
 import { changesHtml } from './locationchanges.ts';
 import { FLAG_CLOSE, FLAG_SUBMIT, closeFlag, flagHtml, submitFlag } from './flags.ts';
@@ -333,12 +333,13 @@ async function rankingJson(env: Env, url: URL): Promise<Response> {
 // not kept by the CDN on their own, so the Cache API holds this one.
 async function sitemap(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const key = new Request(new URL('/sitemap.xml', request.url));
-  const hit = await caches.default.match(key);
+  const hit = typeof caches === 'undefined' ? undefined : await caches.default.match(key);
   if (hit) return hit;
-  const res = new Response(sitemapXml(await listStations(env)), {
+  const [stations, locations, photos] = await Promise.all([listStations(env), listActiveLocations(env), listSitemapPhotos(env)]);
+  const res = new Response(sitemapXml(stations, locations, photos), {
     headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=86400' },
   });
-  ctx.waitUntil(caches.default.put(key, res.clone()));
+  if (typeof caches !== 'undefined') ctx.waitUntil(caches.default.put(key, res.clone()));
   return res;
 }
 

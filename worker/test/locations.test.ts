@@ -237,7 +237,7 @@ test('the location page shows how to find the chargers apart, and the photos sti
     INSERT INTO photos (id, station_id, location_id, part, uploader_id, panoramax_set, panoramax_id, credit, status, created_at, approved_at) VALUES
       ('00000000-0000-4000-8000-000000000002', 'EDP-LSB-00001', 'EST-w200', 'entrance', 'ana', 's', 'pe', 'Ana', 'published', 'x', 'x');`);
   page = await (await get(db, '/locais/EST-w200')).text();
-  assert.match(page, /<h3>Como encontrar os carregadores<\/h3>\s*<ul class="recent-photos"[^>]*><li><a href="\/p\/00000000-0000-4000-8000-000000000002"/);
+  assert.match(page, /<h3>Como encontrar os carregadores<\/h3>\s*<ul class="external-list"[^>]*>\s*<li>\s*<figure class="external-photo">\s*<a href="\/p\/00000000-0000-4000-8000-000000000002"/);
   assert.match(page, /Fotos que faltam: Vista geral, Sinalética\./);
   // A dissolved location takes no photos: no list.
   importInto(db, feed([], []));

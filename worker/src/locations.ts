@@ -3,7 +3,7 @@
 // scripts/import-stations.ts. A location is read only here: the page
 // /locais/{id} (/en/locations/{id}), GET /api/v1/locations/{id} and the MCP
 // tool get_location share getLocation and locationBody.
-import { BRAND, NAP_DASHBOARD, PANORAMAX_URL, PICTURES, SITE, esc, layout, nap, photoPath, shownPicture, stationPath, uploadPath, type Lang } from './pages.ts';
+import { BRAND, NAP_DASHBOARD, PANORAMAX_URL, PICTURES, SITE, esc, layout, nap, photoList, photoPath, shownPicture, stationPath, uploadPath, type Lang } from './pages.ts';
 import { PARTS, PART_NAME, isPart } from './categories.ts';
 import { isPublic } from './types.ts';
 
@@ -269,11 +269,8 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
     </figure>
     <p class="hint">${t.link} <code>${esc(PICTURES.replace('https://', ''))}/${esc(l.id)}.jpg</code></p>`
     : `<p class="hint">${t.noOverview}</p>`;
-  const thumbs = (list: LocationPhoto[]) => (list.length
-    ? `<ul class="recent-photos" role="list">${list.map((p) => {
-      const part = isPart(p.part) ? PART_NAME[p.part][lang] : '';
-      return `<li><a href="${photoPath(lang, p.id)}"><img src="${PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}/thumb.jpg" alt="${esc(t.partAlt(part, name))}" width="72" height="72" loading="lazy" referrerpolicy="no-referrer"></a></li>`;
-    }).join('')}</ul>`
+  const gallery = (list: LocationPhoto[]) => (list.length
+    ? photoList(lang, list, (p) => t.partAlt(isPart(p.part) ? PART_NAME[p.part][lang] : '', name))
     : '');
   // The overview on top; the entrance and the signs apart, as how to get
   // to the chargers. Then the parts nobody sent yet (the main photo is an
@@ -281,7 +278,7 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
   const ofPart = (part: string) => f.photos.filter((p) => (isPart(p.part) ? p.part : 'overview') === part);
   const findPhotos = [...ofPart('entrance'), ...ofPart('signs')];
   const findSection = findPhotos.length
-    ? `<h3>${t.find}</h3>\n    ${thumbs(findPhotos)}`
+    ? `<h3>${t.find}</h3>\n    ${gallery(findPhotos)}`
     : '';
   const missing = PARTS.filter((part) => (part === 'overview' ? !f.main && !ofPart(part).length : !ofPart(part).length));
   const missingLine = send && missing.length
@@ -295,7 +292,7 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
   const photoSection = `<section class="location-photos">
     <h2>${t.photos}</h2>
     ${mainPhoto}
-    ${thumbs(ofPart('overview'))}
+    ${gallery(ofPart('overview'))}
     ${findSection}
     ${missingLine}
     ${send}

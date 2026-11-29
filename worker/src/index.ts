@@ -33,6 +33,7 @@ import { evseBody, mainPhotoBody, searchBody, stationBody } from './bodies.ts';
 import { creditPage, getCredit } from './photopage.ts';
 import { PROMOTE_ACTION, lostHtml, promoteMain } from './mains.ts';
 import { changesHtml } from './locationchanges.ts';
+import { FLAG_CLOSE, FLAG_SUBMIT, closeFlag, flagHtml, submitFlag } from './flags.ts';
 import { PLACE_MOVE_ACTION, movePlacePhotos, placePhotosHtml } from './placephotos.ts';
 import { REDRAWN_ACTION, confirmRedrawn, getLocationAlias } from './locationaliases.ts';
 import { DISSOLVED_ACTION, moveDissolved } from './dissolved.ts';
@@ -469,6 +470,8 @@ export default {
     if (request.method === 'POST' && pathname === PROMOTE_ACTION) return promoteMain(request, env);
     if (request.method === 'POST' && pathname === DISSOLVED_ACTION) return moveDissolved(request, env);
     if (request.method === 'POST' && pathname === REDRAWN_ACTION) return confirmRedrawn(request, env);
+    if (request.method === 'POST' && pathname === FLAG_SUBMIT) return submitFlag(request, env);
+    if (request.method === 'POST' && pathname === FLAG_CLOSE) return closeFlag(request, env);
     if (request.method === 'POST' && pathname === PLACE_MOVE_ACTION) return movePlacePhotos(request, env);
     if (request.method === 'POST' && pathname === STATION_ADMIN_ACTION) return stationAdminAction(request, env);
     if (request.method === 'PUT') {
@@ -555,6 +558,8 @@ export default {
     if (pathname === '/admin/postos-fora-do-nap' || pathname === '/admin/aliases' || pathname === '/admin/rekeys' || pathname === '/admin/rekey') return aliasesHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/stations-missing' || pathname === '/en/admin/aliases' || pathname === '/en/admin/rekeys' || pathname === '/en/admin/rekey') return aliasesHtml('en', request, env, HTML_HEADERS);
     // The removal form loads Turnstile, like the upload page.
+    if (pathname === '/categoria-errada') return flagHtml('pt', request, env, TURNSTILE_HEADERS);
+    if (pathname === '/en/wrong-category') return flagHtml('en', request, env, TURNSTILE_HEADERS);
     if (pathname === '/report') return takedownHtml('pt', request, env, TURNSTILE_HEADERS);
     if (pathname === '/en/report') return takedownHtml('en', request, env, TURNSTILE_HEADERS);
     if (pathname === '/admin/remocoes') return takedownsHtml('pt', request, env, HTML_HEADERS);

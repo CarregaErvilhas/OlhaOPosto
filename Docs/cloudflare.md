@@ -177,6 +177,7 @@ No painel, **Remover** limpa as cópias, apaga o *upload set* no Panoramax (a de
 - **Locais que mudaram** (`src/locationchanges.ts`, `/admin/locais-mudados`): só moderadores e administradores. Lê até 300 linhas de `location_changes` pela ordem da chave primária, sem ordenar à parte, e cada local pela chave primária.
 - **Locais redesenhados** (`src/locationaliases.ts`): na mesma página, os locais desfeitos cujos postos foram todos para um só local do mesmo nível. A consulta percorre só a `location_successors` (linhas só de locais desfeitos) e lê cada local pela chave primária. `POST /admin/local-alias` escreve o alias e as fotos «Local» numa transação: uma linha mais uma por foto.
 - **Fotos de um local ou posto** (`src/placephotos.ts`, `/admin/fotos`): só moderadores e administradores. Uma vista lê os postos do local (índices `stations_location` e `stations_area`), até 200 fotos publicadas (`photos_station`), as tomadas e as principais desses postos (`selections_station`). `POST /admin/fotos/mover` (mesma origem) chama o `movePhoto` uma foto de cada vez, até 10 por pedido: cada uma etiqueta o Panoramax, e assim um pedido fica dentro do limite de subpedidos do Worker.
+- **«Categoria errada?»** (`src/flags.ts`): o formulário público lê a foto pela chave primária; `POST /categoria-errada` escreve no máximo 1 linha por foto em `photo_flags` (`ON CONFLICT DO NOTHING`, por isso repetir não escreve). No fim da fila, a lista parte da `photo_flags` (poucas linhas) e lê cada foto e posto pela chave primária.
 
 Se o Panoramax falhar, nada muda. `approved_by` e `approved_at` guardam quem decidiu e quando, nos dois casos, e só se escreve se a foto ainda estiver `pending`.
 
@@ -192,6 +193,7 @@ Se o Panoramax falhar, nada muda. `approved_by` e `approved_at` guardam quem dec
 | `LOGIN_LIMIT` | IP | 10 por minuto | `/auth/osm/login`, `/auth/osm/callback` e `/oauth/*` |
 | `SEARCH_LIMIT` | IP | 60 por minuto | `/api/v1/stations` (texto, proximidade e filtros), `/pesquisa`, `/en/search`, `/postos/sem-foto`, `/en/stations/without-photo`, `/mcp` |
 | `TAKEDOWN_LIMIT` | IP | 5 por minuto | `POST /report`; volta ao formulário com `erro=limit` |
+| `FLAG_LIMIT` | IP | 5 por minuto | `POST /categoria-errada` («Categoria errada?»); volta ao formulário com `erro=limit` |
 
 Acima do limite: `429` com `Retry-After: 60` (JSON na API, uma linha em pt e en nas páginas). Os contadores são por localização da Cloudflare e aproximados: travam scripts e enxurradas, não um ataque espalhado por muitas localizações. O limite exato continua a ser o diário da D1 (50 envios por dia para contribuidores). Se o *binding* faltar ou falhar, o pedido passa. As páginas dos postos não têm limite, para não travar os motores de busca.
 

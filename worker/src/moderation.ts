@@ -26,6 +26,7 @@ import { awardApproval, type PointsDb } from './points.ts';
 import { cleanNote, isReason, reasonOptions, type Reason } from './reasons.ts';
 import { lostSectionFor } from './mains.ts';
 import { dissolvedSectionFor } from './dissolved.ts';
+import { flaggedSectionFor } from './flags.ts';
 import { CATEGORY, MOVABLE, PARTS, PART_NAME, categoryIcon, categoryOf, categorySql, isMovable, isPart, type Movable } from './categories.ts';
 import { locationPath } from './locations.ts';
 import { movePhoto } from './move.ts';
@@ -318,6 +319,7 @@ export interface QueueView {
   error?: string;
   lost?: string;
   dissolved?: string;
+  flagged?: string;
   // The category just moved to (?mudou=), for the notice.
   moved?: string | null;
   filter?: Movable | null;
@@ -369,6 +371,8 @@ export function queuePage(lang: Lang, rows: QueueRow[], p: QueueView): string {
   if (p.lost) parts.push(p.lost);
   // «Local» photos of dissolved locations, to move (src/dissolved.ts).
   if (p.dissolved) parts.push(p.dissolved);
+  // Visitors' «Categoria errada?» (src/flags.ts).
+  if (p.flagged) parts.push(p.flagged);
   parts.push(`<p><a href="${decisionsPath(lang)}">${t.history}</a> · <a href="${accountPath(lang)}">${t.back}</a></p>`);
   return layout({
     lang,
@@ -443,9 +447,11 @@ export async function queueHtml(lang: Lang, request: Request, env: PhotoEnv, hea
     : [];
   const lost = await lostSectionFor(lang, env, request, 'queue');
   const dissolved = await dissolvedSectionFor(lang, env, request);
+  const flagged = await flaggedSectionFor(lang, env, request);
   return page(lang, queuePage(lang, rows, {
     lost,
     dissolved,
+    flagged,
     filter,
     counts: Object.fromEntries((byCategory ?? []).map((r) => [r.category, r.n])),
     sockets,

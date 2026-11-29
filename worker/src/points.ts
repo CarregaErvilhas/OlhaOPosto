@@ -3,8 +3,8 @@
 //
 // The rules:
 //   approved     +1  every approved photo;
-//   first_photo  +3  the first approved photo of its target (a socket, or the
-//                    station in general);
+//   first_photo  +3  the first approved photo of its target (a socket, the
+//                    station in general, or a location: any of its parts);
 //   refresh      +2  a photo that replaces a main photo more than 12 months old.
 // The same person on the same target within 30 days counts once: a second
 // photo there earns nothing. Points always go to the photo's author, never to
@@ -44,6 +44,17 @@ interface PhotoTarget {
   evse_compact: string | null;
   // A rating plate counts apart from the photos of the same station.
   kind?: string | null;
+  // A location photo counts on the location, whichever station it was taken at.
+  location_id?: string | null;
+}
+
+// The photos on the same target as p, as SQL on `alias` and its binds.
+function sameTarget(alias: string, p: PhotoTarget): { sql: string; binds: unknown[] } {
+  if (p.location_id) return { sql: `${alias}.location_id = ?`, binds: [p.location_id] };
+  return {
+    sql: `${alias}.station_id = ? AND ${alias}.evse_compact IS ? AND ${alias}.kind = ? AND ${alias}.location_id IS NULL`,
+    binds: [p.station_id, p.evse_compact, p.kind ?? 'photo'],
+  };
 }
 
 const insert = (db: PointsDb, userId: string, photoId: string, reason: Reason, now: Date) =>
@@ -55,7 +66,7 @@ const insert = (db: PointsDb, userId: string, photoId: string, reason: Reason, n
 
 async function loadPhoto(db: PointsDb, photoId: string): Promise<PhotoTarget | null> {
   return db.prepare(
-    `SELECT id, uploader_id, station_id, evse_compact, kind FROM photos WHERE id = ? AND status = 'published' AND origin = 'olhaoposto'`,
+    `SELECT id, uploader_id, station_id, evse_compact, kind, location_id FROM photos WHERE id = ? AND status = 'published' AND origin = 'olhaoposto'`,
   ).bind(photoId).first<PhotoTarget>();
 }
 
@@ -63,11 +74,12 @@ async function loadPhoto(db: PointsDb, photoId: string): Promise<PhotoTarget | n
 // with another photo?
 async function recentOnTarget(db: PointsDb, p: PhotoTarget, now: Date): Promise<boolean> {
   const since = new Date(now.getTime() - SAME_TARGET_DAYS * DAY).toISOString();
+  const t = sameTarget('ph', p);
   const row = await db.prepare(
     `SELECT 1 AS hit FROM points pt JOIN photos ph ON ph.id = pt.photo_id
-      WHERE pt.user_id = ? AND ph.station_id = ? AND ph.evse_compact IS ? AND ph.kind = ? AND ph.id <> ? AND pt.created_at >= ?
+      WHERE pt.user_id = ? AND ${t.sql} AND ph.id <> ? AND pt.created_at >= ?
       LIMIT 1`,
-  ).bind(p.uploader_id, p.station_id, p.evse_compact, p.kind ?? 'photo', p.id, since).first<{ hit: number }>();
+  ).bind(p.uploader_id, ...t.binds, p.id, since).first<{ hit: number }>();
   return row !== null;
 }
 
@@ -78,10 +90,11 @@ export async function awardApproval(db: PointsDb, photoId: string, now = new Dat
   const p = await loadPhoto(db, photoId);
   if (!p?.uploader_id) return [];
   if (await recentOnTarget(db, p, now)) return [];
+  const t = sameTarget('photos', p);
   const earlier = await db.prepare(
     `SELECT COUNT(*) AS n FROM photos
-      WHERE station_id = ? AND evse_compact IS ? AND kind = ? AND id <> ? AND status = 'published' AND origin = 'olhaoposto'`,
-  ).bind(p.station_id, p.evse_compact, p.kind ?? 'photo', p.id).first<{ n: number }>();
+      WHERE ${t.sql} AND id <> ? AND status = 'published' AND origin = 'olhaoposto'`,
+  ).bind(...t.binds, p.id).first<{ n: number }>();
   const reasons: Reason[] = ['approved'];
   if ((earlier?.n ?? 0) === 0) reasons.push('first_photo');
   for (const r of reasons) await insert(db, p.uploader_id, p.id, r, now).run();

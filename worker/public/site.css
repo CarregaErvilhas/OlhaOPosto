@@ -323,6 +323,7 @@ label[for="photo"], .station-search label { font-weight: 600; }
 /* Photo categories (src/categories.ts): the upload cards and the queue. */
 .cat-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 8px; }
 .cat-card { align-items: flex-start; }
+.cat-card[hidden] { display: none; }
 .cat-card .choice-text { flex-direction: column; }
 .cat-icon { flex: none; }
 .target-summary { margin-top: 12px; padding: 10px 12px; border-left: 3px solid var(--accent); border-radius: 6px; background: var(--accent-soft); }
@@ -422,6 +423,7 @@ table.users th { font-weight: 600; color: var(--muted); font-size: 0.875rem; }
 .approve-form .target-summary { margin-top: 0; }
 .queue-socket { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .queue-socket[hidden] { display: none; }
+.queue-part a { font-size: 0.875rem; }
 .queue-socket select { max-width: 100%; }
 .queue-item .chip .cat-icon { width: 1rem; height: 1rem; vertical-align: -3px; }
 kbd { font: inherit; font-size: 0.75rem; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--muted); }

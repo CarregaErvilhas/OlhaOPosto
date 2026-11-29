@@ -25,7 +25,8 @@ import { publishMain } from './publish.ts';
 import { awardApproval, type PointsDb } from './points.ts';
 import { cleanNote, isReason, reasonOptions, type Reason } from './reasons.ts';
 import { lostSectionFor } from './mains.ts';
-import { CATEGORY, MOVABLE, categoryIcon, categoryOf, categorySql, isMovable, type Movable } from './categories.ts';
+import { CATEGORY, MOVABLE, PARTS, PART_NAME, categoryIcon, categoryOf, categorySql, isMovable, isPart, type Movable } from './categories.ts';
+import { locationPath } from './locations.ts';
 import { movePhoto } from './move.ts';
 
 export const decisionsPath = (lang: Lang) => (lang === 'pt' ? '/admin/decisoes' : '/en/admin/decisions');
@@ -69,12 +70,15 @@ const T = {
     socket: 'Tomada',
     category: 'Categoria',
     socketPick: 'Tomada',
+    partPick: 'Parte',
+    location: 'Local',
+    partChange: 'Muda de parte.',
     effect: 'O que muda',
     keep: 'Fica como está.',
     change: 'Passa de {from} a {to}.',
     socketChange: 'Muda de tomada.',
     approveAs: 'Mudar para {name} e aprovar',
-    keys: 'Atalhos na foto com o foco: 1 Posto, 2 Tomada, 3 Chapa.',
+    keys: 'Atalhos na foto com o foco: 1 Posto, 2 Tomada, 3 Chapa, 4 Local.',
     filter: 'Filtrar por categoria',
     all: 'Todas',
     moved: (name: string) => `Categoria mudada para ${name}.`,
@@ -101,7 +105,7 @@ const T = {
       reason: 'Escolhe o motivo da recusa.',
       publish: 'Mas a cópia para o link estático falhou; a próxima aprovação deste posto tenta outra vez.',
       move_unavailable: 'A base de dados não aceita escritas neste momento (o limite diário). Nada mudou; tenta mais tarde.',
-      move_bad_target: 'Essa tomada já não está no NAP. Nada mudou.',
+      move_bad_target: 'Esse alvo já não existe (a tomada saiu do NAP, ou o local desfez-se). Nada mudou.',
       move_other_place: 'Esse alvo é de outro sítio. Nada mudou.',
       move_ambiguous_target: 'Esse código de tomada está em vários postos. Nada mudou; muda-a pela API ou pelo MCP, com o posto.',
       move_failed: 'Não foi possível mudar a categoria. Nada mudou.',
@@ -120,12 +124,15 @@ const T = {
     socket: 'Socket',
     category: 'Category',
     socketPick: 'Socket',
+    partPick: 'Part',
+    location: 'Location',
+    partChange: 'Another part.',
     effect: 'What changes',
     keep: 'It stays as it is.',
     change: 'From {from} to {to}.',
     socketChange: 'Another socket.',
     approveAs: 'Change to {name} and approve',
-    keys: 'Shortcuts on the focused photo: 1 Station, 2 Socket, 3 Plate.',
+    keys: 'Shortcuts on the focused photo: 1 Station, 2 Socket, 3 Plate, 4 Location.',
     filter: 'Filter by category',
     all: 'All',
     moved: (name: string) => `Category changed to ${name}.`,
@@ -152,7 +159,7 @@ const T = {
       reason: 'Choose the reason for refusing.',
       publish: 'But copying it to the static link failed; the next approval for this station tries again.',
       move_unavailable: 'The database is not taking writes right now (the daily limit). Nothing changed; try later.',
-      move_bad_target: 'That socket is no longer in the NAP. Nothing changed.',
+      move_bad_target: 'That target no longer exists (the socket left the NAP, or the location was dissolved). Nothing changed.',
       move_other_place: 'That target is somewhere else. Nothing changed.',
       move_ambiguous_target: 'That socket code is on several stations. Nothing changed; move it through the API or the MCP, with the station.',
       move_failed: 'Couldn’t change the category. Nothing changed.',
@@ -179,6 +186,12 @@ export interface QueueRow {
   created_at: string;
   station_status?: string;
   station_source?: string;
+  // «Local»: the photo's location and part; the station's own location (the
+  // hub, else the station area), where a move to «Local» goes; and the name.
+  location_id?: string | null;
+  part?: string | null;
+  st_location?: string | null;
+  location_name?: string | null;
 }
 
 // A socket of a queued photo's station, for the category's socket choice.
@@ -194,8 +207,9 @@ const fill = (s: string, vars: Record<string, string>) => s.replace(/\{(\w+)\}/g
 
 // The approve form: the category (and, for a socket, which one) with the
 // photo's own checked. public/moderation.js keeps «O que muda» and the
-// button's words in step with the choice, and adds the 1–3 shortcuts;
-// without it the form still sends the choice.
+// button's words in step with the choice, and adds the 1–4 shortcuts;
+// without it the form still sends the choice. «Local» needs the station to
+// be in a location, and asks for the part.
 function approveForm(lang: Lang, r: QueueRow, sockets: QueueSocket[]): string {
   const t = T[lang];
   const cur = categoryOf(r) as Movable;
@@ -206,17 +220,22 @@ function approveForm(lang: Lang, r: QueueRow, sockets: QueueSocket[]): string {
     ...sockets.map((x) => `<option value="${esc(x.evse_compact)}"${x.evse_compact === r.evse_compact ? ' selected' : ''}>` +
       esc([x.evse_id ?? x.evse_compact, x.connector, x.max_kw ? `${x.max_kw} kW` : null].filter(Boolean).join(' · ')) + '</option>'),
   ];
+  const where = r.location_id ?? r.st_location ?? null;
   const cards = MOVABLE.map((c, i) => {
-    const off = c === 'tomada' && options.length === 0;
+    const off = (c === 'tomada' && options.length === 0) || (c === 'local' && !where);
     return `<label class="choice cat-card"><input type="radio" name="category" value="${c}"${c === cur ? ' checked' : ''}${off ? ' disabled' : ''}>` +
       `${categoryIcon(c, CATEGORY[c].colour)}<span class="choice-text"><strong>${CATEGORY[c].name[lang]}</strong> <kbd>${i + 1}</kbd></span></label>`;
   }).join('');
-  return `<form method="post" action="${DECIDE_ACTION}" class="approve-form" data-category="${cur}" data-socket="${esc(r.evse_compact ?? '')}">` +
+  const part = r.part ?? 'overview';
+  const parts = PARTS.map((x) => `<option value="${x}"${x === part ? ' selected' : ''}>${PART_NAME[x][lang]}</option>`).join('');
+  return `<form method="post" action="${DECIDE_ACTION}" class="approve-form" data-category="${cur}" data-socket="${esc(r.evse_compact ?? '')}" data-part="${esc(r.part ?? '')}">` +
     `<input type="hidden" name="photo" value="${id}">` +
     `<input type="hidden" name="action" value="approve">` +
     `<input type="hidden" name="lang" value="${lang}">` +
     `<fieldset class="queue-cat"><legend>${t.category}</legend><div class="choices cat-cards">${cards}</div></fieldset>` +
     (options.length ? `<p class="queue-socket"><label for="socket-${id}">${t.socketPick}</label> <select id="socket-${id}" name="socket">${options.join('')}</select></p>` : '') +
+    (where ? `<p class="queue-socket queue-part"><label for="part-${id}">${t.partPick}</label> <select id="part-${id}" name="part">${parts}</select>` +
+      ` <a href="${locationPath(lang, where)}" target="_blank" rel="noopener">${esc(r.location_name ?? where)}</a></p>` : '') +
     `<div class="target-summary"><p><strong>${t.effect}:</strong> <span data-effect>${t.keep} ${CATEGORY[cur].effect[lang]}</span></p></div>` +
     `<button type="submit" class="button" data-approve>${t.approve}</button></form>`;
 }
@@ -239,7 +258,7 @@ function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = []): string {
 <a href="${img}main.jpg" target="_blank" rel="noopener"><img src="${img}thumb.jpg" alt="" loading="lazy"></a>
 <div>
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.station_id)}" target="_blank" rel="noopener">${esc(r.station_name ?? r.station_id)}</a> <span class="muted">${esc(r.station_id)}${r.operator ? ` · ${esc(r.operator)}` : ''}</span></p>
-<p><span class="chip">${categoryIcon(cat, CATEGORY[cat].colour)} ${CATEGORY[cat].name[lang]}</span>${r.evse_compact ? ` <strong>${t.socket}:</strong> ${esc(r.evse_compact)}` : ''}</p>
+<p><span class="chip">${categoryIcon(cat, CATEGORY[cat].colour)} ${CATEGORY[cat].name[lang]}${isPart(r.part) ? ` · ${PART_NAME[r.part][lang]}` : ''}</span>${r.evse_compact ? ` <strong>${t.socket}:</strong> ${esc(r.evse_compact)}` : ''}${r.location_id ? ` <strong>${t.location}:</strong> <a href="${locationPath(lang, r.location_id)}" target="_blank" rel="noopener">${esc(r.location_name ?? r.location_id)}</a>` : ''}</p>
 <p><strong>${t.sentBy}:</strong> <span lang="">${esc(r.credit ?? '—')}</span> · <strong>${t.sentAt}:</strong> ${esc(r.created_at.slice(0, 16).replace('T', ' '))}</p>
 <p><strong>${t.takenAt}:</strong> ${esc(r.taken_at ? r.taken_at.slice(0, 16).replace('T', ' ') : t.unknown)} · <strong>${t.gps}:</strong> ${gps}</p>
 ${warn}
@@ -297,7 +316,7 @@ export function queuePage(lang: Lang, rows: QueueRow[], p: QueueView): string {
       order: MOVABLE,
       names: Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].name[lang]])),
       effects: Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].effect[lang]])),
-      keep: t.keep, change: t.change, socketChange: t.socketChange, approve: t.approve, approveAs: t.approveAs,
+      keep: t.keep, change: t.change, socketChange: t.socketChange, partChange: t.partChange, approve: t.approve, approveAs: t.approveAs,
     };
     parts.push(`<script type="application/json" id="queue-msg">${JSON.stringify(msg).replace(/</g, '\\u003c')}</script>`);
     parts.push(`<p class="hint">${t.keys}</p>`);
@@ -350,7 +369,9 @@ export async function queueHtml(lang: Lang, request: Request, env: PhotoEnv, hea
   // photos_status_created index) and, for the sockets, those stations' points
   // (the evses primary key starts with station_id).
   const { results } = await db(env).prepare(
-    `SELECT p.id, p.station_id, s.name AS station_name, s.operator, p.evse_compact, p.kind, p.credit,
+    `SELECT p.id, p.station_id, s.name AS station_name, s.operator, p.evse_compact, p.kind, p.location_id, p.part,
+            s.location_id AS st_location,
+            (SELECT name FROM locations l WHERE l.id = coalesce(p.location_id, s.location_id)) AS location_name, p.credit,
             p.taken_at, p.exif_lat, p.exif_lon, p.distance_m, p.created_at, s.status AS station_status, s.source AS station_source
        FROM photos p JOIN stations s ON s.id = p.station_id
       WHERE p.status = 'pending'${filter ? ` AND ${categorySql('p')} = ?` : ''}
@@ -418,8 +439,11 @@ export async function decide(request: Request, env: PhotoEnv, fetcher: Fetch = f
   if (!env.PANORAMAX_TOKEN) return back('erro=closed');
 
   const photo = await db(env).prepare(
-    `SELECT panoramax_set, station_id, evse_compact, kind FROM photos WHERE id = ? AND status = 'pending'`,
-  ).bind(id).first<{ panoramax_set: string | null; station_id: string; evse_compact: string | null; kind?: string | null }>();
+    `SELECT panoramax_set, station_id, evse_compact, kind, location_id, part FROM photos WHERE id = ? AND status = 'pending'`,
+  ).bind(id).first<{
+    panoramax_set: string | null; station_id: string; evse_compact: string | null; kind?: string | null;
+    location_id?: string | null; part?: string | null;
+  }>();
   if (!photo) return back('erro=stale');
   if (action === 'reject') {
     const reason = form.get('reason');
@@ -434,10 +458,16 @@ export async function decide(request: Request, env: PhotoEnv, fetcher: Fetch = f
   const category = form.get('category');
   if (isMovable(category)) {
     const socket = form.get('socket');
-    const target = category === 'tomada' ? (typeof socket === 'string' ? socket : '') : photo.station_id;
-    const same = category === categoryOf(photo) && (category !== 'tomada' || target === photo.evse_compact);
+    const formPart = form.get('part');
+    const part = category === 'local' && isPart(formPart) ? formPart : undefined;
+    // «Local»: the photo's own location, else its station's (movePhoto's default).
+    const target = category === 'tomada' ? (typeof socket === 'string' ? socket : '')
+      : category === 'local' ? (photo.location_id ?? '') : photo.station_id;
+    const same = category === categoryOf(photo)
+      && (category !== 'tomada' || target === photo.evse_compact)
+      && (category !== 'local' || (part ?? 'overview') === photo.part);
     if (!same) {
-      const m = await movePhoto(env, user, id, { category, target }, fetcher, now);
+      const m = await movePhoto(env, user, id, { category, target, part }, fetcher, now);
       if ('error' in m) return back(`erro=move_${MOVE_SHOWN.has(m.error) ? m.error : 'failed'}`);
       moved = category;
     }

@@ -19,6 +19,8 @@ import { distanceM, FAR_M, PUBLIC_SQL, STATION_ID } from './types.ts';
 import { TURNSTILE_ACTION, presetSocket, presetStation, uploadPage } from './upload.ts';
 import { allowed, type RateEnv } from './ratelimit.ts';
 import { awardApproval, type PointsDb } from './points.ts';
+import { isPart, type Part } from './categories.ts';
+import { LOCATION_ID } from './locations.ts';
 
 // The slice of R2 used here, so the tests typecheck under Node.
 export interface Bucket {
@@ -108,10 +110,18 @@ export interface PhotoMeta {
   target: string;
   // `plate`: a charger's rating plate, of the station in general (never a socket).
   kind: PhotoKind;
+  // «Local» (src/categories.ts): the hub or station area the station is in,
+  // and what of it the photo shows. Both null for any other photo.
+  location: string | null;
+  part: Part | null;
   taken_at: string | null;
   exif_lat: number | null;
   exif_lon: number | null;
 }
+
+// The Panoramax tag of a location photo, next to OlhaOPosto|site (which the
+// viewer's links and the merges of stations under construction read).
+export const LOCATION_TAG = 'OlhaOPosto|location';
 
 const TAKEN_AT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})([+-]\d{2}:\d{2}|Z)?$/;
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -135,6 +145,19 @@ export function parseMeta(raw: unknown, now = new Date()): PhotoMeta | string {
   // A plate goes on the station: a station can have several chargers, and
   // the NAP does not say which socket is on which.
   if (kind === 'plate' && m.target !== m.station) return 'bad_target';
+  // A location photo: of the location as a whole, taken at one of its
+  // stations (the target is that station, never a socket or a plate).
+  let location: string | null = null;
+  let part: Part | null = null;
+  if (m.location != null) {
+    if (typeof m.location !== 'string' || !LOCATION_ID.test(m.location)) return 'bad_target';
+    if (kind !== 'photo' || m.target !== m.station) return 'bad_target';
+    if (!isPart(m.part)) return 'bad_meta';
+    location = m.location;
+    part = m.part;
+  } else if (m.part != null) {
+    return 'bad_meta';
+  }
   let taken: string | null = null;
   if (m.taken_at != null) {
     if (typeof m.taken_at !== 'string' || !TAKEN_AT.test(m.taken_at)) return 'bad_meta';
@@ -147,7 +170,7 @@ export function parseMeta(raw: unknown, now = new Date()): PhotoMeta | string {
   const lon = num(m.exif_lon);
   if ((m.exif_lat != null || m.exif_lon != null) && (lat === null || lon === null)) return 'bad_meta';
   if (lat !== null && lon !== null && (Math.abs(lat) > 90 || Math.abs(lon) > 180)) return 'bad_meta';
-  return { station: m.station, target: m.target, kind, taken_at: taken, exif_lat: lat, exif_lon: lon };
+  return { station: m.station, target: m.target, kind, location, part, taken_at: taken, exif_lat: lat, exif_lon: lon };
 }
 
 // One size: a clean JPEG whose longest side fits.
@@ -175,10 +198,14 @@ interface StationTarget {
 // A public station, or one that left the NAP but keeps its page.
 async function findTarget(env: PhotoEnv, meta: PhotoMeta): Promise<StationTarget | null> {
   const db = env.DB;
-  const station = await db.prepare(
-    `SELECT lat, lon, status FROM stations WHERE id = ? AND status IN ${PUBLIC_SQL}`,
-  ).bind(meta.station).first<{ lat: number; lon: number; status: string }>();
-  if (!station) return null;
+  const row = await db.prepare(
+    `SELECT lat, lon, status, location_id, area_id FROM stations WHERE id = ? AND status IN ${PUBLIC_SQL}`,
+  ).bind(meta.station).first<{ lat: number; lon: number; status: string; location_id: string | null; area_id: string | null }>();
+  if (!row) return null;
+  const station = { lat: row.lat, lon: row.lon, status: row.status };
+  // A location photo: the station must be in that location (its hub, or its
+  // station area).
+  if (meta.location) return meta.location === row.location_id || meta.location === row.area_id ? { ...station, evse_id: null } : null;
   if (meta.target === meta.station) return { ...station, evse_id: null };
   const socket = await db.prepare(
     'SELECT evse_id FROM evses WHERE station_id = ? AND evse_compact = ? LIMIT 1',
@@ -307,10 +334,11 @@ export async function submitPhoto(
   // its own code instead of a bare 500, so the sender knows to retry later.
   try {
     await env.DB.prepare(
-      `INSERT INTO photos (id, station_id, evse_compact, kind, uploader_id, taken_at, exif_lat, exif_lon, distance_m,
+      `INSERT INTO photos (id, station_id, evse_compact, kind, location_id, part, uploader_id, taken_at, exif_lat, exif_lon, distance_m,
          credit, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?)`,
-    ).bind(id, meta.station, evse, meta.kind, user.id, meta.taken_at, meta.exif_lat, meta.exif_lon, distance, user.name, createdAt).run();
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?)`,
+    ).bind(id, meta.station, evse, meta.kind, meta.location, meta.part, user.id, meta.taken_at, meta.exif_lat, meta.exif_lon,
+      distance, user.name, createdAt).run();
   } catch {
     return reply(503, { error: 'unavailable' });
   }
@@ -326,6 +354,7 @@ export async function submitPhoto(
       { key: 'OlhaOPosto|site', value: meta.station },
       { key: 'OlhaOPosto|author', value: user.name },
       ...(meta.kind === 'plate' ? [{ key: 'OlhaOPosto|kind', value: 'plate' }] : []),
+      ...(meta.location ? [{ key: LOCATION_TAG, value: meta.location }] : []),
     ];
     // Panoramax gets the station's position, never the photographer's.
     const pictureId = await sendToPanoramax(env, fetcher, id, files.full, {

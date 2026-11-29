@@ -13,6 +13,7 @@
 // cached for everyone, so it only carries a hidden link that site.js shows
 // to moderators (GET /api/v1/me).
 
+import { notLocationTarget } from './categories.ts';
 import { currentUser, page, sameOrigin, type AuthEnv } from './auth.ts';
 import { canModerate, STAGING_PREFIX } from './moderation.ts';
 import { BRAND, PANORAMAX_URL, accountPath, esc, layout, photoPath, stationAdminPath, stationPath, type Lang } from './pages.ts';
@@ -150,7 +151,9 @@ export async function stationPhotos(env: { DB: unknown }, id: string): Promise<S
         WHERE station_id = ? AND origin = 'olhaoposto' AND status = 'published'
         ORDER BY approved_at, id LIMIT ${PHOTO_LIMIT}`,
     ).bind(id),
-    D.prepare(`SELECT target, photo_id, published_at, lost_at FROM selections WHERE station_id = ?`).bind(id),
+    // A location's main photo has this station_id too (the station it was
+    // taken at), but belongs to the location page.
+    D.prepare(`SELECT target, photo_id, published_at, lost_at FROM selections sel WHERE station_id = ? AND ${notLocationTarget('sel')}`).bind(id),
   ]);
   const station = (st.results as AdminStation[])[0];
   if (!station) return null;

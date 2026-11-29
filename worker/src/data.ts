@@ -1,5 +1,6 @@
 // The one data path for stations and sockets: the JSON API and the HTML pages
 // both read through here, so visibility rules live in one place.
+import { notLocationTarget } from './categories.ts';
 import {
   boundingBox, compactCode, distanceM, ftsQuery, isPublic, PUBLIC_SQL, STATION_ID,
   type EvseMatch, type NearQuery, type PointRow, type SearchRow, type StationFilters, type StationRow,
@@ -36,7 +37,8 @@ export async function getStation(env: Env, id: string): Promise<{ station: Stati
     env.DB.prepare(
       `SELECT sel.target, p.credit, p.panoramax_id, p.id AS photo_id
          FROM selections sel JOIN photos p ON p.id = sel.photo_id
-        WHERE sel.station_id = ? AND sel.published_at IS NOT NULL AND p.status = 'published'`,
+        WHERE sel.station_id = ? AND sel.published_at IS NOT NULL AND p.status = 'published'
+          AND ${notLocationTarget('sel')}`,
     ).bind(id),
     // References to photos at their origin (the daily import writes them).
     // Few per station; the cap keeps a page and the API bounded.
@@ -53,6 +55,7 @@ export async function getStation(env: Env, id: string): Promise<{ station: Stati
       `SELECT p.id, p.credit, p.panoramax_id, p.evse_compact, p.kind
          FROM photos p
         WHERE p.station_id = ? AND p.origin = 'olhaoposto' AND p.status = 'published' AND p.panoramax_id IS NOT NULL
+          AND p.location_id IS NULL
           AND p.id NOT IN (SELECT sel.photo_id FROM selections sel
                             WHERE sel.station_id = ? AND sel.published_at IS NOT NULL AND sel.lost_at IS NULL)
         ORDER BY p.approved_at, p.id LIMIT ${OWN_LIMIT}`,
@@ -110,7 +113,7 @@ export async function listMainPhotos(env: Env): Promise<MainPhotoRow[]> {
        JOIN photos p ON p.id = sel.photo_id
        JOIN stations s ON s.id = sel.station_id
       WHERE sel.published_at IS NOT NULL AND p.status = 'published'
-        AND s.status IN ${PUBLIC_SQL}
+        AND s.status IN ${PUBLIC_SQL} AND ${notLocationTarget('sel')}
       ORDER BY sel.target`,
   ).all<MainPhotoRow>();
   return results;

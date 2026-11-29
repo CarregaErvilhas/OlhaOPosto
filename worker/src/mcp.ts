@@ -26,7 +26,7 @@ import { MAX_BODY, submitPhoto } from './photos.ts';
 import { PHOTO_ID, deletePhoto, getPhoto } from './photoapi.ts';
 import type { TakedownEnv } from './takedown.ts';
 import { REASONS } from './reasons.ts';
-import { MOVABLE } from './categories.ts';
+import { MOVABLE, PARTS } from './categories.ts';
 import { movePhoto } from './move.ts';
 import { ranking, type PointsDb } from './points.ts';
 import { chooseMain, type PublishEnv } from './publish.ts';
@@ -389,6 +389,8 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
       station: z.string().regex(STATION_ID).describe('Station id (EZC-AMD-00051).'),
       target: z.string().max(80).optional().describe('The socket\'s EVSE code when the photo is of one socket; omit for the station as a whole.'),
       kind: z.enum(['photo', 'plate']).optional().describe('plate: a charger\'s rating plate (model, serial, rated V/A/kW), on the station as a whole (no target). It goes to the station\'s rating plates gallery: never a main photo, no static link. Default photo.'),
+      location: z.string().regex(LOCATION_ID).optional().describe('A photo of the location as a whole (category local): the station\'s hub or station area (HUB-w…, EST-w…, see get_station location). No target, kind photo.'),
+      part: z.enum(PARTS).optional().describe('With location: overview (the only part that can be the location\'s main photo, behind its static link), entrance or signs.'),
       full: photoInput(SIZE_PX.full, '6 MB'),
       main: photoInput(SIZE_PX.main, '2 MB'),
       thumb: photoInput(SIZE_PX.thumb, '500 kB'),
@@ -418,7 +420,8 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
     }
     if (total > MAX_BODY) return fail('too_large', 'The three sizes together are too large.');
     form.append('meta', JSON.stringify({
-      station: a.station, target, kind: a.kind ?? 'photo', taken_at: a.taken_at ?? null,
+      station: a.station, target, kind: a.kind ?? 'photo', location: a.location ?? null, part: a.location ? a.part ?? 'overview' : null,
+      taken_at: a.taken_at ?? null,
       exif_lat: a.lat ?? null, exif_lon: a.lon ?? null, license: a.license, no_people: a.no_people,
     }));
     const req = new Request(`${SITE}/api/v1/photos`, { method: 'POST', body: form });
@@ -484,19 +487,20 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
   server.registerTool('move_photo', {
     title: 'Move a photo to another category or target',
     description: 'Moderators only (needs photos:write), as PATCH /api/v1/photos/{id}: fix the category of a photo '
-      + '(posto: the station in general; tomada: one socket; chapa: the rating plate) or the station or socket it is of, '
+      + '(posto: the station in general; tomada: one socket; chapa: the rating plate; local: the hub or station area as a whole, with a part) or the station or socket it is of, '
       + 'within the same station or another station of the same location. A photo of somewhere else is refused instead (delete_photo, wrong_station). '
       + 'A main photo of a target it no longer stands for leaves it, and a published photo becomes the main photo of a new target that has none.',
     inputSchema: z.object({
       id: z.string().regex(PHOTO_ID).describe('Photo id.'),
       category: z.enum(MOVABLE).describe('What the photo shows.'),
-      target: z.string().max(80).optional().describe('Station id for posto and chapa, EVSE code for tomada. Default: where the photo is now.'),
+      target: z.string().max(80).optional().describe('Station id for posto and chapa, EVSE code for tomada, the hub or station area (HUB-w…, EST-w…) of the photo\'s station for local. Default: where the photo is now.'),
+      part: z.enum(PARTS).optional().describe('local only: overview (the only part that can be the location\'s main photo), entrance or signs. Default: overview.'),
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  }, async ({ id, category, target }) => {
+  }, async ({ id, category, target, part }) => {
     const who = signedIn(caller, 'photos:write');
     if ('content' in who) return who;
-    const r = await movePhoto(env, who.user, id, { category, target }, fetcher, now());
+    const r = await movePhoto(env, who.user, id, { category, target, part }, fetcher, now());
     if ('ok' in r) {
       const { ok: _, ...moved } = r;
       return ok({ moved: true, ...moved });

@@ -16,6 +16,7 @@
 // The list shows on its own page and at the foot of the moderation queue and
 // of the removal panel, the two places where a main photo leaves.
 
+import { LOCATION_ID, locationPath } from './locations.ts';
 import { currentUser, page, sameOrigin } from './auth.ts';
 import { BRAND, accountPath, esc, layout, socketPath, stationPath, type Lang } from './pages.ts';
 import type { PhotoEnv } from './photos.ts';
@@ -52,6 +53,7 @@ const T = {
     intro: 'Postos e tomadas cuja foto principal foi ocultada ou removida. O link estático dá 404 até alguém escolher outra: a seguinte nunca passa a principal sozinha. Escolhe uma das outras fotos publicadas do mesmo alvo e carrega no botão; sem escolha, fica sem foto principal.',
     empty: 'Não há postos nem tomadas sem foto principal.',
     station: 'Posto',
+    location: 'Local',
     socket: 'Tomada',
     since: 'Sem principal desde',
     sentBy: 'Enviada por',
@@ -74,6 +76,7 @@ const T = {
     intro: 'Stations and sockets whose main photo was hidden or removed. The static link answers 404 until someone chooses another: the next one never becomes main on its own. Pick one of the other published photos of the same target and press the button; with no choice, it stays without a main photo.',
     empty: 'No station or socket is without a main photo.',
     station: 'Station',
+    location: 'Location',
     socket: 'Socket',
     since: 'Without a main photo since',
     sentBy: 'Sent by',
@@ -118,15 +121,23 @@ export async function lostTargets(env: PhotoEnv): Promise<LostTarget[]> {
   ).all<Omit<LostTarget, 'photos'>>();
   if (!rows.length) return [];
   // The same rule as chooseMain: the station target takes photos of the
-  // station in general, a socket target only photos of that socket.
+  // station in general, a socket target only photos of that socket, a
+  // location only overviews of that location (from any of its stations).
+  // Two joins, each on its own index (photos_station, photos_location).
   const { results: photos } = await db(env).prepare(
-    `SELECT sel.target, p.id, p.credit, p.approved_at
+    `SELECT sel.target, p.id, p.credit, p.approved_at, p.created_at
        FROM selections sel
        JOIN photos p ON p.station_id = sel.station_id AND p.status = 'published' AND p.origin = 'olhaoposto'
-        AND p.kind = 'photo' AND p.id <> sel.photo_id
+        AND p.kind = 'photo' AND p.id <> sel.photo_id AND p.location_id IS NULL
         AND ((sel.target = sel.station_id AND p.evse_compact IS NULL) OR p.evse_compact = sel.target)
       WHERE sel.lost_at IS NOT NULL
-      ORDER BY p.approved_at DESC, p.created_at DESC`,
+     UNION ALL
+     SELECT sel.target, p.id, p.credit, p.approved_at, p.created_at
+       FROM selections sel
+       JOIN photos p ON p.location_id = sel.target AND p.status = 'published' AND p.origin = 'olhaoposto'
+        AND p.part = 'overview' AND p.id <> sel.photo_id
+      WHERE sel.lost_at IS NOT NULL
+      ORDER BY 4 DESC, 5 DESC`,
   ).all<Candidate & { target: string }>();
   return rows.map((r) => ({
     ...r,
@@ -138,7 +149,9 @@ export async function lostTargets(env: PhotoEnv): Promise<LostTarget[]> {
 function lostItem(lang: Lang, l: LostTarget, back: string): string {
   const t = T[lang];
   const socket = l.target !== l.station_id;
-  const what = socket
+  const what = LOCATION_ID.test(l.target)
+    ? `<p><strong>${t.location}:</strong> <a href="${locationPath(lang, l.target)}" target="_blank" rel="noopener">${esc(l.target)}</a></p>`
+    : socket
     ? `<p><strong>${t.socket}:</strong> <a href="${socketPath(lang, l.target)}" target="_blank" rel="noopener">${esc(l.target)}</a> · <strong>${t.station}:</strong> <a href="${stationPath(lang, l.station_id)}" target="_blank" rel="noopener">${esc(l.station_name ?? l.station_id)}</a></p>`
     : `<p><strong>${t.station}:</strong> <a href="${stationPath(lang, l.station_id)}" target="_blank" rel="noopener">${esc(l.station_name ?? l.station_id)}</a> <span class="muted">${esc(l.station_id)}</span></p>`;
   const since = `<p><strong>${t.since}:</strong> ${esc(l.lost_at.slice(0, 16).replace('T', ' '))} UTC</p>`;

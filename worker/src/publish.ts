@@ -21,6 +21,7 @@
 // needs one (chooseMain): a purge that fails goes to purge_queue, which the
 // cron retries (drainPurgeQueue).
 
+import { mainTargets } from './categories.ts';
 import { isCleanJpeg, stripMetadata } from '../public/jpeg.js';
 import { PANORAMAX_URL, type PhotoEnv } from './photos.ts';
 import { PICTURES, SITE, photoPath } from './pages.ts';
@@ -97,6 +98,8 @@ interface Approved {
   id: string;
   station_id: string;
   evse_compact: string | null;
+  location_id: string | null;
+  part: string | null;
   credit: string | null;
   panoramax_id: string | null;
 }
@@ -112,7 +115,9 @@ interface Claim {
 // target whose main photo left (lost_at set) has no main either, so it is
 // claimed too; one with a live main photo is left alone.
 async function claim(env: PublishEnv, p: Approved, userId: string, now: string): Promise<Claim[]> {
-  const targets = p.evse_compact ? [p.evse_compact, p.station_id] : [p.station_id];
+  // A socket photo also stands for its station; a location's overview, for
+  // its location only (src/categories.ts).
+  const targets = mainTargets({ ...p, kind: 'photo' });
   const won: Claim[] = [];
   for (const target of targets) {
     const r = await db(env).prepare(
@@ -146,7 +151,7 @@ export async function publishMain(
   const p = await db(env).prepare(
     // A station under construction gets no main photo and no static link
     // until it merges into its NAP station (Docs/arquitetura.md, *Postos em construção*).
-    `SELECT p.id, p.station_id, p.evse_compact, p.credit, p.panoramax_id
+    `SELECT p.id, p.station_id, p.evse_compact, p.location_id, p.part, p.credit, p.panoramax_id
        FROM photos p JOIN stations s ON s.id = p.station_id AND s.source = 'nap'
       WHERE p.id = ? AND p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'`,
   ).bind(photoId).first<Approved>();
@@ -232,7 +237,7 @@ export async function chooseMain(
   const p = await db(env).prepare(
     // A station under construction gets no main photo and no static link
     // until it merges into its NAP station (Docs/arquitetura.md, *Postos em construção*).
-    `SELECT p.id, p.station_id, p.evse_compact, p.credit, p.panoramax_id
+    `SELECT p.id, p.station_id, p.evse_compact, p.location_id, p.part, p.credit, p.panoramax_id
        FROM photos p JOIN stations s ON s.id = p.station_id AND s.source = 'nap'
       WHERE p.id = ? AND p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'`,
   ).bind(photoId).first<Approved>();
@@ -242,7 +247,9 @@ export async function chooseMain(
   // the station in general; a socket, only a photo of that socket.
   if (!p) return none;
   const stationId = p.station_id;
-  const ok = p.evse_compact ? target === p.evse_compact : target === p.station_id;
+  // A location takes only an overview of that location.
+  const ok = p.location_id ? mainTargets({ ...p, kind: 'photo' }).includes(target)
+    : p.evse_compact ? target === p.evse_compact : target === p.station_id;
   if (!ok) return none;
 
   const old = await db(env).prepare(

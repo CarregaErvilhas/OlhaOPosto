@@ -1,0 +1,153 @@
+// «Local» photos (src/categories.ts): a photo of a hub or station area as a
+// whole. The overview is the location's main photo, behind its own static
+// link; it never shows up as its station's main photo; points count on the
+// location; a move out of «Local» clears it. On the real SQL (test/d1.ts).
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import type { SessionUser } from '../src/auth.ts';
+import { getStation } from '../src/data.ts';
+import worker from '../src/index.ts';
+import { getLocation } from '../src/locations.ts';
+import { lostTargets } from '../src/mains.ts';
+import { movePhoto } from '../src/move.ts';
+import { awardApproval, type PointsDb } from '../src/points.ts';
+import { chooseMain, publishMain, type PublishEnv } from '../src/publish.ts';
+import { d1 } from './d1.ts';
+
+const NOW = new Date('2026-11-29T12:00:00Z');
+const HUB = 'HUB-w9';
+const S = 'EZC-AMD-00051';
+const S2 = 'EZC-AMD-00052';
+const OVERVIEW = '11111111-2222-3333-4444-555555555555';
+const ENTRANCE = '22222222-3333-4444-5555-666666666666';
+const STATION_PHOTO = '33333333-4444-5555-6666-777777777777';
+const MOD = { id: 'mod', name: 'Mo', role: 'moderator' } as SessionUser;
+
+function jpeg(width: number, height: number): Uint8Array {
+  const seg = (m: number, p: number[]) => [0xff, m, (p.length + 2) >> 8, (p.length + 2) & 0xff, ...p];
+  return Uint8Array.from([
+    0xff, 0xd8,
+    ...seg(0xe0, [74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]),
+    ...seg(0xdb, new Array(65).fill(1)),
+    ...seg(0xc0, [8, height >> 8, height & 0xff, width >> 8, width & 0xff, 1, 1, 0x11, 0]),
+    0xff, 0xda, 0, 8, 1, 1, 0, 0, 0x3f, 0, 0x12, 0x34, 0xff, 0xd9,
+  ]);
+}
+
+// A hub with two stations; an overview and an entrance of the hub (taken at
+// the first station), and a photo of the first station in general.
+function world() {
+  const db = d1();
+  db.sql.exec(`
+    INSERT INTO locations (id, level, name, lat, lon, updated_at) VALUES ('${HUB}', 'hub', 'Centro', 38.5, -9.25, 'x');
+    INSERT INTO stations (id, code, opc, operator, name, lat, lon, status, updated_at, location_id) VALUES
+      ('${S}', 'AMD-00051', 'EZC3', 'EZ', 'Posto', 38.5, -9.25, 'active', 'x', '${HUB}'),
+      ('${S2}', 'AMD-00052', 'EZC3', 'EZ', 'Posto 2', 38.5, -9.25, 'active', 'x', '${HUB}');
+    INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES
+      ('mod', 1, 'Mo', 'moderator', 'x', 'x'), ('ana', 2, 'Ana', 'contributor', 'x', 'x');
+    INSERT INTO photos (id, station_id, location_id, part, uploader_id, panoramax_set, panoramax_id, credit, status, created_at, approved_at) VALUES
+      ('${OVERVIEW}', '${S}', '${HUB}', 'overview', 'ana', 's1', 'pic-1', 'Ana', 'published', 'x', '2026-11-29T10:00:00Z'),
+      ('${ENTRANCE}', '${S2}', '${HUB}', 'entrance', 'ana', 's2', 'pic-2', 'Ana', 'published', 'x', '2026-11-29T10:01:00Z'),
+      ('${STATION_PHOTO}', '${S}', NULL, NULL, 'ana', 's3', 'pic-3', 'Ana', 'published', 'x', '2026-11-29T10:02:00Z');
+  `);
+  const r2 = new Set<string>();
+  const patches: unknown[] = [];
+  const fetcher = async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/hd.jpg')) return new Response(jpeg(2048, 1536));
+    if (init?.method === 'PATCH') patches.push(JSON.parse(String(init.body)));
+    return Response.json({});
+  };
+  const staged = (k: string) => (k.endsWith('main.jpg') ? jpeg(1024, 768) : jpeg(400, 300));
+  const env = {
+    DB: db, PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test',
+    PICTURES: { async put(k: string) { r2.add(k); }, async delete(ks: string[]) { for (const k of ks) r2.delete(k); } },
+    STAGING: { async get(k: string) { const b = staged(k); return { arrayBuffer: async () => b.buffer } as unknown; } },
+  } as unknown as PublishEnv;
+  const row = (id: string) => ({ ...db.sql.prepare('SELECT station_id, evse_compact, kind, location_id, part FROM photos WHERE id = ?').get(id) });
+  return { db, env, r2, patches, fetcher, row };
+}
+
+test('the overview becomes the location’s main photo, under its own static link', async () => {
+  const w = world();
+  assert.deepEqual(await publishMain(w.env, OVERVIEW, 'mod', w.fetcher, NOW), [HUB]);
+  assert.deepEqual([...w.r2].sort(), [`${HUB}.full.jpg`, `${HUB}.jpg`, `${HUB}.thumb.jpg`]);
+  // The entrance never is.
+  assert.deepEqual(await publishMain(w.env, ENTRANCE, 'mod', w.fetcher, NOW), []);
+  assert.deepEqual((await chooseMain(w.env, HUB, ENTRANCE, 'mod', w.fetcher, NOW)).targets, []);
+  assert.deepEqual((await chooseMain(w.env, S, OVERVIEW, 'mod', w.fetcher, NOW)).targets, []);
+});
+
+test('the station page keeps its own main photo and gallery; the location page shows its photos', async () => {
+  const w = world();
+  await publishMain(w.env, OVERVIEW, 'mod', w.fetcher, NOW);
+  const env = w.env as unknown as Parameters<typeof getStation>[0];
+  const st = await getStation(env, S);
+  assert.deepEqual(Object.keys(st!.mains), []);
+  assert.deepEqual(st!.own.map((p) => p.id), [STATION_PHOTO]);
+  const loc = await getLocation(env as never, HUB);
+  assert.equal(loc!.main?.photo_id, OVERVIEW);
+  assert.deepEqual(loc!.photos.map((p) => [p.id, p.part]), [[ENTRANCE, 'entrance']]);
+});
+
+test('points: the first photo of a location counts once for the location, whichever station', async () => {
+  const w = world();
+  const pdb = w.db as unknown as PointsDb;
+  // Only the overview is published at first: it is the location's first photo.
+  w.db.sql.exec(`
+    INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('bea', 3, 'Bea', 'contributor', 'x', 'x');
+    UPDATE photos SET status = 'pending', uploader_id = 'bea' WHERE id = '${ENTRANCE}';
+  `);
+  assert.deepEqual(await awardApproval(pdb, OVERVIEW, NOW), ['approved', 'first_photo']);
+  // The entrance, taken at the other station, is the same target: not a first.
+  w.db.sql.exec(`UPDATE photos SET status = 'published' WHERE id = '${ENTRANCE}'`);
+  assert.deepEqual(await awardApproval(pdb, ENTRANCE, NOW), ['approved']);
+  // The station's own photo is its own target.
+  assert.deepEqual(await awardApproval(pdb, STATION_PHOTO, NOW), ['approved', 'first_photo']);
+});
+
+test('moving out of «Local» clears it and swaps the Panoramax tags', async () => {
+  const w = world();
+  await publishMain(w.env, OVERVIEW, 'mod', w.fetcher, NOW);
+  const r = await movePhoto(w.env, MOD, OVERVIEW, { category: 'posto' }, w.fetcher, NOW);
+  assert.ok('ok' in r);
+  assert.deepEqual({ lost: r.lost, location: r.location, part: r.part }, { lost: [HUB], location: null, part: null });
+  assert.deepEqual(w.row(OVERVIEW), { station_id: S, evse_compact: null, kind: 'photo', location_id: null, part: null });
+  assert.ok(!w.r2.has(`${HUB}.jpg`));
+  const tags = (w.patches.at(-1) as { semantics: { action: string; key: string; value: string }[] }).semantics;
+  assert.deepEqual(tags.filter((t) => t.key === 'OlhaOPosto|location'), [{ action: 'delete', key: 'OlhaOPosto|location', value: HUB }]);
+});
+
+test('moving into «Local»: the station’s location, a part, and the location’s link', async () => {
+  const w = world();
+  const r = await movePhoto(w.env, MOD, STATION_PHOTO, { category: 'local', part: 'signs' }, w.fetcher, NOW);
+  assert.ok('ok' in r);
+  assert.deepEqual(w.row(STATION_PHOTO), { station_id: S, evse_compact: null, kind: 'photo', location_id: HUB, part: 'signs' });
+  assert.deepEqual(r.published, []);
+  const again = await movePhoto(w.env, MOD, STATION_PHOTO, { category: 'local', part: 'signs' }, w.fetcher, NOW);
+  assert.deepEqual(again, { error: 'unchanged', status: 409 });
+});
+
+test('a location that lost its main photo offers its other overviews', async () => {
+  const w = world();
+  w.db.sql.exec(`
+    INSERT INTO photos (id, station_id, location_id, part, uploader_id, credit, status, created_at, approved_at) VALUES
+      ('44444444-5555-6666-7777-888888888888', '${S2}', '${HUB}', 'overview', 'ana', 'Ana', 'published', 'x', '2026-11-29T11:00:00Z');
+    INSERT INTO selections (target, station_id, photo_id, chosen_at, lost_at) VALUES ('${HUB}', '${S}', '${OVERVIEW}', 'x', 'y');
+  `);
+  const lost = await lostTargets(w.env as never);
+  assert.deepEqual(lost.map((l) => [l.target, l.photos.map((p) => p.id)]), [[HUB, ['44444444-5555-6666-7777-888888888888']]]);
+});
+
+test('the location page: its photos, the static link, and Panoramax allowed only when it shows thumbnails', async () => {
+  const w = world();
+  await publishMain(w.env, OVERVIEW, 'mod', w.fetcher, NOW);
+  const get = async () => worker.fetch(new Request(`https://olhaoposto.ocarroeletrico.com/locais/${HUB}`), { DB: w.db } as never, {} as never);
+  const res = await get();
+  const page = await res.text();
+  assert.ok(page.includes(`pictures.ocarroeletrico.com/${HUB}.jpg`));
+  assert.ok(page.includes('/api/pictures/pic-2/thumb.jpg'));
+  assert.match(res.headers.get('content-security-policy') ?? '', /img-src 'self' https:\/\/panoramax\.ocarroeletrico\.com/);
+  w.db.sql.exec(`UPDATE photos SET status = 'hidden' WHERE id = '${ENTRANCE}'`);
+  assert.doesNotMatch((await get()).headers.get('content-security-policy') ?? '', /panoramax/);
+});

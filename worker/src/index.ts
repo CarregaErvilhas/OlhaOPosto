@@ -164,7 +164,14 @@ function locationHtml(lang: Lang) {
   return async (env: Env, id: string): Promise<Response> => {
     const found = await getLocation(env, id);
     if (!found) return pageNotFound(lang, locationMessages(lang).noLocation(id));
-    return html(lang, locationPage(lang, found));
+    const res = html(lang, locationPage(lang, found));
+    // Panoramax only on a page that shows its thumbnails (the location's
+    // photos other than the main one), as on the station page.
+    if (found.photos.length) {
+      res.headers.set('content-security-policy',
+        HTML_HEADERS['content-security-policy'].replace("img-src 'self'", `img-src 'self' ${PANORAMAX_IMAGES}`));
+    }
+    return res;
   };
 }
 

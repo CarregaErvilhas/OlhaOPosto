@@ -115,13 +115,10 @@ O **local** de um posto é o nível de cima que existir: o hub, ou a estação q
 
 O que é cada nível, os membros, o nome, como se corrige e o que quem lê o modelo pode esperar está no [`Docs/hubs.md` do Architecture](https://github.com/CarregaErvilhas/Architecture/blob/main/Docs/hubs.md), a cópia única do grupo. Só o NAP dashboard decide os locais (`stationAreas` e `hubs` no modelo da rede). O olh'o'posto não os define nem edita os nomes; esta secção é a parte dele.
 
-O import, a tabela `locations`, a página `/locais/{id}`, a API e o `get_location` já estão feitos ([`arquitetura.md`](arquitetura.md#locais)). Falta:
+O import, a tabela `locations`, a página `/locais/{id}`, a API, o `get_location` e as fotos do local (a principal, o link estático, a etiqueta `OlhaOPosto|location`, os pontos) já estão feitos ([`arquitetura.md`](arquitetura.md#locais)). Falta:
 
-- **Link estático:** `pictures.ocarroeletrico.com/HUB-w42645796.jpg` (ou `EST-….jpg`) serve a foto principal do local (a vista geral), com as mesmas regras dos postos e das tomadas. Precisa das categorias das fotos (a categoria «Local»).
-- **Página `/locais/{id}`:** a vista geral, «Como encontrar os carregadores» (a entrada e a sinalética), os links estáticos e as fotos que faltam, quando houver fotos de locais.
+- **Página `/locais/{id}`:** separar «Como encontrar os carregadores» (a entrada e a sinalética) da vista geral, e listar as fotos que faltam.
 - **Página de um local dissolvido:** dizer que locais o substituíram.
-- **Panoramax:** as fotos de um local levam `OlhaOPosto|location=HUB-w…` (ou `EST-w…`) em vez de `OlhaOPosto|site`. As vistas gerais são fotos «ao nível da rua», o que ajuda na conversa sobre a federação.
-- **Pontos:** a primeira foto de um local conta como a primeira de um posto.
 - **Quando um local muda no modelo:**
   - A área que fica no OSM mantém o ID, e nada muda.
   - Um local que se desfaz passa a `dissolved`. Acontece quando a área é apagada, quando fica com menos de dois postos ou unidades, ou quando uma estação passa a estar dentro de um hub novo:
@@ -133,11 +130,9 @@ O import, a tabela `locations`, a página `/locais/{id}`, a API e o `get_locatio
 
 ## Categorias das fotos
 
-A lista (`src/categories.ts`), a categoria em cada foto da API e do MCP, o `movePhoto` (`PATCH /api/v1/photos/{id}`, MCP `move_photo`, histórico, «Categoria corrigida»), os cartões do envio e a categoria na fila de moderação já estão feitos ([`arquitetura.md`](arquitetura.md#categorias-das-fotos)). A categoria não é uma coluna: vem de `kind` e `evse_compact`. Falta:
+A lista (`src/categories.ts`), a categoria em cada foto da API e do MCP, o `movePhoto` (`PATCH /api/v1/photos/{id}`, MCP `move_photo`, histórico, «Categoria corrigida»), os cartões do envio, a categoria na fila de moderação e a categoria «Local» já estão feitos ([`arquitetura.md`](arquitetura.md#categorias-das-fotos)). A categoria não é uma coluna: vem de `location_id`, `kind` e `evse_compact`. Falta:
 
-- **Local:** as colunas `photos.location_id` e `photos.part` (vista geral, entrada ou sinalética), o envio e o `movePhoto` para `local`, o link estático do local e a etiqueta `OlhaOPosto|location` (ver *Locais*). Só a vista geral pode ser principal.
-- **Envio, com «Local»:** o quarto cartão, que só aparece quando o posto pertence a um hub ou a uma estação; «Ligar a» passa a escolher o hub ou a estação pelo GPS da foto, e a parte.
-- **Fila de moderação:** mover para outro posto do mesmo local (hoje só pela API e pelo MCP; a fila muda a categoria e a tomada dentro do mesmo posto), e o atalho 4 para «Local».
+- **Fila de moderação:** mover para outro posto do mesmo local (hoje só pela API e pelo MCP; a fila muda a categoria, a tomada e a parte dentro do mesmo posto).
 - **«Fotos de um local ou posto»:** uma página nova de moderação. Mostra as fotos publicadas numa coluna por categoria, com seleção múltipla e «Mover para…». Avisa quando uma das fotos é a principal de algum alvo.
 - **Visitantes:** um «Categoria errada?» na página de crédito (`/p/{id}`), que aparece na moderação com uma bandeira. A política de privacidade muda no mesmo PR, se isto guardar alguma coisa nova.
 
@@ -153,7 +148,6 @@ Orçamento: **10 €/mês** no total.
 
 - [ ] Lista de moderadores da comunidade.
 - [ ] «Categoria errada?» para visitantes: com ou sem conta, e o que se guarda.
-- [ ] Que coordenadas o Panoramax recebe para uma foto de um local: o centro da área ou o posto mais perto da foto.
 - [ ] Como correr a desfocagem no servidor com GPU de forma barata, em escala.
 - [ ] Modelo de deteção de matrículas para o browser, com pesos de licença permissiva.
 - [ ] Resposta da OSM Portugal e da equipa do Panoramax (federação, nome, bot).

@@ -145,11 +145,15 @@ export function diffLocations(
   }
   const gone = new Set(dissolved);
   const successors = new Map<string, { location_id: string; successor_id: string }>();
+  // A station area's successor is the station's new area when it has one (a
+  // redrawn area inside a hub), else its location; a hub's, the location.
   for (const c of currentMembers) {
-    const next = want.get(c.id)?.location_id;
-    if (!next) continue;
-    for (const old of new Set([c.location_id, c.area_id])) {
-      if (old && gone.has(old) && old !== next) successors.set(`${old} ${next}`, { location_id: old, successor_id: next });
+    const w = want.get(c.id);
+    if (!w?.location_id) continue;
+    // The area pair last: a station area that was the location wins as an area.
+    const pairs = new Map<string | null, string | null>([[c.location_id, w.location_id], [c.area_id, w.area_id ?? w.location_id]]);
+    for (const [old, next] of pairs) {
+      if (old && next && gone.has(old) && old !== next) successors.set(`${old} ${next}`, { location_id: old, successor_id: next });
     }
   }
   const revived = upsert.filter((r) => cur.get(r.id)?.status === 'dissolved').map((r) => r.id);
@@ -223,6 +227,7 @@ export function locationsSql(d: LocationDiff, generatedAt: string): string[] {
   }
   if (d.revived.length) {
     out.push(`DELETE FROM location_successors WHERE location_id IN (${d.revived.map(sqlValue).join(', ')});`);
+    out.push(`DELETE FROM location_aliases WHERE old_id IN (${d.revived.map(sqlValue).join(', ')});`);
   }
   for (let i = 0; i < d.successors.length; i += ROWS_PER_INSERT) {
     out.push(

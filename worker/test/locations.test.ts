@@ -9,6 +9,7 @@ import {
 import { tokenHash } from '../src/auth.ts';
 import worker from '../src/index.ts';
 import { CHANGES_SQL } from '../src/locationchanges.ts';
+import { REDRAWN_SQL, confirmRedrawn } from '../src/locationaliases.ts';
 import { d1 } from './d1.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
@@ -148,6 +149,59 @@ test('each import lists the locations it changed, for moderators', async () => {
   assert.match(html, /href="\/locais\/EST-w200"/);
   assert.equal((await as('a', '/en/admin/changed-locations')).status, 403);
   assert.equal((await get(db, '/admin/locais-mudados')).status, 302);
+});
+
+test('a station area redrawn in OSM: a moderator confirms it, the old id answers 301', async () => {
+  const db = world();
+  importInto(db, feed([], [{ ...area, hub: null }]), '2000-01-02T00:00:00.000Z');
+  const PHOTO = '00000000-0000-4000-8000-000000000001';
+  db.sql.exec(`INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES
+      ('mod', 1, 'Mo', 'moderator', 'x', 'x'), ('ana', 2, 'Ana', 'contributor', 'x', 'x');
+    INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES
+      ('${await tokenHash('m')}', 'mod', 'x', '2999-01-01'), ('${await tokenHash('a')}', 'ana', 'x', '2999-01-01');
+    INSERT INTO photos (id, station_id, location_id, part, uploader_id, panoramax_set, panoramax_id, credit, status, created_at, approved_at) VALUES
+      ('${PHOTO}', 'EDP-LSB-00001', 'EST-w200', 'entrance', 'ana', 's', 'p', 'Ana', 'published', 'x', 'x');`);
+  // Drawn again: a new element, the same two stations.
+  const redrawn = { ...area, id: 'EST-w300', osm: { element: 'way/300' }, hub: null };
+  const d = importInto(db, feed([], [redrawn]), '2000-01-03T00:00:00.000Z');
+  assert.deepEqual(d.successors, [{ location_id: 'EST-w200', successor_id: 'EST-w300' }]);
+  const candidates = () => db.sql.prepare(REDRAWN_SQL).all().map((r) => [r.old_id, r.new_id]);
+  assert.deepEqual(candidates(), [['EST-w200', 'EST-w300']]);
+  // From location_successors (dissolved locations only), each location by primary key.
+  const plan = db.sql.prepare(`EXPLAIN QUERY PLAN ${REDRAWN_SQL}`).all().map((r) => String(r.detail)).join('\n');
+  assert.doesNotMatch(plan, /SCAN (d|n)\b/);
+
+  const env = { DB: db } as never;
+  const post = (cookie: string, fields: Record<string, string>, origin = SITE) => confirmRedrawn(new Request(`${SITE}/admin/local-alias`, {
+    method: 'POST', headers: { origin, cookie: `__Host-oop_session=${cookie}` }, body: new URLSearchParams({ lang: 'pt', ...fields }),
+  }), env);
+  const as = (t: string, path: string) => worker.fetch(new Request(SITE + path, { headers: { cookie: `__Host-oop_session=${t}` } }), env, {} as never);
+  assert.match(await (await as('m', '/admin/locais-mudados')).text(), /Confirmar: é o mesmo local/);
+  assert.equal((await post('a', { old: 'EST-w200', new: 'EST-w300' })).status, 403);
+  assert.equal((await post('m', { old: 'EST-w200', new: 'EST-w300' }, 'https://evil.test')).status, 403);
+  assert.match((await post('m', { old: 'EST-w200', new: 'HUB-w100' })).headers.get('location') ?? '', /alias=stale/);
+  const ok = await post('m', { old: 'EST-w200', new: 'EST-w300' });
+  assert.match(ok.headers.get('location') ?? '', /alias=ok#redesenhados/);
+  assert.deepEqual(candidates(), []);
+  const ph = db.sql.prepare(`SELECT location_id, part FROM photos WHERE id = ?`).get(PHOTO) as Record<string, string>;
+  assert.deepEqual({ ...ph }, { location_id: 'EST-w300', part: 'entrance' });
+  // A second confirmation is stale.
+  assert.match((await post('m', { old: 'EST-w200', new: 'EST-w300' })).headers.get('location') ?? '', /alias=stale/);
+
+  const page = await get(db, '/locais/EST-w200');
+  assert.deepEqual([page.status, page.headers.get('location')], [301, '/locais/EST-w300']);
+  const api = await get(db, '/api/v1/locations/EST-w200');
+  assert.deepEqual([api.status, api.headers.get('location')], [301, '/api/v1/locations/EST-w300']);
+  // Back in the model: the alias goes, the page is its own again.
+  importInto(db, feed([], [{ ...area, hub: null }, { ...redrawn, sites: [] }]), '2000-01-04T00:00:00.000Z');
+  assert.equal((await get(db, '/locais/EST-w200')).status, 200);
+});
+
+test('a station area redrawn inside a hub: its successor is the new area, not the hub', () => {
+  const db = world();
+  importInto(db);
+  const d = importInto(db, feed([{ ...hub, stationAreas: ['EST-w300'] }], [{ ...area, id: 'EST-w300', osm: { element: 'way/300' } }]));
+  assert.deepEqual(d.successors, [{ location_id: 'EST-w200', successor_id: 'EST-w300' }]);
 });
 
 const get = (db: ReturnType<typeof d1>, path: string) => worker.fetch(new Request(SITE + path), { DB: db } as never, {} as never);

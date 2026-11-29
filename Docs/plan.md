@@ -118,8 +118,6 @@ O que é cada nível, os membros, o nome, como se corrige e o que quem lê o mod
 O import, a tabela `locations`, a página `/locais/{id}`, a API, o `get_location` as fotos do local (a principal, o link estático, a etiqueta `OlhaOPosto|location`, os pontos) e os locais que se desfazem já estão feitos ([`arquitetura.md`](arquitetura.md#locais)). Falta:
 
 - **Página `/locais/{id}`:** separar «Como encontrar os carregadores» (a entrada e a sinalética) da vista geral, e listar as fotos que faltam.
-- **Quando um local muda no modelo** (um local que se desfaz e a lista dos locais que mudaram em cada import já estão feitos: a página diz para onde foram os postos, o link estático fica e as fotos «Local» aparecem na moderação para mover, ver a [`arquitetura.md`](arquitetura.md#locais)):
-  - A mesma área redesenhada no OSM (ID novo, os mesmos postos): um moderador confirma o alias, com `301`, como nos aliases dos postos (`/admin/postos-fora-do-nap`).
 
 ## Categorias das fotos
 

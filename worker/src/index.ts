@@ -2,7 +2,7 @@
 // read-only API and sign-in with OpenStreetMap (auth.ts). Fonts, CSS and icons in public/ are Workers static assets,
 // served before this code runs. Static photo links are served by the R2
 // bucket on pictures.ocarroeletrico.com, never by this Worker (Docs/arquitetura.md).
-import { getLocation, locationBody, locationMessages, locationPage } from './locations.ts';
+import { getLocation, locationBody, locationMessages, locationPage, locationPath } from './locations.ts';
 import { ROLE_ACTION, setRole, usersHtml } from './admin.ts';
 import { decisionsHtml } from './decisions.ts';
 import { OWN_THUMB_PREFIX, ownThumbnail, uploadsHtml } from './uploads.ts';
@@ -33,6 +33,7 @@ import { evseBody, mainPhotoBody, searchBody, stationBody } from './bodies.ts';
 import { creditPage, getCredit } from './photopage.ts';
 import { PROMOTE_ACTION, lostHtml, promoteMain } from './mains.ts';
 import { changesHtml } from './locationchanges.ts';
+import { REDRAWN_ACTION, confirmRedrawn, getLocationAlias } from './locationaliases.ts';
 import { DISSOLVED_ACTION, moveDissolved } from './dissolved.ts';
 import { currentUser } from './auth.ts';
 import { canModerate } from './moderation.ts';
@@ -159,6 +160,8 @@ async function stationJson(env: Env, id: string): Promise<Response> {
 
 async function locationJson(env: Env, id: string): Promise<Response> {
   const found = await getLocation(env, id);
+  const alias = found?.location.status === 'dissolved' ? await getLocationAlias(env, id) : null;
+  if (alias) return new Response(null, { status: 301, headers: { location: `/api/v1/locations/${encodeURIComponent(alias)}`, 'cache-control': 'no-store' } });
   return found ? json(locationBody(found)) : notFound();
 }
 
@@ -166,6 +169,9 @@ function locationHtml(lang: Lang) {
   return async (env: Env, id: string): Promise<Response> => {
     const found = await getLocation(env, id);
     if (!found) return pageNotFound(lang, locationMessages(lang).noLocation(id));
+    // Only a dissolved location can have an alias (a redrawn one).
+    const alias = found.location.status === 'dissolved' ? await getLocationAlias(env, id) : null;
+    if (alias) return new Response(null, { status: 301, headers: { location: locationPath(lang, alias), 'cache-control': 'no-store' } });
     const res = html(lang, locationPage(lang, found));
     // Panoramax only on a page that shows its thumbnails (the location's
     // photos other than the main one), as on the station page.
@@ -461,6 +467,7 @@ export default {
     if (request.method === 'POST' && pathname === TAKEDOWN_DECIDE) return decideTakedown(request, env);
     if (request.method === 'POST' && pathname === PROMOTE_ACTION) return promoteMain(request, env);
     if (request.method === 'POST' && pathname === DISSOLVED_ACTION) return moveDissolved(request, env);
+    if (request.method === 'POST' && pathname === REDRAWN_ACTION) return confirmRedrawn(request, env);
     if (request.method === 'POST' && pathname === STATION_ADMIN_ACTION) return stationAdminAction(request, env);
     if (request.method === 'PUT') {
       const m = pathname.match(/^\/api\/v1\/selections\/([^/]+)$/);

@@ -9,6 +9,7 @@ import { locationPath } from './locations.ts';
 import { BRAND, accountPath, esc, layout, type Lang } from './pages.ts';
 import type { PhotoEnv } from './photos.ts';
 import { canModerate } from './moderation.ts';
+import { redrawnLocations, redrawnSection } from './locationaliases.ts';
 
 interface Stmt {
   bind(...values: unknown[]): Stmt;
@@ -104,10 +105,11 @@ export async function changesHtml(lang: Lang, request: Request, env: PhotoEnv, h
   if (!canModerate(user.role)) {
     return page(lang, shell(`<div class="page-msg">\n<h1>${t.title}</h1>\n<p>${t.forbidden}</p>\n<p><a href="${accountPath(lang)}">${t.back}</a></p>\n</div>`), 403, headers);
   }
-  const rows = await locationChanges(env);
+  const [rows, redrawn] = await Promise.all([locationChanges(env), redrawnLocations(env).catch(() => [])]);
   return page(lang, shell([
     `<h1>${t.title}</h1>`,
     `<p>${t.intro}</p>`,
+    redrawnSection(lang, redrawn, new URL(request.url).searchParams.get('alias')),
     changesBody(lang, rows),
     `<p><a href="${accountPath(lang)}">${t.back}</a></p>`,
   ].join('\n')), 200, headers);

@@ -689,6 +689,22 @@ function externalGallery(lang: Lang, stationId: string, photos: ExternalPhoto[])
     </section>`;
 }
 
+// A grid of our published photos, each with its credit and licence: the
+// station galleries and the location page.
+export function photoList<P extends { id: string; credit: string | null; panoramax_id: string }>(
+  lang: Lang, photos: P[], alt: (p: P, i: number) => string,
+): string {
+  const t = T[lang];
+  return `<ul class="external-list" role="list">
+        ${photos.map((p, i) => `<li>
+          <figure class="external-photo">
+            <a href="${photoPath(lang, p.id)}"><img src="${PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}/thumb.jpg" alt="${esc(alt(p, i))}" loading="lazy" referrerpolicy="no-referrer"></a>
+            <figcaption><span>${t.photoBy} <a href="${photoPath(lang, p.id)}"><span lang="">${esc(p.credit ?? BRAND)}</span></a> · ${licenseHtml(lang, 'CC-BY-SA-4.0')}</span></figcaption>
+          </figure>
+        </li>`).join('\n        ')}
+      </ul>`;
+}
+
 // Our published photos that are not a main photo (all of them, for a station
 // under construction): Panoramax's thumbnail, linked to each photo's credit page.
 function ownGallery(lang: Lang, stationId: string, photos: OwnPhoto[], heading = T[lang].ownHeading, key = 'own', intro = ''): string {
@@ -696,14 +712,7 @@ function ownGallery(lang: Lang, stationId: string, photos: OwnPhoto[], heading =
   const t = T[lang];
   return `<section class="external" aria-labelledby="${key}-h">
       <h2 id="${key}-h">${heading}</h2>${intro ? `\n      <p class="hint">${intro}</p>` : ''}
-      <ul class="external-list" role="list">
-        ${photos.map((p, i) => `<li>
-          <figure class="external-photo">
-            <a href="${photoPath(lang, p.id)}"><img src="${PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}/thumb.jpg" alt="${esc(t.ownAlt(stationId, i + 1))}" loading="lazy" referrerpolicy="no-referrer"></a>
-            <figcaption><span>${t.photoBy} <a href="${photoPath(lang, p.id)}"><span lang="">${esc(p.credit ?? BRAND)}</span></a> · ${licenseHtml(lang, 'CC-BY-SA-4.0')}</span></figcaption>
-          </figure>
-        </li>`).join('\n        ')}
-      </ul>
+      ${photoList(lang, photos, (_, i) => t.ownAlt(stationId, i + 1))}
     </section>`;
 }
 

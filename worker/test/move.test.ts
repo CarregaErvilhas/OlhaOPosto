@@ -8,7 +8,8 @@ import { test } from 'node:test';
 import { tokenHash, type SessionUser } from '../src/auth.ts';
 import { categoryOf, columnsFor, mainTargets } from '../src/categories.ts';
 import worker from '../src/index.ts';
-import { movePhoto, syncMoveTags, EVSE_TAG, KIND_TAG, SITE_TAG } from '../src/move.ts';
+import { SITE_TAG } from '../src/construction.ts';
+import { movePhoto, syncMoveTags, EVSE_TAG, KIND_TAG } from '../src/move.ts';
 import type { PublishEnv } from '../src/publish.ts';
 import { d1 } from './d1.ts';
 
@@ -172,6 +173,15 @@ test('refused: not a moderator, nothing changes, a bad category or target', asyn
   assert.deepEqual(await movePhoto(w.env, MOD, PHOTO, { category: 'tomada', target: 'PTXXX' }, w.fetcher, NOW), { error: 'bad_target', status: 400 });
   assert.deepEqual(await movePhoto(w.env, MOD, 'nope', { category: 'posto' }, w.fetcher, NOW), { error: 'not_found', status: 404 });
   assert.equal((w.db.sql.prepare('SELECT COUNT(*) AS n FROM photo_moves').get() as { n: number }).n, 0);
+});
+
+test('D1 refusing the write (the daily limit) changes nothing, the copies stay', async () => {
+  const w = await world();
+  (w.env.DB as unknown as { batch: () => Promise<never> }).batch = async () => { throw new Error('D1_ERROR: too many writes'); };
+  assert.deepEqual(await movePhoto(w.env, MOD, PHOTO, { category: 'chapa' }, w.fetcher, NOW), { error: 'unavailable', status: 503 });
+  assert.equal(w.r2.size, 6);
+  assert.deepEqual(w.live(), [S, SOCKET1]);
+  assert.deepEqual(w.pano.patches, []);
 });
 
 test('a pending photo moves without touching main photos', async () => {

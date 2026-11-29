@@ -5,7 +5,8 @@
 //
 // A wrong category used to mean refusing the photo (wrong_station) and asking
 // for it again. Now the moderator moves it:
-//   1. A main photo of a target the photo no longer stands for leaves it: its
+//   1. A main photo of a target the photo no longer stands for leaves it (D1
+//      first, so a refused write changes nothing): its
 //      static links go (404, as after a removal) and the target shows in
 //      «Sem foto principal» (src/mains.ts). A socket photo moved to another
 //      socket of the same station stays the station's main photo.
@@ -25,6 +26,7 @@
 // still a refusal (wrong_station).
 import { canModerate } from './moderation.ts';
 import { categoryOf, columnsFor, isMovable, mainTargets, type Category, type Movable } from './categories.ts';
+import { SITE_TAG } from './construction.ts';
 import { PANORAMAX_URL } from './photos.ts';
 import { pictureUrls, publishMain, purgeUrls, queuePurge, type PublishEnv } from './publish.ts';
 import { PHOTO_ID } from './photopage.ts';
@@ -45,14 +47,13 @@ const db = (env: PublishEnv) => env.DB as unknown as Db;
 interface Buckets { delete(keys: string[]): Promise<void> }
 
 const MOVABLE_STATUS = ['pending', 'published', 'hidden'];
-export const SITE_TAG = 'OlhaOPosto|site';
 export const KIND_TAG = 'OlhaOPosto|kind';
 export const EVSE_TAG = 'osm|ref:EU:EVSE';
 export const MOVE_TAG_BATCH = 5;
 
 export type MoveError =
   | 'not_found' | 'forbidden' | 'bad_category' | 'bad_target' | 'ambiguous_target'
-  | 'other_place' | 'unchanged' | 'storage';
+  | 'other_place' | 'unchanged' | 'unavailable';
 export type MoveResult =
   | {
     ok: true; category: Category; station: string; socket: string | null;
@@ -60,6 +61,11 @@ export type MoveResult =
     lost: string[]; published: string[];
     // Panoramax did not take the new tags yet: the cron repeats them.
     tagsPending: boolean;
+    // R2 did not delete the old copies: they keep serving this photo until
+    // a moderator chooses the next main photo.
+    storageError?: boolean;
+    // Becoming the main photo of the new target failed: choose it by hand.
+    mainError?: boolean;
   }
   | { error: MoveError; status: number; candidates?: string[] };
 
@@ -126,40 +132,50 @@ export async function movePhoto(
     return fail('unchanged', 409);
   }
 
-  // 1. The main photos it leaves. R2 first: until the copies are gone the
-  // row still says where they are, and nothing has changed yet.
+  // 1. The main photos it leaves.
   const keep = photo.status === 'published' ? mainTargets(to) : [];
   const { results: live } = await db(env).prepare('SELECT target FROM selections WHERE photo_id = ? AND lost_at IS NULL')
     .bind(id).all<{ target: string }>();
   const lost = live.map((r) => r.target).filter((t) => !keep.includes(t));
   const urls = lost.flatMap(pictureUrls);
+  const nowIso = now.toISOString();
+
+  // 2. D1 first, in one transaction: the row, the lost selections and the
+  // move. When D1 refuses (the daily write limit of the Free plan) nothing
+  // has changed anywhere yet.
+  try {
+    await db(env).batch([
+      db(env).prepare('UPDATE photos SET station_id = ?, evse_compact = ?, kind = ? WHERE id = ?')
+        .bind(to.station_id, to.evse_compact, to.kind, id),
+      ...lost.map((t) => db(env).prepare(
+        'UPDATE selections SET lost_at = ?, published_at = NULL WHERE target = ? AND photo_id = ? AND lost_at IS NULL',
+      ).bind(nowIso, t, id)),
+      db(env).prepare(
+        `INSERT INTO photo_moves (photo_id, from_category, from_station, from_socket, to_category, to_station, to_socket, moved_by, moved_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(id, fromCategory, photo.station_id, photo.evse_compact, category, to.station_id, to.evse_compact, user.id, nowIso),
+    ]);
+  } catch {
+    return fail('unavailable', 503);
+  }
+  // Then the copies. If R2 fails, the target is already in «Sem foto
+  // principal» while its old copies still show this (real) photo, until a
+  // moderator chooses the next main photo, which writes over the same keys.
+  let storageError = false;
   if (lost.length && env.PICTURES) {
     try {
       await (env.PICTURES as Buckets).delete(urls.map((u) => decodeURIComponent(u.slice(u.lastIndexOf('/') + 1))));
     } catch {
-      return fail('storage', 502);
+      storageError = true;
     }
   }
-  const nowIso = now.toISOString();
-
-  // 2. One transaction: the row, the lost selections and the move.
-  await db(env).batch([
-    db(env).prepare('UPDATE photos SET station_id = ?, evse_compact = ?, kind = ? WHERE id = ?')
-      .bind(to.station_id, to.evse_compact, to.kind, id),
-    ...lost.map((t) => db(env).prepare(
-      'UPDATE selections SET lost_at = ?, published_at = NULL WHERE target = ? AND photo_id = ? AND lost_at IS NULL',
-    ).bind(nowIso, t, id)),
-    db(env).prepare(
-      `INSERT INTO photo_moves (photo_id, from_category, from_station, from_socket, to_category, to_station, to_socket, moved_by, moved_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(id, fromCategory, photo.station_id, photo.evse_compact, category, to.station_id, to.evse_compact, user.id, nowIso),
-  ]);
   // The edge keeps a 200 for 30 days: a purge that fails goes to the queue.
-  if (urls.length && !(await purgeUrls(env, urls, fetcher))) await queuePurge(env, urls, now).catch(() => {});
+  if (urls.length && !storageError && !(await purgeUrls(env, urls, fetcher))) await queuePurge(env, urls, now).catch(() => {});
 
   // 3. A new main photo where the new target has none.
+  let mainError = false;
   const published = photo.status === 'published'
-    ? await publishMain(env, id, user.id, fetcher, now).catch((): string[] => [])
+    ? await publishMain(env, id, user.id, fetcher, now).catch((): string[] => { mainError = true; return []; })
     : [];
 
   // 4. Panoramax.
@@ -167,7 +183,10 @@ export async function movePhoto(
   const pending = await db(env).prepare('SELECT 1 AS n FROM photo_moves WHERE photo_id = ? AND tags_synced_at IS NULL LIMIT 1')
     .bind(id).first<{ n: number }>().catch(() => null);
   const tagsPending = pending !== null;
-  return { ok: true, category, station: to.station_id, socket: to.evse_compact, lost, published, tagsPending };
+  return {
+    ok: true, category, station: to.station_id, socket: to.evse_compact, lost, published, tagsPending,
+    ...(storageError ? { storageError } : {}), ...(mainError ? { mainError } : {}),
+  };
 }
 
 interface MoveRow {

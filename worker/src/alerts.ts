@@ -15,6 +15,9 @@ import { currentUser, parseCookies, SESSION_COOKIE, SESSION_TTL, type AuthEnv } 
 import { canModerate } from './moderation.ts';
 import type { PublishEnv } from './publish.ts';
 import { openReports, type Report } from './takedown.ts';
+import { memo } from './memo.ts';
+
+const ALERTS_TTL = 300;
 
 export const ALERTS_JSON = '/conta/alertas.json';
 // Readable by alerts.js, so no HttpOnly. __Host-: Secure, Path=/, no Domain.
@@ -91,8 +94,16 @@ export async function alertsJson(request: Request, env: AuthEnv & PublishEnv, no
   if (!parseCookies(request.headers.get('cookie')).get(SESSION_COOKIE)) return json(403, null, [staffCookie(false)]);
   const user = await currentUser(request, env).catch(() => null);
   if (!user || !canModerate(user.role)) return json(403, null, [staffCookie(false)]);
-  const reports = await alertReports(env, fetcher);
-  const counts = await alertCounts(env.DB as unknown as AlertsDb, user.id, now, reports).catch(() => null);
-  if (!counts) return json(503, null);
-  return json(200, { total: alertTotal(counts) });
+  const db = env.DB as unknown as AlertsDb;
+  // The counts read about 12k rows and every page a moderator opens asks for
+  // them: kept for a few minutes (src/memo.ts). The key carries the mark, so
+  // clearing the bell shows at once; what arrives meanwhile shows a bit later.
+  const seen = await db.prepare('SELECT alerts_seen_at FROM users WHERE id = ?').bind(user.id)
+    .first<{ alerts_seen_at: string | null }>().catch(() => null);
+  const total = await memo(new URL(request.url).origin, `alerts/${user.id}/${seen?.alerts_seen_at ?? ''}`, ALERTS_TTL, async () => {
+    const counts = await alertCounts(db, user.id, now, await alertReports(env, fetcher));
+    return alertTotal(counts);
+  }).catch(() => null);
+  if (total === null) return json(503, null);
+  return json(200, { total });
 }

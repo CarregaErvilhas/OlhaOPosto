@@ -4,6 +4,9 @@
 import { filterStations, searchStations, withoutPhotoFacets, type Env, type Facet } from './data.ts';
 import { BRAND, esc, layout, nap, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
 import { ftsQuery, MAX_MUNICIPALITY, MAX_QUERY, type SearchRow, type StationFilters } from './types.ts';
+import { memo } from './memo.ts';
+
+const FACETS_TTL = 600;
 
 export const NOPHOTO_PAGE = 50;
 
@@ -158,7 +161,10 @@ export async function noPhotoData(env: Env, lang: Lang, url: URL): Promise<NoPho
   const town = (url.searchParams.get(p.town) ?? '').trim().slice(0, MAX_MUNICIPALITY);
   const typedOp = (url.searchParams.get(p.operator) ?? '').trim().slice(0, 80);
   const after = (url.searchParams.get(p.after) ?? '').slice(0, 64);
-  const facets = await withoutPhotoFacets(env);
+  // One whole-table scan (about 18k rows read), the same for every URL of the
+  // page: shared for ten minutes, or crawlers paging through the list run it
+  // on each page (src/memo.ts).
+  const facets = await memo(url.origin, 'nophoto-facets', FACETS_TTL, () => withoutPhotoFacets(env));
   // Two codes under one name (it happens): the code tells them apart.
   const seen = new Map<string, number>();
   for (const f of facets.operators) seen.set(f.label, (seen.get(f.label) ?? 0) + 1);

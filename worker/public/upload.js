@@ -376,6 +376,9 @@ function init(form, M) {
     kind = category === 'chapa' ? 'plate' : 'photo';
     target = !ready ? null : category === 'tomada' ? socket : station;
     targetsBox.hidden = !(ready && category === 'tomada' && targetList.children.length);
+    // The socket radios are required: hidden, they would block the submit
+    // ("not focusable"). A disabled fieldset takes them out of validation.
+    targetsBox.disabled = targetsBox.hidden;
     partsBox.hidden = !(ready && category === 'local');
     if (ready && category === 'local') say(partsLocation, fill(M.localOf, { name: stationLocation.name ?? stationLocation.id }));
     say(targetNote, ready && category === 'tomada' && noSockets ? M.noEvse : '');

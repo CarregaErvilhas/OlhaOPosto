@@ -2,6 +2,7 @@
 // API (src/index.ts) and the MCP server (src/mcp.ts), so both say the same
 // thing about a station and its photos (Docs/api.md).
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, photoPath, socketAnchor, stationPath } from './pages.ts';
+import { locationPath } from './locations.ts';
 import { photoLink } from './photolinks.ts';
 import { underConstruction, type EvseMatch, type ExternalPhoto, type MainPhotoRow, type MainPhotos, type OwnPhoto, type PointRow, type SearchRow, type StationRow } from './types.ts';
 
@@ -27,6 +28,8 @@ export function stationBody(found: { station: StationRow; points: PointRow[]; ma
     status: s.status,
     ...lifecycle(s),
     osm: s.osm_ref,
+    // The hub, else the station area, the station belongs to (GET /api/v1/locations/{id}).
+    location: s.location_id ? { id: s.location_id, name: s.location_name ?? null, page: SITE + locationPath('pt', s.location_id) } : null,
     photo: photo(s.id),
     ...(underConstruction(s) ? { codes: (s.codes ?? '').split(' ').filter(Boolean) } : {}),
     // Our other published photos, the ones that are not a main photo (a

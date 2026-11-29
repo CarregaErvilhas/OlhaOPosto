@@ -25,6 +25,9 @@ import {
 import {
   checkConstructionMissing, constructionSql, diffConstruction, toConstructionRows, type CurrentRow,
 } from './lib/construction.ts';
+import {
+  checkDissolved, diffLocations, LOCATION_COLUMNS, locationsSql, toLocationRows, type CurrentLocation, type Membership,
+} from './lib/locations.ts';
 import { d1, type Target } from './lib/wrangler.ts';
 
 const FEED_URL = 'https://postos.ocarroeletrico.com/ohmigo/chargers.json';
@@ -108,12 +111,31 @@ d1(target, (db) => {
   const extRefusal = checkExternalRemovals(ext, externalCurrent.length);
   if (extRefusal && !values['allow-mass-missing']) throw new Error(extRefusal);
 
+  // Locations (hubs and station areas). After the stations: the memberships
+  // are written on the station rows, new ones included.
+  const loc = toLocationRows(feed);
+  let locSql: string[] = [];
+  if (loc === null) {
+    console.log('locations: no stationAreas/hubs in the feed; nothing touched');
+  } else {
+    const locCurrent = db.query<CurrentLocation>(`SELECT ${LOCATION_COLUMNS.join(', ')}, status FROM locations`);
+    const memCurrent = db.query<Membership>(
+      `SELECT id, location_id, area_id FROM stations WHERE location_id IS NOT NULL OR area_id IS NOT NULL`);
+    const ids = new Set([...current.stations.map((s) => s.id), ...rows.stations.map((s) => s.id)]);
+    const ld = diffLocations(loc, locCurrent, memCurrent, ids);
+    console.log(`locations: ${loc.locations.length} in the feed, +/~${ld.upsert.length} dissolved ${ld.dissolved.length}` +
+      ` | stations moved ${ld.members.length}`);
+    const lRefusal = checkDissolved(ld, locCurrent);
+    if (lRefusal && !values['allow-mass-missing']) throw new Error(lRefusal);
+    locSql = locationsSql(ld, feed.generatedAt);
+  }
+
   // The stations come first: photos.station_id references them, and the
   // merges point at the NAP stations. The generated_at marker goes last, so a
   // failed run is rerun.
   const marker = toSql(d, feed.generatedAt);
   const statements = [...marker.slice(0, -1), ...constructionSql(cd, feed.generatedAt),
-    ...externalSql(ext, feed.generatedAt), marker[marker.length - 1]];
+    ...externalSql(ext, feed.generatedAt), ...locSql, marker[marker.length - 1]];
   if (values['dry-run']) {
     console.log(`dry run: ${statements.length} statements, nothing written`);
     return;

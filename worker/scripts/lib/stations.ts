@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 
 import type { FeedPlanned } from './construction.ts';
+import type { FeedHub, FeedStationArea } from './locations.ts';
 
 export interface FeedPoint {
   id: string;
@@ -48,6 +49,9 @@ export interface Feed {
   // Stations under construction or planned, from OSM (scripts/lib/construction.ts).
   // Absent in feeds older than that array.
   planned?: FeedPlanned[];
+  // Hubs and station areas (scripts/lib/locations.ts). Absent in older feeds.
+  stationAreas?: FeedStationArea[];
+  hubs?: FeedHub[];
 }
 
 export interface StationRow {

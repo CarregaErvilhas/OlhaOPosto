@@ -16,6 +16,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod';
 import type { SessionUser, Waiter } from './auth.ts';
 import { evseBody, mainPhotoBody, searchBody, stationBody } from './bodies.ts';
+import { LOCATION_ID, getLocation, locationBody } from './locations.ts';
 import {
   filterStations, findEvse, getStation, listMainPhotos, nearStations, searchStations, socketsWithoutPhoto, type Env,
 } from './data.ts';
@@ -245,7 +246,8 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
     description: 'One station with its sockets and the main photo of each (static links in three sizes, credit, '
       + 'licence and the attribution to show with it), plus its other published photos in photos (thumbnail and '
       + 'credit page, no static link). Takes a station id (EZC-AMD-00051) or a socket EVSE code '
-      + '(PT*EZC*E*AMD*00051*1). A photo is null when there is none yet: the result then has upload_page.',
+      + '(PT*EZC*E*AMD*00051*1). A photo is null when there is none yet: the result then has upload_page. '
+      + 'location is the hub or charging station the station belongs to (get_location), or null.',
     inputSchema: z.object({ id: z.string().min(1).max(80).describe('Station id or socket EVSE code.') }),
     annotations: read,
   }, async ({ id }) => {
@@ -259,6 +261,22 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
       page: SITE + stationPath('pt', body.id),
       upload_page: `${SITE}${uploadPath('pt')}?posto=${encodeURIComponent(body.id)}`,
     });
+  });
+
+  server.registerTool('get_location', {
+    title: 'Location details',
+    description: 'A location: a hub (HUB-w42645796, a place such as a shopping centre or service area with several '
+      + 'charging stations) or a charging station (EST-w1355046979, the OSM area around one group of chargers). '
+      + 'Returns its name, its station areas (a hub\'s zones) and its stations, each with an id to use with '
+      + 'get_station. A dissolved location is one the network model no longer groups; its page stays.',
+    inputSchema: z.object({ id: z.string().min(1).max(40).describe('Location id: HUB-… or EST-…, as get_station returns it in location.id.') }),
+    annotations: read,
+  }, async ({ id }) => {
+    const key = id.trim();
+    if (!LOCATION_ID.test(key)) return fail('bad_id', 'A location id looks like HUB-w42645796 or EST-w1355046979.');
+    const found = await getLocation(env, key);
+    if (!found) return fail('not_found', `No location ${key}.`);
+    return ok(locationBody(found));
   });
 
   server.registerTool('get_photo_link', {

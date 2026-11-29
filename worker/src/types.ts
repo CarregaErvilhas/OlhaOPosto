@@ -19,6 +19,9 @@ export interface StationRow {
   // its MOBI.E codes, space separated.
   source: string;
   codes: string | null;
+  // Its location (src/locations.ts): the hub, else the station area. Only from getStation.
+  location_id?: string | null;
+  location_name?: string | null;
 }
 
 export interface PointRow {

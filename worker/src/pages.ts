@@ -177,6 +177,7 @@ const T = {
     noPublishedPhoto: (id: string) => `Não há nenhuma foto publicada com o código ${id}.`,
     noSocket: (code: string) => `Não há nenhuma tomada com o código EVSE ${code}.`,
     badStation: 'Código de posto inválido.',
+    atLocation: 'Fica em',
     badSocket: 'Código EVSE inválido.',
     noPage: 'Esta página não existe.',
     homeTitle: `${BRAND} · fotos dos postos de carregamento`,
@@ -345,6 +346,7 @@ const T = {
     noPublishedPhoto: (id: string) => `There is no published photo with the code ${id}.`,
     noSocket: (code: string) => `There is no socket with the EVSE code ${code}.`,
     badStation: 'Invalid station code.',
+    atLocation: 'Located at',
     badSocket: 'Invalid EVSE code.',
     noPage: 'This page does not exist.',
     homeTitle: `${BRAND} · photos of charging stations`,
@@ -740,6 +742,7 @@ export function stationPage(
   <div>
     <h1>${esc(s.id)}</h1>
     ${subtitle ? `<p class="subtitle">${nap(lang, subtitle)}</p>` : ''}
+    ${s.location_id ? `<p class="subtitle">${t.atLocation} <a href="${lang === 'pt' ? '/locais/' : '/en/locations/'}${encodeURIComponent(s.location_id)}">${s.location_name ? nap(lang, s.location_name) : esc(s.location_id)}</a></p>` : ''}
   </div>
   <div class="chips">
     ${building

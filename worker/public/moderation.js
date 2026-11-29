@@ -16,14 +16,18 @@ function init(M) {
     if (select) select.closest('.queue-socket').hidden = cat !== 'tomada';
     const part = form.querySelector('select[name="part"]');
     if (part) part.closest('.queue-part').hidden = cat !== 'local';
+    // The station choice for a station or plate photo; a socket picks its own.
+    const station = form.querySelector('select[name="station"]');
+    if (station) station.closest('.queue-station').hidden = cat !== 'posto' && cat !== 'chapa';
     const otherCategory = cat !== form.dataset.category;
     const otherSocket = !otherCategory && cat === 'tomada' && select && select.value !== form.dataset.socket;
     const otherPart = !otherCategory && cat === 'local' && part && part.value !== form.dataset.part;
+    const otherStation = (cat === 'posto' || cat === 'chapa') && station && station.value !== form.dataset.station;
     const what = otherCategory
-      ? fill(M.change, { from: M.names[form.dataset.category], to: M.names[cat] })
-      : otherSocket ? M.socketChange : otherPart ? M.partChange : M.keep;
+      ? fill(M.change, { from: M.names[form.dataset.category], to: M.names[cat] }) + (otherStation ? ` ${M.stationChange}` : '')
+      : otherSocket ? M.socketChange : otherPart ? M.partChange : otherStation ? M.stationChange : M.keep;
     form.querySelector('[data-effect]').textContent = `${what} ${M.effects[cat]}`;
-    form.querySelector('[data-approve]').textContent = otherCategory || otherSocket || otherPart
+    form.querySelector('[data-approve]').textContent = otherCategory || otherSocket || otherPart || otherStation
       ? fill(M.approveAs, { name: M.names[cat] })
       : M.approve;
   }

@@ -77,6 +77,14 @@
         "limit": 5,
         "period": 60
       }
+    },
+    {
+      "name": "FLAG_LIMIT",
+      "namespace_id": "1005",
+      "simple": {
+        "limit": 5,
+        "period": 60
+      }
     }
   ]
 }

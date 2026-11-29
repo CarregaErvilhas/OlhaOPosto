@@ -15,6 +15,7 @@ export interface RateEnv {
   LOGIN_LIMIT?: RateLimiter;    // per IP, OSM sign-in start and callback
   SEARCH_LIMIT?: RateLimiter;   // per IP, text and nearby search (page and API)
   TAKEDOWN_LIMIT?: RateLimiter; // per IP, the public removal form
+  FLAG_LIMIT?: RateLimiter;     // per IP, «Categoria errada?»
 }
 
 // Missing binding (tests, local dev without it) or a limiter error: let the

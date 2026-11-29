@@ -13,8 +13,6 @@ Este documento só tem o que ainda não existe. O que já está a funcionar (ser
 - confirmar num iPhone que o GPS de uma foto HEIC chega à página (o seletor do iOS pode converter para JPEG e tirar o GPS) e o tempo de CPU do envio em produção;
 - o `charger_photos.py` do NAP dashboard a perguntar também ao nosso Panoramax;
 - entrada na federação, depois da conversa com a comunidade;
-- categorias das fotos e ferramentas para as mover (ver *Categorias das fotos*);
-- locais (hubs e estações), quando o modelo do NAP dashboard os publicar (ver *Locais: hubs e estações*).
 3. **Bot e agentes.** Bot do OSM (depois da aprovação da comunidade) e o `photos.json` lido pelo NAP dashboard e pelo ohmigo.
 4. **Desfocagem no servidor**, quando houver uma GPU a um custo razoável.
 
@@ -37,8 +35,6 @@ Falta uma tabela:
 | Tabela | Colunas principais | Notas |
 | --- | --- | --- |
 | `osm_edits` | `osm_element`, `key`, `value`, `photo_id`, `changeset`, `written_at` | O que o bot escreveu no OSM, para só alterar valores dele |
-
-E colunas novas: `photos.location_id` e `photos.part` (ver *Categorias das fotos*).
 
 E uma coluna para o motivo de uma recusa em `photos` (hoje fica só o estado `removed`, quem decidiu e quando).
 
@@ -115,14 +111,8 @@ O **local** de um posto é o nível de cima que existir: o hub, ou a estação q
 
 O que é cada nível, os membros, o nome, como se corrige e o que quem lê o modelo pode esperar está no [`Docs/hubs.md` do Architecture](https://github.com/CarregaErvilhas/Architecture/blob/main/Docs/hubs.md), a cópia única do grupo. Só o NAP dashboard decide os locais (`stationAreas` e `hubs` no modelo da rede). O olh'o'posto não os define nem edita os nomes; esta secção é a parte dele.
 
-O import, a tabela `locations`, a página `/locais/{id}`, a API, o `get_location` as fotos do local (a principal, o link estático, a etiqueta `OlhaOPosto|location`, os pontos), os locais que se desfazem e as fotos de cada parte na página já estão feitos ([`arquitetura.md`](arquitetura.md#locais)). Do lado do olh'o'posto não falta nada; o que falta das fotos dos locais está em *Categorias das fotos*.
+O import, a tabela `locations`, a página `/locais/{id}`, a API, o `get_location` as fotos do local (a principal, o link estático, a etiqueta `OlhaOPosto|location`, os pontos), os locais que se desfazem e as fotos de cada parte na página já estão feitos ([`arquitetura.md`](arquitetura.md#locais)). Do lado do olh'o'posto não falta nada.
 
-
-## Categorias das fotos
-
-A lista (`src/categories.ts`), a categoria em cada foto da API e do MCP, o `movePhoto` (`PATCH /api/v1/photos/{id}`, MCP `move_photo`, histórico, «Categoria corrigida»), os cartões do envio, a categoria na fila de moderação e a categoria «Local» já estão feitos ([`arquitetura.md`](arquitetura.md#categorias-das-fotos)). A categoria não é uma coluna: vem de `location_id`, `kind` e `evse_compact`. Falta:
-
-- **Visitantes:** um «Categoria errada?» na página de crédito (`/p/{id}`), que aparece na moderação com uma bandeira. A política de privacidade muda no mesmo PR, se isto guardar alguma coisa nova.
 
 ## Custos
 
@@ -135,7 +125,6 @@ Orçamento: **10 €/mês** no total.
 ## Questões em aberto
 
 - [ ] Lista de moderadores da comunidade.
-- [ ] «Categoria errada?» para visitantes: com ou sem conta, e o que se guarda.
 - [ ] Como correr a desfocagem no servidor com GPU de forma barata, em escala.
 - [ ] Modelo de deteção de matrículas para o browser, com pesos de licença permissiva.
 - [ ] Resposta da OSM Portugal e da equipa do Panoramax (federação, nome, bot).

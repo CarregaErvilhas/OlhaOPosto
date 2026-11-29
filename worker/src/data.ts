@@ -144,15 +144,26 @@ export async function findEvse(env: Env, raw: string): Promise<EvseMatch[]> {
 }
 
 // Every public NAP station with the last time its page could have changed: its own
-// row or any of its sockets. One correlated lookup per station on the evses
-// primary key; the Worker caches the result for a day (index.ts).
+// row, any of its sockets, a photo approved or a main photo published. Indexed
+// lookups per station; the Worker caches the result for a day (index.ts).
 export async function listStations(env: Env): Promise<{ id: string; lastmod: string }[]> {
   const { results } = await env.DB.prepare(
     `SELECT s.id,
-            max(s.updated_at, coalesce((SELECT max(e.updated_at) FROM evses e WHERE e.station_id = s.id), '')) AS lastmod
+            max(s.updated_at,
+                coalesce((SELECT max(e.updated_at) FROM evses e WHERE e.station_id = s.id), ''),
+                coalesce((SELECT max(p.approved_at) FROM photos p WHERE p.station_id = s.id AND p.status = 'published'), ''),
+                coalesce((SELECT max(sel.published_at) FROM selections sel WHERE sel.station_id = s.id), '')) AS lastmod
        FROM stations s
       WHERE s.status IN ${PUBLIC_SQL} AND s.source = 'nap'
       ORDER BY s.id`,
+  ).all<{ id: string; lastmod: string }>();
+  return results;
+}
+
+// Every location with a page a search engine should keep (a dissolved one is noindex).
+export async function listActiveLocations(env: Env): Promise<{ id: string; lastmod: string }[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT id, updated_at AS lastmod FROM locations WHERE status = 'active' ORDER BY id`,
   ).all<{ id: string; lastmod: string }>();
   return results;
 }

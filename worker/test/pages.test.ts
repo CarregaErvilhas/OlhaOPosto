@@ -110,6 +110,19 @@ test('sitemap lists both languages and escapes ids', () => {
   assert.ok(xml.includes('<loc>https://olhaoposto.ocarroeletrico.com/</loc></url>'));
 });
 
+test('sitemap lists locations and photo pages with their image', () => {
+  const xml = sitemapXml([], [{ id: 'HUB-w1', lastmod: '2000-01-02' }], [
+    { id: 'm1', station_id: 'S1', evse_compact: null, location_id: null, approved_at: '2000-01-03', panoramax_id: 'p1', is_main: 1 },
+    { id: 'o1', station_id: 'S1', evse_compact: null, location_id: null, approved_at: null, panoramax_id: 'p2', is_main: 0 },
+    { id: 'l1', station_id: 'S1', evse_compact: null, location_id: 'HUB-w1', approved_at: null, panoramax_id: 'p3', is_main: 1 },
+  ]);
+  assert.ok(xml.includes('xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"'));
+  assert.ok(xml.includes('<loc>https://olhaoposto.ocarroeletrico.com/en/locations/HUB-w1</loc><lastmod>2000-01-02</lastmod>'));
+  assert.ok(xml.includes('/p/m1</loc><lastmod>2000-01-03</lastmod><image:image><image:loc>https://pictures.ocarroeletrico.com/S1.jpg?v=m1</image:loc>'));
+  assert.ok(xml.includes('<image:loc>https://panoramax.ocarroeletrico.com/api/pictures/p2/sd.jpg</image:loc>'));
+  assert.ok(xml.includes('<image:loc>https://pictures.ocarroeletrico.com/HUB-w1.jpg?v=l1</image:loc>'));
+});
+
 test('ftsQuery: words as quoted prefixes, never FTS syntax', () => {
   assert.equal(ftsQuery('Lisboa'), '"Lisboa"*');
   assert.equal(ftsQuery('EZC-AMD-00051'), '"EZC"* AND "AMD"* AND "00051"*');

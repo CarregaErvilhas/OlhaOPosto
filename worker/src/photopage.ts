@@ -9,7 +9,7 @@
 // and the tag to copy. No bot and no automatic edit (Docs/plan.md, *OSM*).
 import { flagPath } from './flags.ts';
 import {
-  BRAND, esc, layout, osmEditUrl, PANORAMAX_URL, photoPath, shownPicture, socketAnchor, stationPath, type Lang,
+  BRAND, esc, layout, osmEditUrl, PANORAMAX_URL, photoPath, shownPicture, SITE, socketAnchor, stationPath, type Lang,
 } from './pages.ts';
 import { isPublic } from './types.ts';
 
@@ -17,6 +17,8 @@ export interface CreditRow {
   id: string;
   station_id: string;
   evse_compact: string | null;
+  // Set on a photo of a location, which is then its target.
+  location_id?: string | null;
   credit: string | null;
   taken_at: string | null;
   approved_at: string | null;
@@ -46,6 +48,23 @@ export async function getCredit(env: { DB: D1Database }, id: string): Promise<Cr
       WHERE p.id = ? AND p.status = 'published' AND p.origin = 'olhaoposto'`,
   ).bind(id).first<CreditRow>();
   return row && isPublic({ status: row.station_status }) ? row : null;
+}
+
+export type SitemapPhoto = Pick<CreditRow, 'id' | 'station_id' | 'evse_compact' | 'location_id' | 'approved_at' | 'panoramax_id' | 'is_main'>;
+
+// Every photo with a credit page (same conditions as getCredit), for the sitemap.
+export async function listSitemapPhotos(env: { DB: D1Database }): Promise<SitemapPhoto[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT p.id, p.station_id, p.evse_compact, p.location_id, p.approved_at, p.panoramax_id,
+            EXISTS (SELECT 1 FROM selections sel
+                     WHERE sel.target = coalesce(p.location_id, p.evse_compact, p.station_id)
+                       AND sel.photo_id = p.id AND sel.published_at IS NOT NULL) AS is_main,
+            s.status AS station_status
+       FROM photos p JOIN stations s ON s.id = p.station_id
+      WHERE p.status = 'published' AND p.origin = 'olhaoposto'
+      ORDER BY p.id`,
+  ).all<SitemapPhoto & { station_status: string }>();
+  return results.filter((r) => isPublic({ status: r.station_status }));
 }
 
 // osmEditUrl lives in pages.ts (the station page uses it too).
@@ -115,9 +134,9 @@ const dateOf = (r: CreditRow) => (r.taken_at ?? r.approved_at ?? r.created_at ??
 
 // The sizes in pictures.* exist only for the main photo of a target. Any other
 // published photo is shown from Panoramax, which serves it publicly once approved.
-export const creditImage = (r: CreditRow) =>
+export const creditImage = (r: SitemapPhoto) =>
   r.is_main
-    ? shownPicture(r.evse_compact ?? r.station_id, '', r.id)
+    ? shownPicture(r.location_id ?? r.evse_compact ?? r.station_id, '', r.id)
     : r.panoramax_id ? `${PANORAMAX_URL}/api/pictures/${encodeURIComponent(r.panoramax_id)}/sd.jpg` : null;
 
 export function creditPage(lang: Lang, r: CreditRow): string {
@@ -180,8 +199,22 @@ export function creditPage(lang: Lang, r: CreditRow): string {
     </div>
   </div>
 </div>`;
+  // Google Images shows the licence and where to get it from this.
+  const jsonld = image
+    ? JSON.stringify({
+      '@context': 'https://schema.org',
+      '@type': 'ImageObject',
+      contentUrl: image,
+      license: deed,
+      acquireLicensePage: SITE + here,
+      creditText: attribution,
+      creator: { '@type': 'Person', name: credit },
+      copyrightNotice: `© ${credit}`,
+    }).replace(/</g, '\\u003c')
+    : undefined;
   return layout({
     lang,
+    jsonld,
     title: `${t.title(target)} · ${BRAND}`,
     description: t.desc(credit, target),
     path: here,

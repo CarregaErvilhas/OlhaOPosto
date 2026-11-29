@@ -10,6 +10,7 @@ import { getStation } from '../src/data.ts';
 import worker from '../src/index.ts';
 import { getLocation } from '../src/locations.ts';
 import { lostTargets } from '../src/mains.ts';
+import { decide, queueHtml } from '../src/moderation.ts';
 import { movePhoto } from '../src/move.ts';
 import { movePlacePhotos, placePhotosHtml } from '../src/placephotos.ts';
 import { awardApproval, type PointsDb } from '../src/points.ts';
@@ -151,6 +152,35 @@ test('the location page: its photos, the static link, and Panoramax allowed only
   assert.match(res.headers.get('content-security-policy') ?? '', /img-src 'self' https:\/\/panoramax\.ocarroeletrico\.com/);
   w.db.sql.exec(`UPDATE photos SET status = 'hidden' WHERE id = '${ENTRANCE}'`);
   assert.doesNotMatch((await get()).headers.get('content-security-policy') ?? '', /panoramax/);
+});
+
+test('the queue moves a photo to another station of the same location, never elsewhere', async () => {
+  const { db, env, fetcher, row } = world();
+  const PENDING = '44444444-5555-6666-7777-888888888888';
+  const SITE = 'https://olhaoposto.ocarroeletrico.com';
+  db.sql.exec(`
+    INSERT INTO stations (id, code, opc, operator, name, lat, lon, status, updated_at) VALUES
+      ('EZC-PRT-00001', 'PRT-00001', 'EZC3', 'EZ', 'Longe', 41.1, -8.6, 'active', 'x');
+    INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES ('${await tokenHash('t')}', 'mod', 'x', '2999-01-01');
+    INSERT INTO photos (id, station_id, uploader_id, panoramax_set, panoramax_id, credit, status, created_at) VALUES
+      ('${PENDING}', '${S}', 'ana', 's4', 'pic-4', 'Ana', 'pending', 'x');`);
+  const cookie = '__Host-oop_session=t';
+  const html = await (await queueHtml('pt', new Request(`${SITE}/admin/fila`, { headers: { cookie } }), env as never, {})).text();
+  assert.match(html, /<select id="station-[^"]+" name="station"><option value="EZC-AMD-00051" selected>Posto \(EZC-AMD-00051\)<\/option><option value="EZC-AMD-00052">Posto 2 \(EZC-AMD-00052\)<\/option><\/select>/);
+  assert.doesNotMatch(html, /EZC-PRT-00001/);
+  const post = (station: string) => decide(new Request(`${SITE}/admin/decidir`, {
+    method: 'POST', headers: { origin: SITE, cookie },
+    body: new URLSearchParams({ photo: PENDING, action: 'approve', lang: 'pt', category: 'posto', station }),
+  }), env as never, fetcher, NOW);
+  // Somewhere else: refused, nothing moved, still pending.
+  assert.match((await post('EZC-PRT-00001')).headers.get('location') ?? '', /erro=move_other_place/);
+  assert.equal(row(PENDING).station_id, S);
+  // The other station of the hub: moved, then approved.
+  const ok = await post(S2);
+  assert.match(ok.headers.get('location') ?? '', /mudou=posto/);
+  assert.equal(row(PENDING).station_id, S2);
+  const st = db.sql.prepare('SELECT status FROM photos WHERE id = ?').get(PENDING) as { status: string };
+  assert.equal(st.status, 'published');
 });
 
 test('«Fotos de um local ou posto»: a column per category, the main photos marked, several moved at once', async () => {

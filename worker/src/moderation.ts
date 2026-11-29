@@ -72,6 +72,8 @@ const T = {
     category: 'Categoria',
     socketPick: 'Tomada',
     allPhotos: 'Fotos publicadas aqui',
+    stationPick: 'Posto',
+    stationChange: 'Muda de posto, no mesmo local.',
     partPick: 'Parte',
     location: 'Local',
     partChange: 'Muda de parte.',
@@ -127,6 +129,8 @@ const T = {
     category: 'Category',
     socketPick: 'Socket',
     allPhotos: 'Published photos here',
+    stationPick: 'Station',
+    stationChange: 'Another station, same location.',
     partPick: 'Part',
     location: 'Location',
     partChange: 'Another part.',
@@ -197,6 +201,14 @@ export interface QueueRow {
   location_name?: string | null;
 }
 
+// Another station of the same location (the hub, else the station area) as
+// a queued photo's station: the photo can move there (src/move.ts).
+export interface QueueSibling {
+  location_id: string;
+  id: string;
+  name: string | null;
+}
+
 // A socket of a queued photo's station, for the category's socket choice.
 export interface QueueSocket {
   station_id: string;
@@ -213,16 +225,34 @@ const fill = (s: string, vars: Record<string, string>) => s.replace(/\{(\w+)\}/g
 // button's words in step with the choice, and adds the 1–4 shortcuts;
 // without it the form still sends the choice. «Local» needs the station to
 // be in a location, and asks for the part.
-function approveForm(lang: Lang, r: QueueRow, sockets: QueueSocket[]): string {
+function approveForm(lang: Lang, r: QueueRow, sockets: QueueSocket[], siblings: QueueSibling[] = []): string {
   const t = T[lang];
   const cur = categoryOf(r) as Movable;
   const id = esc(r.id);
   const known = sockets.some((x) => x.evse_compact === r.evse_compact);
+  // The photo's own station first; with other stations of the location, the
+  // sockets go in a group per station.
+  const others = siblings.filter((x) => x.id !== r.station_id);
+  const nameOf = (sid: string) => (sid === r.station_id ? r.station_name : others.find((x) => x.id === sid)?.name) ?? sid;
+  const option = (x: QueueSocket) => `<option value="${esc(x.evse_compact)}"${x.evse_compact === r.evse_compact ? ' selected' : ''}>` +
+    esc([x.evse_id ?? x.evse_compact, x.connector, x.max_kw ? `${x.max_kw} kW` : null].filter(Boolean).join(' · ')) + '</option>';
+  const own = sockets.filter((x) => x.station_id === r.station_id);
+  const grouped = others.length
+    ? [r.station_id, ...others.map((x) => x.id)].map((sid) => {
+      const of = sockets.filter((x) => x.station_id === sid);
+      return of.length ? `<optgroup label="${esc(nameOf(sid))}">${of.map(option).join('')}</optgroup>` : '';
+    }).filter(Boolean)
+    : own.map(option);
   const options = [
     ...(r.evse_compact && !known ? [`<option value="${esc(r.evse_compact)}" selected>${esc(r.evse_compact)}</option>`] : []),
-    ...sockets.map((x) => `<option value="${esc(x.evse_compact)}"${x.evse_compact === r.evse_compact ? ' selected' : ''}>` +
-      esc([x.evse_id ?? x.evse_compact, x.connector, x.max_kw ? `${x.max_kw} kW` : null].filter(Boolean).join(' · ')) + '</option>'),
+    ...grouped,
   ];
+  const stationSelect = others.length
+    ? `<p class="queue-socket queue-station"><label for="station-${id}">${t.stationPick}</label> <select id="station-${id}" name="station">` +
+      [r.station_id, ...others.map((x) => x.id)].map((sid) =>
+        `<option value="${esc(sid)}"${sid === r.station_id ? ' selected' : ''}>${esc(nameOf(sid))} (${esc(sid)})</option>`).join('') +
+      '</select></p>'
+    : '';
   const where = r.location_id ?? r.st_location ?? null;
   const cards = MOVABLE.map((c, i) => {
     const off = (c === 'tomada' && options.length === 0) || (c === 'local' && !where);
@@ -231,11 +261,12 @@ function approveForm(lang: Lang, r: QueueRow, sockets: QueueSocket[]): string {
   }).join('');
   const part = r.part ?? 'overview';
   const parts = PARTS.map((x) => `<option value="${x}"${x === part ? ' selected' : ''}>${PART_NAME[x][lang]}</option>`).join('');
-  return `<form method="post" action="${DECIDE_ACTION}" class="approve-form" data-category="${cur}" data-socket="${esc(r.evse_compact ?? '')}" data-part="${esc(r.part ?? '')}">` +
+  return `<form method="post" action="${DECIDE_ACTION}" class="approve-form" data-category="${cur}" data-socket="${esc(r.evse_compact ?? '')}" data-part="${esc(r.part ?? '')}" data-station="${esc(r.station_id)}">` +
     `<input type="hidden" name="photo" value="${id}">` +
     `<input type="hidden" name="action" value="approve">` +
     `<input type="hidden" name="lang" value="${lang}">` +
     `<fieldset class="queue-cat"><legend>${t.category}</legend><div class="choices cat-cards">${cards}</div></fieldset>` +
+    stationSelect +
     (options.length ? `<p class="queue-socket"><label for="socket-${id}">${t.socketPick}</label> <select id="socket-${id}" name="socket">${options.join('')}</select></p>` : '') +
     (where ? `<p class="queue-socket queue-part"><label for="part-${id}">${t.partPick}</label> <select id="part-${id}" name="part">${parts}</select>` +
       ` <a href="${locationPath(lang, where)}" target="_blank" rel="noopener">${esc(r.location_name ?? where)}</a></p>` : '') +
@@ -243,7 +274,7 @@ function approveForm(lang: Lang, r: QueueRow, sockets: QueueSocket[]): string {
     `<button type="submit" class="button" data-approve>${t.approve}</button></form>`;
 }
 
-function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = []): string {
+function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = [], siblings: QueueSibling[] = []): string {
   const t = T[lang];
   const building = r.station_source === 'osm' ? `<p class="notice">${t.building}</p>` : '';
   const warn = building + (r.distance_m === null
@@ -265,7 +296,7 @@ function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = []): string {
 <p><strong>${t.sentBy}:</strong> <span lang="">${esc(r.credit ?? '—')}</span> · <strong>${t.sentAt}:</strong> ${esc(r.created_at.slice(0, 16).replace('T', ' '))}</p>
 <p><strong>${t.takenAt}:</strong> ${esc(r.taken_at ? r.taken_at.slice(0, 16).replace('T', ' ') : t.unknown)} · <strong>${t.gps}:</strong> ${gps}</p>
 ${warn}
-<div class="queue-actions">${approveForm(lang, r, sockets)}</div>
+<div class="queue-actions">${approveForm(lang, r, sockets, siblings)}</div>
 <form method="post" action="${DECIDE_ACTION}" class="reject-form">
 <input type="hidden" name="photo" value="${esc(r.id)}">
 <input type="hidden" name="action" value="reject">
@@ -293,6 +324,7 @@ export interface QueueView {
   // Pending photos per category, for the filter.
   counts?: Partial<Record<Movable, number>>;
   sockets?: QueueSocket[];
+  siblings?: QueueSibling[];
 }
 
 function filterNav(lang: Lang, filter: Movable | null, counts: Partial<Record<Movable, number>>): string {
@@ -320,12 +352,17 @@ export function queuePage(lang: Lang, rows: QueueRow[], p: QueueView): string {
       order: MOVABLE,
       names: Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].name[lang]])),
       effects: Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].effect[lang]])),
-      keep: t.keep, change: t.change, socketChange: t.socketChange, partChange: t.partChange, approve: t.approve, approveAs: t.approveAs,
+      keep: t.keep, change: t.change, socketChange: t.socketChange, partChange: t.partChange, stationChange: t.stationChange, approve: t.approve, approveAs: t.approveAs,
     };
     parts.push(`<script type="application/json" id="queue-msg">${JSON.stringify(msg).replace(/</g, '\\u003c')}</script>`);
     parts.push(`<p class="hint">${t.keys}</p>`);
     const sockets = p.sockets ?? [];
-    parts.push(rows.map((r) => card(lang, r, sockets.filter((x) => x.station_id === r.station_id))).join('\n'));
+    const siblings = p.siblings ?? [];
+    parts.push(rows.map((r) => {
+      const sib = r.st_location ? siblings.filter((x) => x.location_id === r.st_location) : [];
+      const ids = new Set([r.station_id, ...sib.map((x) => x.id)]);
+      return card(lang, r, sockets.filter((x) => ids.has(x.station_id)), sib);
+    }).join('\n'));
     if (rows.length >= QUEUE_LIMIT) parts.push(`<p class="muted">${t.more(QUEUE_LIMIT)}</p>`);
   }
   // Targets that lost their main photo, to choose the next one (src/mains.ts).
@@ -388,7 +425,15 @@ export async function queueHtml(lang: Lang, request: Request, env: PhotoEnv, hea
     `SELECT ${categorySql('p')} AS category, COUNT(*) AS n FROM photos p WHERE p.status = 'pending' GROUP BY 1`,
   ).all<{ category: Movable; n: number }>();
   const rows = results ?? [];
-  const stations = [...new Set(rows.map((r) => r.station_id))];
+  // The other stations of each photo's location (stations_location index):
+  // a few per location, and their sockets below.
+  const locs = [...new Set(rows.map((r) => r.st_location).filter((x): x is string => !!x))];
+  const siblings = locs.length
+    ? (await db(env).prepare(
+      `SELECT location_id, id, name FROM stations WHERE location_id IN (${locs.map(() => '?').join(', ')}) ORDER BY location_id, name, id`,
+    ).bind(...locs).all<QueueSibling>()).results ?? []
+    : [];
+  const stations = [...new Set([...rows.map((r) => r.station_id), ...siblings.map((x) => x.id)])];
   const sockets = stations.length
     ? (await db(env).prepare(
       `SELECT station_id, evse_compact, evse_id, connector, max_kw FROM evses
@@ -404,6 +449,7 @@ export async function queueHtml(lang: Lang, request: Request, env: PhotoEnv, hea
     filter,
     counts: Object.fromEntries((byCategory ?? []).map((r) => [r.category, r.n])),
     sockets,
+    siblings,
     moved: url.searchParams.get('mudou'),
     ok: url.searchParams.get('ok') ?? undefined,
     error: url.searchParams.get('erro') ?? undefined,
@@ -467,13 +513,17 @@ export async function decide(request: Request, env: PhotoEnv, fetcher: Fetch = f
   if (isMovable(category)) {
     const socket = form.get('socket');
     const formPart = form.get('part');
+    const station = form.get('station');
     const part = category === 'local' && isPart(formPart) ? formPart : undefined;
     // «Local»: movePhoto's default, the photo's own location while its
     // station is still in it, else the station's location now.
     const target = category === 'tomada' ? (typeof socket === 'string' ? socket : '')
-      : category === 'local' ? undefined : photo.station_id;
+      : category === 'local' ? undefined
+      // Another station of the same location; movePhoto refuses any other.
+      : typeof station === 'string' && station ? station : photo.station_id;
     const same = category === categoryOf(photo)
       && (category !== 'tomada' || target === photo.evse_compact)
+      && (category === 'tomada' || category === 'local' || target === photo.station_id)
       && (category !== 'local' || (part ?? 'overview') === photo.part);
     if (!same) {
       const m = await movePhoto(env, user, id, { category, target, part }, fetcher, now);

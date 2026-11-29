@@ -115,9 +115,8 @@ O **local** de um posto é o nível de cima que existir: o hub, ou a estação q
 
 O que é cada nível, os membros, o nome, como se corrige e o que quem lê o modelo pode esperar está no [`Docs/hubs.md` do Architecture](https://github.com/CarregaErvilhas/Architecture/blob/main/Docs/hubs.md), a cópia única do grupo. Só o NAP dashboard decide os locais (`stationAreas` e `hubs` no modelo da rede). O olh'o'posto não os define nem edita os nomes; esta secção é a parte dele.
 
-O import, a tabela `locations`, a página `/locais/{id}`, a API, o `get_location` as fotos do local (a principal, o link estático, a etiqueta `OlhaOPosto|location`, os pontos) e os locais que se desfazem já estão feitos ([`arquitetura.md`](arquitetura.md#locais)). Falta:
+O import, a tabela `locations`, a página `/locais/{id}`, a API, o `get_location` as fotos do local (a principal, o link estático, a etiqueta `OlhaOPosto|location`, os pontos), os locais que se desfazem e as fotos de cada parte na página já estão feitos ([`arquitetura.md`](arquitetura.md#locais)). Do lado do olh'o'posto não falta nada; o que falta das fotos dos locais está em *Categorias das fotos*.
 
-- **Página `/locais/{id}`:** separar «Como encontrar os carregadores» (a entrada e a sinalética) da vista geral, e listar as fotos que faltam.
 
 ## Categorias das fotos
 

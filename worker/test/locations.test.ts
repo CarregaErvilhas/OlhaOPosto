@@ -227,6 +227,23 @@ test('the API and the page show a hub with its zones', async () => {
   assert.match(await en.text(), /Part of <a href="\/en\/locations\/HUB-w100">/);
 });
 
+test('the location page shows how to find the chargers apart, and the photos still missing', async () => {
+  const db = world();
+  importInto(db);
+  let page = await (await get(db, '/locais/EST-w200')).text();
+  assert.match(page, /Fotos que faltam: Vista geral, Entrada, Sinalética\./);
+  assert.doesNotMatch(page, /Como encontrar os carregadores/);
+  db.sql.exec(`INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('ana', 2, 'Ana', 'contributor', 'x', 'x');
+    INSERT INTO photos (id, station_id, location_id, part, uploader_id, panoramax_set, panoramax_id, credit, status, created_at, approved_at) VALUES
+      ('00000000-0000-4000-8000-000000000002', 'EDP-LSB-00001', 'EST-w200', 'entrance', 'ana', 's', 'pe', 'Ana', 'published', 'x', 'x');`);
+  page = await (await get(db, '/locais/EST-w200')).text();
+  assert.match(page, /<h3>Como encontrar os carregadores<\/h3>\s*<ul class="recent-photos"[^>]*><li><a href="\/p\/00000000-0000-4000-8000-000000000002"/);
+  assert.match(page, /Fotos que faltam: Vista geral, Sinalética\./);
+  // A dissolved location takes no photos: no list.
+  importInto(db, feed([], []));
+  assert.doesNotMatch(await (await get(db, '/locais/EST-w200')).text(), /Fotos que faltam/);
+});
+
 test('a station says where it is; unknown and malformed ids are 404', async () => {
   const db = world();
   importInto(db);

@@ -166,6 +166,38 @@ export function openApiSpec() {
             ...FORBIDDEN_TOKEN,
           },
         },
+        patch: {
+          tags: ['Write'],
+          operationId: 'movePhoto',
+          summary: 'Move a photo to another category or target',
+          description:
+            'Moderators and admins only, scope `photos:write`. Fixes what a photo shows (`category`) or the station or socket it is of (`target`), within the same station or another station of the same location; a photo of somewhere else is removed instead (`wrong_station`). ' +
+            'A main photo of a target the photo no longer stands for leaves it (its static links answer 404 and the target shows in «Sem foto principal»); a published photo becomes the main photo of a new target that has none. The author sees the corrected category on their uploads page.',
+          security: AUTH,
+          parameters: [idParam('id', 'Photo id.', '3f2b8d3e-0f0a-4c55-9c44-0a1c1b8d9e10')],
+          requestBody: {
+            required: true,
+            content: { 'application/json': { schema: { type: 'object', required: ['category'], properties: {
+              category: { enum: ['posto', 'tomada', 'chapa'], description: '`posto`: the station in general; `tomada`: one socket; `chapa`: the rating plate.' },
+              target: { type: 'string', maxLength: 80, description: 'Station id for `posto` and `chapa`, EVSE code (with or without `*`) for `tomada`. Default: where the photo is now.' },
+            } } } },
+          },
+          responses: {
+            200: json({ type: 'object', properties: {
+              moved: { const: true }, category: str, station: str, socket: nstr,
+              lost: { type: 'array', items: str, description: 'Targets whose main photo this was and no longer is.' },
+              published: { type: 'array', items: str, description: 'Targets it is now the main photo of.' },
+              tagsPending: { type: 'boolean', description: 'Panoramax did not take the new tags yet; they are retried.' },
+              storageError: { type: 'boolean', description: 'The old static copies could not be deleted; they keep showing this photo until a moderator chooses the next main photo.' },
+              mainError: { type: 'boolean', description: 'Becoming the main photo of the new target failed; choose it by hand.' },
+            } }, 'Moved.'),
+            400: err('`bad_body`, `bad_category`, `bad_target` or `other_place`.'),
+            404: err('`not_found`.'),
+            409: err('`unchanged`, or `ambiguous_target` with `candidates` (station ids) when the NAP repeats the socket code.'),
+            503: err('`unavailable`: the database refused the change (its daily limit). Nothing changed; repeat later.'),
+            ...FORBIDDEN_TOKEN,
+          },
+        },
       },
       '/photos': {
         post: {
@@ -309,7 +341,7 @@ export function openApiSpec() {
             location: nullable({ type: 'object', properties: { id: str, name: nstr, page: str }, description: 'The hub, else the charging station, the station belongs to: `GET /locations/{id}`.' }),
             lifecycle: { const: 'construction', description: 'Only on stations under construction (id OSM-w… or OSM-n…, from OpenStreetMap, not in the NAP yet). They do not charge, have no sockets and no static link; they merge into their NAP station later and the old id answers 301.' },
             codes: { type: 'array', items: str, description: 'Under construction only: the MOBI.E codes in the OSM tags.' },
-            photos: { type: 'array', description: 'The other published photos, the ones that are not a main photo (for a station under construction, all of them). No static link: the thumbnail is on Panoramax, the page is the photo\'s credit page.', items: { type: 'object', properties: { id: str, kind: { enum: ['photo', 'plate'] }, socket: nstr, credit: nstr, license: str, attribution: str, page: str, thumb: str } } },
+            photos: { type: 'array', description: 'The other published photos, the ones that are not a main photo (for a station under construction, all of them). No static link: the thumbnail is on Panoramax, the page is the photo\'s credit page.', items: { type: 'object', properties: { id: str, kind: { enum: ['photo', 'plate'] }, category: { enum: ['posto', 'tomada', 'chapa'] }, socket: nstr, credit: nstr, license: str, attribution: str, page: str, thumb: str } } },
           },
         },
         Evse: {
@@ -333,6 +365,7 @@ export function openApiSpec() {
           properties: {
             id: str, origin: { type: 'string', description: '`olhaoposto` for photos sent here; `osm_panoramax` or `commons` for a reference to a photo that lives there (no copy here: `sizes.thumb` only, no credit page, no removal request).' },
             kind: { enum: ['photo', 'plate'], description: '`plate`: a charger\'s rating plate (model, serial, rated V/A/kW). Gallery only: never a main photo, no static link.' },
+            category: { enum: ['posto', 'tomada', 'chapa'], description: 'What it shows: the station in general, one socket, or the rating plate (`kind` `plate`).' },
             target: { type: 'string', description: 'Station id, or the compact EVSE code of the socket.' },
             socket: nstr,
             station: { type: 'object', properties: { id: str, code: nstr, name: nstr, operator: ref('Operator'), municipality: nstr, lat: num, lon: num } },

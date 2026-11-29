@@ -109,6 +109,7 @@ A lista de postos válidos vem do NAP (fonte oficial): mais de 8 900 locais e 19
 | `sessions` | `token_hash` (PK, SHA-256 do *cookie*), `user_id` (FK), `created_at`, `expires_at` | Uma cópia da tabela não abre sessões. As expiradas saem no login seguinte |
 | `photos` | `id` (UUID), `origin`, `station_id` (FK), `evse_compact` (nulo = foto geral), `kind` (`photo` ou `plate`, a chapa de um carregador; ver *Chapas*), `uploader_id` (FK), `panoramax_set`, `panoramax_id`, `taken_at`, `exif_lat`, `exif_lon`, `distance_m`, `license`, `credit`, `author_tag_old`, `external_ref`, `external_src`, `source_url`, `status` (`uploading`, `failed`, `pending`, `published`, `hidden`, `removed`), `approved_by`, `approved_at`, `refusal_reason`, `refusal_note`, `refused_by`, `created_at` | Uma linha por envio. O GPS do EXIF é só para a moderação, nunca publicado. `uploading` e `failed` são envios a meio ou falhados. `author_tag_old`: a etiqueta de autor que falta trocar no Panoramax depois de uma mudança de crédito. As linhas de `origin` `osm_panoramax` ou `commons` são fotos externas (*Fotos externas*, abaixo), só referências, sem `uploader_id` |
 | `selections` | `target` (PK), `station_id` (FK), `photo_id` (FK), `chosen_by`, `chosen_at`, `published_at`, `credit_pending` | Qual foto cada link estático serve. `INSERT OR IGNORE` torna a primeira aprovação atómica. `credit_pending`: as três cópias ainda têm o crédito antigo no XMP. `lost_at` marca um alvo que perdeu a principal (migração `0015`), para o distinguir de um que nunca teve |
+| `photo_moves` | `id`, `photo_id` (FK), `from_category`, `from_station`, `from_socket`, `to_category`, `to_station`, `to_socket`, `moved_by` (FK), `moved_at`, `tags_synced_at` | Uma linha por foto movida por um moderador (*Categorias das fotos*, abaixo; migração `0023`). Alimenta o histórico de decisões e o «Categoria corrigida» do autor; `tags_synced_at` nulo quer dizer que as etiquetas do Panoramax ainda não mudaram e o *cron* tenta de novo |
 | `purge_queue` | `url` (PK), `queued_at`, `attempts`, `last_error` | Links estáticos cuja cópia antiga ainda está na cache do `pictures.*`: uma troca da principal cuja purga falhou (migração `0020`, que também pôs na fila, uma vez, todos os links com principal). O *cron* tenta de novo até a Cloudflare aceitar |
 | `station_aliases` | `old_id` (PK), `new_id` (FK), `created_by`, `created_at` | Re-keys do NAP: o link antigo responde `301` para o novo |
 | `points` | `id` (autoincrement), `user_id` (FK), `photo_id` (FK), `points`, `reason` (`approved`, `first_photo`, `refresh`), `month`, `created_at` | Gamificação (*Pontos e ranking*, abaixo). Uma linha por atribuição; só contam as de fotos `published` |
@@ -198,6 +199,27 @@ A chapa de um carregador é a placa de características: modelo, número de sér
 - **Galeria:** a página do posto mostra-as em «Chapas», à parte das «Outras fotos»; a API e o MCP trazem-nas em `photos` com `kind: "plate"`, e o `photos.json` também. Várias por posto. Na página de moderação do posto têm secção própria e só se removem (com motivo: duplicada, qualidade fraca…).
 - **Pontos:** contam como um alvo à parte das fotos do mesmo posto (a regra dos 30 dias e a primeira foto do alvo olham para o `kind`).
 
+## Categorias das fotos
+
+Uma foto tem uma categoria, que diz o que mostra e a que alvo pertence. A lista está em `src/categories.ts` (nome em pt e en, ícone, cor, nível do alvo e se pode ser principal), como os motivos de recusa em `src/reasons.ts`:
+
+| Categoria | Alvo | Pode ser principal |
+| --- | --- | --- |
+| `posto` | o posto | Sim |
+| `tomada` | a tomada (código EVSE); também o posto, se ele não tiver principal | Sim |
+| `chapa` | o posto (ver *Chapas*) | Nunca |
+
+A categoria **não é uma coluna**: vem das que já dizem onde a foto está. `kind = 'plate'` é `chapa`, um `evse_compact` preenchido é `tomada`, o resto é `posto`. Assim nada pode discordar, e uma categoria nova não obriga a reconstruir a tabela `photos` (o que gastaria escritas da D1). A API e o MCP trazem `category` em cada foto, ao lado do `kind`. A categoria `local` (a vista geral de um hub ou estação) já está na lista e entra com os links estáticos dos locais (`Docs/plan.md`).
+
+**Mover uma foto** (`src/move.ts`, `movePhoto`): um moderador muda a categoria ou o alvo de uma foto que está à espera, publicada ou oculta, com `PATCH /api/v1/photos/{id}` (`{"category", "target"}`, *scope* `photos:write`) ou a ferramenta MCP `move_photo`. Antes, uma foto na categoria errada era recusada com `wrong_station` e enviada outra vez. O que acontece:
+
+- **Só dentro do mesmo sítio:** o mesmo posto, ou outro posto do mesmo local (`stations.location_id`). O Panoramax guarda a posição do primeiro posto, e uma foto de outro sítio continua a ser recusada com `wrong_station`. Um código de tomada que o NAP repete em vários postos resolve-se pelo posto da foto ou pelo seu local; se não der, a resposta é `409 ambiguous_target` com os postos candidatos.
+- **As principais que deixa:** se a foto era a principal de um alvo que já não representa, as três cópias saem do R2, os URLs são purgados (ou vão para a `purge_queue`) e o alvo passa a «Sem foto principal», como numa remoção. Uma foto de tomada movida para outra tomada do mesmo posto continua a principal do posto. A D1 muda primeiro, numa só transação: se a recusar (o limite diário de escritas), nada muda e a resposta é `503 unavailable`. Se depois o R2 falhar, a resposta diz `storageError` e as cópias antigas continuam a mostrar esta foto até um moderador escolher a próxima principal, que escreve por cima das mesmas chaves.
+- **As principais que ganha:** uma foto publicada passa a principal de um alvo novo que não tenha nenhuma, como numa aprovação (`publishMain`).
+- **Panoramax:** as etiquetas `OlhaOPosto|site`, `OlhaOPosto|kind` e `osm|ref:EU:EVSE` mudam logo; o que falhar fica em `photo_moves` e o *cron* repete, por ordem, cada foto à espera da sua mudança anterior.
+- **Pontos:** ficam com a foto. O ranking soma as fotos publicadas, e as regras da primeira foto e dos 30 dias leem onde a foto está agora.
+- **Registo:** cada mudança fica em `photo_moves`, aparece no histórico de decisões («Movida», com a categoria antes e depois) e o autor vê «Categoria corrigida para X» em «Os meus envios».
+
 ## Fotos externas
 
 Há postos com uma foto que alguém pôs no OSM (`panoramax=`, `wikimedia_commons=`, `image=`, pelo MapComplete ou à mão) e que ninguém enviou pelo olh'o'posto. O NAP dashboard já as recolhe (`charger_photos.py`) e publica cada miniatura em `postos.ocarroeletrico.com/photos/`. O import dos postos (`scripts/import-stations.ts`, [`cloudflare.md`](cloudflare.md)) lê o `photos` de cada posto do feed e guarda-as em `photos` **só como referência** (migração `0017`):
@@ -261,6 +283,7 @@ As ferramentas (`src/mcp.ts`, descrições em inglês) chamam as mesmas funçõe
 | `set_primary_photo` | Escolher a foto principal, como o `PUT /api/v1/selections/{target}` | `selections:write` e conta de moderador ou administrador |
 | `get_photo` | Uma foto, como o `GET /api/v1/photos/{id}` (`getPhoto`) | — |
 | `delete_photo` | Retirar uma foto, como o `DELETE /api/v1/photos/{id}` (`deletePhoto`): a própria, ou a de outra pessoa por um moderador, com motivo | `photos:write` |
+| `move_photo` | Mudar a categoria ou o alvo de uma foto, como o `PATCH /api/v1/photos/{id}` (`movePhoto`, *Categorias das fotos*); só moderadores e administradores | `photos:write` |
 
 **Quem chama** (`src/oauth.ts`, `src/mcpauth.ts`):
 

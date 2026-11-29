@@ -347,7 +347,7 @@ async function purge(env: PublishEnv, files: string[], fetcher: Fetch): Promise<
   return error.slice(0, 500);
 }
 
-async function queuePurge(env: PublishEnv, urls: string[], now: Date): Promise<void> {
+export async function queuePurge(env: PublishEnv, urls: string[], now: Date): Promise<void> {
   for (const url of urls) {
     await db(env).prepare(`INSERT OR IGNORE INTO purge_queue (url, queued_at) VALUES (?, ?)`)
       .bind(url, now.toISOString()).run();

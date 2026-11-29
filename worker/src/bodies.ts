@@ -1,6 +1,7 @@
 // The JSON shapes of stations, sockets and search results, shared by the REST
 // API (src/index.ts) and the MCP server (src/mcp.ts), so both say the same
 // thing about a station and its photos (Docs/api.md).
+import { categoryOf } from './categories.ts';
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, photoPath, socketAnchor, stationPath } from './pages.ts';
 import { locationPath } from './locations.ts';
 import { photoLink } from './photolinks.ts';
@@ -36,7 +37,7 @@ export function stationBody(found: { station: StationRow; points: PointRow[]; ma
     // station under construction has none, so all of its photos): no static
     // link, Panoramax's thumbnail and the credit page.
     photos: own.map((p) => ({
-      id: p.id, kind: p.kind ?? 'photo', socket: p.evse_compact ?? null, credit: p.credit, license: 'CC-BY-SA-4.0',
+      id: p.id, kind: p.kind ?? 'photo', category: categoryOf(p), socket: p.evse_compact ?? null, credit: p.credit, license: 'CC-BY-SA-4.0',
       attribution: `© ${p.credit ?? BRAND}, CC BY-SA 4.0, via ${BRAND}`,
       page: SITE + photoPath('pt', p.id),
       thumb: `${PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}/thumb.jpg`,

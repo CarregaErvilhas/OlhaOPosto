@@ -26,6 +26,8 @@ import { MAX_BODY, submitPhoto } from './photos.ts';
 import { PHOTO_ID, deletePhoto, getPhoto } from './photoapi.ts';
 import type { TakedownEnv } from './takedown.ts';
 import { REASONS } from './reasons.ts';
+import { MOVABLE } from './categories.ts';
+import { movePhoto } from './move.ts';
 import { ranking, type PointsDb } from './points.ts';
 import { chooseMain, type PublishEnv } from './publish.ts';
 import { canChooseMain, type Scope } from './tokens.ts';
@@ -60,6 +62,7 @@ export const WRITE_TOOLS: Record<string, Scope> = {
   submit_photo: 'photos:write',
   set_primary_photo: 'selections:write',
   delete_photo: 'photos:write',
+  move_photo: 'photos:write',
 };
 
 // Who is calling: null when nobody signed in.
@@ -476,6 +479,29 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
     if ('content' in who) return who;
     const r = await deletePhoto(env, who.user, id, { reason, note }, fetcher, now());
     return 'ok' in r ? ok({ removed: true }) : fail(r.error);
+  });
+
+  server.registerTool('move_photo', {
+    title: 'Move a photo to another category or target',
+    description: 'Moderators only (needs photos:write), as PATCH /api/v1/photos/{id}: fix the category of a photo '
+      + '(posto: the station in general; tomada: one socket; chapa: the rating plate) or the station or socket it is of, '
+      + 'within the same station or another station of the same location. A photo of somewhere else is refused instead (delete_photo, wrong_station). '
+      + 'A main photo of a target it no longer stands for leaves it, and a published photo becomes the main photo of a new target that has none.',
+    inputSchema: z.object({
+      id: z.string().regex(PHOTO_ID).describe('Photo id.'),
+      category: z.enum(MOVABLE).describe('What the photo shows.'),
+      target: z.string().max(80).optional().describe('Station id for posto and chapa, EVSE code for tomada. Default: where the photo is now.'),
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, async ({ id, category, target }) => {
+    const who = signedIn(caller, 'photos:write');
+    if ('content' in who) return who;
+    const r = await movePhoto(env, who.user, id, { category, target }, fetcher, now());
+    if ('ok' in r) {
+      const { ok: _, ...moved } = r;
+      return ok({ moved: true, ...moved });
+    }
+    return fail(r.error, undefined, r.candidates ? { candidates: r.candidates } : {});
   });
 
   return server;

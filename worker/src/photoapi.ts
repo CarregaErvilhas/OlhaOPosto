@@ -7,6 +7,7 @@
 //
 // Public reads show a photo only once it is published. Its author, and
 // moderators, can also read the others they may act on, with the status.
+import { categoryOf } from './categories.ts';
 import { currentUser, type SessionUser } from './auth.ts';
 import { canModerate } from './moderation.ts';
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, photoPath, socketAnchor, stationPath } from './pages.ts';
@@ -101,6 +102,7 @@ function externalPhoto(r: PhotoRow) {
     id: r.id,
     origin: r.origin,
     kind: 'photo',
+    category: 'posto',
     target: r.station_id,
     socket: null,
     station: stationOf(r),
@@ -141,6 +143,8 @@ export function publicPhoto(r: PhotoRow) {
     origin: r.origin,
     // `plate`: a charger's rating plate (gallery only, never the main photo).
     kind: r.kind ?? 'photo',
+    // What it shows (src/categories.ts): posto, tomada or chapa.
+    category: categoryOf(r),
     target,
     socket: r.evse_compact,
     station: stationOf(r),

@@ -22,7 +22,8 @@ import { filterStations, findEvse, getStation, listMainPhotos, listActiveLocatio
 import { deletePhoto, exportPhotos, getPhoto, optionalCaller } from './photoapi.ts';
 import { openApiSpec } from './openapi.ts';
 import { noPhotoData, noPhotoPage } from './nophoto.ts';
-import { ranking } from './points.ts';
+import { ranking, type RankingRow } from './points.ts';
+import { MAIN_PHOTOS_MEMO, memo } from './memo.ts';
 import {
   PICTURES, SITE, evseChoicePage, homePage, messages, notFoundPage, rankingPage, rankingPath, searchPage, socketAnchor, stationPage, stationPath, type Lang,
 } from './pages.ts';
@@ -247,11 +248,18 @@ async function evseJson(env: Env, raw: string): Promise<Response> {
   return json(evseBody(results[0]));
 }
 
+// How long the public D1 reads below are kept (src/memo.ts): the same five
+// minutes the browser may already keep them.
+const PUBLIC_D1_TTL = 300;
+
 // Every published main photo, for sites that copy the thumbnails with their
 // credit (the NAP dashboard reads this once a day). A few hundred rows at most
 // for a long while; the five minutes of browser cache match the other JSON.
-async function mainPhotosJson(env: Env): Promise<Response> {
-  const rows = await listMainPhotos(env);
+// Public and unauthenticated: the rows are kept for those same five minutes
+// (src/memo.ts), so a burst of requests reads D1 once, not once per hit. A
+// takedown purges that copy (src/takedown.ts).
+async function mainPhotosJson(env: Env, url: URL): Promise<Response> {
+  const rows = await memo(url.origin, MAIN_PHOTOS_MEMO, PUBLIC_D1_TTL, () => listMainPhotos(env));
   return json({
     license: 'CC-BY-SA-4.0',
     photos: rows.map(mainPhotoBody),
@@ -320,10 +328,16 @@ function evseHtml(lang: Lang) {
   };
 }
 
+// The ranking groups every row of points: one copy per period and month,
+// shared by the page and the JSON (src/memo.ts). Leaving the ranking or a new
+// pseudonym shows up a few minutes later, as a new month's ranking does.
+const cachedRanking = (url: URL, env: Env, period: 'month' | 'all', now: Date): Promise<RankingRow[]> =>
+  memo(url.origin, `ranking/${period}/${now.toISOString().slice(0, 7)}`, PUBLIC_D1_TTL, () => ranking(env.DB, period, now));
+
 async function rankingJson(env: Env, url: URL): Promise<Response> {
   const period = url.searchParams.get('period') === 'all' ? 'all' : 'month';
   const now = new Date();
-  const rows = await ranking(env.DB, period, now);
+  const rows = await cachedRanking(url, env, period, now);
   return json({
     period,
     month: period === 'month' ? now.toISOString().slice(0, 7) : undefined,
@@ -522,7 +536,7 @@ export default {
       const value = param(m[1]);
       return value === null ? bad() : handler(env, value);
     }
-    if (pathname === '/api/v1/main-photos') return mainPhotosJson(env);
+    if (pathname === '/api/v1/main-photos') return mainPhotosJson(env, url);
     // Who is signed in here, for a cached page that shows moderators more
     // (the station page's «Moderar fotos»). Session cookie only, never cached.
     if (pathname === '/api/v1/me') {
@@ -593,7 +607,7 @@ export default {
       const lang = pathname.startsWith('/en/') ? 'en' : 'pt';
       const periodRaw = url.searchParams.get('period') ?? 'all';
       const period = periodRaw === 'month' ? 'month' : 'all';
-      const rows = await ranking(env.DB, period);
+      const rows = await cachedRanking(url, env, period, new Date());
       return html(lang, rankingPage(lang, period, rows));
     }
     if (pathname === '/sitemap.xml') return sitemap(request, env, ctx);

@@ -121,7 +121,7 @@ Para as páginas do próprio site: `{ "role", "moderator" }` da sessão (o *cook
 
 ### `GET /main-photos`
 
-Lista de todas as fotos principais publicadas (licença CC BY-SA 4.0), para sites que copiem as miniaturas com o crédito (o NAP dashboard lê uma vez por dia).
+Lista de todas as fotos principais publicadas (licença CC BY-SA 4.0), para sites que copiem as miniaturas com o crédito (o NAP dashboard lê uma vez por dia). A lista pode ter alguns minutos de atraso; uma foto removida sai logo da cópia do Worker.
 
 ```bash
 curl 'https://olhaoposto.ocarroeletrico.com/api/v1/main-photos'
@@ -184,7 +184,7 @@ Resposta: `{ "license", "licenseUrl", "count", "photos": [ … ] }`. Fica em cac
 
 ### `GET /ranking?period=month|all`
 
-Top de contribuidores (pontos). `period` opcional, por defeito `month`.
+Top de contribuidores (pontos). `period` opcional, por defeito `month`. Pode ter alguns minutos de atraso.
 
 ```bash
 curl 'https://olhaoposto.ocarroeletrico.com/api/v1/ranking?period=month'
@@ -231,7 +231,7 @@ Responde `200 { "removed": true }`. Um moderador a retirar a foto de outra pesso
 
 ### `PUT /selections/{target}`
 
-Escolher a foto principal de um posto ou tomada. Corpo JSON: `{ "photo": "<id>" }`. A conta tem de ser `trusted`, `moderator` ou `admin`, e a foto tem de estar `published` e pertencer ao mesmo alvo.
+Escolher a foto principal de um posto ou tomada. Corpo JSON: `{ "photo": "<id>" }`. A conta tem de ser `moderator` ou `admin`, e a foto tem de estar `published` e pertencer ao mesmo alvo.
 
 ```bash
 curl -X PUT 'https://olhaoposto.ocarroeletrico.com/api/v1/selections/EZC-AMD-00051' \

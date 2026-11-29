@@ -124,7 +124,7 @@ const T = {
     back: 'Voltar à conta',
     ok: 'Alias criado.',
     merged: 'Posto juntado: o link antigo responde 301 e as fotos passaram para o posto do NAP.',
-    errors: { forbidden: 'Não podes criar aliases.', bad: 'Pedido inválido.', missing: 'Posto novo não encontrado ou não está activo.', stale: 'Já existe um alias para este posto.', self: 'O código novo tem de ser diferente.' } as Record<string, string>,
+    errors: { forbidden: 'Não podes criar aliases.', bad: 'Pedido inválido.', missing: 'Posto novo não encontrado ou não está activo.', stale: 'Já existe um alias para este posto.', chain: 'O posto novo também já tem um alias: usa o código de destino dele.', self: 'O código novo tem de ser diferente.' } as Record<string, string>,
   },
   en: {
     title: 'Stations missing from the NAP',
@@ -143,7 +143,7 @@ const T = {
     back: 'Back to account',
     ok: 'Alias created.',
     merged: 'Station merged: the old link answers 301 and the photos moved to the NAP station.',
-    errors: { forbidden: 'You cannot create aliases.', bad: 'Invalid request.', missing: 'New station not found or not active.', stale: 'An alias already exists for this station.', self: 'The new code must be different.' } as Record<string, string>,
+    errors: { forbidden: 'You cannot create aliases.', bad: 'Invalid request.', missing: 'New station not found or not active.', stale: 'An alias already exists for this station.', chain: 'The new station already has an alias too: use its destination code.', self: 'The new code must be different.' } as Record<string, string>,
   },
 };
 
@@ -239,17 +239,24 @@ export async function rekey(request: Request, env: Env & AuthEnv, now = new Date
 
   const existing = await getStationAlias(env, old);
   if (existing) return back('erro=stale');
+  // Aliases stay one hop. The new station must not be an alias itself (B→A
+  // after A→B is a 301 loop), and the ones that pointed at the old station
+  // move on to the new one with it (A→B, then B→C, leaves A→C).
+  if (await getStationAlias(env, nw)) return back('erro=chain');
+  const repoint = env.DB.prepare(`UPDATE station_aliases SET new_id = ? WHERE new_id = ?`).bind(nw, old);
 
+  const at = now.toISOString();
   if (building) {
     // One transaction: the alias, the photos and the status move together.
-    const at = now.toISOString();
-    await env.DB.batch(MERGE_SQL.map((q) => env.DB.prepare(q).bind(...mergeBinds(q, [old, nw, user.id, at]))));
+    await env.DB.batch([...MERGE_SQL.map((q) => env.DB.prepare(q).bind(...mergeBinds(q, [old, nw, user.id, at]))), repoint]);
     return back('ok=merged');
   }
   try {
-    await db(env).prepare(
-      `INSERT INTO station_aliases (old_id, new_id, created_by, created_at) VALUES (?, ?, ?, ?)`,
-    ).bind(old, nw, user.id, now.toISOString()).run();
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO station_aliases (old_id, new_id, created_by, created_at) VALUES (?, ?, ?, ?)`)
+        .bind(old, nw, user.id, at),
+      repoint,
+    ]);
   } catch {
     return back('erro=stale');
   }

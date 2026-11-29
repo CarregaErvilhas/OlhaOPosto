@@ -1,7 +1,7 @@
-// sitemap.xml: the home, privacy, terms and group pages, the station, location
+// sitemap.xml: the home, help, privacy, terms and group pages, the station, location
 // and photo (credit) pages, in both languages. A photo page also names its
 // image (Google's image extension). hreflang lives in each page's <head>.
-import { esc, groupPath, homePath, LANGS, photoPath, privacyPath, SITE, termsPath, stationPath } from './pages.ts';
+import { esc, groupPath, helpPath, homePath, LANGS, photoPath, privacyPath, SITE, termsPath, stationPath } from './pages.ts';
 import { locationPath } from './locations.ts';
 import { creditImage, type SitemapPhoto } from './photopage.ts';
 
@@ -11,7 +11,7 @@ export function sitemapXml(stations: Entry[], locations: Entry[] = [], photos: S
   const url = (path: string, lastmod?: string | null, image?: string | null) =>
     `<url><loc>${esc(SITE + path)}</loc>${lastmod ? `<lastmod>${esc(lastmod)}</lastmod>` : ''}${
       image ? `<image:image><image:loc>${esc(image)}</image:loc></image:image>` : ''}</url>`;
-  const lines = LANGS.flatMap((l) => [url(homePath(l)), url(privacyPath(l)), url(termsPath(l)), url(groupPath(l))]);
+  const lines = LANGS.flatMap((l) => [url(homePath(l)), url(helpPath(l)), url(privacyPath(l)), url(termsPath(l)), url(groupPath(l))]);
   for (const s of stations) for (const l of LANGS) lines.push(url(stationPath(l, s.id), s.lastmod));
   for (const s of locations) for (const l of LANGS) lines.push(url(locationPath(l, s.id), s.lastmod));
   for (const p of photos) for (const l of LANGS) lines.push(url(photoPath(l, p.id), p.approved_at, creditImage(p)));

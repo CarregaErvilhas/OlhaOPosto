@@ -176,7 +176,13 @@ ${reasons('pt')}
 <li>Só depois, se a antiga deve sair, remove-a com o motivo.</li>
 </ol>
 <p>Por esta ordem: remover primeiro deixa o posto ou a tomada sem foto principal até escolheres outra. Se a mensagem disser que a cache da Cloudflare não foi limpa, os links ainda mostram a antiga durante algum tempo; o sistema tenta outra vez de 6 em 6 horas.</p>
-<p>A principal de um <strong>local</strong> (a vista geral de um hub ou estação) não tem página de moderação: a primeira vista geral aprovada passa a principal. Para a trocar, usa a API ou o MCP (<a href="#api">abaixo</a>).</p>
+<p>A principal de um <strong>local</strong> (a vista geral de um hub ou estação) troca-se em «Fotos de um local ou posto»:</p>
+<ol>
+<li>Na página do local, carrega em «Moderar as fotos deste local» (só aparece a moderadores), ou abre «Fotos de um local ou posto» com o código do local (HUB-w…, EST-w…).</li>
+<li>Na coluna ${cat('pt', 'local')}, cada vista geral que ainda não é a principal tem o botão «Tornar principal do local». A principal atual tem a marca «Principal de …».</li>
+<li>Carrega no botão da vista geral melhor. O link estático do local passa a mostrá-la.</li>
+</ol>
+<p>Só vistas gerais de um local ativo: a entrada e a sinalética nunca são principais, e um local desfeito fica com a principal que tinha. A antiga continua publicada; se deve sair, remove-a depois.</p>
 
 <h2 id="sem-principal">Como se escolhe a principal de um alvo sem principal</h2>
 <p>Quando uma foto principal é ocultada ou removida, o link estático passa a 404 e a seguinte <strong>nunca</strong> passa a principal sozinha.</p>
@@ -374,7 +380,13 @@ ${reasons('en')}
 <li>Only then, if the old one should go, remove it with a reason.</li>
 </ol>
 <p>In this order: removing first leaves the station or socket without a main photo until you choose another. If the message says the Cloudflare cache was not cleared, the links still show the old photo for a while; it is retried every 6 hours.</p>
-<p>A <strong>location’s</strong> main photo (the overview of a hub or station area) has no moderation page: the first approved overview becomes main. To swap it, use the API or the MCP (<a href="#api">below</a>).</p>
+<p>A <strong>location’s</strong> main photo (the overview of a hub or station area) is swapped in “Photos of a location or station”:</p>
+<ol>
+<li>On the location page, press “Moderate the photos of this location” (moderators only), or open “Photos of a location or station” with the location’s code (HUB-w…, EST-w…).</li>
+<li>In the ${cat('en', 'local')} column, each overview that is not the main photo yet has the button “Make it the location’s main photo”. The current main is marked “Main photo of …”.</li>
+<li>Press the button on the better overview. The location’s static link shows it from then on.</li>
+</ol>
+<p>Only overviews of an active location: the entrance and the signs are never main, and a dissolved location keeps the main photo it had. The old one stays published; if it should go, remove it afterwards.</p>
 
 <h2 id="no-main">How to choose the main photo of a target without one</h2>
 <p>When a main photo is hidden or removed, the static link answers 404 and the next photo <strong>never</strong> becomes main on its own.</p>

@@ -12,7 +12,7 @@ import { getLocation } from '../src/locations.ts';
 import { lostTargets } from '../src/mains.ts';
 import { decide, queueHtml } from '../src/moderation.ts';
 import { movePhoto } from '../src/move.ts';
-import { movePlacePhotos, placePhotosHtml } from '../src/placephotos.ts';
+import { movePlacePhotos, placePhotosHtml, promotePlaceMain } from '../src/placephotos.ts';
 import { awardApproval, type PointsDb } from '../src/points.ts';
 import { chooseMain, publishMain, type PublishEnv } from '../src/publish.ts';
 import { d1 } from './d1.ts';
@@ -215,4 +215,47 @@ test('«Fotos de um local ou posto»: a column per category, the main photos mar
   assert.match(far.headers.get('location') ?? '', /movidas=0&falhadas=1/);
   assert.equal(row(STATION_PHOTO).station_id, S2);
   assert.match((await post([['category', 'posto'], ['station', S2]])).headers.get('location') ?? '', /erro=none/);
+});
+
+test('«Tornar principal do local» on /admin/fotos: only an overview of the active location, only moderators', async () => {
+  const { db, env, fetcher, r2 } = world();
+  const SITE = 'https://olhaoposto.ocarroeletrico.com';
+  const OTHER = '44444444-5555-6666-7777-888888888888';
+  db.sql.exec(`
+    INSERT INTO photos (id, station_id, location_id, part, uploader_id, panoramax_set, panoramax_id, credit, status, created_at, approved_at) VALUES
+      ('${OTHER}', '${S2}', '${HUB}', 'overview', 'ana', 's4', 'pic-4', 'Ana', 'published', 'y', '2026-11-29T10:03:00Z');
+    INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES
+      ('${await tokenHash('t')}', 'mod', 'x', '2999-01-01'), ('${await tokenHash('a')}', 'ana', 'x', '2999-01-01');`);
+  await publishMain(env, OVERVIEW, 'mod', fetcher, NOW);
+  const get = async (q: string) => (await placePhotosHtml('pt', new Request(`${SITE}/admin/fotos${q}`, { headers: { cookie: '__Host-oop_session=t' } }), env as never, {})).text();
+  const html = await get(`?local=${HUB}`);
+  // The other overview gets the button; the main one, the entrance and the station photo do not.
+  assert.equal(html.match(/formaction="\/admin\/fotos\/principal"/g)?.length, 1);
+  assert.ok(html.includes(`name="main" value="${OTHER}"`));
+
+  const post = (cookie: string, main: string, origin = SITE) => promotePlaceMain(new Request(`${SITE}/admin/fotos/principal`, {
+    method: 'POST', headers: { origin, cookie: `__Host-oop_session=${cookie}` }, body: new URLSearchParams({ lang: 'pt', place: `local:${HUB}`, main }),
+  }), env, fetcher, NOW);
+  assert.equal((await post('a', OTHER)).status, 403);
+  assert.equal((await post('t', OTHER, 'https://evil.test')).status, 403);
+  assert.match((await post('t', ENTRANCE)).headers.get('location') ?? '', /principal=photo/);
+  assert.match((await post('t', STATION_PHOTO)).headers.get('location') ?? '', /principal=photo/);
+  const sel = () => (db.sql.prepare('SELECT photo_id FROM selections WHERE target = ?').get(HUB) as { photo_id: string }).photo_id;
+  assert.equal(sel(), OVERVIEW);
+  // Not configured to purge in tests: the new main is in, the purge is pending.
+  const ok = await post('t', OTHER);
+  assert.equal(ok.headers.get('location'), `/admin/fotos?local=${HUB}&principal=cache`);
+  assert.equal(sel(), OTHER);
+  assert.ok(r2.has(`${HUB}.jpg`));
+  assert.match(await get(`?local=${HUB}&principal=cache`), /É a nova foto principal do local/);
+  // A dissolved location takes no new main photo.
+  db.sql.exec(`UPDATE locations SET status = 'dissolved' WHERE id = '${HUB}'`);
+  assert.match((await post('t', OVERVIEW)).headers.get('location') ?? '', /principal=photo/);
+  assert.equal(sel(), OTHER);
+});
+
+test('the location page carries the hidden moderator link to its photos', async () => {
+  const w = world();
+  const res = await worker.fetch(new Request(`https://olhaoposto.ocarroeletrico.com/locais/${HUB}`), { DB: w.db } as never, {} as never);
+  assert.match(await res.text(), new RegExp(`<p class="mod-link" hidden><a href="/admin/fotos\\?local=${HUB}">Moderar as fotos deste local</a></p>`));
 });

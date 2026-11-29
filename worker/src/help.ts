@@ -1,0 +1,304 @@
+// The user guide (/ajuda, /en/help): how to sign in, find a station, send a
+// photo and what happens to it next. Fixed text, no database strings and no
+// D1 reads, so it is plain markup and cached like the privacy page.
+// Keep it true to the UI: the labels below are the ones the pages show, and
+// the numbers come from the modules that enforce them. When a flow changes,
+// this page changes in the same PR.
+// pages.ts never imports this file (its footer uses helpPath from there), so
+// there is no import cycle.
+import { CATEGORY, PART_NAME } from './categories.ts';
+import { MAX_LEN, MIN_LEN } from './credit.ts';
+import { BRAND, PICTURES, accountPath, helpPath, layout, privacyPath, rankingPath, searchPath, termsPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
+import { DAILY_LIMIT, DAILY_LIMIT_OTHERS } from './photos.ts';
+import { MEDALS, POINTS, SAME_TARGET_DAYS } from './points.ts';
+import { REASONS, REASON_TEXT } from './reasons.ts';
+import { DEADLINE_H } from './takedown.ts';
+import { MAX_ACTIVE, TTL_DAYS } from './tokens.ts';
+import { FAR_M, NEAR_DEFAULT_M } from './types.ts';
+
+const MCP_URL = 'https://olhaoposto.ocarroeletrico.com/mcp';
+const OSM_SIGNUP = 'https://www.openstreetmap.org/user/new';
+const medal = (id: string) => MEDALS.find((m) => m.id === id)!.min;
+const cat = (lang: Lang, c: keyof typeof CATEGORY) => `«${CATEGORY[c].name[lang]}»`;
+const part = (lang: Lang, p: keyof typeof PART_NAME) => `«${PART_NAME[p][lang]}»`;
+const reasons = (lang: Lang) => REASONS.map((r) => `<li>${REASON_TEXT[lang][r]}</li>`).join('\n');
+const contributorLimit = DAILY_LIMIT.contributor;
+
+function toc(items: [string, string][]): string {
+  return `<nav aria-label="Índice"><ol>\n${items.map(([id, label]) => `<li><a href="#${id}">${label}</a></li>`).join('\n')}\n</ol></nav>`;
+}
+
+const PT_TOC: [string, string][] = [
+  ['sessao', 'Iniciar sessão'],
+  ['encontrar', 'Encontrar o posto'],
+  ['enviar', 'Enviar uma foto'],
+  ['categorias', 'As categorias'],
+  ['consentimentos', 'O que confirmas ao enviar'],
+  ['depois', 'Depois de enviar'],
+  ['links', 'Fotos principais e links estáticos'],
+  ['conta', 'A tua conta: envios, pontos e nome'],
+  ['tokens', 'Tokens de API e MCP'],
+  ['errada', 'Uma foto na categoria errada'],
+  ['remocao', 'Pedir a remoção de uma foto'],
+  ['privacidade', 'Privacidade'],
+];
+
+const EN_TOC: [string, string][] = [
+  ['sign-in', 'Signing in'],
+  ['find', 'Finding the station'],
+  ['send', 'Sending a photo'],
+  ['categories', 'The categories'],
+  ['consents', 'What you confirm when sending'],
+  ['next', 'After you send'],
+  ['links', 'Main photos and static links'],
+  ['account', 'Your account: uploads, points and name'],
+  ['tokens', 'API tokens and MCP'],
+  ['wrong', 'A photo in the wrong category'],
+  ['removal', 'Asking for a photo to be removed'],
+  ['privacy', 'Privacy'],
+];
+
+export const HELP: Record<Lang, { title: string; description: string; body: string }> = {
+  pt: {
+    title: `Ajuda · ${BRAND}`,
+    description: `Como enviar fotos de postos de carregamento para o ${BRAND}: iniciar sessão, encontrar o posto, as categorias e o que acontece depois.`,
+    body: `<h1>Ajuda</h1>
+<p>O ${BRAND} junta fotos de postos e tomadas de carregamento em Portugal. Cada posto e cada tomada tem um link estático que mostra a foto principal. Ver o site não precisa de conta; para enviar fotos, sim.</p>
+${toc(PT_TOC)}
+
+<h2 id="sessao">Iniciar sessão</h2>
+<ol>
+<li>Precisas de uma conta no OpenStreetMap (OSM). Se não tens, <a href="${OSM_SIGNUP}" rel="noopener">cria uma no openstreetmap.org</a>: é grátis.</li>
+<li>Carrega em «Conta», no topo de qualquer página, ou abre <a href="${uploadPath('pt')}">Enviar fotos</a>.</li>
+<li>Carrega em «Iniciar sessão com o OpenStreetMap». O OSM pergunta se autorizas o ${BRAND}; aceita.</li>
+<li>Voltas ao ${BRAND} com a sessão iniciada. A conta mostra o teu nome e o teu papel.</li>
+</ol>
+<p>Só guardamos o número e o nome da tua conta no OSM, nunca o email. Uma conta nova é «contribuidor»: as fotos passam pela moderação antes de aparecerem.</p>
+
+<h2 id="encontrar">Encontrar o posto</h2>
+<p>Há quatro maneiras:</p>
+<ul>
+<li><strong>Pela foto:</strong> se a foto tiver GPS, a página de envio lê-o (arredondado a cerca de 100 m) e mostra os postos num raio de ${NEAR_DEFAULT_M} m. Escolhe o teu.</li>
+<li><strong>Pesquisa:</strong> escreve o código do posto (por exemplo EZC-AMD-00051) ou da tomada, a localidade, a morada ou o operador, em «Procurar outro posto» na página de envio ou na <a href="${searchPath('pt')}">pesquisa</a>. Um código completo vai direto ao posto.</li>
+<li><strong>Mapa:</strong> na página de envio, «Escolher no mapa» abre o mapa do OpenStreetMap. Aproxima, ou carrega em «Ir para a minha localização», e toca no posto. O mapa só abre se carregares no botão.</li>
+<li><strong>Pela página do posto:</strong> «Envia a primeira», «Enviar outra foto», «Enviar foto desta tomada» (numa tomada) e «Enviar uma foto do local» (na página de um local) abrem o envio com o posto já escolhido.</li>
+</ul>
+<p>Não sabes o que fotografar? A lista dos <a href="${withoutPhotoPath('pt')}">postos que ainda não têm foto</a> filtra por concelho e operador.</p>
+
+<h2 id="enviar">Enviar uma foto</h2>
+<p>Tudo o que mexe na foto acontece no teu telemóvel ou computador: o original nunca sai de lá. A página <a href="${uploadPath('pt')}">Enviar fotos</a> tem cinco passos:</p>
+<ol>
+<li><strong>1 · Foto:</strong> «Escolher a foto». JPEG ou HEIC, até 40 MB. Podes escolher várias: tratas uma de cada vez, e o posto da anterior fica sugerido para a seguinte.</li>
+<li><strong>2 · Categoria:</strong> «O que mostra esta foto?». Escolhe um dos cartões (abaixo, <a href="#categorias">as categorias</a>).</li>
+<li><strong>3 · Ligar a:</strong> escolhe o posto. Com ${cat('pt', 'tomada')}, escolhe também a tomada, pelo código EVSE do autocolante. Com ${cat('pt', 'local')}, escolhe a parte. Uma linha diz o que acontece à foto e o link estático que pode ganhar.</li>
+<li><strong>4 · Privacidade:</strong> as caras são procuradas automaticamente e desfocadas. Confirma cada zona e acrescenta as que faltarem com «Desenhar zona». As <strong>matrículas tens de as marcar tu</strong>: a procura automática só encontra caras. Toca numa zona para a ligar ou desligar.</li>
+<li><strong>5 · Enviar:</strong> marca as duas confirmações (<a href="#consentimentos">abaixo</a>), carrega em «Enviar a foto». «Foto seguinte» passa à próxima.</li>
+</ol>
+<p>Limites: ${contributorLimit} fotos por dia para contribuidores, ${DAILY_LIMIT_OTHERS} para as outras contas. Se enviares muito depressa, a página pede para esperares um minuto.</p>
+
+<h2 id="categorias">As categorias</h2>
+<p>A categoria diz o que a foto mostra e onde fica. Se te enganares, um moderador corrige-a.</p>
+<ul>
+<li><strong>${cat('pt', 'posto')}:</strong> ${CATEGORY.posto.hint.pt} ${CATEGORY.posto.effect.pt}</li>
+<li><strong>${cat('pt', 'tomada')}:</strong> ${CATEGORY.tomada.hint.pt} ${CATEGORY.tomada.effect.pt} Só existe para tomadas com código EVSE no NAP.</li>
+<li><strong>${cat('pt', 'chapa')}:</strong> ${CATEGORY.chapa.hint.pt} ${CATEGORY.chapa.effect.pt}</li>
+<li><strong>${cat('pt', 'local')}:</strong> ${CATEGORY.local.hint.pt} O cartão só aparece depois de escolheres um posto que faz parte de um local (um hub, como um centro comercial, ou a estação à volta dos carregadores). Escolhes a parte:
+<ul>
+<li>${part('pt', 'overview')}: o sítio todo, como quem chega o vê. Pode passar a foto principal do local.</li>
+<li>${part('pt', 'entrance')}: por onde se entra para chegar aos carregadores.</li>
+<li>${part('pt', 'signs')}: as placas que levam aos carregadores.</li>
+</ul>
+A entrada e a sinalética ficam na página do local, em «Como encontrar os carregadores», sem link estático.</li>
+</ul>
+
+<h2 id="consentimentos">O que confirmas ao enviar</h2>
+<p>Antes de enviar marcas duas caixas:</p>
+<ul>
+<li>«Confirmo que não há caras nem matrículas legíveis.»</li>
+<li>«Tirei esta foto, aceito as condições de utilização e publico-a sob CC BY-SA 4.0, com autorização para dados derivados em ODbL.» Quer dizer: qualquer pessoa pode usar a foto, desde que indique o autor e a licença. As regras estão nas <a href="${termsPath('pt')}">condições de utilização</a>.</li>
+</ul>
+
+<h2 id="depois">Depois de enviar</h2>
+<ul>
+<li><strong>Moderação:</strong> a foto fica à espera de um moderador. Contas «de confiança» publicam logo quando a foto tem GPS a ${FAR_M} m ou menos de um posto ativo; senão, também vão para a moderação.</li>
+<li><strong>Aprovada:</strong> fica pública no Panoramax e aparece na página do posto, com o teu nome. Tem uma página própria, com o autor, a licença e o texto para quem a quiser usar.</li>
+<li><strong>Categoria corrigida:</strong> o moderador pode mudar a categoria, a tomada ou o posto (no mesmo sítio) antes de aprovar. Vês «Categoria corrigida para…» nos teus envios.</li>
+<li><strong>Recusada:</strong> a foto é apagada. Vês o motivo nos teus envios, e às vezes uma nota do moderador. Os motivos:
+<ul>
+${reasons('pt')}
+</ul></li>
+</ul>
+
+<h2 id="links">Fotos principais e links estáticos</h2>
+<p>Cada posto e cada tomada tem um link que nunca muda: <code>${PICTURES}/EZC-AMD-00051.jpg</code> para um posto, e o código EVSE sem asteriscos para uma tomada (<code>${PICTURES}/PTEZCEAMD000511.jpg</code>). Há três tamanhos: <code>.thumb.jpg</code> (400 px), <code>.jpg</code> (1024 px) e <code>.full.jpg</code> (2048 px). Apps, mapas e o OpenStreetMap usam estes links.</p>
+<ul>
+<li>O link mostra a <strong>foto principal</strong>. A primeira foto aprovada de um posto ou tomada que ainda não tem principal passa a ser a principal. Uma foto de tomada também passa a principal do posto, se o posto não tiver nenhuma.</li>
+<li>Os moderadores podem trocar a principal por uma melhor. O link continua o mesmo; só muda a foto.</li>
+<li>Sem foto principal, o link responde 404.</li>
+<li>As outras fotos aparecem na página do posto, em «Outras fotos», e as chapas em «Chapas».</li>
+</ul>
+
+<h2 id="conta">A tua conta: envios, pontos e nome</h2>
+<p>Na <a href="${accountPath('pt')}">conta</a>:</p>
+<ul>
+<li><strong>Os meus envios:</strong> as tuas fotos e o estado de cada uma: à espera de um moderador, publicada, é a foto principal, recusada (com o motivo), removida, ou oculta à espera da decisão sobre um pedido de remoção.</li>
+<li><strong>Pontos:</strong> +${POINTS.approved} por foto aprovada; +${POINTS.first_photo} pela primeira foto de um posto, tomada ou local; +${POINTS.refresh} quando a tua foto substitui uma principal com mais de 12 meses. Várias fotos tuas do mesmo alvo em ${SAME_TARGET_DAYS} dias contam uma vez. Só contam fotos publicadas.</li>
+<li><strong>Medalhas:</strong> bronze com ${medal('bronze')} pontos, prata com ${medal('silver')}, ouro com ${medal('gold')}.</li>
+<li><strong>Ranking:</strong> o <a href="${rankingPath('pt')}">ranking</a> do mês e de sempre. «Sair do ranking» tira-te da lista; os pontos continuam a contar.</li>
+<li><strong>Nome a mostrar:</strong> o crédito das tuas fotos. Por defeito é o teu nome no OSM; podes escolher um pseudónimo, de ${MIN_LEN} a ${MAX_LEN} caracteres, diferente do de outra pessoa. Podes mudar uma vez por dia; as fotos já publicadas atualizam-se nas horas seguintes.</li>
+</ul>
+
+<h2 id="tokens">Tokens de API e MCP</h2>
+<ul>
+<li><strong>Tokens de API:</strong> para enviar fotos a partir de um programa. Na conta, em «Tokens de API», dás um nome, escolhes o que o token pode fazer e a validade (${TTL_DAYS.join(', ')} dias) e carregas em «Criar token». O token aparece uma vez: copia-o logo. Até ${MAX_ACTIVE} ativos; «Revogar» desliga um. Age em teu nome, com o teu papel e os teus limites. Ler a API não precisa de token.</li>
+<li><strong>MCP:</strong> assistentes de IA podem usar o servidor MCP em <code>${MCP_URL}</code>. Procurar postos e ver fotos não pede nada; para enviar, o assistente pede-te para iniciar sessão com o OSM e dizer o que pode fazer. Os agentes autorizados aparecem na conta, em «Agentes ligados (MCP)»; «Desligar» tira-lhes o acesso.</li>
+</ul>
+
+<h2 id="errada">Uma foto na categoria errada</h2>
+<p>Viste uma foto de tomada marcada como posto, ou uma chapa na galeria errada? Abre a página da foto (carrega na foto) e carrega em «Categoria errada?». Escolhe a categoria certa e envia. Não precisas de conta e não guardamos quem enviou. Um moderador vê a marca e corrige a foto.</p>
+
+<h2 id="remocao">Pedir a remoção de uma foto</h2>
+<p>Se uma foto mostra a tua cara, a tua matrícula, a tua casa, ou é tua e foi publicada sem autorização:</p>
+<ol>
+<li>Carrega em «Pedir remoção» na página da foto ou do posto, ou no botão «Report» no visualizador do Panoramax. Todos abrem o mesmo <a href="/report">formulário de remoção</a>.</li>
+<li>Diz que foto é (o código do posto ou da tomada, ou o link) e porquê.</li>
+<li>Carrega em «Pedir remoção». Não precisas de conta nem de deixar contacto.</li>
+</ol>
+<p>A foto fica oculta logo que o pedido chega, e um moderador decide em ${DEADLINE_H} horas se a apaga de vez.</p>
+
+<h2 id="privacidade">Privacidade</h2>
+<ul>
+<li>As caras são procuradas e desfocadas no teu dispositivo; as matrículas marcas tu. Um moderador vê cada foto antes de a publicar.</li>
+<li>Todo o EXIF sai da imagem antes do envio: GPS, data, câmara e número de série. O original nunca é enviado.</li>
+<li>A data e o GPS da foto vão à parte, só para a moderação, e nunca são publicados. O Panoramax recebe as coordenadas do posto, não as tuas.</li>
+</ul>
+<p>Tudo o que guardamos está na <a href="${privacyPath('pt')}">política de privacidade</a>.</p>`,
+  },
+  en: {
+    title: `Help · ${BRAND}`,
+    description: `How to send photos of charging stations to ${BRAND}: signing in, finding the station, the categories and what happens next.`,
+    body: `<h1>Help</h1>
+<p>${BRAND} collects photos of charging stations and sockets in Portugal. Each station and each socket has a static link that shows its main photo. You need no account to browse the site; you do to send photos.</p>
+${toc(EN_TOC).replace('aria-label="Índice"', 'aria-label="Contents"')}
+
+<h2 id="sign-in">Signing in</h2>
+<ol>
+<li>You need an OpenStreetMap (OSM) account. If you have none, <a href="${OSM_SIGNUP}" rel="noopener">create one on openstreetmap.org</a>: it is free.</li>
+<li>Press “Account” at the top of any page, or open <a href="${uploadPath('en')}">Upload photos</a>.</li>
+<li>Press “Sign in with OpenStreetMap”. OSM asks whether you authorise ${BRAND}; accept.</li>
+<li>You come back to ${BRAND} signed in. The account page shows your name and role.</li>
+</ol>
+<p>We only keep your OSM account number and name, never your email. A new account is a “contributor”: photos are moderated before they appear.</p>
+
+<h2 id="find">Finding the station</h2>
+<p>There are four ways:</p>
+<ul>
+<li><strong>From the photo:</strong> if the photo has GPS, the upload page reads it (rounded to about 100 m) and lists the stations within ${NEAR_DEFAULT_M} m. Pick yours.</li>
+<li><strong>Search:</strong> type the station code (for example EZC-AMD-00051) or the socket code, the town, the address or the operator, in “Find another station” on the upload page or in the <a href="${searchPath('en')}">search</a>. A full code goes straight to the station.</li>
+<li><strong>Map:</strong> on the upload page, “Choose on the map” opens the OpenStreetMap map. Zoom in, or press “Go to my location”, and tap the station. The map only opens if you press the button.</li>
+<li><strong>From the station page:</strong> “Send the first one”, “Send another photo”, “Send a photo of this socket” (on a socket) and “Send a photo of the location” (on a location page) open the upload page with the station already chosen.</li>
+</ul>
+<p>Not sure what to photograph? The list of <a href="${withoutPhotoPath('en')}">stations that still have no photo</a> filters by municipality and operator.</p>
+
+<h2 id="send">Sending a photo</h2>
+<p>Everything that touches the photo happens on your phone or computer: the original never leaves it. The <a href="${uploadPath('en')}">Upload photos</a> page has five steps:</p>
+<ol>
+<li><strong>1 · Photo:</strong> “Choose the photo”. JPEG or HEIC, up to 40 MB. You can choose several: you handle one at a time, and the previous photo’s station is suggested for the next.</li>
+<li><strong>2 · Category:</strong> “What does this photo show?”. Pick one of the cards (see <a href="#categories">the categories</a>).</li>
+<li><strong>3 · Attach to:</strong> pick the station. With ${cat('en', 'tomada')}, pick the socket too, by the EVSE code on its sticker. With ${cat('en', 'local')}, pick the part. A line says what happens to the photo and which static link it can get.</li>
+<li><strong>4 · Privacy:</strong> faces are found and blurred automatically. Check each area and add any missing one with “Draw an area”. <strong>You must mark number plates yourself</strong>: the automatic search only finds faces. Tap an area to switch it on or off.</li>
+<li><strong>5 · Send:</strong> tick both confirmations (<a href="#consents">below</a>), press “Send the photo”. “Next photo” moves on.</li>
+</ol>
+<p>Limits: ${contributorLimit} photos a day for contributors, ${DAILY_LIMIT_OTHERS} for other accounts. If you send too fast, the page asks you to wait a minute.</p>
+
+<h2 id="categories">The categories</h2>
+<p>The category says what the photo shows and where it goes. If you get it wrong, a moderator fixes it.</p>
+<ul>
+<li><strong>${cat('en', 'posto')}:</strong> ${CATEGORY.posto.hint.en} ${CATEGORY.posto.effect.en}</li>
+<li><strong>${cat('en', 'tomada')}:</strong> ${CATEGORY.tomada.hint.en} ${CATEGORY.tomada.effect.en} Only for sockets with an EVSE code in the NAP.</li>
+<li><strong>${cat('en', 'chapa')}:</strong> ${CATEGORY.chapa.hint.en} ${CATEGORY.chapa.effect.en}</li>
+<li><strong>${cat('en', 'local')}:</strong> ${CATEGORY.local.hint.en} The card only shows after you pick a station that belongs to a location (a hub, such as a shopping centre, or the station area around the chargers). You pick the part:
+<ul>
+<li>${part('en', 'overview')}: the whole place, as you see it arriving. It can become the location’s main photo.</li>
+<li>${part('en', 'entrance')}: where you go in to reach the chargers.</li>
+<li>${part('en', 'signs')}: the signs that lead to the chargers.</li>
+</ul>
+The entrance and the signs go on the location page, under “How to find the chargers”, with no static link.</li>
+</ul>
+
+<h2 id="consents">What you confirm when sending</h2>
+<p>Before sending you tick two boxes:</p>
+<ul>
+<li>“I confirm there are no readable faces or number plates.”</li>
+<li>“I took this photo, accept the terms of use and publish it under CC BY-SA 4.0, with permission for derived data under ODbL.” That means anyone may use the photo, as long as they credit the author and the licence. The rules are in the <a href="${termsPath('en')}">terms of use</a>.</li>
+</ul>
+
+<h2 id="next">After you send</h2>
+<ul>
+<li><strong>Moderation:</strong> the photo waits for a moderator. “Trusted” accounts publish straight away when the photo has GPS ${FAR_M} m or less from an active station; otherwise they are moderated too.</li>
+<li><strong>Approved:</strong> it becomes public on Panoramax and shows on the station page with your name. It has its own page, with the author, the licence and the text for anyone who wants to reuse it.</li>
+<li><strong>Category fixed:</strong> the moderator may change the category, the socket or the station (in the same place) before approving. You see “Category corrected to…” in your uploads.</li>
+<li><strong>Rejected:</strong> the photo is deleted. You see the reason in your uploads, sometimes with a note from the moderator. The reasons:
+<ul>
+${reasons('en')}
+</ul></li>
+</ul>
+
+<h2 id="links">Main photos and static links</h2>
+<p>Each station and each socket has a link that never changes: <code>${PICTURES}/EZC-AMD-00051.jpg</code> for a station, and the EVSE code without asterisks for a socket (<code>${PICTURES}/PTEZCEAMD000511.jpg</code>). There are three sizes: <code>.thumb.jpg</code> (400 px), <code>.jpg</code> (1024 px) and <code>.full.jpg</code> (2048 px). Apps, maps and OpenStreetMap use these links.</p>
+<ul>
+<li>The link shows the <strong>main photo</strong>. The first approved photo of a station or socket that has no main photo yet becomes its main photo. A socket photo also becomes the station’s main photo if the station has none.</li>
+<li>Moderators can swap the main photo for a better one. The link stays the same; only the photo changes.</li>
+<li>Without a main photo, the link answers 404.</li>
+<li>The other photos show on the station page under “More photos”, and rating plates under “Rating plates”.</li>
+</ul>
+
+<h2 id="account">Your account: uploads, points and name</h2>
+<p>On your <a href="${accountPath('en')}">account</a> page:</p>
+<ul>
+<li><strong>My uploads:</strong> your photos and the state of each: waiting for a moderator, published, the main photo, rejected (with the reason), removed, or hidden while a removal request is decided.</li>
+<li><strong>Points:</strong> +${POINTS.approved} per approved photo; +${POINTS.first_photo} for the first photo of a station, socket or location; +${POINTS.refresh} when your photo replaces a main photo more than 12 months old. Several photos of yours of the same target within ${SAME_TARGET_DAYS} days count once. Only published photos count.</li>
+<li><strong>Medals:</strong> bronze at ${medal('bronze')} points, silver at ${medal('silver')}, gold at ${medal('gold')}.</li>
+<li><strong>Ranking:</strong> the <a href="${rankingPath('en')}">ranking</a> for the month and for all time. “Leave the ranking” takes you off the list; your points still count.</li>
+<li><strong>Display name:</strong> the credit on your photos. By default it is your OSM name; you can choose a pseudonym, ${MIN_LEN} to ${MAX_LEN} characters, different from anyone else’s. You can change it once a day; photos already published update over the next hours.</li>
+</ul>
+
+<h2 id="tokens">API tokens and MCP</h2>
+<ul>
+<li><strong>API tokens:</strong> to send photos from a program. On your account page, under “API tokens”, give it a name, choose what it may do and how long it lasts (${TTL_DAYS.join(', ')} days) and press “Create token”. The token shows once: copy it straight away. Up to ${MAX_ACTIVE} active; “Revoke” switches one off. It acts as you, with your role and limits. Reading the API needs no token.</li>
+<li><strong>MCP:</strong> AI assistants can use the MCP server at <code>${MCP_URL}</code>. Searching stations and viewing photos asks for nothing; to send, the assistant asks you to sign in with OSM and say what it may do. Authorised agents show on your account page under “Connected agents (MCP)”; “Disconnect” takes their access away.</li>
+</ul>
+
+<h2 id="wrong">A photo in the wrong category</h2>
+<p>Seen a socket photo marked as a station, or a plate in the wrong gallery? Open the photo’s page (press the photo) and press “Wrong category?”. Pick the right category and send. You need no account and we keep nothing about who sent it. A moderator sees the flag and fixes the photo.</p>
+
+<h2 id="removal">Asking for a photo to be removed</h2>
+<p>If a photo shows your face, your number plate, your home, or is yours and was published without permission:</p>
+<ol>
+<li>Press “Ask for removal” on the photo’s or the station’s page, or the “Report” button in the Panoramax viewer. They all open the same <a href="/en/report">removal form</a>.</li>
+<li>Say which photo (the station or socket code, or the link) and why.</li>
+<li>Press “Ask for removal”. You need no account and leave no contact.</li>
+</ol>
+<p>The photo is hidden as soon as the request arrives, and a moderator decides within ${DEADLINE_H} hours whether to delete it for good.</p>
+
+<h2 id="privacy">Privacy</h2>
+<ul>
+<li>Faces are found and blurred on your device; you mark number plates yourself. A moderator looks at every photo before it is published.</li>
+<li>All EXIF leaves the image before sending: GPS, date, camera and serial number. The original is never sent.</li>
+<li>The photo’s date and GPS are sent apart, for moderators only, and never published. Panoramax gets the station’s coordinates, not yours.</li>
+</ul>
+<p>Everything we keep is in the <a href="${privacyPath('en')}">privacy policy</a>.</p>`,
+  },
+};
+
+export function helpPage(lang: Lang): string {
+  const p = HELP[lang];
+  return layout({
+    lang,
+    title: p.title,
+    description: p.description,
+    path: helpPath(lang),
+    alternates: { pt: helpPath('pt'), en: helpPath('en') },
+    body: `<div class="page-msg prose">\n${p.body}\n</div>`,
+  });
+}

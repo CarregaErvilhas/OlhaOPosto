@@ -10,6 +10,7 @@ Stations under construction come from OpenStreetMap before the NAP lists them: i
 
 - [Station page](https://olhaoposto.ocarroeletrico.com/en/stations/EZC-AMD-00051): `/en/stations/{station id}` in English, `/postos/{station id}` in Portuguese.
 - Photo credit page: `/en/p/{photo id}` (or `/p/{photo id}`): the photo, its author, date and licence (CC BY-SA 4.0), the station or socket it shows and a link to Panoramax. Only published photos have one; the XMP of each new static copy points to it, and the station page links each photo to it.
+- [Help](https://olhaoposto.ocarroeletrico.com/en/help): `/en/help` (or `/ajuda`): how to sign in, find a station, send a photo, the categories, what happens after (moderation, main photos, static links), points, API tokens and MCP, «Wrong category?» and removal requests.
 - [Search](https://olhaoposto.ocarroeletrico.com/en/search?q=amadora): `/en/search?q=` (or `/pesquisa?q=`). A full station or socket code goes straight to its page.
 - [Stations without a photo](https://olhaoposto.ocarroeletrico.com/en/stations/without-photo): `/en/stations/without-photo` (or `/postos/sem-foto`), searchable by text (`?q=`) and filterable by municipality and operator; each links to the upload page for that station.
 - Socket lookup: `/en/sockets/{EVSE code}` (or `/tomadas/{EVSE code}`) redirects to the station page, anchored on that socket. The code works with or without the `*` (`PT*EZC*E*AMD*00051*1` or `PTEZCEAMD000511`).
@@ -32,7 +33,7 @@ JSON, open CORS, no key for reads (the OpenAPI description is at `/api/v1/openap
 
 ## Writing with a token
 
-Writes need a personal access token, created by a signed-in person on their account page (`/conta` or `/en/account`), sent as `Authorization: Bearer oop_…`. A token acts as that person, with their role and limits, under the [terms of use](https://olhaoposto.ocarroeletrico.com/en/terms). Scopes: `photos:write`, `selections:write` (trusted accounts and moderators only).
+Writes need a personal access token, created by a signed-in person on their account page (`/conta` or `/en/account`), sent as `Authorization: Bearer oop_…`. A token acts as that person, with their role and limits, under the [terms of use](https://olhaoposto.ocarroeletrico.com/en/terms). Scopes: `photos:write`, `selections:write` (moderators and admins only).
 
 - `POST /api/v1/photos` (`photos:write`): multipart with three clean JPEGs, already blurred and without any metadata: `full` (longest side ≤ 2048 px), `main` (≤ 1024), `thumb` (≤ 400), all the same picture; and `meta`, JSON: `{"station": "<station id>", "target": "<station id or compact EVSE code>", "taken_at": "2026-11-20T10:15:00Z" | null, "exif_lat": number | null, "exif_lon": number | null, "license": true, "no_people": true}`. The GPS is for moderators only and is never published. 201 `{id, status}`: `pending` until a moderator approves it, `published` for trusted accounts on site. Files with EXIF are refused.
 - `DELETE /api/v1/photos/{photo id}` (`photos:write`): remove a photo: yours, or any if you are a moderator (optional JSON `{"reason", "note"}`). Static copies and cache go; a lost main photo waits for a moderator to choose the next.

@@ -41,7 +41,7 @@ export const STAGING_PREFIX = '/admin/staging/';
 export const canModerate = (role: string) => role === 'moderator' || role === 'admin';
 
 export { FAR_M };
-const QUEUE_LIMIT = 50;
+export const QUEUE_LIMIT = 50;
 // movePhoto errors the queue explains; the rest show as move_failed.
 const MOVE_SHOWN = new Set(['unavailable', 'bad_target', 'other_place', 'ambiguous_target']);
 

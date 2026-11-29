@@ -48,7 +48,7 @@ export { PANORAMAX_URL };
 // Per person and UTC day. Contributors are moderated anyway; the cap keeps a
 // runaway script or a stolen session from filling the queue.
 export const DAILY_LIMIT: Record<string, number> = { contributor: 50 };
-const DAILY_LIMIT_OTHERS = 500;
+export const DAILY_LIMIT_OTHERS = 500;
 
 // Longest side and largest file for each size the page makes.
 const SIZES = {

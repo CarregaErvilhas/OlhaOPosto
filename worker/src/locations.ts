@@ -4,7 +4,7 @@
 // /locais/{id} (/en/locations/{id}), GET /api/v1/locations/{id} and the MCP
 // tool get_location share getLocation and locationBody.
 import { BRAND, NAP_DASHBOARD, PANORAMAX_URL, PICTURES, SITE, esc, layout, nap, photoPath, shownPicture, stationPath, uploadPath, type Lang } from './pages.ts';
-import { PART_NAME, isPart } from './categories.ts';
+import { PARTS, PART_NAME, isPart } from './categories.ts';
 import { isPublic } from './types.ts';
 
 export const LOCATION_ID = /^(HUB|EST)-[wr]\d{1,15}$/;
@@ -186,6 +186,7 @@ const L = {
     photos: 'Fotos do local', photoBy: 'Foto de', mainAlt: (n: string) => `Vista geral de ${n}`,
     partAlt: (part: string, n: string) => `${part}, ${n}`, link: 'Link estático:',
     noOverview: 'Ainda não há uma vista geral deste local.', send: 'Enviar uma foto do local',
+    find: 'Como encontrar os carregadores', missing: 'Fotos que faltam:',
   },
   en: {
     hub: 'Hub', area: 'Charging station', dissolved: 'No longer a location',
@@ -203,6 +204,7 @@ const L = {
     photos: 'Photos of the location', photoBy: 'Photo by', mainAlt: (n: string) => `Overview of ${n}`,
     partAlt: (part: string, n: string) => `${part}, ${n}`, link: 'Static link:',
     noOverview: 'There is no overview of this location yet.', send: 'Send a photo of the location',
+    find: 'How to find the chargers', missing: 'Photos still missing:',
   },
 };
 
@@ -265,16 +267,30 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
     </figure>
     <p class="hint">${t.link} <code>${esc(PICTURES.replace('https://', ''))}/${esc(l.id)}.jpg</code></p>`
     : `<p class="hint">${t.noOverview}</p>`;
-  const gallery = f.photos.length
-    ? `<ul class="recent-photos" role="list">${f.photos.map((p) => {
+  const thumbs = (list: LocationPhoto[]) => (list.length
+    ? `<ul class="recent-photos" role="list">${list.map((p) => {
       const part = isPart(p.part) ? PART_NAME[p.part][lang] : '';
       return `<li><a href="${photoPath(lang, p.id)}"><img src="${PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}/thumb.jpg" alt="${esc(t.partAlt(part, name))}" width="72" height="72" loading="lazy" referrerpolicy="no-referrer"></a></li>`;
     }).join('')}</ul>`
+    : '');
+  // The overview on top; the entrance and the signs apart, as how to get
+  // to the chargers. Then the parts nobody sent yet (the main photo is an
+  // overview), only where photos can still be sent.
+  const ofPart = (part: string) => f.photos.filter((p) => (isPart(p.part) ? p.part : 'overview') === part);
+  const findPhotos = [...ofPart('entrance'), ...ofPart('signs')];
+  const findSection = findPhotos.length
+    ? `<h3>${t.find}</h3>\n    ${thumbs(findPhotos)}`
+    : '';
+  const missing = PARTS.filter((part) => (part === 'overview' ? !f.main && !ofPart(part).length : !ofPart(part).length));
+  const missingLine = send && missing.length
+    ? `<p class="hint">${t.missing} ${missing.map((part) => PART_NAME[part][lang]).join(', ')}.</p>`
     : '';
   const photoSection = `<section class="location-photos">
     <h2>${t.photos}</h2>
     ${mainPhoto}
-    ${gallery}
+    ${thumbs(ofPart('overview'))}
+    ${findSection}
+    ${missingLine}
     ${send}
   </section>`;
   const place = [l.name ? l.address : null, l.municipality ?? f.stations.find((s) => s.municipality)?.municipality].filter(Boolean).join(', ');

@@ -111,7 +111,13 @@ export interface LocationDiff {
   // point at their new location.
   successors: { location_id: string; successor_id: string }[];
   revived: string[];          // dissolved in D1, back in the feed: their successors go
+  // One line per location this run changes, for the moderators' list
+  // (location_changes): the strongest change of each.
+  changes: { location_id: string; change: LocationChange }[];
 }
+
+export type LocationChange = 'new' | 'revived' | 'dissolved' | 'changed' | 'stations';
+
 
 export function diffLocations(
   rows: { locations: LocationRow[]; members: Membership[] },
@@ -147,7 +153,20 @@ export function diffLocations(
     }
   }
   const revived = upsert.filter((r) => cur.get(r.id)?.status === 'dissolved').map((r) => r.id);
-  return { upsert, dissolved, members, successors: [...successors.values()], revived };
+  const changes = new Map<string, LocationChange>();
+  for (const r of upsert) changes.set(r.id, !cur.has(r.id) ? 'new' : cur.get(r.id)!.status === 'dissolved' ? 'revived' : 'changed');
+  for (const id of dissolved) changes.set(id, 'dissolved');
+  // Stations that joined or left a location the run does not otherwise touch.
+  for (const m of members) {
+    const c = had.get(m.id);
+    for (const id of [m.location_id, m.area_id, c?.location_id, c?.area_id]) {
+      if (id && !changes.has(id)) changes.set(id, 'stations');
+    }
+  }
+  return {
+    upsert, dissolved, members, successors: [...successors.values()], revived,
+    changes: [...changes].map(([location_id, change]) => ({ location_id, change })),
+  };
 }
 
 // A broken model dissolving most locations at once is refused, like the
@@ -177,6 +196,8 @@ export function checkDissolved(d: LocationDiff, current: CurrentLocation[]): str
 }
 
 const ROWS_PER_INSERT = 100;
+export const CHANGES_DAYS = 30;
+const daysBefore = (iso: string, days: number) => new Date(Date.parse(iso) - days * 86_400_000).toISOString();
 
 export function locationsSql(d: LocationDiff, generatedAt: string): string[] {
   const at = sqlValue(generatedAt);
@@ -207,6 +228,17 @@ export function locationsSql(d: LocationDiff, generatedAt: string): string[] {
     out.push(
       'INSERT OR IGNORE INTO location_successors (location_id, successor_id) VALUES\n  ' +
       d.successors.slice(i, i + ROWS_PER_INSERT).map((r) => `(${sqlValue(r.location_id)}, ${sqlValue(r.successor_id)})`).join(',\n  ') + ';',
+    );
+  }
+  // The moderators' list keeps CHANGES_DAYS: older lines go when a run has
+  // something to write (an unchanged run writes nothing at all).
+  if (d.changes.length) {
+    out.push(`DELETE FROM location_changes WHERE changed_at < ${sqlValue(daysBefore(generatedAt, CHANGES_DAYS))};`);
+  }
+  for (let i = 0; i < d.changes.length; i += ROWS_PER_INSERT) {
+    out.push(
+      'INSERT OR REPLACE INTO location_changes (changed_at, location_id, change) VALUES\n  ' +
+      d.changes.slice(i, i + ROWS_PER_INSERT).map((r) => `(${at}, ${sqlValue(r.location_id)}, ${sqlValue(r.change)})`).join(',\n  ') + ';',
     );
   }
   return out;

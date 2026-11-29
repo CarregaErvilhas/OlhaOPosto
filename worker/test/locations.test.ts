@@ -220,11 +220,35 @@ test('the API and the page show a hub with its zones', async () => {
 
   const page = await (await get(db, '/locais/HUB-w100')).text();
   assert.match(page, /Centro Comercial X/);
+  assert.match(page, /<h2>Zonas<\/h2>/);
   assert.match(page, /Outros postos no local/);
   assert.match(page, /href="\/locais\/EST-w200"/);
   const en = await get(db, '/en/locations/EST-w200');
   assert.equal(en.status, 200);
   assert.match(await en.text(), /Part of <a href="\/en\/locations\/HUB-w100">/);
+});
+
+test('a hub without station areas lists its stations under «Postos», each with its main photo', async () => {
+  const db = world();
+  importInto(db, feed([{ ...hub, stationAreas: [] }], []));
+  db.sql.exec(`INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('ana', 2, 'Ana', 'contributor', 'x', 'x');
+    INSERT INTO photos (id, station_id, uploader_id, panoramax_set, panoramax_id, credit, status, created_at, approved_at) VALUES
+      ('00000000-0000-4000-8000-000000000003', 'EDP-LSB-00001', 'ana', 's', 'pm', 'Ana', 'published', 'x', 'x');
+    INSERT INTO selections (target, station_id, photo_id, chosen_at, published_at) VALUES
+      ('EDP-LSB-00001', 'EDP-LSB-00001', '00000000-0000-4000-8000-000000000003', 'x', 'x');`);
+  const page = await (await get(db, '/locais/HUB-w100')).text();
+  assert.doesNotMatch(page, /<h2>Zonas<\/h2>/);
+  assert.doesNotMatch(page, /Outros postos no local/);
+  assert.match(page, /<h2>Postos<\/h2>/);
+  // The station's static thumbnail, linked to the station, with its credit.
+  assert.match(page, /<a href="\/postos\/EDP-LSB-00001"><img src="https:\/\/pictures\.ocarroeletrico\.com\/EDP-LSB-00001\.thumb\.jpg\?v=00000000"/);
+  assert.match(page, /Foto de <a href="\/p\/00000000-0000-4000-8000-000000000003"><span lang="">Ana<\/span><\/a>/);
+  // Not the location's overview: that one is still missing.
+  assert.match(page, /Ainda não há uma vista geral deste local\./);
+  assert.match(page, /<div class="no-photo" aria-hidden="true">sem foto<\/div>/);
+  const body = await (await get(db, '/api/v1/locations/HUB-w100')).json() as Record<string, any>;
+  assert.equal(body.photo, null);
+  assert.equal(body.stations.find((s: { id: string }) => s.id === 'EDP-LSB-00001').hasPhoto, true);
 });
 
 test('the location page shows how to find the chargers apart, and the photos still missing', async () => {

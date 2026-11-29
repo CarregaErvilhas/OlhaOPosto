@@ -542,6 +542,9 @@ ul.uploads > .queue-item { list-style: none; }
 .external-photo { margin: 0; display: grid; gap: 6px; font-size: 0.8125rem; color: var(--muted); }
 .external-photo img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: var(--empty); }
 .external-photo figcaption { display: grid; gap: 4px; justify-items: start; }
+.station-card .no-photo { display: grid; place-items: center; aspect-ratio: 4 / 3; border-radius: 8px; background: var(--empty); border: 1px dashed var(--dashed); }
+.station-card .station-name { color: var(--text); }
+.external-list.stations { margin-bottom: 16px; }
 
 /* Home: the latest stations with new photos */
 .recent h2 { font-size: 1rem; margin: 24px 0 4px; }

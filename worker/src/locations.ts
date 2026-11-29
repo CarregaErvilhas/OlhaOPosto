@@ -36,6 +36,9 @@ export interface LocationStation {
   area_id: string | null;
   sockets: number;
   has_photo: number;
+  // The station's main photo (its static link), for the card on the page.
+  photo_id: string | null;
+  photo_credit: string | null;
 }
 
 // A published photo of the location («Local», src/categories.ts).
@@ -70,8 +73,8 @@ const COLS = 'id, level, name, kind, osm_element, hub_id, floor, address, munici
 
 export async function getLocation(env: { DB: D1Database }, id: string): Promise<FoundLocation | null> {
   if (!LOCATION_ID.test(id)) return null;
-  // One round trip: the location, its hub or its areas, its stations, its
-  // main photo and its other photos. A hub's stations are the ones whose
+  // One round trip: the location, its hub or its areas, its stations (with
+  // their main photos), its main photo and its other photos. A hub's stations are the ones whose
   // location is the hub; a station area's, the ones in that area (also when
   // the area sits in a hub). The photos read the photos_location index; the
   // successors, a primary key prefix (none unless it was dissolved).
@@ -85,9 +88,10 @@ export async function getLocation(env: { DB: D1Database }, id: string): Promise<
     env.DB.prepare(
       `SELECT s.id, s.code, s.name, s.operator, s.municipality, s.status, s.area_id,
               (SELECT COUNT(*) FROM evses e WHERE e.station_id = s.id AND e.status = 'active') AS sockets,
-              EXISTS (SELECT 1 FROM selections sel WHERE sel.station_id = s.id AND sel.target = s.id
-                         AND sel.published_at IS NOT NULL AND sel.lost_at IS NULL) AS has_photo
+              sel.photo_id IS NOT NULL AS has_photo, sel.photo_id, p.credit AS photo_credit
          FROM stations s
+         LEFT JOIN selections sel ON sel.target = s.id AND sel.published_at IS NOT NULL AND sel.lost_at IS NULL
+         LEFT JOIN photos p ON p.id = sel.photo_id
         WHERE s.location_id = ?1 OR s.area_id = ?1
         ORDER BY s.operator, s.id`,
     ).bind(id),
@@ -175,8 +179,9 @@ const L = {
     dissolvedNotice: 'O modelo da rede deixou de juntar estes postos num local. A página fica, para os links continuarem a funcionar.',
     replacedBy: 'O modelo da rede deixou de juntar estes postos aqui. A página fica, para os links continuarem a funcionar. Agora estão em:',
     stations: (n: number) => (n === 1 ? '1 posto' : `${n} postos`),
-    zones: 'Zonas', loose: 'Outros postos no local', inHub: 'Faz parte de', floor: (f: string) => `piso ${f}`,
-    sockets: (n: number) => (n === 1 ? '1 tomada' : `${n} tomadas`), photo: 'com foto', noPhoto: 'sem foto',
+    zones: 'Zonas', chargers: 'Postos', loose: 'Outros postos no local',
+    stationAlt: (id: string) => `Foto principal do posto ${id}`, inHub: 'Faz parte de', floor: (f: string) => `piso ${f}`,
+    sockets: (n: number) => (n === 1 ? '1 tomada' : `${n} tomadas`), noPhoto: 'sem foto',
     stalls: (n: number) => `Mais ${n} ${n === 1 ? 'lugar' : 'lugares'} de carregamento que o NAP não publica (OpenStreetMap).`,
     about: 'Os locais vêm do OpenStreetMap: uma estação é a área à volta dos carregadores, um hub é o lugar (centro comercial, área de serviço…) com várias estações ou postos. Quem os decide é o postos, no modelo da rede.',
     osmTitle: 'No OpenStreetMap', osmView: 'Ver no OpenStreetMap', alsoNap: 'Ver no postos (estado e preços)',
@@ -194,8 +199,9 @@ const L = {
     dissolvedNotice: 'The network model no longer groups these chargers into a location. The page stays, so links keep working.',
     replacedBy: 'The network model no longer groups these chargers here. The page stays, so links keep working. They are now in:',
     stations: (n: number) => (n === 1 ? '1 charger' : `${n} chargers`),
-    zones: 'Zones', loose: 'Other chargers here', inHub: 'Part of', floor: (f: string) => `level ${f}`,
-    sockets: (n: number) => (n === 1 ? '1 socket' : `${n} sockets`), photo: 'has a photo', noPhoto: 'no photo',
+    zones: 'Zones', chargers: 'Chargers', loose: 'Other chargers here',
+    stationAlt: (id: string) => `Main photo of the charger ${id}`, inHub: 'Part of', floor: (f: string) => `level ${f}`,
+    sockets: (n: number) => (n === 1 ? '1 socket' : `${n} sockets`), noPhoto: 'no photo',
     stalls: (n: number) => `Plus ${n} charging ${n === 1 ? 'bay' : 'bays'} the NAP does not publish (OpenStreetMap).`,
     about: 'Locations come from OpenStreetMap: a charging station is the area around the chargers, a hub is the place (shopping centre, service area…) with several stations or chargers. The postos site decides them, in the network model.',
     osmTitle: 'On OpenStreetMap', osmView: 'View on OpenStreetMap', alsoNap: 'See it on postos (status and prices)',
@@ -234,13 +240,33 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
   const t = L[lang];
   const l = f.location;
   const name = title(l, t);
-  const stationItem = (s: LocationStation) => `<li><a href="${stationPath(lang, s.id)}"><code>${esc(s.id)}</code></a>` +
-    `${s.name && s.name !== s.id ? ` · ${nap(lang, s.name)}` : ''}${s.operator ? ` · ${nap(lang, s.operator)}` : ''}` +
-    ` <span class="hint">(${t.sockets(s.sockets)}, ${s.has_photo ? t.photo : t.noPhoto})</span></li>`;
-  const list = (xs: LocationStation[]) => `<ul class="also" role="list">\n${xs.map(stationItem).join('\n')}\n</ul>`;
+  const cc = `<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.${lang === 'pt' ? 'pt' : 'en'}" rel="license noopener" target="_blank">CC BY-SA 4.0</a>`;
+  // Each station as a card with its main photo (its static link), so the
+  // page shows what is there even before anyone sends a photo of the place.
+  // The station's photo never stands in for the location's overview.
+  const stationCard = (s: LocationStation) => {
+    const href = stationPath(lang, s.id);
+    const img = s.photo_id
+      ? `<a href="${href}"><img src="${shownPicture(s.id, '.thumb', s.photo_id)}" alt="${esc(t.stationAlt(s.id))}" loading="lazy"></a>`
+      : `<div class="no-photo" aria-hidden="true">${t.noPhoto}</div>`;
+    const credit = s.photo_id
+      ? `\n            <span>${t.photoBy} <a href="${photoPath(lang, s.photo_id)}"><span lang="">${esc(s.photo_credit ?? BRAND)}</span></a> · ${cc}</span>`
+      : '';
+    return `<li>
+          <figure class="external-photo station-card">
+            ${img}
+            <figcaption><a href="${href}"><code>${esc(s.id)}</code></a>
+            <span class="station-name">${[s.name && s.name !== s.id ? nap(lang, s.name) : '', s.operator ? nap(lang, s.operator) : ''].filter(Boolean).join(' · ')}</span>
+            <span>${t.sockets(s.sockets)}</span>${credit}</figcaption>
+          </figure>
+        </li>`;
+  };
+  const list = (xs: LocationStation[]) => `<ul class="external-list stations" role="list">\n        ${xs.map(stationCard).join('\n        ')}\n      </ul>`;
   let zones = '';
   // A dissolved hub has no zones and no stations left: no empty heading.
-  if (l.level === 'hub' && (f.areas.length || f.stations.length)) {
+  // «Zonas» only when the hub has station areas; otherwise its stations are
+  // just its stations.
+  if (l.level === 'hub' && f.areas.length) {
     const inAreas = new Set(f.areas.map((a) => a.id));
     const loose = f.stations.filter((s) => !s.area_id || !inAreas.has(s.area_id));
     zones = `<h2>${t.zones}</h2>\n` + f.areas.map((a) => {
@@ -252,7 +278,7 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
         `${a.floor ? ` (${t.floor(esc(a.floor))})` : ''}</h3>\n${list(xs)}`;
     }).join('\n') + (loose.length ? `\n<h3>${t.loose}</h3>\n${list(loose)}` : '');
   } else if (f.stations.length) {
-    zones = list(f.stations);
+    zones = `<h2>${t.chargers}</h2>\n${list(f.stations)}`;
   }
   const osm = l.osm_element && OSM_ELEMENT.test(l.osm_element)
     ? `<a target="_blank" rel="noopener" href="https://www.openstreetmap.org/${esc(l.osm_element)}">${t.osmView}</a>`
@@ -265,7 +291,7 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
   const mainPhoto = f.main
     ? `<figure class="main-photo">
       <a href="${shownPicture(l.id, '.full', f.main.photo_id)}" target="_blank" rel="noopener"><img src="${shownPicture(l.id, '', f.main.photo_id)}" alt="${esc(t.mainAlt(name))}"></a>
-      <figcaption>${t.photoBy} <a href="${photoPath(lang, f.main.photo_id)}"><span lang="">${esc(f.main.credit ?? BRAND)}</span></a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.${lang === 'pt' ? 'pt' : 'en'}" rel="license noopener" target="_blank">CC BY-SA 4.0</a></figcaption>
+      <figcaption>${t.photoBy} <a href="${photoPath(lang, f.main.photo_id)}"><span lang="">${esc(f.main.credit ?? BRAND)}</span></a> · ${cc}</figcaption>
     </figure>
     <p class="hint">${t.link} <code>${esc(PICTURES.replace('https://', ''))}/${esc(l.id)}.jpg</code></p>`
     : `<p class="hint">${t.noOverview}</p>`;

@@ -38,7 +38,7 @@ Falta uma tabela:
 | --- | --- | --- |
 | `osm_edits` | `osm_element`, `key`, `value`, `photo_id`, `changeset`, `written_at` | O que o bot escreveu no OSM, para só alterar valores dele |
 
-E colunas novas: `photos.category`, `photos.location_id` e `photos.part` (ver *Categorias das fotos*).
+E colunas novas: `photos.location_id` e `photos.part` (ver *Categorias das fotos*).
 
 E uma coluna para o motivo de uma recusa em `photos` (hoje fica só o estado `removed`, quem decidiu e quando).
 
@@ -133,43 +133,21 @@ O import, a tabela `locations`, a página `/locais/{id}`, a API e o `get_locatio
 
 ## Categorias das fotos
 
-Hoje o envio pede primeiro o posto e só depois «O que mostra esta foto?» (posto em geral, tomada ou chapa). A moderação só aprova ou recusa: uma foto na categoria errada tem de ser recusada com `wrong_station` e enviada outra vez.
+A lista (`src/categories.ts`), a categoria em cada foto da API e do MCP, e o `movePhoto` (`PATCH /api/v1/photos/{id}`, MCP `move_photo`, histórico, «Categoria corrigida») já estão feitos ([`arquitetura.md`](arquitetura.md#categorias-das-fotos)). A categoria não é uma coluna: vem de `kind` e `evse_compact`. Falta:
 
-**Uma foto tem uma categoria e um alvo:**
-
-| Categoria | Alvo | Pode ser principal |
-| --- | --- | --- |
-| Local | o local do posto: o hub, ou a estação quando não há hub; `part`: vista geral, entrada ou sinalética | Só a vista geral |
-| Posto | posto | Sim |
-| Tomada | tomada (código EVSE) | Sim |
-| Chapa | posto (o carregador) | Nunca |
-
-- **As categorias são uma lista no código,** `src/categories.ts`, como os motivos de recusa em `src/reasons.ts`. Cada entrada tem o nome em pt e en, o ícone, a cor, o nível do alvo e se pode ser principal. Uma categoria nova é uma entrada nessa lista mais a migração do `CHECK`. O nome, o ícone e a cor são os mesmos no envio, nas galerias, na moderação, na API e no MCP.
-- **Dados:** as colunas `photos.category` (com o `CHECK` da lista), `photos.location_id` e `photos.part`. A migração das fotos que já existem:
-  - `kind = 'plate'` → `chapa`;
-  - `evse_compact` preenchido → `tomada`;
-  - o resto → `posto`.
-
-  A API e o MCP continuam a aceitar `kind: "plate"`, como `chapa`.
+- **Local:** as colunas `photos.location_id` e `photos.part` (vista geral, entrada ou sinalética), o envio e o `movePhoto` para `local`, o link estático do local e a etiqueta `OlhaOPosto|location` (ver *Locais*). Só a vista geral pode ser principal.
 - **Envio:**
-  - A categoria passa a ser a primeira escolha, em quatro cartões, cada um com ícone, nome e uma frase.
+  - A categoria passa a ser a primeira escolha, em quatro cartões, cada um com ícone, nome e uma frase (`hint` em `src/categories.ts`).
   - Depois vem «Ligar a», que muda com a categoria:
-    - Local: o hub ou a estação, pelo GPS da foto, e a parte (vista geral, entrada ou sinalética);
+    - Local: o hub ou a estação, pelo GPS da foto, e a parte;
     - Posto: os postos do mais perto para o mais longe;
     - Tomada: o posto e o código do autocolante;
     - Chapa: o carregador.
   - Uma linha no fim diz o que acontece à foto: se pode passar a principal, ou se nunca passa.
   - «Local» só aparece quando o posto pertence a um hub ou a uma estação.
-- **Mover:** uma só função, `movePhoto` em `src/move.ts`. Usam-na a fila, a página de moderação de um local ou posto, a API (`PATCH /api/v1/photos/{id}` com `category` e `target`, só para moderadores) e o MCP (`move_photo`). O que faz:
-  - Se a foto era a principal do alvo antigo, esse alvo fica em «Sem foto principal» e o link estático passa a `404`, como numa remoção.
-  - Se o alvo novo não tem principal e a categoria o permite, a foto passa a principal, como numa aprovação.
-  - Atualiza no Panoramax as etiquetas `OlhaOPosto|kind`, `OlhaOPosto|site` e `OlhaOPosto|location`, e repete o que falhar, como já se faz na fusão dos postos em construção (`site_tag_old`).
-  - Os pontos passam a contar para o alvo novo.
-  - O autor vê «Categoria corrigida para X» em «Os meus envios».
-  - A mudança fica no histórico de decisões (`/admin/decisoes`), como uma ação nova.
 - **Fila de moderação:**
   - Tem um filtro por categoria.
-  - A categoria e o alvo mudam-se antes de aprovar, com atalhos de 1 a 4 para a categoria.
+  - A categoria e o alvo mudam-se antes de aprovar (`movePhoto`), com atalhos de 1 a 4 para a categoria.
   - Um quadro «O que muda» explica o efeito, e o botão passa a «Mudar para X e aprovar».
   - O `wrong_station` fica só para fotos de outro sítio.
 - **«Fotos de um local ou posto»:** uma página nova de moderação. Mostra as fotos publicadas numa coluna por categoria, com seleção múltipla e «Mover para…». Avisa quando uma das fotos é a principal de algum alvo.

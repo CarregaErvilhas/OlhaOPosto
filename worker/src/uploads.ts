@@ -3,6 +3,7 @@
 // the reason. Only the author's rows are read (WHERE uploader_id = them).
 // The thumbnail comes from the private staging bucket through a route that
 // checks the photo is the viewer's own.
+import { CATEGORY, isCategory } from './categories.ts';
 import { currentUser, page, type AuthEnv } from './auth.ts';
 import { BRAND, accountPath, esc, layout, stationPath, uploadPath, type Lang } from './pages.ts';
 import { REASON_TEXT, isReason } from './reasons.ts';
@@ -29,6 +30,8 @@ export interface UploadRow {
   refusal_note: string | null;
   refused_by: string | null;
   is_main: number;
+  // The category after the last move by a moderator, if any (src/move.ts).
+  moved_to?: string | null;
 }
 
 export type UploadState = 'pending' | 'published' | 'main' | 'refused' | 'removed' | 'hidden';
@@ -61,6 +64,7 @@ const T = {
       hidden: 'Oculta, à espera da decisão sobre um pedido de remoção',
     } as Record<UploadState, string>,
     noReason: 'Sem motivo registado.',
+    moved: 'Categoria corrigida para',
     prev: 'Mais recentes',
     next: 'Mais antigas',
     back: 'Voltar à conta',
@@ -87,6 +91,7 @@ const T = {
       hidden: 'Hidden, waiting for a decision on a removal request',
     } as Record<UploadState, string>,
     noReason: 'No reason recorded.',
+    moved: 'Category corrected to',
     prev: 'Newer',
     next: 'Older',
     back: 'Back to account',
@@ -114,6 +119,7 @@ export function uploadsPage(lang: Lang, rows: UploadRow[], pageNo: number, more:
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.station_id)}">${esc(r.station_name ?? r.station_id)}</a> <span class="muted">${esc(r.station_id)}</span></p>
 ${r.evse_compact ? `<p><strong>${t.socket}:</strong> ${esc(r.evse_compact)}</p>` : ''}
 <p><strong>${t.sent}:</strong> ${esc(r.created_at.slice(0, 10))} · <strong>${t.state}:</strong> ${t.states[state]}</p>
+${isCategory(r.moved_to) ? `<p>${t.moved} ${esc(CATEGORY[r.moved_to].name[lang])}.</p>` : ''}
 ${why}
 </div></li>`;
   };
@@ -148,7 +154,8 @@ export async function uploadsHtml(lang: Lang, request: Request, env: AuthEnv, he
   const { results } = await db(env).prepare(
     `SELECT p.id, p.station_id, s.name AS station_name, p.evse_compact, p.status, p.created_at,
             p.refusal_reason, p.refusal_note, p.refused_by,
-            EXISTS (SELECT 1 FROM selections sel WHERE sel.photo_id = p.id) AS is_main
+            EXISTS (SELECT 1 FROM selections sel WHERE sel.photo_id = p.id) AS is_main,
+            (SELECT m.to_category FROM photo_moves m WHERE m.photo_id = p.id ORDER BY m.moved_at DESC, m.id DESC LIMIT 1) AS moved_to
        FROM photos p JOIN stations s ON s.id = p.station_id
       WHERE p.uploader_id = ? AND p.status NOT IN ('uploading', 'failed')
       ORDER BY p.created_at DESC, p.id

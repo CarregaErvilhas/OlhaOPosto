@@ -77,7 +77,7 @@ test('lists every tool, read and write, with English descriptions', async () => 
   const r = await request('tools/list');
   const names = r.result!.tools!.map((t) => t.name).sort();
   assert.deepEqual(names, [
-    'delete_photo', 'get_location', 'get_photo', 'get_photo_link', 'get_ranking', 'get_station', 'list_main_photos', 'list_missing_photos',
+    'delete_photo', 'get_location', 'get_photo', 'get_photo_link', 'get_ranking', 'get_station', 'list_main_photos', 'list_missing_photos', 'move_photo',
     'search_stations', 'set_primary_photo', 'submit_photo',
   ]);
   for (const name of Object.keys(WRITE_TOOLS)) assert.ok(names.includes(name));

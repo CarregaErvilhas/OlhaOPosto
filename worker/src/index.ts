@@ -8,6 +8,7 @@ import { decisionsHtml } from './decisions.ts';
 import { OWN_THUMB_PREFIX, ownThumbnail, uploadsHtml } from './uploads.ts';
 import { DECIDE_ACTION, STAGING_PREFIX, decide, queueHtml, stagingImage } from './moderation.ts';
 import { afterMerges } from './construction.ts';
+import { movePhoto, syncMoveTags } from './move.ts';
 import { ALIAS_ACTION, aliasPath, aliasesHtml, getStationAlias, rekey } from './aliases.ts';
 import { ALERTS_JSON, alertsJson } from './alerts.ts';
 import { ACCOUNT_ACTION, accountAction, accountHtml } from './account.ts';
@@ -188,6 +189,22 @@ async function deletePhotoJson(request: Request, env: Env & TakedownEnv, id: str
   }
   const r = await deletePhoto(env, caller.user, id, body);
   return 'ok' in r ? json({ removed: true }, 200, 'no-store') : json({ error: r.error }, r.status, 'no-store');
+}
+
+// PATCH /api/v1/photos/{id} { category, target? }: a moderator moves a photo
+// to another category or target (src/move.ts).
+async function movePhotoJson(request: Request, env: Env & TakedownEnv, id: string): Promise<Response> {
+  const caller = await apiCaller(request, env, 'photos:write');
+  if ('error' in caller) return json({ error: caller.error }, caller.status, 'no-store');
+  let body: { category?: unknown; target?: unknown };
+  try { body = JSON.parse(await request.text()); } catch { return json({ error: 'bad_body' }, 400, 'no-store'); }
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'bad_body' }, 400, 'no-store');
+  const r = await movePhoto(env, caller.user, id, body);
+  if ('ok' in r) {
+    const { ok: _, ...moved } = r;
+    return json({ moved: true, ...moved }, 200, 'no-store');
+  }
+  return json({ error: r.error, ...(r.candidates ? { candidates: r.candidates } : {}) }, r.status, 'no-store');
 }
 
 // The whole gallery, once a day: the Cache API holds it, and a removal purges
@@ -443,6 +460,14 @@ export default {
         return setSelection(request, env, ctx, value);
       }
     }
+    if (request.method === 'PATCH') {
+      const m = pathname.match(/^\/api\/v1\/photos\/([^/]+)$/);
+      if (m) {
+        const value = param(m[1]);
+        if (value === null) return notFound();
+        return movePhotoJson(request, env, value);
+      }
+    }
     if (request.method === 'DELETE') {
       const m = pathname.match(/^\/api\/v1\/photos\/([^/]+)$/);
       if (m) {
@@ -549,6 +574,7 @@ export default {
   async scheduled(_event: ScheduledController, env: Env & TakedownEnv & OAuthEnv, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(reconcile(env, fetch).catch(() => {}).then(() => syncCredits(env, fetch)).catch(() => {})
       .then(() => afterMerges(env, fetch)).catch(() => {})
+      .then(() => syncMoveTags(env, fetch)).catch(() => {})
       .then(() => drainPurgeQueue(env, fetch)).catch(() => {})
       .then(async () => { if (env.OAUTH_KV) await (await oauth()).purgeOAuth(env); }).catch(() => {}));
   },

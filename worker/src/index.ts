@@ -32,6 +32,7 @@ import { groupPage } from './grupo.ts';
 import { evseBody, mainPhotoBody, searchBody, stationBody } from './bodies.ts';
 import { creditPage, getCredit } from './photopage.ts';
 import { PROMOTE_ACTION, lostHtml, promoteMain } from './mains.ts';
+import { DISSOLVED_ACTION, moveDissolved } from './dissolved.ts';
 import { currentUser } from './auth.ts';
 import { canModerate } from './moderation.ts';
 import { STATION_ADMIN_ACTION, STATION_ADMIN_ROUTE, stationAdminAction, stationAdminHtml } from './stationadmin.ts';
@@ -458,6 +459,7 @@ export default {
     if (request.method === 'POST' && pathname === '/report') return submitTakedown(request, env);
     if (request.method === 'POST' && pathname === TAKEDOWN_DECIDE) return decideTakedown(request, env);
     if (request.method === 'POST' && pathname === PROMOTE_ACTION) return promoteMain(request, env);
+    if (request.method === 'POST' && pathname === DISSOLVED_ACTION) return moveDissolved(request, env);
     if (request.method === 'POST' && pathname === STATION_ADMIN_ACTION) return stationAdminAction(request, env);
     if (request.method === 'PUT') {
       const m = pathname.match(/^\/api\/v1\/selections\/([^/]+)$/);

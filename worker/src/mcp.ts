@@ -271,7 +271,8 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
     description: 'A location: a hub (HUB-w42645796, a place such as a shopping centre or service area with several '
       + 'charging stations) or a charging station (EST-w1355046979, the OSM area around one group of chargers). '
       + 'Returns its name, its station areas (a hub\'s zones) and its stations, each with an id to use with '
-      + 'get_station. A dissolved location is one the network model no longer groups; its page stays.',
+      + 'get_station. A dissolved location is one the network model no longer groups; its page stays, and '
+      + 'successors lists the locations its stations moved to.',
     inputSchema: z.object({ id: z.string().min(1).max(40).describe('Location id: HUB-… or EST-…, as get_station returns it in location.id.') }),
     annotations: read,
   }, async ({ id }) => {

@@ -55,6 +55,9 @@ export interface FoundLocation {
   main: { photo_id: string; credit: string | null; panoramax_id: string | null } | null;
   // The other published photos of the location, newest first.
   photos: LocationPhoto[];
+  // A dissolved location: the ones that took over its stations (written by
+  // the import when it dissolved it, migrations/0025).
+  successors: LocationRow[];
 }
 
 // The location page shows this many of its photos.
@@ -70,8 +73,9 @@ export async function getLocation(env: { DB: D1Database }, id: string): Promise<
   // One round trip: the location, its hub or its areas, its stations, its
   // main photo and its other photos. A hub's stations are the ones whose
   // location is the hub; a station area's, the ones in that area (also when
-  // the area sits in a hub). The photos read the photos_location index.
-  const [loc, related, stations, main, photos] = await env.DB.batch([
+  // the area sits in a hub). The photos read the photos_location index; the
+  // successors, a primary key prefix (none unless it was dissolved).
+  const [loc, related, stations, main, photos, successors] = await env.DB.batch([
     env.DB.prepare(`SELECT ${COLS} FROM locations WHERE id = ?`).bind(id),
     env.DB.prepare(
       `SELECT ${COLS} FROM locations
@@ -97,6 +101,11 @@ export async function getLocation(env: { DB: D1Database }, id: string): Promise<
         WHERE location_id = ? AND status = 'published' AND origin = 'olhaoposto' AND panoramax_id IS NOT NULL
         ORDER BY approved_at DESC, id LIMIT ${PHOTO_LIMIT}`,
     ).bind(id),
+    env.DB.prepare(
+      `SELECT ${COLS.split(', ').map((c) => `l.${c}`).join(', ')}
+         FROM location_successors ls JOIN locations l ON l.id = ls.successor_id
+        WHERE ls.location_id = ? ORDER BY l.name, l.id`,
+    ).bind(id),
   ]);
   const l = (loc.results as LocationRow[])[0];
   if (!l) return null;
@@ -108,6 +117,7 @@ export async function getLocation(env: { DB: D1Database }, id: string): Promise<
     stations: (stations.results as LocationStation[]).filter(isPublic),
     main: (main.results as FoundLocation['main'][])[0] ?? null,
     photos: (photos.results as LocationPhoto[]).filter((p) => p.id !== (main.results as { photo_id: string }[])[0]?.photo_id),
+    successors: successors.results as LocationRow[],
   };
 }
 
@@ -130,6 +140,8 @@ export function locationBody(f: FoundLocation) {
     lat: l.lat,
     lon: l.lon,
     status: l.status,
+    // A dissolved location: the locations its stations are in now.
+    successors: f.successors.map((x) => ({ ...area(x), level: x.level === 'hub' ? 'hub' : 'stationArea', status: x.status })),
     osm: l.osm_element,
     // Charging bays OSM maps there that the NAP does not publish.
     stallsNotInNap: l.stalls,
@@ -161,6 +173,7 @@ const L = {
   pt: {
     hub: 'Hub', area: 'Estação de carregamento', dissolved: 'Já não é um local',
     dissolvedNotice: 'O modelo da rede deixou de juntar estes postos num local. A página fica, para os links continuarem a funcionar.',
+    replacedBy: 'O modelo da rede deixou de juntar estes postos aqui. A página fica, para os links continuarem a funcionar. Agora estão em:',
     stations: (n: number) => (n === 1 ? '1 posto' : `${n} postos`),
     zones: 'Zonas', loose: 'Outros postos no local', inHub: 'Faz parte de', floor: (f: string) => `piso ${f}`,
     sockets: (n: number) => (n === 1 ? '1 tomada' : `${n} tomadas`), photo: 'com foto', noPhoto: 'sem foto',
@@ -177,6 +190,7 @@ const L = {
   en: {
     hub: 'Hub', area: 'Charging station', dissolved: 'No longer a location',
     dissolvedNotice: 'The network model no longer groups these chargers into a location. The page stays, so links keep working.',
+    replacedBy: 'The network model no longer groups these chargers here. The page stays, so links keep working. They are now in:',
     stations: (n: number) => (n === 1 ? '1 charger' : `${n} chargers`),
     zones: 'Zones', loose: 'Other chargers here', inHub: 'Part of', floor: (f: string) => `level ${f}`,
     sockets: (n: number) => (n === 1 ? '1 socket' : `${n} sockets`), photo: 'has a photo', noPhoto: 'no photo',
@@ -200,6 +214,16 @@ function title(l: LocationRow, t: (typeof L)['pt']): string {
   return l.name ?? ([l.address, l.municipality].filter(Boolean).join(', ') || t.unnamed);
 }
 
+// What a dissolved location's page says: the locations that took over, when
+// the import knew them.
+function dissolvedNotice(lang: Lang, f: FoundLocation): string {
+  const t = L[lang];
+  if (!f.successors.length) return `<p class="notice">${t.dissolvedNotice}</p>\n`;
+  const items = f.successors.map((x) => `<li><a href="${locationPath(lang, x.id)}">${x.name ? nap(lang, x.name) : esc(title(x, t))}</a>` +
+    ` <span class="hint">(${x.level === 'hub' ? t.hub : t.area}${x.status === 'dissolved' ? `, ${t.dissolved.toLowerCase()}` : ''})</span></li>`).join('\n');
+  return `<div class="notice">\n<p>${t.replacedBy}</p>\n<ul role="list">\n${items}\n</ul>\n</div>\n`;
+}
+
 // Names, addresses and operators come from OSM and the NAP: nap() escapes them
 // and marks them pt-PT on the English page.
 export function locationPage(lang: Lang, f: FoundLocation): string {
@@ -211,7 +235,8 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
     ` <span class="hint">(${t.sockets(s.sockets)}, ${s.has_photo ? t.photo : t.noPhoto})</span></li>`;
   const list = (xs: LocationStation[]) => `<ul class="also" role="list">\n${xs.map(stationItem).join('\n')}\n</ul>`;
   let zones = '';
-  if (l.level === 'hub') {
+  // A dissolved hub has no zones and no stations left: no empty heading.
+  if (l.level === 'hub' && (f.areas.length || f.stations.length)) {
     const inAreas = new Set(f.areas.map((a) => a.id));
     const loose = f.stations.filter((s) => !s.area_id || !inAreas.has(s.area_id));
     zones = `<h2>${t.zones}</h2>\n` + f.areas.map((a) => {
@@ -222,7 +247,7 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
       return `<h3><a href="${locationPath(lang, a.id)}">${label ? nap(lang, label) : esc(a.id)}</a>` +
         `${a.floor ? ` (${t.floor(esc(a.floor))})` : ''}</h3>\n${list(xs)}`;
     }).join('\n') + (loose.length ? `\n<h3>${t.loose}</h3>\n${list(loose)}` : '');
-  } else {
+  } else if (f.stations.length) {
     zones = list(f.stations);
   }
   const osm = l.osm_element && OSM_ELEMENT.test(l.osm_element)
@@ -265,7 +290,7 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
     ${l.floor ? `<span class="chip">${t.floor(esc(l.floor))}</span>` : ''}
   </div>
 </div>
-${l.status === 'dissolved' ? `<p class="notice">${t.dissolvedNotice}</p>\n` : ''}<div class="columns">
+${l.status === 'dissolved' ? dissolvedNotice(lang, f) : ''}<div class="columns">
   <section>
     ${photoSection}
     ${f.hub ? `<p>${t.inHub} <a href="${locationPath(lang, f.hub.id)}">${f.hub.name ? nap(lang, f.hub.name) : esc(f.hub.id)}</a>.</p>` : ''}

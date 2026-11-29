@@ -100,6 +100,9 @@ interface Approved {
   evse_compact: string | null;
   location_id: string | null;
   part: string | null;
+  // The status of its location («Local» photos): a dissolved one takes no
+  // new main photo; its static link keeps the last one.
+  location_status: string | null;
   credit: string | null;
   panoramax_id: string | null;
 }
@@ -117,7 +120,7 @@ interface Claim {
 async function claim(env: PublishEnv, p: Approved, userId: string, now: string): Promise<Claim[]> {
   // A socket photo also stands for its station; a location's overview, for
   // its location only (src/categories.ts).
-  const targets = mainTargets({ ...p, kind: 'photo' });
+  const targets = p.location_id && p.location_status !== 'active' ? [] : mainTargets({ ...p, kind: 'photo' });
   const won: Claim[] = [];
   for (const target of targets) {
     const r = await db(env).prepare(
@@ -151,8 +154,9 @@ export async function publishMain(
   const p = await db(env).prepare(
     // A station under construction gets no main photo and no static link
     // until it merges into its NAP station (Docs/arquitetura.md, *Postos em construção*).
-    `SELECT p.id, p.station_id, p.evse_compact, p.location_id, p.part, p.credit, p.panoramax_id
+    `SELECT p.id, p.station_id, p.evse_compact, p.location_id, p.part, p.credit, p.panoramax_id, l.status AS location_status
        FROM photos p JOIN stations s ON s.id = p.station_id AND s.source = 'nap'
+       LEFT JOIN locations l ON l.id = p.location_id
       WHERE p.id = ? AND p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'`,
   ).bind(photoId).first<Approved>();
   if (!p) return [];
@@ -237,8 +241,9 @@ export async function chooseMain(
   const p = await db(env).prepare(
     // A station under construction gets no main photo and no static link
     // until it merges into its NAP station (Docs/arquitetura.md, *Postos em construção*).
-    `SELECT p.id, p.station_id, p.evse_compact, p.location_id, p.part, p.credit, p.panoramax_id
+    `SELECT p.id, p.station_id, p.evse_compact, p.location_id, p.part, p.credit, p.panoramax_id, l.status AS location_status
        FROM photos p JOIN stations s ON s.id = p.station_id AND s.source = 'nap'
+       LEFT JOIN locations l ON l.id = p.location_id
       WHERE p.id = ? AND p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'`,
   ).bind(photoId).first<Approved>();
   // A rating plate is never a main photo (kind = 'plate').
@@ -247,8 +252,9 @@ export async function chooseMain(
   // the station in general; a socket, only a photo of that socket.
   if (!p) return none;
   const stationId = p.station_id;
-  // A location takes only an overview of that location.
-  const ok = p.location_id ? mainTargets({ ...p, kind: 'photo' }).includes(target)
+  // A location takes only an overview of that location, and only while it
+  // is active: a dissolved one keeps the main photo it had.
+  const ok = p.location_id ? p.location_status === 'active' && mainTargets({ ...p, kind: 'photo' }).includes(target)
     : p.evse_compact ? target === p.evse_compact : target === p.station_id;
   if (!ok) return none;
 

@@ -25,6 +25,7 @@ import { publishMain } from './publish.ts';
 import { awardApproval, type PointsDb } from './points.ts';
 import { cleanNote, isReason, reasonOptions, type Reason } from './reasons.ts';
 import { lostSectionFor } from './mains.ts';
+import { dissolvedSectionFor } from './dissolved.ts';
 import { CATEGORY, MOVABLE, PARTS, PART_NAME, categoryIcon, categoryOf, categorySql, isMovable, isPart, type Movable } from './categories.ts';
 import { locationPath } from './locations.ts';
 import { movePhoto } from './move.ts';
@@ -283,6 +284,7 @@ export interface QueueView {
   ok?: string;
   error?: string;
   lost?: string;
+  dissolved?: string;
   // The category just moved to (?mudou=), for the notice.
   moved?: string | null;
   filter?: Movable | null;
@@ -326,6 +328,8 @@ export function queuePage(lang: Lang, rows: QueueRow[], p: QueueView): string {
   }
   // Targets that lost their main photo, to choose the next one (src/mains.ts).
   if (p.lost) parts.push(p.lost);
+  // «Local» photos of dissolved locations, to move (src/dissolved.ts).
+  if (p.dissolved) parts.push(p.dissolved);
   parts.push(`<p><a href="${decisionsPath(lang)}">${t.history}</a> · <a href="${accountPath(lang)}">${t.back}</a></p>`);
   return layout({
     lang,
@@ -391,8 +395,10 @@ export async function queueHtml(lang: Lang, request: Request, env: PhotoEnv, hea
     ).bind(...stations).all<QueueSocket>()).results ?? []
     : [];
   const lost = await lostSectionFor(lang, env, request, 'queue');
+  const dissolved = await dissolvedSectionFor(lang, env, request);
   return page(lang, queuePage(lang, rows, {
     lost,
+    dissolved,
     filter,
     counts: Object.fromEntries((byCategory ?? []).map((r) => [r.category, r.n])),
     sockets,
@@ -460,9 +466,10 @@ export async function decide(request: Request, env: PhotoEnv, fetcher: Fetch = f
     const socket = form.get('socket');
     const formPart = form.get('part');
     const part = category === 'local' && isPart(formPart) ? formPart : undefined;
-    // «Local»: the photo's own location, else its station's (movePhoto's default).
+    // «Local»: movePhoto's default, the photo's own location while its
+    // station is still in it, else the station's location now.
     const target = category === 'tomada' ? (typeof socket === 'string' ? socket : '')
-      : category === 'local' ? (photo.location_id ?? '') : photo.station_id;
+      : category === 'local' ? undefined : photo.station_id;
     const same = category === categoryOf(photo)
       && (category !== 'tomada' || target === photo.evse_compact)
       && (category !== 'local' || (part ?? 'overview') === photo.part);

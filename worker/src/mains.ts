@@ -113,9 +113,12 @@ export interface LostTarget {
 // other published photos it could take (newest approval first).
 export async function lostTargets(env: PhotoEnv): Promise<LostTarget[]> {
   const { results: rows } = await db(env).prepare(
+    // A dissolved location takes no new main photo (src/publish.ts): it
+    // stays without one, and is not listed.
     `SELECT sel.target, sel.station_id, s.name AS station_name, sel.lost_at
        FROM selections sel LEFT JOIN stations s ON s.id = sel.station_id
-      WHERE sel.lost_at IS NOT NULL
+       LEFT JOIN locations l ON l.id = sel.target
+      WHERE sel.lost_at IS NOT NULL AND (l.status IS NULL OR l.status <> 'dissolved')
       ORDER BY sel.lost_at, sel.target
       LIMIT ${LOST_LIMIT}`,
   ).all<Omit<LostTarget, 'photos'>>();

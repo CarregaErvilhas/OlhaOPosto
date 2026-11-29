@@ -84,10 +84,34 @@ test('the import writes, then writes nothing on a rerun, then dissolves', () => 
   assert.equal(inArea.location_id, 'EST-w200');
 });
 
-test('dissolving most locations at once is refused', () => {
-  const current = Array.from({ length: 30 }, (_, i) => ({ id: `EST-w${i}`, status: 'active' }) as CurrentLocation);
-  assert.match(checkDissolved({ upsert: [], members: [], dissolved: current.slice(0, 10).map((c) => c.id) }, current) ?? '', /refusing/);
-  assert.equal(checkDissolved({ upsert: [], members: [], dissolved: ['EST-w1'] }, current), null);
+test('dissolving most locations at once is refused, also all of one level', () => {
+  const none = { upsert: [], members: [], successors: [], revived: [] };
+  const areas = Array.from({ length: 100 }, (_, i) => ({ id: `EST-w${i}`, level: 'estacao', status: 'active' }) as CurrentLocation);
+  const hubs = Array.from({ length: 20 }, (_, i) => ({ id: `HUB-w${i}`, level: 'hub', status: 'active' }) as CurrentLocation);
+  const current = [...areas, ...hubs];
+  assert.match(checkDissolved({ ...none, dissolved: areas.slice(0, 30).map((c) => c.id) }, current) ?? '', /refusing: 30 of 120 active locations/);
+  assert.equal(checkDissolved({ ...none, dissolved: ['EST-w1', 'HUB-w1'] }, current), null);
+  // Every hub at once: 20 of 120 locations, but all of the hubs (a model
+  // built without the OSM places).
+  assert.match(checkDissolved({ ...none, dissolved: hubs.map((c) => c.id) }, current) ?? '', /refusing: 20 of 20 active hubs/);
+});
+
+test('a dissolved location keeps who took over, and loses it when it comes back', () => {
+  const db = world();
+  importInto(db);
+  // The hub goes: its area becomes the location of two stations; the loose
+  // one is in no location now.
+  const gone = importInto(db, feed([], [{ ...area, hub: null }]));
+  assert.deepEqual(gone.successors, [{ location_id: 'HUB-w100', successor_id: 'EST-w200' }]);
+  const succ = () => db.sql.prepare('SELECT location_id, successor_id FROM location_successors').all().map((r) => ({ ...r }));
+  assert.deepEqual(succ(), [{ location_id: 'HUB-w100', successor_id: 'EST-w200' }]);
+  // A rerun writes nothing more.
+  const again = importInto(db, feed([], [{ ...area, hub: null }]));
+  assert.deepEqual([again.successors.length, again.revived.length, again.dissolved.length], [0, 0, 0]);
+  // The hub comes back: active again, nothing took over.
+  const back = importInto(db);
+  assert.deepEqual(back.revived, ['HUB-w100']);
+  assert.deepEqual(succ(), []);
 });
 
 const get = (db: ReturnType<typeof d1>, path: string) => worker.fetch(new Request(SITE + path), { DB: db } as never, {} as never);

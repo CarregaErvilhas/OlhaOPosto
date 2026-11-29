@@ -106,6 +106,11 @@ export interface LocationDiff {
   upsert: LocationRow[];      // new, changed, or back after being dissolved
   dissolved: string[];        // active in D1, gone from the feed
   members: Membership[];      // stations whose location or area changed (null: left it)
+  // The locations that took over each dissolved one: the new location of
+  // each station that was in it. Only known now: after this run the stations
+  // point at their new location.
+  successors: { location_id: string; successor_id: string }[];
+  revived: string[];          // dissolved in D1, back in the feed: their successors go
 }
 
 export function diffLocations(
@@ -132,21 +137,43 @@ export function diffLocations(
   for (const c of currentMembers) {
     if ((c.location_id || c.area_id) && !want.has(c.id)) members.push({ id: c.id, location_id: null, area_id: null });
   }
-  return { upsert, dissolved, members };
+  const gone = new Set(dissolved);
+  const successors = new Map<string, { location_id: string; successor_id: string }>();
+  for (const c of currentMembers) {
+    const next = want.get(c.id)?.location_id;
+    if (!next) continue;
+    for (const old of new Set([c.location_id, c.area_id])) {
+      if (old && gone.has(old) && old !== next) successors.set(`${old} ${next}`, { location_id: old, successor_id: next });
+    }
+  }
+  const revived = upsert.filter((r) => cur.get(r.id)?.status === 'dissolved').map((r) => r.id);
+  return { upsert, dissolved, members, successors: [...successors.values()], revived };
 }
 
 // A broken model dissolving most locations at once is refused, like the
-// stations' missing_from_nap guard.
+// stations' missing_from_nap guard. Each level on its own too: a model built
+// without the OSM places loses every hub, 199 of some 1 600 locations, under
+// the share of the whole but all of one level.
 export const MAX_DISSOLVED_SHARE = 0.2;
+const MIN_ACTIVE = 20;
 
 export function checkDissolved(d: LocationDiff, current: CurrentLocation[]): string | null {
-  const active = current.filter((c) => c.status === 'active').length;
-  if (active < 20) return null;
-  const share = d.dissolved.length / active;
-  return share > MAX_DISSOLVED_SHARE
-    ? `refusing: ${d.dissolved.length} of ${active} active locations would be dissolved ` +
-      `(over ${MAX_DISSOLVED_SHARE * 100}%). Check the feed; rerun with --allow-mass-missing if it is right.`
-    : null;
+  const gone = new Set(d.dissolved);
+  const groups: [string, CurrentLocation[]][] = [
+    ['locations', current],
+    ['hubs', current.filter((c) => c.level === 'hub')],
+    ['station areas', current.filter((c) => c.level === 'estacao')],
+  ];
+  for (const [what, rows] of groups) {
+    const active = rows.filter((c) => c.status === 'active');
+    if (active.length < MIN_ACTIVE) continue;
+    const n = active.filter((c) => gone.has(c.id)).length;
+    if (n / active.length > MAX_DISSOLVED_SHARE) {
+      return `refusing: ${n} of ${active.length} active ${what} would be dissolved ` +
+        `(over ${MAX_DISSOLVED_SHARE * 100}%). Check the feed; rerun with --allow-mass-missing if it is right.`;
+    }
+  }
+  return null;
 }
 
 const ROWS_PER_INSERT = 100;
@@ -172,6 +199,15 @@ export function locationsSql(d: LocationDiff, generatedAt: string): string[] {
   // Never deleted: the static link and the page keep working.
   for (const id of d.dissolved) {
     out.push(`UPDATE locations SET status = 'dissolved', updated_at = ${at} WHERE id = ${sqlValue(id)} AND status = 'active';`);
+  }
+  if (d.revived.length) {
+    out.push(`DELETE FROM location_successors WHERE location_id IN (${d.revived.map(sqlValue).join(', ')});`);
+  }
+  for (let i = 0; i < d.successors.length; i += ROWS_PER_INSERT) {
+    out.push(
+      'INSERT OR IGNORE INTO location_successors (location_id, successor_id) VALUES\n  ' +
+      d.successors.slice(i, i + ROWS_PER_INSERT).map((r) => `(${sqlValue(r.location_id)}, ${sqlValue(r.successor_id)})`).join(',\n  ') + ';',
+    );
   }
   return out;
 }

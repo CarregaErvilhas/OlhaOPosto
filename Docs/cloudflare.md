@@ -173,6 +173,7 @@ No painel, **Remover** limpa as cópias, apaga o *upload set* no Panoramax (a de
 
 - **Aprovar:** `PATCH` do upload set no Panoramax para `visibility: anyone` e a foto passa a `published`. Se a tomada ou o posto ainda não têm foto principal, o Worker publica-a em `pictures` (`src/publish.ts`, tabela `selections`, migração `0007`; ver `arquitetura.md`, *Links estáticos*). Se essa cópia falhar, a aprovação fica, as cópias feitas são apagadas e a próxima aprovação desse alvo tenta outra vez. As cópias no `pictures-staging` ficam.
 - **Recusar:** apaga o upload set no Panoramax (um `404` conta como apagado), a foto passa a `removed` e as cópias saem do `pictures-staging`.
+- **Fotos de locais desfeitos** (`src/dissolved.ts`): no fim da fila, quando há alguma, as fotos «Local» por aprovar ou publicadas de um local `dissolved`, cada uma com um botão para a passar para o local onde o posto está agora ou para foto do posto. `POST /admin/local-desfeito` (mesma origem) chama o `movePhoto`; o destino é lido na D1, nunca do formulário. A consulta parte do índice `photos_location` (só as fotos «Local») e lê cada local pela chave primária.
 
 Se o Panoramax falhar, nada muda. `approved_by` e `approved_at` guardam quem decidiu e quando, nos dois casos, e só se escreve se a foto ainda estiver `pending`.
 

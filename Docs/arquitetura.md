@@ -141,6 +141,8 @@ Os postos juntam-se em dois níveis, os dois vindos do OpenStreetMap: a **estaç
 
 - **Fotos de um local que se desfaz** (`src/dissolved.ts`): o link estático do local continua a servir a última principal, porque o link nunca muda. Mover essa foto não o tira (`src/move.ts`), e nenhuma outra foto passa a principal de um local `dissolved` (`src/publish.ts`), que também não aparece em «Sem foto principal». As fotos «Local» dele, por aprovar ou publicadas, aparecem no fim da fila de moderação, em «Fotos de locais desfeitos». Cada uma vai, com a mesma parte, para o local onde o posto está agora, ou passa a foto do posto se o posto já não estiver em nenhum local. Nada se move sozinho, e a lista é uma consulta: um local que volta ao modelo sai dela. A consulta parte do índice `photos_location`, que só tem as fotos «Local», e não lê a tabela `locations` inteira.
 
+Uma estação que fica dentro de um hub novo não se desfaz: continua ativa, como zona do hub, e as fotos «Local» dela ficam com ela (o posto continua com `area_id` nela). O hub novo começa sem vista geral.
+
 Ainda por fazer, no [`plan.md`](plan.md): o alias de uma área redesenhada no OSM e a lista dos locais que mudaram em cada import.
 
 ## Site e API

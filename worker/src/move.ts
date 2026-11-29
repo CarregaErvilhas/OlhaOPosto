@@ -16,16 +16,19 @@
 //   3. A published photo becomes the main photo of a new target that has
 //      none, as an approval would (src/publish.ts).
 //   4. Panoramax gets the new tags (OlhaOPosto|site, OlhaOPosto|kind,
-//      osm|ref:EU:EVSE); what fails, the cron repeats (syncMoveTags).
+//      OlhaOPosto|location, osm|ref:EU:EVSE); what fails, the cron repeats
+//      (syncMoveTags).
 // Points stay with the photo: the ranking adds up published photos, and the
 // "first photo" and "30 days" rules read where the photo is now.
 //
 // Only within one place: the same station, or another station of the same
 // location (a hub or station area, src/locations.ts). Panoramax keeps the
 // position it got from the first station, and a photo of somewhere else is
-// still a refusal (wrong_station).
+// still a refusal (wrong_station). A photo moved to «Local» stays on its
+// station and takes that station's location (its hub or its station area).
 import { canModerate } from './moderation.ts';
-import { categoryOf, columnsFor, isMovable, mainTargets, type Category, type Movable } from './categories.ts';
+import { categoryOf, columnsFor, isMovable, isPart, mainTargets, type Category, type Movable, type Part } from './categories.ts';
+import { LOCATION_TAG } from './photos.ts';
 import { SITE_TAG } from './construction.ts';
 import { PANORAMAX_URL } from './photos.ts';
 import { pictureUrls, publishMain, purgeUrls, queuePurge, type PublishEnv } from './publish.ts';
@@ -53,10 +56,10 @@ export const MOVE_TAG_BATCH = 5;
 
 export type MoveError =
   | 'not_found' | 'forbidden' | 'bad_category' | 'bad_target' | 'ambiguous_target'
-  | 'other_place' | 'unchanged' | 'unavailable';
+  | 'other_place' | 'unchanged' | 'unavailable' | 'bad_part';
 export type MoveResult =
   | {
-    ok: true; category: Category; station: string; socket: string | null;
+    ok: true; category: Category; station: string; socket: string | null; location: string | null; part: Part | null;
     // Static links the photo stopped serving, and the ones it now serves.
     lost: string[]; published: string[];
     // Panoramax did not take the new tags yet: the cron repeats them.
@@ -71,9 +74,15 @@ export type MoveResult =
 
 interface PhotoRow {
   id: string; origin: string; status: string; station_id: string; evse_compact: string | null;
-  kind: string | null; panoramax_id: string | null; location_id: string | null;
+  kind: string | null; panoramax_id: string | null;
+  // The photo's own location («Local») and part.
+  location_id: string | null; part: string | null;
+  // Its station's location (the hub, else the station area) and station area.
+  st_location: string | null; st_area: string | null;
 }
-interface Place { station: string; socket: string | null; location_id: string | null }
+// Where the photo goes: its station, its socket, and for «Local» the location.
+// `place` is the station's location, for the same-place rule.
+interface Place { station: string; socket: string | null; location: string | null; place: string | null }
 
 const fail = (error: MoveError, status: number, extra: { candidates?: string[] } = {}): MoveResult => ({ error, status, ...extra });
 
@@ -82,10 +91,16 @@ const fail = (error: MoveError, status: number, extra: { candidates?: string[] }
 // stations is resolved to the photo's own station or one of its location.
 async function resolve(env: PublishEnv, category: Movable, target: string, from: PhotoRow): Promise<Place | MoveError | string[]> {
   const t = target.trim();
+  if (category === 'local') {
+    // The location of the photo's own station: its hub or its station area.
+    if (t !== from.st_location && t !== from.st_area) return 'other_place';
+    const l = await db(env).prepare(`SELECT id FROM locations WHERE id = ? AND status = 'active'`).bind(t).first<{ id: string }>();
+    return l ? { station: from.station_id, socket: null, location: l.id, place: from.st_location } : 'bad_target';
+  }
   if (category !== 'tomada') {
     const s = await db(env).prepare('SELECT id, location_id FROM stations WHERE id = ?').bind(t)
       .first<{ id: string; location_id: string | null }>();
-    return s ? { station: s.id, socket: null, location_id: s.location_id } : 'bad_target';
+    return s ? { station: s.id, socket: null, location: null, place: s.location_id } : 'bad_target';
   }
   const compact = t.replace(/\*/g, '').toUpperCase();
   const { results } = await db(env).prepare(
@@ -94,41 +109,49 @@ async function resolve(env: PublishEnv, category: Movable, target: string, from:
   ).bind(compact).all<{ station_id: string; evse_compact: string; location_id: string | null }>();
   if (!results.length) return 'bad_target';
   const near = results.filter((r) => r.station_id === from.station_id)
-    .concat(results.filter((r) => r.station_id !== from.station_id && from.location_id && r.location_id === from.location_id));
+    .concat(results.filter((r) => r.station_id !== from.station_id && from.st_location && r.location_id === from.st_location));
   const pick = near.length ? near : results;
   if (pick.length > 1 && !(near.length && near[0].station_id === from.station_id)) return pick.map((r) => r.station_id);
-  return { station: pick[0].station_id, socket: pick[0].evse_compact, location_id: pick[0].location_id };
+  return { station: pick[0].station_id, socket: pick[0].evse_compact, location: null, place: pick[0].location_id };
 }
 
 export async function movePhoto(
-  env: PublishEnv, user: SessionUser, id: string, input: { category?: unknown; target?: unknown },
+  env: PublishEnv, user: SessionUser, id: string, input: { category?: unknown; target?: unknown; part?: unknown },
   fetcher: Fetch = fetch, now = new Date(),
 ): Promise<MoveResult> {
   if (!canModerate(user.role)) return fail('forbidden', 403);
   if (!PHOTO_ID.test(id)) return fail('not_found', 404);
   const photo = await db(env).prepare(
-    `SELECT p.id, p.origin, p.status, p.station_id, p.evse_compact, p.kind, p.panoramax_id, s.location_id
+    `SELECT p.id, p.origin, p.status, p.station_id, p.evse_compact, p.kind, p.panoramax_id, p.location_id, p.part,
+            s.location_id AS st_location, s.area_id AS st_area
        FROM photos p JOIN stations s ON s.id = p.station_id WHERE p.id = ?`,
   ).bind(id).first<PhotoRow>();
   // An external photo is only a reference: it is placed at its origin.
   if (!photo || photo.origin !== 'olhaoposto' || !MOVABLE_STATUS.includes(photo.status)) return fail('not_found', 404);
   if (!isMovable(input.category)) return fail('bad_category', 400);
   const category = input.category;
+  // «Local» takes a part (the overview when none is given).
+  if (input.part != null && (category !== 'local' || !isPart(input.part))) return fail('bad_part', 400);
+  const part: Part | null = category === 'local' ? (isPart(input.part) ? input.part : 'overview') : null;
   // Without a target the photo stays where it is: a plate taken for a
-  // station photo, a station photo for a plate. A socket needs its code.
+  // station photo, a station photo for a plate. A socket needs its code; a
+  // location photo goes to its station's location (the hub, else the area).
   const target = typeof input.target === 'string' && input.target.trim()
     ? input.target
-    : category === 'tomada' ? photo.evse_compact ?? '' : photo.station_id;
-  if (!target || target.length > 80) return fail('bad_target', 400);
+    : category === 'tomada' ? photo.evse_compact ?? ''
+    : category === 'local' ? photo.location_id ?? photo.st_location ?? ''
+    : photo.station_id;
+  if (!target || target.length > 80) return fail(category === 'local' ? 'other_place' : 'bad_target', 400);
   const place = await resolve(env, category, target, photo);
   if (Array.isArray(place)) return fail('ambiguous_target', 409, { candidates: place });
   if (typeof place === 'string') return fail(place, 400);
-  if (place.station !== photo.station_id && !(photo.location_id && place.location_id === photo.location_id)) {
+  if (place.station !== photo.station_id && !(photo.st_location && place.place === photo.st_location)) {
     return fail('other_place', 400);
   }
-  const to = { station_id: place.station, ...columnsFor(category, place.socket) };
+  const to = { station_id: place.station, ...columnsFor(category, place.socket, place.location, part) };
   const fromCategory = categoryOf(photo);
-  if (to.station_id === photo.station_id && to.evse_compact === photo.evse_compact && to.kind === (photo.kind ?? 'photo')) {
+  if (to.station_id === photo.station_id && to.evse_compact === photo.evse_compact && to.kind === (photo.kind ?? 'photo')
+    && to.location_id === photo.location_id && to.part === photo.part) {
     return fail('unchanged', 409);
   }
 
@@ -145,15 +168,17 @@ export async function movePhoto(
   // has changed anywhere yet.
   try {
     await db(env).batch([
-      db(env).prepare('UPDATE photos SET station_id = ?, evse_compact = ?, kind = ? WHERE id = ?')
-        .bind(to.station_id, to.evse_compact, to.kind, id),
+      db(env).prepare('UPDATE photos SET station_id = ?, evse_compact = ?, kind = ?, location_id = ?, part = ? WHERE id = ?')
+        .bind(to.station_id, to.evse_compact, to.kind, to.location_id, to.part, id),
       ...lost.map((t) => db(env).prepare(
         'UPDATE selections SET lost_at = ?, published_at = NULL WHERE target = ? AND photo_id = ? AND lost_at IS NULL',
       ).bind(nowIso, t, id)),
       db(env).prepare(
-        `INSERT INTO photo_moves (photo_id, from_category, from_station, from_socket, to_category, to_station, to_socket, moved_by, moved_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).bind(id, fromCategory, photo.station_id, photo.evse_compact, category, to.station_id, to.evse_compact, user.id, nowIso),
+        `INSERT INTO photo_moves (photo_id, from_category, from_station, from_socket, from_location,
+                                  to_category, to_station, to_socket, to_location, moved_by, moved_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(id, fromCategory, photo.station_id, photo.evse_compact, photo.location_id,
+        category, to.station_id, to.evse_compact, to.location_id, user.id, nowIso),
     ]);
   } catch {
     return fail('unavailable', 503);
@@ -184,15 +209,16 @@ export async function movePhoto(
     .bind(id).first<{ n: number }>().catch(() => null);
   const tagsPending = pending !== null;
   return {
-    ok: true, category, station: to.station_id, socket: to.evse_compact, lost, published, tagsPending,
+    ok: true, category, station: to.station_id, socket: to.evse_compact, location: to.location_id, part: to.part,
+    lost, published, tagsPending,
     ...(storageError ? { storageError } : {}), ...(mainError ? { mainError } : {}),
   };
 }
 
 interface MoveRow {
   id: number; photo_id: string; panoramax_id: string | null; status: string;
-  from_category: string; from_station: string; from_socket: string | null;
-  to_category: string; to_station: string; to_socket: string | null;
+  from_category: string; from_station: string; from_socket: string | null; from_location: string | null;
+  to_category: string; to_station: string; to_socket: string | null; to_location: string | null;
 }
 
 // The Panoramax tags of the moves not tagged yet, oldest first: all of them
@@ -212,8 +238,8 @@ export async function syncMoveTags(env: PublishEnv, fetcher: Fetch = fetch, phot
   ).run();
   if (!env.PANORAMAX_TOKEN) return 0;
   const { results } = await d.prepare(
-    `SELECT m.id, m.photo_id, p.panoramax_id, p.status, m.from_category, m.from_station, m.from_socket,
-            m.to_category, m.to_station, m.to_socket
+    `SELECT m.id, m.photo_id, p.panoramax_id, p.status, m.from_category, m.from_station, m.from_socket, m.from_location,
+            m.to_category, m.to_station, m.to_socket, m.to_location
        FROM photo_moves m JOIN photos p ON p.id = m.photo_id
       WHERE m.tags_synced_at IS NULL ${photoId ? 'AND m.photo_id = ?' : ''}
       ORDER BY m.moved_at, m.id LIMIT ?`,
@@ -255,6 +281,7 @@ async function moveSemantics(env: PublishEnv, m: MoveRow): Promise<{ action: 'ad
   };
   swap(SITE_TAG, m.from_station, m.to_station);
   swap(KIND_TAG, m.from_category === 'chapa' ? 'plate' : null, m.to_category === 'chapa' ? 'plate' : null);
+  swap(LOCATION_TAG, m.from_location, m.to_location);
   swap(EVSE_TAG, await evse(m.from_station, m.from_socket), await evse(m.to_station, m.to_socket));
   return out;
 }

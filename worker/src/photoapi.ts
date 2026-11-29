@@ -7,6 +7,7 @@
 //
 // Public reads show a photo only once it is published. Its author, and
 // moderators, can also read the others they may act on, with the status.
+import { locationPath } from './locations.ts';
 import { categoryOf } from './categories.ts';
 import { currentUser, type SessionUser } from './auth.ts';
 import { canModerate } from './moderation.ts';
@@ -34,6 +35,8 @@ export interface PhotoRow {
   station_id: string;
   evse_compact: string | null;
   kind?: string | null;
+  location_id?: string | null;
+  part?: string | null;
   uploader_id: string | null;
   panoramax_set: string | null;
   panoramax_id: string | null;
@@ -60,10 +63,10 @@ export interface PhotoRow {
   source_url: string | null;
 }
 
-const SELECT = `SELECT p.id, p.origin, p.station_id, p.evse_compact, p.kind, p.uploader_id, p.panoramax_set, p.panoramax_id,
+const SELECT = `SELECT p.id, p.origin, p.station_id, p.evse_compact, p.kind, p.location_id, p.part, p.uploader_id, p.panoramax_set, p.panoramax_id,
        p.credit, p.license, p.taken_at, p.approved_at, p.created_at, p.status, p.refusal_reason, p.refusal_note,
        EXISTS (SELECT 1 FROM selections sel
-                WHERE sel.target = coalesce(p.evse_compact, p.station_id)
+                WHERE sel.target = coalesce(p.location_id, p.evse_compact, p.station_id)
                   AND sel.photo_id = p.id AND sel.published_at IS NOT NULL AND sel.lost_at IS NULL) AS is_main,
        s.name AS station_name, s.code AS station_code, s.opc, s.operator, s.municipality, s.lat, s.lon,
        s.status AS station_status, p.external_src, p.source_url
@@ -136,17 +139,20 @@ const stationOf = (r: PhotoRow) => ({
 export function publicPhoto(r: PhotoRow) {
   if (isExternal(r)) return externalPhoto(r);
   const credit = r.credit ?? BRAND;
-  const target = r.evse_compact ?? r.station_id;
+  const target = r.location_id ?? r.evse_compact ?? r.station_id;
   const ccBySa = r.license === LICENSE;
   return {
     id: r.id,
     origin: r.origin,
     // `plate`: a charger's rating plate (gallery only, never the main photo).
     kind: r.kind ?? 'photo',
-    // What it shows (src/categories.ts): posto, tomada or chapa.
+    // What it shows (src/categories.ts): local, posto, tomada or chapa.
     category: categoryOf(r),
     target,
     socket: r.evse_compact,
+    // «Local»: the hub or station area, and what of it (overview, entrance, signs).
+    location: r.location_id ?? null,
+    part: r.part ?? null,
     station: stationOf(r),
     credit,
     license: r.license,
@@ -157,7 +163,9 @@ export function publicPhoto(r: PhotoRow) {
     publishedAt: r.approved_at ?? r.created_at,
     isMain: r.is_main === 1,
     sizes: sizesOf(r),
-    page: `${SITE}${stationPath('pt', r.station_id)}${r.evse_compact ? socketAnchor(r.evse_compact) : ''}`,
+    page: r.location_id
+      ? `${SITE}${locationPath('pt', r.location_id)}`
+      : `${SITE}${stationPath('pt', r.station_id)}${r.evse_compact ? socketAnchor(r.evse_compact) : ''}`,
     creditPage: `${SITE}${photoPath('pt', r.id)}`,
     panoramaxId: r.panoramax_id,
     panoramax: r.panoramax_id

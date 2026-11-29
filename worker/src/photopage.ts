@@ -35,10 +35,10 @@ export const PHOTO_ID = /^[A-Za-z0-9-]{1,64}$/;
 export async function getCredit(env: { DB: D1Database }, id: string): Promise<CreditRow | null> {
   if (!PHOTO_ID.test(id)) return null;
   const row = await env.DB.prepare(
-    // The target of a photo is its socket, or its station when it has none.
-    `SELECT p.id, p.station_id, p.evse_compact, p.credit, p.taken_at, p.approved_at, p.created_at, p.panoramax_id,
+    // The target of a photo is its location, its socket, or its station.
+    `SELECT p.id, p.station_id, p.evse_compact, p.location_id, p.part, p.credit, p.taken_at, p.approved_at, p.created_at, p.panoramax_id,
             EXISTS (SELECT 1 FROM selections sel
-                     WHERE sel.target = coalesce(p.evse_compact, p.station_id)
+                     WHERE sel.target = coalesce(p.location_id, p.evse_compact, p.station_id)
                        AND sel.photo_id = p.id AND sel.published_at IS NOT NULL) AS is_main,
             s.name AS station_name, s.lat, s.lon, s.osm_ref, s.status AS station_status
        FROM photos p JOIN stations s ON s.id = p.station_id

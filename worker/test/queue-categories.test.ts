@@ -58,11 +58,14 @@ const where = (r: Response) => r.headers.get('location') ?? '';
 test('categorySql says what categoryOf says', () => {
   const db = d1();
   const rows = [
-    { kind: 'plate', evse_compact: null }, { kind: 'plate', evse_compact: SOCKET1 },
-    { kind: 'photo', evse_compact: SOCKET1 }, { kind: 'photo', evse_compact: '' }, { kind: 'photo', evse_compact: null },
+    { kind: 'plate', evse_compact: null, location_id: null }, { kind: 'plate', evse_compact: SOCKET1, location_id: null },
+    { kind: 'photo', evse_compact: SOCKET1, location_id: null }, { kind: 'photo', evse_compact: '', location_id: null },
+    { kind: 'photo', evse_compact: null, location_id: null }, { kind: 'photo', evse_compact: null, location_id: 'HUB-w9' },
+    { kind: 'photo', evse_compact: null, location_id: '' },
   ];
   for (const r of rows) {
-    const got = db.sql.prepare(`SELECT ${categorySql('p')} AS c FROM (SELECT ? AS kind, ? AS evse_compact) p`).get(r.kind, r.evse_compact) as { c: string };
+    const got = db.sql.prepare(`SELECT ${categorySql('p')} AS c FROM (SELECT ? AS kind, ? AS evse_compact, ? AS location_id) p`)
+      .get(r.kind, r.evse_compact, r.location_id) as { c: string };
     assert.equal(got.c, categoryOf(r), JSON.stringify(r));
   }
 });
@@ -71,7 +74,7 @@ test('queue: counts per category, the filter, and the socket choice', async () =
   const w = await world();
   const get = (q = '') => queueHtml('pt', new Request(`${SITE}/admin/fila${q}`, { headers: { cookie: '__Host-oop_session=t' } }), w.env, {});
   const all = await (await get()).text();
-  assert.ok(all.includes('Todas (2)') && all.includes('Tomada (1)') && all.includes('Chapa (1)') && all.includes('Posto (0)'));
+  assert.ok(all.includes('Todas (2)') && all.includes('Tomada (1)') && all.includes('Chapa (1)') && all.includes('Posto (0)') && all.includes('Local (0)'));
   assert.ok(all.includes('/moderation.js'));
   // The socket photo has its socket selected among the station's two.
   assert.ok(all.includes(`<option value="${SOCKET1}" selected>PT*EZC*E*AMD*00051*1 · T2 · 22 kW</option>`));
@@ -80,7 +83,7 @@ test('queue: counts per category, the filter, and the socket choice', async () =
   assert.ok(plates.includes(PLATE) && !plates.includes(`value="${PHOTO}"`));
   assert.ok(plates.includes('aria-current="page">Chapa (1)'));
   // Anything else is no filter.
-  assert.ok((await (await get('?categoria=local')).text()).includes(`value="${PHOTO}"`));
+  assert.ok((await (await get('?categoria=mapa')).text()).includes(`value="${PHOTO}"`));
 });
 
 test('approve as another category: moved first, then approved', async () => {
@@ -141,11 +144,12 @@ test('queuePage: the photo’s category checked, Tomada off without socket codes
   assert.ok(!html.includes('<select id="socket-'));
 });
 
-test('uploadPage: three category cards, no default, and no «Local» yet', () => {
+test('uploadPage: four category cards, no default, «Local» hidden until the station is in one', () => {
   const page = uploadPage('pt', { user: { name: 'Ana' } as never, enabled: true, sending: true });
-  assert.equal(page.match(/name="category"/g)?.length, 3);
-  assert.ok(!page.includes('value="local"'));
+  assert.equal(page.match(/name="category"/g)?.length, 4);
+  assert.ok(page.includes('<label class="choice cat-card" hidden><input type="radio" name="category" value="local"'));
+  assert.equal(page.match(/name="part"/g)?.length, 3);
   assert.ok(!/name="category" value="\w+" checked/.test(page));
   assert.ok(page.includes('"effects":{"posto":'));
-  assert.equal(uploadPage('en', { user: { name: 'Ana' } as never, enabled: true }).match(/name="category"/g)?.length, 3);
+  assert.equal(uploadPage('en', { user: { name: 'Ana' } as never, enabled: true }).match(/name="category"/g)?.length, 4);
 });

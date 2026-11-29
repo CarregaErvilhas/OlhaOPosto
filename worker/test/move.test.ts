@@ -95,8 +95,12 @@ test('the category follows from kind and socket, and back', () => {
   assert.equal(categoryOf({ kind: 'plate', evse_compact: null }), 'chapa');
   assert.equal(categoryOf({ kind: 'photo', evse_compact: SOCKET1 }), 'tomada');
   assert.equal(categoryOf({ kind: null, evse_compact: null }), 'posto');
-  assert.deepEqual(columnsFor('chapa', SOCKET1), { kind: 'plate', evse_compact: null });
-  assert.deepEqual(columnsFor('tomada', SOCKET1), { kind: 'photo', evse_compact: SOCKET1 });
+  assert.deepEqual(columnsFor('chapa', SOCKET1), { kind: 'plate', evse_compact: null, location_id: null, part: null });
+  assert.deepEqual(columnsFor('tomada', SOCKET1), { kind: 'photo', evse_compact: SOCKET1, location_id: null, part: null });
+  assert.deepEqual(columnsFor('local', SOCKET1, 'HUB-w9', 'signs'), { kind: 'photo', evse_compact: null, location_id: 'HUB-w9', part: 'signs' });
+  assert.equal(categoryOf({ kind: 'photo', evse_compact: null, location_id: 'HUB-w9' }), 'local');
+  assert.deepEqual(mainTargets({ kind: 'photo', location_id: 'HUB-w9', part: 'overview', station_id: S }), ['HUB-w9']);
+  assert.deepEqual(mainTargets({ kind: 'photo', location_id: 'HUB-w9', part: 'entrance', station_id: S }), []);
   assert.deepEqual(mainTargets({ kind: 'photo', evse_compact: SOCKET1, station_id: S }), [SOCKET1, S]);
   assert.deepEqual(mainTargets({ kind: 'plate', evse_compact: null, station_id: S }), []);
 });
@@ -169,7 +173,9 @@ test('refused: not a moderator, nothing changes, a bad category or target', asyn
   const ana = { id: 'ana', name: 'Ana', role: 'contributor' } as SessionUser;
   assert.deepEqual(await movePhoto(w.env, ana, PHOTO, { category: 'posto' }, w.fetcher, NOW), { error: 'forbidden', status: 403 });
   assert.deepEqual(await movePhoto(w.env, MOD, PHOTO, { category: 'tomada' }, w.fetcher, NOW), { error: 'unchanged', status: 409 });
-  assert.deepEqual(await movePhoto(w.env, MOD, PHOTO, { category: 'local' }, w.fetcher, NOW), { error: 'bad_category', status: 400 });
+  assert.deepEqual(await movePhoto(w.env, MOD, PHOTO, { category: 'mapa' }, w.fetcher, NOW), { error: 'bad_category', status: 400 });
+  assert.deepEqual(await movePhoto(w.env, MOD, PHOTO, { category: 'posto', part: 'overview' }, w.fetcher, NOW), { error: 'bad_part', status: 400 });
+  assert.deepEqual(await movePhoto(w.env, MOD, PHOTO, { category: 'local', target: 'HUB-w1' }, w.fetcher, NOW), { error: 'other_place', status: 400 });
   assert.deepEqual(await movePhoto(w.env, MOD, PHOTO, { category: 'tomada', target: 'PTXXX' }, w.fetcher, NOW), { error: 'bad_target', status: 400 });
   assert.deepEqual(await movePhoto(w.env, MOD, 'nope', { category: 'posto' }, w.fetcher, NOW), { error: 'not_found', status: 404 });
   assert.equal((w.db.sql.prepare('SELECT COUNT(*) AS n FROM photo_moves').get() as { n: number }).n, 0);

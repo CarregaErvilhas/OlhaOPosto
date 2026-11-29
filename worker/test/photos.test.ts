@@ -25,10 +25,22 @@ const goodMeta = {
 
 test('parseMeta: accepts a full upload and one without GPS or date', () => {
   assert.deepEqual(parseMeta(JSON.stringify(goodMeta), NOW), {
-    station: 'EZC-AMD-00051', target: 'PTEZCEAMD000511', kind: 'photo', taken_at: '2026-11-20T10:15:00+00:00', exif_lat: 38.788, exif_lon: -9.2266,
+    station: 'EZC-AMD-00051', target: 'PTEZCEAMD000511', kind: 'photo', location: null, part: null,
+    taken_at: '2026-11-20T10:15:00+00:00', exif_lat: 38.788, exif_lon: -9.2266,
   });
   const bare = parseMeta(JSON.stringify({ ...goodMeta, taken_at: null, exif_lat: null, exif_lon: null }), NOW);
-  assert.deepEqual(bare, { station: 'EZC-AMD-00051', target: 'PTEZCEAMD000511', kind: 'photo', taken_at: null, exif_lat: null, exif_lon: null });
+  assert.deepEqual(bare, { station: 'EZC-AMD-00051', target: 'PTEZCEAMD000511', kind: 'photo', location: null, part: null, taken_at: null, exif_lat: null, exif_lon: null });
+  // «Local»: a location id and a part, the target is the station itself.
+  const local = { ...goodMeta, target: 'EZC-AMD-00051', location: 'HUB-w42', part: 'entrance' };
+  assert.deepEqual(parseMeta(JSON.stringify(local), NOW), {
+    station: 'EZC-AMD-00051', target: 'EZC-AMD-00051', kind: 'photo', location: 'HUB-w42', part: 'entrance',
+    taken_at: '2026-11-20T10:15:00+00:00', exif_lat: 38.788, exif_lon: -9.2266,
+  });
+  assert.equal(parseMeta(JSON.stringify({ ...local, part: 'roof' }), NOW), 'bad_meta');
+  assert.equal(parseMeta(JSON.stringify({ ...local, location: 'X-1' }), NOW), 'bad_target');
+  assert.equal(parseMeta(JSON.stringify({ ...local, target: 'PTEZCEAMD000511' }), NOW), 'bad_target');
+  assert.equal(parseMeta(JSON.stringify({ ...local, kind: 'plate' }), NOW), 'bad_target');
+  assert.equal(parseMeta(JSON.stringify({ ...goodMeta, part: 'overview' }), NOW), 'bad_meta');
 });
 
 test('parseMeta: consents, targets, dates and coordinates are checked', () => {
@@ -110,7 +122,7 @@ function fakes(opts: { readOnly?: boolean; count?: number; panoramax?: number; r
       async run() {
         if (opts.readOnly) throw new Error('D1_ERROR: writes are blocked');
         if (sql.startsWith('INSERT INTO photos')) {
-          rows.set(args[0] as string, { station_id: args[1], evse_compact: args[2], kind: args[3], distance_m: args[8], credit: args[9], status: 'uploading' });
+          rows.set(args[0] as string, { station_id: args[1], evse_compact: args[2], kind: args[3], location_id: args[4], part: args[5], distance_m: args[10], credit: args[11], status: 'uploading' });
         } else if (sql.includes(`SET status = ?`)) {
           Object.assign(rows.get(args[5] as string)!, { status: args[0], panoramax_set: args[1], panoramax_id: args[2] });
         } else if (sql.includes(`SET status = 'failed'`)) {

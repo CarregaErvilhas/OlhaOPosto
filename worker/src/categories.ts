@@ -4,19 +4,36 @@
 // MCP.
 //
 // The category is not stored: it follows from the columns that already say
-// where a photo goes. A rating plate is kind = 'plate'; a photo with a socket
-// code (evse_compact) is a socket photo; the rest is the station in general.
+// where a photo goes. A photo with a location (location_id) is a photo of the
+// hub or station area; a rating plate is kind = 'plate'; a photo with a
+// socket code (evse_compact) is a socket photo; the rest is the station in
+// general.
 // One fact in one place, so nothing can disagree, and a new category needs
 // no table rebuild.
 import type { Lang } from './pages.ts';
 
-// `local`, a photo of the hub or station area as a whole, comes with the
-// location static links (Docs/plan.md); until then nothing has it.
 export const CATEGORIES = ['local', 'posto', 'tomada', 'chapa'] as const;
 export type Category = (typeof CATEGORIES)[number];
-// The ones a photo can be sent or moved to today.
-export const MOVABLE = ['posto', 'tomada', 'chapa'] as const satisfies readonly Category[];
+// The ones a photo can be sent or moved to, in the order of the upload cards
+// and the queue's shortcuts (1 Posto … 4 Local).
+export const MOVABLE = ['posto', 'tomada', 'chapa', 'local'] as const satisfies readonly Category[];
 export type Movable = (typeof MOVABLE)[number];
+
+// What a «Local» photo shows. Only the overview can be the location's main
+// photo; the entrance and the signs help find the chargers.
+export const PARTS = ['overview', 'entrance', 'signs'] as const;
+export type Part = (typeof PARTS)[number];
+export const isPart = (v: unknown): v is Part => typeof v === 'string' && (PARTS as readonly string[]).includes(v);
+export const PART_NAME: Record<Part, Record<Lang, string>> = {
+  overview: { pt: 'Vista geral', en: 'Overview' },
+  entrance: { pt: 'Entrada', en: 'Entrance' },
+  signs: { pt: 'Sinalética', en: 'Signs' },
+};
+export const PART_HINT: Record<Part, Record<Lang, string>> = {
+  overview: { pt: 'O sítio todo, como quem chega o vê. Pode passar a foto principal do local.', en: 'The whole place, as you see it arriving. It can become the location’s main photo.' },
+  entrance: { pt: 'Por onde se entra para chegar aos carregadores.', en: 'Where you go in to reach the chargers.' },
+  signs: { pt: 'As placas que levam aos carregadores.', en: 'The signs that lead to the chargers.' },
+};
 
 export const isCategory = (v: unknown): v is Category => typeof v === 'string' && (CATEGORIES as readonly string[]).includes(v);
 export const isMovable = (v: unknown): v is Movable => typeof v === 'string' && (MOVABLE as readonly string[]).includes(v);
@@ -78,30 +95,51 @@ const ICON_PATHS: Record<Category, string> = {
 export const categoryIcon = (c: Category, colour = 'currentColor') =>
   `<svg class="cat-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="${colour}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[c]}</svg>`;
 
+// The columns that place a photo.
+export interface Placement {
+  kind?: string | null;
+  evse_compact?: string | null;
+  location_id?: string | null;
+  part?: string | null;
+}
+
 // The category of a photo row, from the columns that place it.
-export function categoryOf(p: { kind?: string | null; evse_compact?: string | null }): Category {
+export function categoryOf(p: Placement): Category {
+  if (p.location_id) return 'local';
   if (p.kind === 'plate') return 'chapa';
   return p.evse_compact ? 'tomada' : 'posto';
 }
 
 // categoryOf in SQL, for filtering and counting in D1. Keep the two in step
-// (test/categories.test.ts checks them against each other).
+// (test/queue-categories.test.ts checks them against each other).
 export const categorySql = (p: string) =>
-  `CASE WHEN ${p}.kind = 'plate' THEN 'chapa' WHEN COALESCE(${p}.evse_compact, '') <> '' THEN 'tomada' ELSE 'posto' END`;
+  `CASE WHEN COALESCE(${p}.location_id, '') <> '' THEN 'local' WHEN ${p}.kind = 'plate' THEN 'chapa' ` +
+  `WHEN COALESCE(${p}.evse_compact, '') <> '' THEN 'tomada' ELSE 'posto' END`;
 
-// The columns a category writes: chapa is kind 'plate' on the station, with
-// no socket; posto, kind 'photo' with no socket; tomada, kind 'photo' with
-// the socket's code.
-export function columnsFor(category: Movable, socket: string | null): { kind: 'photo' | 'plate'; evse_compact: string | null } {
-  if (category === 'chapa') return { kind: 'plate', evse_compact: null };
-  return { kind: 'photo', evse_compact: category === 'tomada' ? socket : null };
+// The columns a category writes. chapa: kind 'plate' on the station; posto:
+// kind 'photo'; tomada: kind 'photo' with the socket's code; local: kind
+// 'photo' with the location and the part. Every other column is cleared, so
+// a photo moved out of a category leaves nothing of it behind.
+export function columnsFor(
+  category: Movable, socket: string | null, location: string | null = null, part: Part | null = null,
+): { kind: 'photo' | 'plate'; evse_compact: string | null; location_id: string | null; part: Part | null } {
+  if (category === 'chapa') return { kind: 'plate', evse_compact: null, location_id: null, part: null };
+  if (category === 'local') return { kind: 'photo', evse_compact: null, location_id: location, part: part ?? 'overview' };
+  return { kind: 'photo', evse_compact: category === 'tomada' ? socket : null, location_id: null, part: null };
 }
 
 // The targets a published photo of this placement can be the main photo of,
 // as publishMain claims them (src/publish.ts): a socket photo also stands for
-// its station, a plate for nothing.
-export function mainTargets(p: { kind?: string | null; evse_compact?: string | null; station_id: string }): string[] {
+// its station; a location photo, only the overview, for its location; a
+// plate for nothing.
+export function mainTargets(p: Placement & { station_id: string }): string[] {
   const c = categoryOf(p);
   if (c === 'chapa') return [];
+  if (c === 'local') return p.part === 'overview' ? [p.location_id!] : [];
   return c === 'tomada' ? [p.evse_compact!, p.station_id] : [p.station_id];
 }
+
+// A selections target that is a location (HUB-w…, EST-w…), not a station or
+// a socket. Station-scoped reads of `selections` leave these out: the row's
+// station_id is only the station the photo was taken at.
+export const notLocationTarget = (alias: string) => `${alias}.target NOT LIKE 'HUB-%' AND ${alias}.target NOT LIKE 'EST-%'`;

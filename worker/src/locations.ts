@@ -3,7 +3,8 @@
 // scripts/import-stations.ts. A location is read only here: the page
 // /locais/{id} (/en/locations/{id}), GET /api/v1/locations/{id} and the MCP
 // tool get_location share getLocation and locationBody.
-import { BRAND, NAP_DASHBOARD, SITE, esc, layout, nap, stationPath, type Lang } from './pages.ts';
+import { BRAND, NAP_DASHBOARD, PANORAMAX_URL, PICTURES, SITE, esc, layout, nap, photoPath, shownPicture, stationPath, uploadPath, type Lang } from './pages.ts';
+import { PART_NAME, isPart } from './categories.ts';
 import { isPublic } from './types.ts';
 
 export const LOCATION_ID = /^(HUB|EST)-[wr]\d{1,15}$/;
@@ -37,12 +38,27 @@ export interface LocationStation {
   has_photo: number;
 }
 
+// A published photo of the location («Local», src/categories.ts).
+export interface LocationPhoto {
+  id: string;
+  part: string;
+  credit: string | null;
+  panoramax_id: string;
+}
+
 export interface FoundLocation {
   location: LocationRow;
   hub: LocationRow | null;          // a station area's hub
   areas: LocationRow[];             // a hub's station areas
   stations: LocationStation[];
+  // The overview behind pictures.*/<id>.jpg, if there is one.
+  main: { photo_id: string; credit: string | null; panoramax_id: string | null } | null;
+  // The other published photos of the location, newest first.
+  photos: LocationPhoto[];
 }
+
+// The location page shows this many of its photos.
+const PHOTO_LIMIT = 24;
 
 export const locationPath = (lang: Lang, id: string) =>
   (lang === 'pt' ? '/locais/' : '/en/locations/') + encodeURIComponent(id);
@@ -51,10 +67,11 @@ const COLS = 'id, level, name, kind, osm_element, hub_id, floor, address, munici
 
 export async function getLocation(env: { DB: D1Database }, id: string): Promise<FoundLocation | null> {
   if (!LOCATION_ID.test(id)) return null;
-  // One round trip: the location, its hub or its areas, and its stations.
-  // A hub's stations are the ones whose location is the hub; a station area's,
-  // the ones in that area (also when the area sits in a hub).
-  const [loc, related, stations] = await env.DB.batch([
+  // One round trip: the location, its hub or its areas, its stations, its
+  // main photo and its other photos. A hub's stations are the ones whose
+  // location is the hub; a station area's, the ones in that area (also when
+  // the area sits in a hub). The photos read the photos_location index.
+  const [loc, related, stations, main, photos] = await env.DB.batch([
     env.DB.prepare(`SELECT ${COLS} FROM locations WHERE id = ?`).bind(id),
     env.DB.prepare(
       `SELECT ${COLS} FROM locations
@@ -70,6 +87,16 @@ export async function getLocation(env: { DB: D1Database }, id: string): Promise<
         WHERE s.location_id = ?1 OR s.area_id = ?1
         ORDER BY s.operator, s.id`,
     ).bind(id),
+    env.DB.prepare(
+      `SELECT sel.photo_id, p.credit, p.panoramax_id
+         FROM selections sel JOIN photos p ON p.id = sel.photo_id
+        WHERE sel.target = ? AND sel.published_at IS NOT NULL AND sel.lost_at IS NULL AND p.status = 'published'`,
+    ).bind(id),
+    env.DB.prepare(
+      `SELECT id, part, credit, panoramax_id FROM photos
+        WHERE location_id = ? AND status = 'published' AND origin = 'olhaoposto' AND panoramax_id IS NOT NULL
+        ORDER BY approved_at DESC, id LIMIT ${PHOTO_LIMIT}`,
+    ).bind(id),
   ]);
   const l = (loc.results as LocationRow[])[0];
   if (!l) return null;
@@ -79,6 +106,8 @@ export async function getLocation(env: { DB: D1Database }, id: string): Promise<
     hub: rel.find((r) => r.id === l.hub_id) ?? null,
     areas: l.level === 'hub' ? rel.filter((r) => r.hub_id === l.id) : [],
     stations: (stations.results as LocationStation[]).filter(isPublic),
+    main: (main.results as FoundLocation['main'][])[0] ?? null,
+    photos: (photos.results as LocationPhoto[]).filter((p) => p.id !== (main.results as { photo_id: string }[])[0]?.photo_id),
   };
 }
 
@@ -107,6 +136,22 @@ export function locationBody(f: FoundLocation) {
     hub: f.hub ? area(f.hub) : null,
     stationAreas: f.areas.map((a) => ({ ...area(a), stations: f.stations.filter((s) => s.area_id === a.id).map((s) => s.id) })),
     stations: f.stations.map(station),
+    // The overview behind the static link pictures.*/<id>.jpg (.thumb, .full).
+    photo: f.main ? {
+      target: l.id,
+      credit: f.main.credit ?? BRAND,
+      license: 'CC-BY-SA-4.0',
+      attribution: `© ${f.main.credit ?? BRAND}, CC BY-SA 4.0, via ${BRAND}`,
+      sizes: { thumb: { url: `${PICTURES}/${l.id}.thumb.jpg` }, main: { url: `${PICTURES}/${l.id}.jpg` }, full: { url: `${PICTURES}/${l.id}.full.jpg` } },
+      creditPage: SITE + photoPath('pt', f.main.photo_id),
+    } : null,
+    // Its other published photos (the overview, the entrance, the signs).
+    photos: f.photos.map((p) => ({
+      id: p.id, category: 'local', part: p.part, credit: p.credit ?? BRAND, license: 'CC-BY-SA-4.0',
+      attribution: `© ${p.credit ?? BRAND}, CC BY-SA 4.0, via ${BRAND}`,
+      page: SITE + photoPath('pt', p.id),
+      thumb: `${PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}/thumb.jpg`,
+    })),
     page: SITE + locationPath('pt', l.id),
     updatedAt: l.updated_at,
   };
@@ -125,6 +170,9 @@ const L = {
     dataTitle: 'Dados', dataJson: 'JSON deste local', unnamed: 'Local sem nome',
     desc: (n: string, k: number) => `${n}: ${k} postos de carregamento juntos. Fotos e links estáticos no ${BRAND}.`,
     noLocation: (id: string) => `Não há nenhum local com o código ${id}.`,
+    photos: 'Fotos do local', photoBy: 'Foto de', mainAlt: (n: string) => `Vista geral de ${n}`,
+    partAlt: (part: string, n: string) => `${part}, ${n}`, link: 'Link estático:',
+    noOverview: 'Ainda não há uma vista geral deste local.', send: 'Enviar uma foto do local',
   },
   en: {
     hub: 'Hub', area: 'Charging station', dissolved: 'No longer a location',
@@ -138,6 +186,9 @@ const L = {
     dataTitle: 'Data', dataJson: 'JSON for this location', unnamed: 'Unnamed location',
     desc: (n: string, k: number) => `${n}: ${k} charging stations together. Photos and static links on ${BRAND}.`,
     noLocation: (id: string) => `There is no location with the code ${id}.`,
+    photos: 'Photos of the location', photoBy: 'Photo by', mainAlt: (n: string) => `Overview of ${n}`,
+    partAlt: (part: string, n: string) => `${part}, ${n}`, link: 'Static link:',
+    noOverview: 'There is no overview of this location yet.', send: 'Send a photo of the location',
   },
 };
 
@@ -178,6 +229,29 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
     ? `<a target="_blank" rel="noopener" href="https://www.openstreetmap.org/${esc(l.osm_element)}">${t.osmView}</a>`
     : `<a target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${l.lat}&amp;mlon=${l.lon}#map=18/${l.lat}/${l.lon}">${t.osmView}</a>`;
   const first = f.stations.find((s) => s.code && s.status === 'active');
+  // The overview (static link), the other photos, and a way to send one: the
+  // upload page offers «Local» for any station of the location.
+  const sendAt = first ?? f.stations[0];
+  const send = sendAt && l.status === 'active' ? `<p><a href="${uploadPath(lang)}?posto=${encodeURIComponent(sendAt.id)}">${t.send}</a></p>` : '';
+  const mainPhoto = f.main
+    ? `<figure class="main-photo">
+      <a href="${shownPicture(l.id, '.full', f.main.photo_id)}" target="_blank" rel="noopener"><img src="${shownPicture(l.id, '', f.main.photo_id)}" alt="${esc(t.mainAlt(name))}"></a>
+      <figcaption>${t.photoBy} <a href="${photoPath(lang, f.main.photo_id)}"><span lang="">${esc(f.main.credit ?? BRAND)}</span></a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.${lang === 'pt' ? 'pt' : 'en'}" rel="license noopener" target="_blank">CC BY-SA 4.0</a></figcaption>
+    </figure>
+    <p class="hint">${t.link} <code>${esc(PICTURES.replace('https://', ''))}/${esc(l.id)}.jpg</code></p>`
+    : `<p class="hint">${t.noOverview}</p>`;
+  const gallery = f.photos.length
+    ? `<ul class="recent-photos" role="list">${f.photos.map((p) => {
+      const part = isPart(p.part) ? PART_NAME[p.part][lang] : '';
+      return `<li><a href="${photoPath(lang, p.id)}"><img src="${PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}/thumb.jpg" alt="${esc(t.partAlt(part, name))}" width="72" height="72" loading="lazy" referrerpolicy="no-referrer"></a></li>`;
+    }).join('')}</ul>`
+    : '';
+  const photoSection = `<section class="location-photos">
+    <h2>${t.photos}</h2>
+    ${mainPhoto}
+    ${gallery}
+    ${send}
+  </section>`;
   const place = [l.name ? l.address : null, l.municipality ?? f.stations.find((s) => s.municipality)?.municipality].filter(Boolean).join(', ');
   const body = `<p class="operator">${l.level === 'hub' ? t.hub : t.area}</p>
 <div class="title-row">
@@ -193,6 +267,7 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
 </div>
 ${l.status === 'dissolved' ? `<p class="notice">${t.dissolvedNotice}</p>\n` : ''}<div class="columns">
   <section>
+    ${photoSection}
     ${f.hub ? `<p>${t.inHub} <a href="${locationPath(lang, f.hub.id)}">${f.hub.name ? nap(lang, f.hub.name) : esc(f.hub.id)}</a>.</p>` : ''}
     ${zones}
     ${l.stalls ? `<p class="hint">${t.stalls(l.stalls)}</p>` : ''}

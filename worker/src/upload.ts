@@ -3,7 +3,7 @@
 // file only renders the form and the messages the script needs. Until uploads
 // open (src/photos.ts), the page prepares the photo and stops there.
 import { BRAND, accountPath, esc, layout, privacyPath, termsPath, uploadPath, withoutPhotoPath, type AccountView, type Lang } from './pages.ts';
-import { CATEGORY, MOVABLE, categoryIcon } from './categories.ts';
+import { CATEGORY, MOVABLE, PARTS, PART_HINT, PART_NAME, categoryIcon } from './categories.ts';
 
 // The URL the photos will get, for the "Link:" line.
 const PICTURES_HOST = 'pictures.ocarroeletrico.com';
@@ -38,6 +38,7 @@ const T = {
     mapNote: 'O mapa carrega os mosaicos do OpenStreetMap, que recebe o teu endereço IP, como qualquer site que os mostre. Só abre se tocares no botão.',
     locate: 'Ir para a minha localização',
     mapLabel: 'Mapa dos postos. Toca num posto para o escolher.',
+    partsLegend: 'Que parte do local?',
     targetsLegend: 'Qual é a tomada?',
     targetsHint: 'A do código EVSE no autocolante, que é o mesmo do NAP.',
     link: 'Link:',
@@ -91,6 +92,8 @@ const T = {
       chooseTarget: 'Escolhe o que mostra a foto: o posto, uma tomada ou a chapa.',
       chooseSocket: 'Escolhe a tomada da foto.',
       plateNoLink: 'As chapas ficam na galeria do posto, sem link estático.',
+      partNoLink: 'A entrada e a sinalética ficam na página do local, sem link estático.',
+      localOf: 'Local: {name}',
       noEvse: 'As tomadas deste posto não têm código EVSE no NAP: escolhe «Posto» ou «Chapa».',
       zone: 'Zona {n}',
       zoneOn: 'desfocada',
@@ -151,6 +154,7 @@ const T = {
     mapNote: 'The map loads its tiles from OpenStreetMap, which receives your IP address, like any site that shows them. It only opens if you tap the button.',
     locate: 'Go to my location',
     mapLabel: 'Map of the stations. Tap a station to choose it.',
+    partsLegend: 'Which part of the location?',
     targetsLegend: 'Which socket?',
     targetsHint: 'The one with the EVSE code on its sticker, the same as in the NAP.',
     link: 'Link:',
@@ -203,6 +207,8 @@ const T = {
       chooseTarget: 'Choose what the photo shows: the station, a socket or the rating plate.',
       chooseSocket: 'Choose the socket in the photo.',
       plateNoLink: 'Rating plates go to the station’s gallery, with no static link.',
+      partNoLink: 'The entrance and the signs go to the location’s page, with no static link.',
+      localOf: 'Location: {name}',
       noEvse: 'This station’s sockets have no EVSE code in the NAP: choose «Station» or «Plate».',
       zone: 'Area {n}',
       zoneOn: 'blurred',
@@ -271,11 +277,12 @@ export const TURNSTILE_ACTION = 'upload';
 const scriptJson = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
 
 // The categories a photo can be sent as, one card each (src/categories.ts).
-// «Local» joins them with the location photos (Docs/plan.md).
+// «Local» shows only once the station is known to be in a hub or station
+// area (public/upload.js).
 function categoryCards(lang: Lang): string {
   return MOVABLE.map((c) => {
     const info = CATEGORY[c];
-    return `<label class="choice cat-card"><input type="radio" name="category" value="${c}" required>` +
+    return `<label class="choice cat-card"${c === 'local' ? ' hidden' : ''}><input type="radio" name="category" value="${c}" required>` +
       `${categoryIcon(c, info.colour)}<span class="choice-text"><strong>${info.name[lang]}</strong><span class="meta">${info.hint[lang]}</span></span></label>`;
   }).join('\n    ');
 }
@@ -329,6 +336,14 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
       <p id="map-status" class="status" role="status"></p>
     </div>
   </div>
+  <fieldset id="parts" hidden>
+    <legend>${t.partsLegend}</legend>
+    <p id="parts-location" class="hint"></p>
+    <div class="choices">
+    ${PARTS.map((x) => `<label class="choice"><input type="radio" name="part" value="${x}"${x === 'overview' ? ' checked' : ''}>` +
+      `<span class="choice-text"><span>${PART_NAME[x][lang]}</span><span class="meta">${PART_HINT[x][lang]}</span></span></label>`).join('\n    ')}
+    </div>
+  </fieldset>
   <fieldset id="targets" hidden>
     <legend>${t.targetsLegend}</legend>
     <p class="hint">${t.targetsHint}</p>

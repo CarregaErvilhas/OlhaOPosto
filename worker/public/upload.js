@@ -44,6 +44,9 @@ function init(form, M) {
   const targetNote = $('target-note');
   const targetLink = $('target-link');
   const targetSummary = $('target-summary');
+  const partsBox = $('parts');
+  const partsLocation = $('parts-location');
+  const localCard = categoryList.querySelector('input[value="local"]').closest('label');
   const targetEffect = $('target-effect');
   const preview = $('preview');
   const zonesEl = $('zones');
@@ -70,10 +73,13 @@ function init(form, M) {
   let station = null;
   // The station's details are in: its sockets are listed.
   let stationReady = false;
-  // What the photo shows (src/categories.ts): posto, tomada or chapa. The
-  // server takes the three fields it always took: station, target (the
-  // station or a socket's code) and kind ('plate' for a rating plate).
+  // What the photo shows (src/categories.ts): posto, tomada, chapa or local.
+  // The server takes station, target (the station or a socket's code), kind
+  // ('plate' for a rating plate) and, for «Local», location and part.
   let category = null;
+  // The hub or station area of the chosen station ({ id, name }), if any:
+  // «Local» is only offered then.
+  let stationLocation = null;
   // The station has sockets, but none with an EVSE code to link to.
   let noSockets = false;
   let target = null;
@@ -190,6 +196,8 @@ function init(form, M) {
     zones = [];
     station = null;
     stationReady = false;
+    stationLocation = null;
+    localCard.hidden = true;
     category = null;
     for (const i of categoryList.querySelectorAll('input')) i.checked = false;
     target = null;
@@ -341,6 +349,12 @@ function init(form, M) {
       categoryList.querySelector('input[value="tomada"]').checked = true;
       category = 'tomada';
     }
+    stationLocation = s.location ?? null;
+    localCard.hidden = !stationLocation;
+    if (!stationLocation && category === 'local') {
+      categoryList.querySelector('input[value="local"]').checked = false;
+      category = null;
+    }
     stationReady = true;
     applyTarget();
   }
@@ -351,6 +365,8 @@ function init(form, M) {
     applyTarget();
   });
   targetList.addEventListener('change', applyTarget);
+  partsBox.addEventListener('change', applyTarget);
+  const partValue = () => partsBox.querySelector('input:checked')?.value ?? 'overview';
 
   // The three fields the server takes, from the category, the station and,
   // for a socket, the one checked.
@@ -360,11 +376,18 @@ function init(form, M) {
     kind = category === 'chapa' ? 'plate' : 'photo';
     target = !ready ? null : category === 'tomada' ? socket : station;
     targetsBox.hidden = !(ready && category === 'tomada' && targetList.children.length);
+    partsBox.hidden = !(ready && category === 'local');
+    if (ready && category === 'local') say(partsLocation, fill(M.localOf, { name: stationLocation.name ?? stationLocation.id }));
     say(targetNote, ready && category === 'tomada' && noSockets ? M.noEvse : '');
     targetSummary.hidden = !ready;
     if (!ready) return;
     say(targetEffect, M.effects[category]);
     // A rating plate goes on the station, in its own gallery: no static link.
+    // A location photo: only the overview gets the location's link.
+    if (category === 'local') {
+      say(targetLink, partValue() === 'overview' ? `${M.host}/${stationLocation.id}.jpg` : M.partNoLink);
+      return;
+    }
     say(targetLink, category === 'chapa' ? M.plateNoLink : target ? `${M.host}/${target}.jpg` : '');
   }
 
@@ -609,6 +632,8 @@ function init(form, M) {
       station,
       target,
       kind,
+      location: category === 'local' ? stationLocation.id : null,
+      part: category === 'local' ? partValue() : null,
       taken_at: meta?.takenAt ?? null,
       exif_lat: meta?.lat ?? null,
       exif_lon: meta?.lon ?? null,

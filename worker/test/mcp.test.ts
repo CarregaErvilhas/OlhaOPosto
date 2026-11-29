@@ -248,3 +248,25 @@ test('HTML pages point agents at llms.txt', async () => {
   const res = await worker.fetch(new Request('https://olhaoposto.ocarroeletrico.com/privacidade'), { DB: d1() } as never, { waitUntil() {} } as never);
   assert.equal(res.headers.get('link'), '</llms.txt>; rel="describedby"; type="text/markdown"');
 });
+
+test('set_primary_photo: a location takes one of its overviews, and says so', async () => {
+  const db = world();
+  db.sql.exec(`
+    INSERT INTO locations (id, level, name, lat, lon, updated_at) VALUES ('HUB-w9', 'hub', 'Centro', 38.78, -9.22, 'x');
+    UPDATE stations SET location_id = 'HUB-w9' WHERE id = 'EZC-AMD-00051';
+    INSERT INTO photos (id, station_id, location_id, part, credit, status, panoramax_id, created_at) VALUES
+      ('ov', 'EZC-AMD-00051', 'HUB-w9', 'overview', 'Ana', 'published', 'pano-ov', '2026-03-07'),
+      ('en', 'EZC-AMD-00051', 'HUB-w9', 'entrance', 'Ana', 'published', 'pano-en', '2026-03-07');`);
+  const { request } = await connect(db);
+  const tool = (await request('tools/list')).result!.tools!.find((t) => t.name === 'set_primary_photo')!;
+  assert.match(tool.description, /station, socket or location/);
+  assert.match(tool.description, /overview/);
+  const buckets = { PICTURES: { async put() {}, async delete() {} }, STAGING: { async get() { return { arrayBuffer: async () => new ArrayBuffer(8) }; } } };
+  const mod = await connect(db, { user: { id: 'm', name: 'Rui', role: 'moderator' }, scopes: ['photos:write', 'selections:write'] }, buckets);
+  // The entrance never is; the overview reaches the copy (the test fetcher
+  // has no Panoramax, so the copy fails after every check passed).
+  assert.equal((await mod.call('set_primary_photo', { target: 'HUB-w9', photo: 'en' })).data.error, 'bad_photo');
+  assert.equal((await mod.call('set_primary_photo', { target: 'HUB-w9', photo: 'ov' })).data.error, 'publish_failed');
+  db.sql.exec(`UPDATE locations SET status = 'dissolved' WHERE id = 'HUB-w9'`);
+  assert.equal((await mod.call('set_primary_photo', { target: 'HUB-w9', photo: 'ov' })).data.error, 'bad_photo');
+});

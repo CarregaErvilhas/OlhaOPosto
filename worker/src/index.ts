@@ -36,7 +36,7 @@ import { creditPage, getCredit, listSitemapPhotos } from './photopage.ts';
 import { PROMOTE_ACTION, lostHtml, promoteMain } from './mains.ts';
 import { changesHtml } from './locationchanges.ts';
 import { FLAG_CLOSE, FLAG_SUBMIT, closeFlag, flagHtml, submitFlag } from './flags.ts';
-import { PLACE_MOVE_ACTION, movePlacePhotos, placePhotosHtml } from './placephotos.ts';
+import { PLACE_MAIN_ACTION, PLACE_MOVE_ACTION, movePlacePhotos, placePhotosHtml, promotePlaceMain } from './placephotos.ts';
 import { REDRAWN_ACTION, confirmRedrawn, getLocationAlias } from './locationaliases.ts';
 import { DISSOLVED_ACTION, moveDissolved } from './dissolved.ts';
 import { currentUser } from './auth.ts';
@@ -476,6 +476,7 @@ export default {
     if (request.method === 'POST' && pathname === FLAG_SUBMIT) return submitFlag(request, env);
     if (request.method === 'POST' && pathname === FLAG_CLOSE) return closeFlag(request, env);
     if (request.method === 'POST' && pathname === PLACE_MOVE_ACTION) return movePlacePhotos(request, env);
+    if (request.method === 'POST' && pathname === PLACE_MAIN_ACTION) return promotePlaceMain(request, env);
     if (request.method === 'POST' && pathname === STATION_ADMIN_ACTION) return stationAdminAction(request, env);
     if (request.method === 'PUT') {
       const m = pathname.match(/^\/api\/v1\/selections\/([^/]+)$/);

@@ -5,13 +5,16 @@
 // location, or part; each goes through movePhoto (src/move.ts), which keeps
 // the same-place rule. A photo that is the main photo of a target says so:
 // moving it takes that static link away until the next main is chosen.
+// An overview of the active location can also be made the location's main
+// photo here (PLACE_MAIN_ACTION, through chooseMain like PUT
+// /api/v1/selections): the only page where a location's main photo changes.
 
 import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
 import { CATEGORY, MOVABLE, PARTS, PART_NAME, categoryOf, isMovable, isPart, type Movable } from './categories.ts';
 import { LOCATION_ID, locationPath } from './locations.ts';
 import { BRAND, accountPath, esc, layout, stationPath, type Lang } from './pages.ts';
 import type { PhotoEnv } from './photos.ts';
-import type { PublishEnv } from './publish.ts';
+import { chooseMain, type PublishEnv } from './publish.ts';
 import { canModerate, STAGING_PREFIX } from './moderation.ts';
 import { movePhoto } from './move.ts';
 import { STATION_ID } from './types.ts';
@@ -26,6 +29,7 @@ const db = (env: { DB: unknown }) => env.DB as unknown as { prepare(sql: string)
 
 export const placePhotosPath = (lang: Lang) => (lang === 'pt' ? '/admin/fotos' : '/en/admin/photos');
 export const PLACE_MOVE_ACTION = '/admin/fotos/mover';
+export const PLACE_MAIN_ACTION = '/admin/fotos/principal';
 export const PLACE_PHOTO_LIMIT = 200;
 // Each move tags the photo on Panoramax (a few subrequests): a handful per
 // request keeps a submission inside the Worker's subrequest limit.
@@ -114,6 +118,13 @@ const T = {
     move: 'Mover', max: (n: number) => `Até ${n} fotos de cada vez.`,
     done: (n: number, f: number) => `${n === 1 ? '1 foto movida' : `${n} fotos movidas`}.${f ? ` ${f === 1 ? '1 não mudou' : `${f} não mudaram`} (já estava assim, ou o alvo é de outro sítio).` : ''}`,
     errors: { bad: 'Pedido inválido.', none: 'Não escolheste nenhuma foto.', many: 'Demasiadas fotos de uma vez.' } as Record<string, string>,
+    makeMain: 'Tornar principal do local',
+    mainDone: {
+      ok: 'Feito: é a nova foto principal do local. O link estático já a mostra.',
+      cache: 'É a nova foto principal do local, mas a cache da Cloudflare não foi limpa: o link estático ainda mostra a antiga. Tentamos outra vez de 6 em 6 horas; os logs do Worker dizem porquê.',
+      photo: 'Essa foto já não é uma vista geral publicada deste local. Nada mudou.',
+      publish: 'Não foi possível copiar a foto para o link estático. Nada mudou; tenta outra vez.',
+    } as Record<string, string>,
     station2: 'Posto da foto', back: 'Voltar à conta', sentBy: 'Foto de',
     forbidden: 'Só moderadores e administradores podem ver esta página.',
   },
@@ -131,6 +142,13 @@ const T = {
     move: 'Move', max: (n: number) => `Up to ${n} photos at a time.`,
     done: (n: number, f: number) => `${n === 1 ? '1 photo moved' : `${n} photos moved`}.${f ? ` ${f === 1 ? '1 did not change' : `${f} did not change`} (already so, or the target is elsewhere).` : ''}`,
     errors: { bad: 'Invalid request.', none: 'You did not choose any photo.', many: 'Too many photos at once.' } as Record<string, string>,
+    makeMain: 'Make it the location’s main photo',
+    mainDone: {
+      ok: 'Done: it is the location’s new main photo. The static link shows it already.',
+      cache: 'It is the location’s new main photo, but the Cloudflare cache was not cleared: the static link still shows the old one. We try again every 6 hours; the Worker logs say why.',
+      photo: 'That photo is no longer a published overview of this location. Nothing changed.',
+      publish: 'Copying the photo to the static link failed. Nothing changed; try again.',
+    } as Record<string, string>,
     station2: 'Photo’s station', back: 'Back to the account', sentBy: 'Photo by',
     forbidden: 'Only moderators and admins can see this page.',
   },
@@ -145,11 +163,21 @@ function lookupForm(lang: Lang, value: string): string {
 </form>`;
 }
 
-export function placeBody(lang: Lang, p: Place, q: { movidas?: string | null; falhadas?: string | null; erro?: string | null }): string {
+export function placeBody(
+  lang: Lang, p: Place, q: { movidas?: string | null; falhadas?: string | null; erro?: string | null; principal?: string | null },
+): string {
   const t = T[lang];
   const nameOf = (sid: string) => p.stations.find((s) => s.id === sid)?.name ?? sid;
-  const msg = q.movidas ? `<p class="notice" role="status">${t.done(Number(q.movidas) || 0, Number(q.falhadas) || 0)}</p>`
-    : q.erro && t.errors[q.erro] ? `<p class="notice" role="alert">${esc(t.errors[q.erro])}</p>` : '';
+  const mainMsg = q.principal && t.mainDone[q.principal]
+    ? `<p class="notice" role="${q.principal === 'ok' ? 'status' : 'alert'}">${esc(t.mainDone[q.principal])}</p>` : '';
+  const msg = mainMsg || (q.movidas ? `<p class="notice" role="status">${t.done(Number(q.movidas) || 0, Number(q.falhadas) || 0)}</p>`
+    : q.erro && t.errors[q.erro] ? `<p class="notice" role="alert">${esc(t.errors[q.erro])}</p>` : '');
+  // Only an overview of the active location shown here, and not the one
+  // that is its main photo already. formaction: the button sends this
+  // photo to PLACE_MAIN_ACTION, inside the move form (no nested forms).
+  const locationId = p.location?.id ?? null;
+  const canPromote = (x: PlacePhoto) => locationId !== null && x.location_id === locationId
+    && (x.part ?? 'overview') === 'overview' && !(p.mains.get(x.id) ?? []).includes(locationId);
   const here = p.kind === 'local' ? locationPath(lang, p.id) : stationPath(lang, p.id);
   const col = (c: Movable) => {
     const list = p.photos.filter((x) => categoryOf(x) === c);
@@ -159,7 +187,8 @@ export function placeBody(lang: Lang, p: Place, q: { movidas?: string | null; fa
       const main = (p.mains.get(x.id) ?? []).map((m) => `<span class="chip warn">${esc(t.main(m))}</span>`).join(' ');
       return `<li><label class="choice"><input type="checkbox" name="photo" value="${esc(x.id)}">` +
         `<img src="${img}thumb.jpg" alt="" loading="lazy" width="120"></label>` +
-        `<p class="hint">${p.stations.length > 1 ? `${esc(nameOf(x.station_id))} · ` : ''}${where ? `${esc(where)} · ` : ''}<a href="${img}main.jpg" target="_blank" rel="noopener">${t.sentBy} <span lang="">${esc(x.credit ?? BRAND)}</span></a></p>${main ? `\n<p>${main}</p>` : ''}</li>`;
+        `<p class="hint">${p.stations.length > 1 ? `${esc(nameOf(x.station_id))} · ` : ''}${where ? `${esc(where)} · ` : ''}<a href="${img}main.jpg" target="_blank" rel="noopener">${t.sentBy} <span lang="">${esc(x.credit ?? BRAND)}</span></a></p>${main ? `\n<p>${main}</p>` : ''}` +
+        (canPromote(x) ? `\n<p><button type="submit" class="button secondary" formaction="${PLACE_MAIN_ACTION}" formnovalidate name="main" value="${esc(x.id)}">${t.makeMain}</button></p>` : '') + '</li>';
     });
     return `<section class="place-col"><h3>${CATEGORY[c].name[lang]} (${list.length})</h3>${items.length ? `<ul class="place-photos" role="list">${items.join('\n')}</ul>` : `<p class="muted">${t.none}</p>`}</section>`;
   };
@@ -215,6 +244,7 @@ export async function placePhotosHtml(lang: Lang, request: Request, env: PhotoEn
     raw && !place ? `<p class="notice" role="alert">${t.notFound}</p>` : '',
     place ? placeBody(lang, place, {
       movidas: url.searchParams.get('movidas'), falhadas: url.searchParams.get('falhadas'), erro: url.searchParams.get('erro'),
+      principal: url.searchParams.get('principal'),
     }) : '',
     `<p><a href="${accountPath(lang)}">${t.back}</a></p>`,
   ].filter(Boolean).join('\n');
@@ -262,4 +292,34 @@ export async function movePlacePhotos(request: Request, env: PublishEnv, fetcher
     if ('ok' in r) moved++; else failed++;
   }
   return back(`movidas=${moved}&falhadas=${failed}`);
+}
+
+// POST /admin/fotos/principal: make one overview the main photo of its
+// location. The target is the photo's own location, read from D1 (never
+// from the form); chooseMain refuses anything but a published overview of
+// an active location.
+export async function promotePlaceMain(request: Request, env: PublishEnv, fetcher: Fetch = fetch, now = new Date()): Promise<Response> {
+  if (!sameOrigin(request)) return noStore('forbidden', 403);
+  let form: FormData;
+  try { form = await request.formData(); } catch { return noStore('bad request', 400); }
+  const lang: Lang = form.get('lang') === 'en' ? 'en' : 'pt';
+  const [pk, pid = ''] = String(form.get('place') ?? '').split(':');
+  const kind = pk === 'local' ? 'local' : 'posto';
+  const okPlace = kind === 'local' ? LOCATION_ID.test(pid) : STATION_ID.test(pid);
+  const backTo = okPlace ? `${placePhotosPath(lang)}${placeQuery({ kind, id: pid })}` : placePhotosPath(lang);
+  const back = (q: string) => redirect(`${backTo}${okPlace ? '&' : '?'}${q}`);
+  const user = await currentUser(request, env as unknown as PhotoEnv).catch(() => null);
+  if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(backTo)}`);
+  if (!canModerate(user.role)) return noStore('forbidden', 403);
+  const id = form.get('main');
+  if (typeof id !== 'string' || !UUID.test(id)) return back('erro=bad');
+  const photo = await db(env).prepare(`SELECT location_id FROM photos WHERE id = ?`).bind(id.toLowerCase()).first<{ location_id: string | null }>();
+  if (!photo?.location_id) return back('principal=photo');
+  try {
+    const done = await chooseMain(env, photo.location_id, id.toLowerCase(), user.id, fetcher, now);
+    if (!done.targets.length) return back('principal=photo');
+    return back(done.cachePending ? 'principal=cache' : 'principal=ok');
+  } catch {
+    return back('principal=publish');
+  }
 }

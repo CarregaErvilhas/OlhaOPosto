@@ -431,11 +431,12 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
 
   server.registerTool('set_primary_photo', {
     title: 'Choose the main photo',
-    description: 'Make a published photo the main photo of its station or socket: its static links then serve it '
-      + '(needs selections:write, and a moderator or admin account). The photo id is the one in the credit page /p/{id}.',
+    description: 'Make a published photo the main photo of its station, socket or location: its static links then serve it '
+      + '(needs selections:write, and a moderator or admin account). For a location (a hub HUB-… or a charging station EST-…), '
+      + 'the photo must be a published overview of that location, and the location must be active. The photo id is the one in the credit page /p/{id}.',
     inputSchema: z.object({
-      target: z.string().min(1).max(80).describe('Station id, or the socket\'s EVSE code.'),
-      photo: z.string().min(1).max(64).describe('Id of a published photo of that same station or socket.'),
+      target: z.string().min(1).max(80).describe('Station id, the socket\'s EVSE code, or a location id (HUB-…, EST-…).'),
+      photo: z.string().min(1).max(64).describe('Id of a published photo of that same station or socket, or an overview of that location.'),
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, async ({ target, photo }) => {
@@ -446,7 +447,7 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
     if (!t) return fail('bad_target', ERROR_DETAIL.bad_target);
     try {
       const { targets, cachePending, cacheError } = await chooseMain(env, t, photo, who.user.id, fetcher, now());
-      if (!targets.length) return fail('bad_photo', 'The photo is not published, or is not of that station or socket.');
+      if (!targets.length) return fail('bad_photo', 'The photo is not published, or is not of that station or socket (for a location: not one of its overviews, or the location is dissolved).');
       return ok(cachePending
         ? { targets, cachePending, cacheError, note: 'The cache purge failed: the static links keep serving the old photo until a retry succeeds (every 6 hours).' }
         : { targets, cachePending });

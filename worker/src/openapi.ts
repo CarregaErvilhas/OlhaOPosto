@@ -241,10 +241,10 @@ export function openApiSpec() {
         put: {
           tags: ['Write'],
           operationId: 'setMainPhoto',
-          summary: 'Choose the main photo of a station or socket',
-          description: 'Scope `selections:write`; accounts `moderator` or `admin`. The photo must be published and be of that target.',
+          summary: 'Choose the main photo of a station, socket or location',
+          description: 'Scope `selections:write`; accounts `moderator` or `admin`. The photo must be published and be of that target; for a location (`HUB-…`, `EST-…`), a published overview of that active location.',
           security: AUTH,
-          parameters: [idParam('target', 'Station id or compact EVSE code.', 'EZC-AMD-00051')],
+          parameters: [idParam('target', 'Station id, compact EVSE code or location id.', 'EZC-AMD-00051')],
           requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['photo'], properties: { photo: { type: 'string', description: 'Photo id.' } } } } } },
           responses: {
             200: json({

@@ -187,6 +187,7 @@ const L = {
     partAlt: (part: string, n: string) => `${part}, ${n}`, link: 'Link estático:',
     noOverview: 'Ainda não há uma vista geral deste local.', send: 'Enviar uma foto do local',
     find: 'Como encontrar os carregadores', missing: 'Fotos que faltam:',
+    moderate: 'Moderar as fotos deste local',
   },
   en: {
     hub: 'Hub', area: 'Charging station', dissolved: 'No longer a location',
@@ -205,6 +206,7 @@ const L = {
     partAlt: (part: string, n: string) => `${part}, ${n}`, link: 'Static link:',
     noOverview: 'There is no overview of this location yet.', send: 'Send a photo of the location',
     find: 'How to find the chargers', missing: 'Photos still missing:',
+    moderate: 'Moderate the photos of this location',
   },
 };
 
@@ -285,6 +287,11 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
   const missingLine = send && missing.length
     ? `<p class="hint">${t.missing} ${missing.map((part) => PART_NAME[part][lang]).join(', ')}.</p>`
     : '';
+  // For moderators only: site.js shows it after GET /api/v1/me, so the
+  // cached page stays the same for everyone (as on the station page).
+  const modLink = l.status === 'active'
+    ? `<p class="mod-link" hidden><a href="${lang === 'pt' ? '/admin/fotos' : '/en/admin/photos'}?local=${encodeURIComponent(l.id)}">${t.moderate}</a></p>`
+    : '';
   const photoSection = `<section class="location-photos">
     <h2>${t.photos}</h2>
     ${mainPhoto}
@@ -292,6 +299,7 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
     ${findSection}
     ${missingLine}
     ${send}
+    ${modLink}
   </section>`;
   const place = [l.name ? l.address : null, l.municipality ?? f.stations.find((s) => s.municipality)?.municipality].filter(Boolean).join(', ');
   const body = `<p class="operator">${l.level === 'hub' ? t.hub : t.area}</p>

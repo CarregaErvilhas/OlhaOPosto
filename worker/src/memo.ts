@@ -13,9 +13,16 @@
 
 const PREFIX = '/__memo/';
 
+// The internal URL a key is kept under, for a purge that must not wait for
+// the TTL (a takedown and /api/v1/main-photos).
+export const memoUrl = (origin: string | URL, key: string) => new URL(PREFIX + encodeURIComponent(key), origin).href;
+
+// The public list of main photos (src/index.ts), purged by a takedown.
+export const MAIN_PHOTOS_MEMO = 'main-photos';
+
 export async function memo<T>(origin: string | URL, key: string, ttlSeconds: number, compute: () => Promise<T>): Promise<T> {
   if (typeof caches === 'undefined') return compute();
-  const req = new Request(new URL(PREFIX + encodeURIComponent(key), origin));
+  const req = new Request(memoUrl(origin, key));
   const hit = await caches.default.match(req).catch(() => undefined);
   if (hit) return (await hit.json()) as T;
   const value = await compute();

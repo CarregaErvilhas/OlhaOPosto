@@ -232,8 +232,8 @@ export async function filterStations(env: Env, filters: StationFilters, limit: n
 export interface Facet { value: string; label: string; n: number }
 
 // Stations without a main photo, counted by town and by operator, for the
-// filters of the "sem foto" page. One scan of the stations table; the page is
-// cached for a few minutes.
+// filters of the "sem foto" page. One scan of the stations table, so the page
+// keeps the result for a few minutes (src/nophoto.ts, src/memo.ts).
 export async function withoutPhotoFacets(env: Env): Promise<{ total: number; municipalities: Facet[]; operators: Facet[] }> {
   const { results } = await env.DB.prepare(
     `SELECT s.municipality, s.opc, s.operator, COUNT(*) AS n

@@ -287,6 +287,15 @@ O token que o Builds cria para a conta tem de poder ler e escrever na D1 (listar
 
 Lisboa é o pior caso: a faixa de latitude atravessa a cidade inteira. Do lado das escritas, um *upsert* de um posto com os mesmos valores escreve 4 linhas, mais uma do que antes da `0005`, porque o import reescreve `lat` e `lon`.
 
+**Leituras: o limite que já parou a D1.** A D1 Free lê no máximo 5 milhões de linhas por dia e, acima disso, recusa todas as consultas até à meia-noite UTC, também as escritas: não entram envios nem decisões. Num dia passou dos 6 milhões, quase tudo de duas consultas que percorrem tabelas inteiras:
+
+- **As facetas da página «sem foto»** (concelhos e operadores, cerca de 18 mil linhas por pedido). Corriam em cada URL da página, e cada página seguinte e cada filtro é outro URL, por isso um *crawler* a percorrer a lista corria-as centenas de vezes.
+- **O sino** (cerca de 12 mil linhas por pedido): o browser de um moderador pede-o em cada página que abre.
+
+As duas ficam agora alguns minutos na Cache API do centro de dados (`src/memo.ts`): as facetas 10 minutos, partilhadas por todos os URLs; o sino 5 minutos, por moderador e pela marca de «limpar». Uma consulta nova que leia uma tabela inteira por pedido passa pelo `memo`. Para ver o que lê mais, a consulta `d1QueriesAdaptiveGroups` da API GraphQL da Cloudflare, ordenada por `sum_rowsRead_DESC`.
+
+**Migrações que reconstroem uma tabela** (com o índice FTS, como a `0018`) escrevem todas as linhas outra vez, mais os *triggers*: estimar as escritas antes, e não as juntar no mesmo dia com outra mudança grande.
+
 Quem chamar com a localização de uma pessoa deve arredondar as coordenadas a 3 casas decimais (cerca de 100 m) antes do pedido: os registos do Worker guardam o URL completo. A página de envio já o faz.
 
 ## 5. Importação dos postos

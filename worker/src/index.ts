@@ -33,6 +33,7 @@ import { evseBody, mainPhotoBody, searchBody, stationBody } from './bodies.ts';
 import { creditPage, getCredit } from './photopage.ts';
 import { PROMOTE_ACTION, lostHtml, promoteMain } from './mains.ts';
 import { changesHtml } from './locationchanges.ts';
+import { PLACE_MOVE_ACTION, movePlacePhotos, placePhotosHtml } from './placephotos.ts';
 import { REDRAWN_ACTION, confirmRedrawn, getLocationAlias } from './locationaliases.ts';
 import { DISSOLVED_ACTION, moveDissolved } from './dissolved.ts';
 import { currentUser } from './auth.ts';
@@ -468,6 +469,7 @@ export default {
     if (request.method === 'POST' && pathname === PROMOTE_ACTION) return promoteMain(request, env);
     if (request.method === 'POST' && pathname === DISSOLVED_ACTION) return moveDissolved(request, env);
     if (request.method === 'POST' && pathname === REDRAWN_ACTION) return confirmRedrawn(request, env);
+    if (request.method === 'POST' && pathname === PLACE_MOVE_ACTION) return movePlacePhotos(request, env);
     if (request.method === 'POST' && pathname === STATION_ADMIN_ACTION) return stationAdminAction(request, env);
     if (request.method === 'PUT') {
       const m = pathname.match(/^\/api\/v1\/selections\/([^/]+)$/);
@@ -557,6 +559,8 @@ export default {
     if (pathname === '/en/report') return takedownHtml('en', request, env, TURNSTILE_HEADERS);
     if (pathname === '/admin/remocoes') return takedownsHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/takedowns') return takedownsHtml('en', request, env, HTML_HEADERS);
+    if (pathname === '/admin/fotos') return placePhotosHtml('pt', request, env, HTML_HEADERS);
+    if (pathname === '/en/admin/photos') return placePhotosHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/admin/locais-mudados') return changesHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/changed-locations') return changesHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/admin/sem-principal') return lostHtml('pt', request, env, HTML_HEADERS);

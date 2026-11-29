@@ -233,6 +233,8 @@ A categoria **não é uma coluna**: vem das que já dizem onde a foto está. Um 
 
 **No envio** (`/enviar`), a categoria é o passo 2, antes do posto: três cartões (Posto, Tomada, Chapa), cada um com o ícone, o nome e a frase de `src/categories.ts`, sem escolha por omissão. O passo 3, «Ligar a», escolhe o posto como antes; com «Tomada», pede também a tomada. Por baixo, uma linha diz o que acontece à foto (se pode passar a principal, ou se nunca passa) e o link estático que ganha. O pedido ao Worker não mudou: o `upload.js` traduz a categoria nos campos `target` e `kind` de sempre.
 
+**«Fotos de um local ou posto»** (`src/placephotos.ts`, `/admin/fotos?posto=` ou `?local=`, com um campo para o código; ligada na conta dos moderadores e em cada foto da fila): as fotos publicadas de um posto, ou de todos os postos de um local, numa coluna por categoria. Cada foto diz se é a principal de algum alvo. O moderador escolhe várias e move-as juntas (`POST /admin/fotos/mover`, mesma origem, até 10 de cada vez): para outra categoria, tomada, posto do mesmo local ou parte. Cada uma passa pelo `movePhoto`, que continua a recusar outro sítio; a página diz quantas mudaram e quantas não. Lê os postos do local pelos índices `stations_location` e `stations_area`, as fotos pelo `photos_station` (até 200), as tomadas pela chave primária de `evses` e as principais pelo `selections_station`.
+
 **Na fila de moderação** (`/admin/fila`):
 
 - Um filtro por categoria (`?categoria=posto|tomada|chapa`), com quantas fotos há à espera em cada uma.

@@ -5,12 +5,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { SessionUser } from '../src/auth.ts';
+import { tokenHash, type SessionUser } from '../src/auth.ts';
 import { getStation } from '../src/data.ts';
 import worker from '../src/index.ts';
 import { getLocation } from '../src/locations.ts';
 import { lostTargets } from '../src/mains.ts';
 import { movePhoto } from '../src/move.ts';
+import { movePlacePhotos, placePhotosHtml } from '../src/placephotos.ts';
 import { awardApproval, type PointsDb } from '../src/points.ts';
 import { chooseMain, publishMain, type PublishEnv } from '../src/publish.ts';
 import { d1 } from './d1.ts';
@@ -150,4 +151,38 @@ test('the location page: its photos, the static link, and Panoramax allowed only
   assert.match(res.headers.get('content-security-policy') ?? '', /img-src 'self' https:\/\/panoramax\.ocarroeletrico\.com/);
   w.db.sql.exec(`UPDATE photos SET status = 'hidden' WHERE id = '${ENTRANCE}'`);
   assert.doesNotMatch((await get()).headers.get('content-security-policy') ?? '', /panoramax/);
+});
+
+test('«Fotos de um local ou posto»: a column per category, the main photos marked, several moved at once', async () => {
+  const { db, env, fetcher, row } = world();
+  const SITE = 'https://olhaoposto.ocarroeletrico.com';
+  db.sql.exec(`
+    INSERT INTO stations (id, code, opc, operator, name, lat, lon, status, updated_at) VALUES
+      ('EZC-PRT-00001', 'PRT-00001', 'EZC3', 'EZ', 'Longe', 41.1, -8.6, 'active', 'x');
+    INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES
+      ('${await tokenHash('t')}', 'mod', 'x', '2999-01-01'), ('${await tokenHash('a')}', 'ana', 'x', '2999-01-01');
+    INSERT INTO selections (target, station_id, photo_id, chosen_at) VALUES ('${HUB}', '${S}', '${OVERVIEW}', 'x');`);
+  const get = (t: string, q: string) => placePhotosHtml('pt', new Request(`${SITE}/admin/fotos${q}`, { headers: { cookie: `__Host-oop_session=${t}` } }), env as never, {});
+  assert.equal((await get('a', `?local=${HUB}`)).status, 403);
+  const html = await (await get('t', `?local=${HUB}`)).text();
+  assert.match(html, /<h3>Local \(2\)<\/h3>/);
+  assert.match(html, /<h3>Posto \(1\)<\/h3>/);
+  assert.match(html, /Principal de HUB-w9/);
+  assert.match(html, /<option value="EZC-AMD-00052">Posto 2 \(EZC-AMD-00052\)<\/option>/);
+  // The lookup form takes either code.
+  assert.match(await (await get('t', `?id=${S2}`)).text(), /Fotos de Posto 2/);
+  assert.match(await (await get('t', '?id=HUB-w404')).text(), /Não há nenhum posto ou local ativo/);
+
+  const post = (fields: [string, string][]) => movePlacePhotos(new Request(`${SITE}/admin/fotos/mover`, {
+    method: 'POST', headers: { origin: SITE, cookie: '__Host-oop_session=t' }, body: new URLSearchParams([['lang', 'pt'], ['place', `local:${HUB}`], ...fields]),
+  }), env, fetcher, NOW);
+  // Two photos to a station photo of the other station: both move.
+  const r = await post([['photo', STATION_PHOTO], ['photo', ENTRANCE], ['category', 'posto'], ['station', S2]]);
+  assert.equal(r.headers.get('location'), `/admin/fotos?local=${HUB}&movidas=2&falhadas=0`);
+  assert.deepEqual([row(STATION_PHOTO).station_id, row(ENTRANCE).station_id, row(ENTRANCE).location_id], [S2, S2, null]);
+  // Somewhere else: refused, counted, nothing moved.
+  const far = await post([['photo', STATION_PHOTO], ['category', 'chapa'], ['station', 'EZC-PRT-00001']]);
+  assert.match(far.headers.get('location') ?? '', /movidas=0&falhadas=1/);
+  assert.equal(row(STATION_PHOTO).station_id, S2);
+  assert.match((await post([['category', 'posto'], ['station', S2]])).headers.get('location') ?? '', /erro=none/);
 });

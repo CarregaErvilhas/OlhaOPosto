@@ -124,7 +124,6 @@ O import, a tabela `locations`, a página `/locais/{id}`, a API, o `get_location
 A lista (`src/categories.ts`), a categoria em cada foto da API e do MCP, o `movePhoto` (`PATCH /api/v1/photos/{id}`, MCP `move_photo`, histórico, «Categoria corrigida»), os cartões do envio, a categoria na fila de moderação e a categoria «Local» já estão feitos ([`arquitetura.md`](arquitetura.md#categorias-das-fotos)). A categoria não é uma coluna: vem de `location_id`, `kind` e `evse_compact`. Falta:
 
 - **Fila de moderação:** mover para outro posto do mesmo local (hoje só pela API e pelo MCP; a fila muda a categoria, a tomada e a parte dentro do mesmo posto).
-- **«Fotos de um local ou posto»:** uma página nova de moderação. Mostra as fotos publicadas numa coluna por categoria, com seleção múltipla e «Mover para…». Avisa quando uma das fotos é a principal de algum alvo.
 - **Visitantes:** um «Categoria errada?» na página de crédito (`/p/{id}`), que aparece na moderação com uma bandeira. A política de privacidade muda no mesmo PR, se isto guardar alguma coisa nova.
 
 ## Custos

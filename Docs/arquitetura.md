@@ -238,8 +238,9 @@ A categoria **não é uma coluna**: vem das que já dizem onde a foto está. Um 
 - Um filtro por categoria (`?categoria=posto|tomada|chapa`), com quantas fotos há à espera em cada uma.
 - Cada foto traz a categoria escolhida pelo autor e, com «Tomada», a tomada. O moderador muda-as antes de aprovar; o quadro «O que muda» diz o efeito e o botão passa a «Mudar para X e aprovar». O `POST /admin/decidir` chama o `movePhoto` primeiro e só aprova se a mudança correr bem. Se o Panoramax falhar depois disso, a foto fica movida e na fila.
 - Atalhos (`public/moderation.js`), na foto que tem o foco: 1 Posto, 2 Tomada, 3 Chapa. O 4 fica para «Local».
+- Num posto que faz parte de um local, a foto pode ir para outro posto do mesmo local: «Posto» para uma foto de posto ou de chapa, e as tomadas dos outros postos aparecem agrupadas por posto. O `movePhoto` recusa um posto de outro sítio (`other_place`).
 - O `wrong_station` passa a ser só para fotos de outro sítio.
-- A fila lê da D1 só as fotos à espera (o índice `photos_status_created`) e as tomadas dos postos delas (a chave primária de `evses` começa no `station_id`).
+- A fila lê da D1 só as fotos à espera (o índice `photos_status_created`), os outros postos dos locais delas (o índice `stations_location`) e as tomadas desses postos (a chave primária de `evses` começa no `station_id`).
 
 ## Fotos externas
 

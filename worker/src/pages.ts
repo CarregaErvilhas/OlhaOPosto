@@ -45,6 +45,9 @@ export const photoPath = (lang: Lang, id: string) => `${lang === 'pt' ? '/p/' : 
 export const searchPath = (lang: Lang) => (lang === 'pt' ? '/pesquisa' : '/en/search');
 export const privacyPath = (lang: Lang) => (lang === 'pt' ? '/privacidade' : '/en/privacy');
 export const termsPath = (lang: Lang) => (lang === 'pt' ? '/condicoes' : '/en/terms');
+// The user guide (src/help.ts) and the moderators' manual (src/manual.ts).
+export const helpPath = (lang: Lang) => (lang === 'pt' ? '/ajuda' : '/en/help');
+export const manualPath = (lang: Lang) => (lang === 'pt' ? '/admin/manual' : '/en/admin/manual');
 export const groupPath = (lang: Lang) => (lang === 'pt' ? '/grupo' : '/en/group');
 export const accountPath = (lang: Lang) => (lang === 'pt' ? '/conta' : '/en/account');
 export const uploadPath = (lang: Lang) => (lang === 'pt' ? '/enviar' : '/en/upload');
@@ -77,6 +80,7 @@ const T = {
     footerPrivacy: 'Privacidade',
     footerTerms: 'Condições',
     footerGroup: 'O grupo',
+    footerHelp: 'Ajuda',
     installOpen: 'Instalar app',
     installBarTitle: 'olh\'o\'posto como app',
     installBarText: 'No ecrã principal, sem lojas nem downloads.',
@@ -225,6 +229,7 @@ const T = {
     placePhotos: 'Fotos de um local ou posto',
     missingStations: 'Postos fora do NAP',
     moderationQueue: 'Fila de moderação',
+    manual: 'Manual de moderação',
     alertsLabel: 'Novidades',
     alertsBell: (n: number) => (n === 1 ? '1 novidade na administração' : `${n} novidades na administração`),
     alertsNew: (n: number) => (n === 1 ? '1 nova' : `${n} novas`),
@@ -248,6 +253,7 @@ const T = {
     footerPrivacy: 'Privacy',
     footerTerms: 'Terms',
     footerGroup: 'The group',
+    footerHelp: 'Help',
     installOpen: 'Install app',
     installBarTitle: 'olh\'o\'posto as an app',
     installBarText: 'On your home screen, no app store, no download.',
@@ -396,6 +402,7 @@ const T = {
     placePhotos: 'Photos of a location or station',
     missingStations: 'Stations missing from the NAP',
     moderationQueue: 'Moderation queue',
+    manual: 'Moderators’ manual',
     alertsLabel: 'News',
     alertsBell: (n: number) => (n === 1 ? '1 new item in the admin' : `${n} new items in the admin`),
     alertsNew: (n: number) => `${n} new`,
@@ -589,6 +596,7 @@ ${p.body}
 <footer class="site-footer">
   <div class="wrap">
     <span>${t.footerData}</span>
+    <a href="${helpPath(p.lang)}">${t.footerHelp}</a>
     <a href="${privacyPath(p.lang)}">${t.footerPrivacy}</a>
     <a href="${termsPath(p.lang)}">${t.footerTerms}</a>
     <a href="${groupPath(p.lang)}">${t.footerGroup}</a>
@@ -890,6 +898,7 @@ function staffLinks(lang: Lang, alerts?: AlertCounts): string {
   // No bell for this one: every import can change a few locations.
   links.push(`<p><a class="button secondary" href="${lang === 'pt' ? '/admin/locais-mudados' : '/en/admin/changed-locations'}">${t.changedLocations}</a></p>`);
   links.push(`<p><a class="button secondary" href="${lang === 'pt' ? '/admin/fotos' : '/en/admin/photos'}">${t.placePhotos}</a></p>`);
+  links.push(`<p><a class="button secondary" href="${manualPath(lang)}">${t.manual}</a></p>`);
   const total = alerts ? Object.values(alerts).reduce((a, b) => a + b, 0) : 0;
   const clear = total
     ? `<form method="post" action="/conta/acao"><input type="hidden" name="lang" value="${lang}"><input type="hidden" name="action" value="clear_alerts">` +

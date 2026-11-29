@@ -28,6 +28,8 @@ import {
   PICTURES, SITE, evseChoicePage, homePage, messages, notFoundPage, rankingPage, rankingPath, searchPage, socketAnchor, stationPage, stationPath, type Lang,
 } from './pages.ts';
 import { privacyPage } from './privacy.ts';
+import { helpPage } from './help.ts';
+import { manualHtml } from './manual.ts';
 import { termsPage } from './terms.ts';
 import { groupPage } from './grupo.ts';
 import { evseBody, mainPhotoBody, searchBody, stationBody } from './bodies.ts';
@@ -551,6 +553,8 @@ export default {
     if (pathname === '/') return homeHtml('pt', env);
     if (pathname === '/en/') return homeHtml('en', env);
     if (pathname === '/en') return new Response(null, { status: 301, headers: { location: '/en/' } });
+    if (pathname === '/ajuda') return html('pt', helpPage('pt'));
+    if (pathname === '/en/help') return html('en', helpPage('en'));
     if (pathname === '/privacidade') return html('pt', privacyPage('pt'));
     if (pathname === '/en/privacy') return html('en', privacyPage('en'));
     if (pathname === '/condicoes') return html('pt', termsPage('pt'));
@@ -565,6 +569,8 @@ export default {
     if (pathname.startsWith(OWN_THUMB_PREFIX)) return ownThumbnail(request, env, pathname.slice(OWN_THUMB_PREFIX.length));
     if (pathname === '/admin/decisoes') return decisionsHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/decisions') return decisionsHtml('en', request, env, HTML_HEADERS);
+    if (pathname === '/admin/manual') return manualHtml('pt', request, env, HTML_HEADERS);
+    if (pathname === '/en/admin/manual') return manualHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/admin/fila') return queueHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/queue') return queueHtml('en', request, env, HTML_HEADERS);
     if (pathname.startsWith(STAGING_PREFIX)) return stagingImage(request, env, pathname.slice(STAGING_PREFIX.length));

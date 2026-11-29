@@ -320,6 +320,14 @@ label[for="photo"], .station-search label { font-weight: 600; }
 .choice-text { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; gap: 2px 8px; overflow-wrap: anywhere; }
 .choice .meta, .choice .dist { font-size: 0.875rem; color: var(--muted); }
 .choice .dist { flex: none; font-variant-numeric: tabular-nums; }
+/* Photo categories (src/categories.ts): the upload cards and the queue. */
+.cat-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 8px; }
+.cat-card { align-items: flex-start; }
+.cat-card .choice-text { flex-direction: column; }
+.cat-icon { flex: none; }
+.target-summary { margin-top: 12px; padding: 10px 12px; border-left: 3px solid var(--accent); border-radius: 6px; background: var(--accent-soft); }
+.target-summary p { margin: 0 0 4px; }
+.target-summary p:last-child { margin-bottom: 0; }
 #target-link { overflow-wrap: anywhere; }
 .button.secondary { color: var(--accent-strong); background: var(--surface); border-color: var(--control); }
 .button.secondary:hover { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent); }
@@ -404,6 +412,19 @@ table.users th { font-weight: 600; color: var(--muted); font-size: 0.875rem; }
 .queue-item .notice { margin: 8px 0; }
 .queue-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
 .queue-actions form { margin: 0; }
+.queue-item:focus { outline: none; }
+.queue-item:focus-within { background: var(--accent-soft); box-shadow: -12px 0 0 var(--accent-soft), 12px 0 0 var(--accent-soft); }
+.approve-form { display: grid; gap: 8px; width: 100%; max-width: 40rem; }
+.approve-form fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.approve-form legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
+.approve-form .cat-cards { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); }
+.approve-form .cat-card .choice-text { flex-direction: row; align-items: center; justify-content: space-between; }
+.approve-form .target-summary { margin-top: 0; }
+.queue-socket { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.queue-socket[hidden] { display: none; }
+.queue-socket select { max-width: 100%; }
+.queue-item .chip .cat-icon { width: 1rem; height: 1rem; vertical-align: -3px; }
+kbd { font: inherit; font-size: 0.75rem; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--muted); }
 @media (max-width: 560px) { .queue-item { grid-template-columns: minmax(0, 1fr); } }
 
 /* Admin: targets without a main photo */

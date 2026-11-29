@@ -3,6 +3,7 @@
 // file only renders the form and the messages the script needs. Until uploads
 // open (src/photos.ts), the page prepares the photo and stops there.
 import { BRAND, accountPath, esc, layout, privacyPath, termsPath, uploadPath, withoutPhotoPath, type AccountView, type Lang } from './pages.ts';
+import { CATEGORY, MOVABLE, categoryIcon } from './categories.ts';
 
 // The URL the photos will get, for the "Link:" line.
 const PICTURES_HOST = 'pictures.ocarroeletrico.com';
@@ -26,7 +27,9 @@ const T = {
     stepPhoto: '1 · Foto',
     photoLabel: 'Escolher a foto',
     photoHint: 'JPEG ou HEIC. Podes escolher várias: tratas uma de cada vez, e o posto da anterior fica sugerido para a seguinte.',
-    stepStation: '2 · Posto',
+    stepCategory: '2 · Categoria',
+    categoryLegend: 'O que mostra esta foto?',
+    stepStation: '3 · Ligar a',
     stationsLegend: 'Escolher posto',
     searchLabel: 'Procurar outro posto',
     searchHint: 'Código do posto, localidade, morada ou operador.',
@@ -35,16 +38,16 @@ const T = {
     mapNote: 'O mapa carrega os mosaicos do OpenStreetMap, que recebe o teu endereço IP, como qualquer site que os mostre. Só abre se tocares no botão.',
     locate: 'Ir para a minha localização',
     mapLabel: 'Mapa dos postos. Toca num posto para o escolher.',
-    targetsLegend: 'O que mostra esta foto?',
-    targetsHint: 'O posto em geral (o carregador, o lugar, a sinalização), uma tomada (a ficha dela, com o código EVSE do autocolante), ou a chapa do carregador, a placa de características com o modelo e a potência. Escolhe uma.',
+    targetsLegend: 'Qual é a tomada?',
+    targetsHint: 'A do código EVSE no autocolante, que é o mesmo do NAP.',
     link: 'Link:',
-    stepBlur: '3 · Privacidade',
+    stepBlur: '4 · Privacidade',
     preview: 'Pré-visualização da foto, com as zonas desfocadas',
     draw: 'Desenhar zona',
     add: 'Acrescentar zona',
     detect: 'Procurar caras',
     blurHint: 'As caras são procuradas automaticamente no teu dispositivo; confirma cada zona. As matrículas tens de as marcar tu. Toca numa zona para a ligar ou desligar. Com o teclado: as setas movem a zona, Shift e setas mudam o tamanho, Delete apaga-a.',
-    stepSend: '4 · Enviar',
+    stepSend: '5 · Enviar',
     checklist: 'Antes de enviar',
     check1: 'Sai da imagem todo o EXIF: GPS, data, câmara e número de série.',
     check2: 'Vão à parte, só para a moderação e nunca publicados: a data e o GPS da foto.',
@@ -83,14 +86,12 @@ const T = {
       noResults: 'Nenhum posto encontrado.',
       tooShort: 'Escreve pelo menos duas letras ou dois números.',
       failed: 'Não foi possível falar com o servidor. Tenta outra vez.',
-      general: 'Posto em geral',
       building: 'Em construção, segundo o OpenStreetMap',
       socket: 'Tomada {n}',
-      chooseTarget: 'Escolhe se a foto mostra o posto em geral, uma tomada ou uma chapa.',
-      plate: 'Chapa do carregador',
-      plateMeta: 'A placa de características: modelo, número de série, tensão, corrente, potência',
+      chooseTarget: 'Escolhe o que mostra a foto: o posto, uma tomada ou a chapa.',
+      chooseSocket: 'Escolhe a tomada da foto.',
       plateNoLink: 'As chapas ficam na galeria do posto, sem link estático.',
-      noEvse: 'As tomadas deste posto não têm código EVSE no NAP: escolhe «Posto em geral» ou «Chapa do carregador».',
+      noEvse: 'As tomadas deste posto não têm código EVSE no NAP: escolhe «Posto» ou «Chapa».',
       zone: 'Zona {n}',
       zoneOn: 'desfocada',
       zoneOff: 'desligada',
@@ -139,7 +140,9 @@ const T = {
     stepPhoto: '1 · Photo',
     photoLabel: 'Choose the photo',
     photoHint: 'JPEG or HEIC. You can pick several: you handle one at a time, and the previous photo’s station is suggested for the next.',
-    stepStation: '2 · Station',
+    stepCategory: '2 · Category',
+    categoryLegend: 'What does this photo show?',
+    stepStation: '3 · Attach to',
     stationsLegend: 'Choose the station',
     searchLabel: 'Find another station',
     searchHint: 'Station code, town, address or operator.',
@@ -148,16 +151,16 @@ const T = {
     mapNote: 'The map loads its tiles from OpenStreetMap, which receives your IP address, like any site that shows them. It only opens if you tap the button.',
     locate: 'Go to my location',
     mapLabel: 'Map of the stations. Tap a station to choose it.',
-    targetsLegend: 'What does this photo show?',
-    targetsHint: 'The station in general (the charger, the bay, the signs), one socket (its plug, with the EVSE code on its sticker), or the charger’s rating plate, with the model and power. Pick one.',
+    targetsLegend: 'Which socket?',
+    targetsHint: 'The one with the EVSE code on its sticker, the same as in the NAP.',
     link: 'Link:',
-    stepBlur: '3 · Privacy',
+    stepBlur: '4 · Privacy',
     preview: 'Preview of the photo, with the blurred areas',
     draw: 'Draw an area',
     add: 'Add an area',
     detect: 'Look for faces',
     blurHint: 'Faces are looked for automatically on your device; check every area. Number plates you have to mark yourself. Tap an area to turn it on or off. With a keyboard: the arrow keys move the area, Shift and arrows resize it, Delete removes it.',
-    stepSend: '4 · Send',
+    stepSend: '5 · Send',
     checklist: 'Before sending',
     check1: 'All EXIF leaves the image: GPS, date, camera and serial number.',
     check2: 'Sent apart, only for moderation and never published: the photo’s date and GPS.',
@@ -195,14 +198,12 @@ const T = {
       noResults: 'No stations found.',
       tooShort: 'Type at least two letters or numbers.',
       failed: 'Couldn’t reach the server. Try again.',
-      general: 'The station in general',
       building: 'Under construction, according to OpenStreetMap',
       socket: 'Socket {n}',
-      chooseTarget: 'Choose whether the photo shows the station in general, one socket or a rating plate.',
-      plate: 'Charger rating plate',
-      plateMeta: 'The label with the model, serial number, voltage, current and power',
+      chooseTarget: 'Choose what the photo shows: the station, a socket or the rating plate.',
+      chooseSocket: 'Choose the socket in the photo.',
       plateNoLink: 'Rating plates go to the station’s gallery, with no static link.',
-      noEvse: 'This station’s sockets have no EVSE code in the NAP: choose «The station in general» or «Charger rating plate».',
+      noEvse: 'This station’s sockets have no EVSE code in the NAP: choose «Station» or «Plate».',
       zone: 'Area {n}',
       zoneOn: 'blurred',
       zoneOff: 'off',
@@ -269,11 +270,22 @@ export const TURNSTILE_ACTION = 'upload';
 // must not close the element.
 const scriptJson = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
 
+// The categories a photo can be sent as, one card each (src/categories.ts).
+// «Local» joins them with the location photos (Docs/plan.md).
+function categoryCards(lang: Lang): string {
+  return MOVABLE.map((c) => {
+    const info = CATEGORY[c];
+    return `<label class="choice cat-card"><input type="radio" name="category" value="${c}" required>` +
+      `${categoryIcon(c, info.colour)}<span class="choice-text"><strong>${info.name[lang]}</strong><span class="meta">${info.hint[lang]}</span></span></label>`;
+  }).join('\n    ');
+}
+
 function form(lang: Lang, sending: boolean, sitekey?: string, station?: string | null, socket?: string | null): string {
   const t = T[lang];
+  const effects = Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].effect[lang]]));
   return `${sending ? `<p class="hint">${t.moderated}</p>` : `<p class="notice">${t.building}</p>`}
 <noscript><p class="notice">${t.noScript}</p></noscript>
-<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, station: station ?? null, presetSocket: socket ?? null, ...t.js })}</script>
+<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, station: station ?? null, presetSocket: socket ?? null, effects, ...t.js })}</script>
 <form id="upload" class="upload" hidden>
 <section class="card" aria-labelledby="h-photo">
   <h2 id="h-photo">${t.stepPhoto}</h2>
@@ -282,6 +294,15 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
   <p id="photo-hint" class="hint">${t.photoHint}</p>
   <p id="photo-queue" class="hint" hidden></p>
   <p id="photo-status" class="status" role="status"></p>
+</section>
+<section class="card" id="step-category" aria-labelledby="h-category" hidden>
+  <h2 id="h-category">${t.stepCategory}</h2>
+  <fieldset id="categories">
+    <legend>${t.categoryLegend}</legend>
+    <div class="choices cat-cards" id="category-list">
+    ${categoryCards(lang)}
+    </div>
+  </fieldset>
 </section>
 <section class="card" id="step-station" aria-labelledby="h-station" hidden>
   <h2 id="h-station">${t.stepStation}</h2>
@@ -312,9 +333,12 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
     <legend>${t.targetsLegend}</legend>
     <p class="hint">${t.targetsHint}</p>
     <div class="choices" id="target-list"></div>
-    <p id="target-note" class="hint"></p>
-    <p class="hint">${t.link} <code id="target-link"></code></p>
   </fieldset>
+  <p id="target-note" class="hint"></p>
+  <div id="target-summary" class="target-summary" hidden>
+    <p id="target-effect"></p>
+    <p class="hint">${t.link} <code id="target-link"></code></p>
+  </div>
 </section>
 <section class="card" id="step-blur" aria-labelledby="h-blur" hidden>
   <h2 id="h-blur">${t.stepBlur}</h2>

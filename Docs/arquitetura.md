@@ -220,6 +220,16 @@ A categoria **não é uma coluna**: vem das que já dizem onde a foto está. `ki
 - **Pontos:** ficam com a foto. O ranking soma as fotos publicadas, e as regras da primeira foto e dos 30 dias leem onde a foto está agora.
 - **Registo:** cada mudança fica em `photo_moves`, aparece no histórico de decisões («Movida», com a categoria antes e depois) e o autor vê «Categoria corrigida para X» em «Os meus envios».
 
+**No envio** (`/enviar`), a categoria é o passo 2, antes do posto: três cartões (Posto, Tomada, Chapa), cada um com o ícone, o nome e a frase de `src/categories.ts`, sem escolha por omissão. O passo 3, «Ligar a», escolhe o posto como antes; com «Tomada», pede também a tomada. Por baixo, uma linha diz o que acontece à foto (se pode passar a principal, ou se nunca passa) e o link estático que ganha. O pedido ao Worker não mudou: o `upload.js` traduz a categoria nos campos `target` e `kind` de sempre.
+
+**Na fila de moderação** (`/admin/fila`):
+
+- Um filtro por categoria (`?categoria=posto|tomada|chapa`), com quantas fotos há à espera em cada uma.
+- Cada foto traz a categoria escolhida pelo autor e, com «Tomada», a tomada. O moderador muda-as antes de aprovar; o quadro «O que muda» diz o efeito e o botão passa a «Mudar para X e aprovar». O `POST /admin/decidir` chama o `movePhoto` primeiro e só aprova se a mudança correr bem. Se o Panoramax falhar depois disso, a foto fica movida e na fila.
+- Atalhos (`public/moderation.js`), na foto que tem o foco: 1 Posto, 2 Tomada, 3 Chapa. O 4 fica para «Local».
+- O `wrong_station` passa a ser só para fotos de outro sítio.
+- A fila lê da D1 só as fotos à espera (o índice `photos_status_created`) e as tomadas dos postos delas (a chave primária de `evses` começa no `station_id`).
+
 ## Fotos externas
 
 Há postos com uma foto que alguém pôs no OSM (`panoramax=`, `wikimedia_commons=`, `image=`, pelo MapComplete ou à mão) e que ninguém enviou pelo olh'o'posto. O NAP dashboard já as recolhe (`charger_photos.py`) e publica cada miniatura em `postos.ocarroeletrico.com/photos/`. O import dos postos (`scripts/import-stations.ts`, [`cloudflare.md`](cloudflare.md)) lê o `photos` de cada posto do feed e guarda-as em `photos` **só como referência** (migração `0017`):

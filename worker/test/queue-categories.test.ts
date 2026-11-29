@@ -1,0 +1,151 @@
+// The categories in the moderation queue and the upload page: the filter,
+// changing the category or socket before approving (movePhoto, then the
+// approval), and the cards. On the real SQL (test/d1.ts).
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { tokenHash } from '../src/auth.ts';
+import { categoryOf, categorySql } from '../src/categories.ts';
+import { decide, queueHtml, queuePage, type QueueRow } from '../src/moderation.ts';
+import type { PhotoEnv } from '../src/photos.ts';
+import { uploadPage } from '../src/upload.ts';
+import { d1 } from './d1.ts';
+
+const SITE = 'https://olhaoposto.ocarroeletrico.com';
+const NOW = new Date('2026-11-29T12:00:00Z');
+const PHOTO = '11111111-2222-3333-4444-555555555555';
+const PLATE = '22222222-3333-4444-5555-666666666666';
+const PIC = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+const S = 'EZC-AMD-00051';
+const SOCKET1 = 'PTEZCEAMD000511';
+const SOCKET2 = 'PTEZCEAMD000512';
+
+// One station with two sockets; a pending photo of the first socket and a
+// pending rating plate.
+async function world(opts: { panoDown?: boolean } = {}) {
+  const db = d1();
+  db.sql.exec(`
+    INSERT INTO stations (id, code, opc, operator, name, lat, lon, status, updated_at) VALUES
+      ('${S}', 'AMD-00051', 'EZC3', 'EZ', 'Posto', 38.5, -9.25, 'active', 'x');
+    INSERT INTO evses (station_id, point_id, evse_id, evse_compact, connector, max_kw, dc, updated_at) VALUES
+      ('${S}', 'AMD-00051-1', 'PT*EZC*E*AMD*00051*1', '${SOCKET1}', 'T2', 22, 0, 'x'),
+      ('${S}', 'AMD-00051-2', 'PT*EZC*E*AMD*00051*2', '${SOCKET2}', 'T2', 22, 0, 'x');
+    INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES
+      ('mod', 1, 'Mo', 'moderator', 'x', 'x'), ('ana', 2, 'Ana', 'contributor', 'x', 'x');
+    INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES ('${await tokenHash('t')}', 'mod', 'x', '2999-01-01');
+    INSERT INTO photos (id, station_id, evse_compact, kind, uploader_id, panoramax_set, panoramax_id, credit, status, created_at) VALUES
+      ('${PHOTO}', '${S}', '${SOCKET1}', 'photo', 'ana', 'set-1', '${PIC}', 'Ana', 'pending', '2026-11-29T10:00:00Z'),
+      ('${PLATE}', '${S}', NULL, 'plate', 'ana', 'set-2', NULL, 'Ana', 'pending', '2026-11-29T10:05:00Z');
+  `);
+  const calls: { url: string; method: string }[] = [];
+  const fetcher = async (url: string, init?: RequestInit) => {
+    calls.push({ url, method: init?.method ?? 'GET' });
+    if (opts.panoDown && url.includes('/api/upload_sets/')) return new Response('down', { status: 503 });
+    return Response.json({});
+  };
+  const env = { DB: db, PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test' } as unknown as PhotoEnv;
+  const photo = (id = PHOTO) => ({ ...db.sql.prepare('SELECT station_id, evse_compact, kind, status FROM photos WHERE id = ?').get(id) });
+  const moves = () => db.sql.prepare('SELECT from_category, to_category, to_socket FROM photo_moves').all().map((r) => ({ ...r }));
+  return { db, env, calls, fetcher, photo, moves };
+}
+
+const post = (fields: Record<string, string>) =>
+  new Request(`${SITE}/admin/decidir`, {
+    method: 'POST', headers: { origin: SITE, cookie: '__Host-oop_session=t' }, body: new URLSearchParams({ lang: 'pt', ...fields }),
+  });
+const where = (r: Response) => r.headers.get('location') ?? '';
+
+test('categorySql says what categoryOf says', () => {
+  const db = d1();
+  const rows = [
+    { kind: 'plate', evse_compact: null }, { kind: 'plate', evse_compact: SOCKET1 },
+    { kind: 'photo', evse_compact: SOCKET1 }, { kind: 'photo', evse_compact: '' }, { kind: 'photo', evse_compact: null },
+  ];
+  for (const r of rows) {
+    const got = db.sql.prepare(`SELECT ${categorySql('p')} AS c FROM (SELECT ? AS kind, ? AS evse_compact) p`).get(r.kind, r.evse_compact) as { c: string };
+    assert.equal(got.c, categoryOf(r), JSON.stringify(r));
+  }
+});
+
+test('queue: counts per category, the filter, and the socket choice', async () => {
+  const w = await world();
+  const get = (q = '') => queueHtml('pt', new Request(`${SITE}/admin/fila${q}`, { headers: { cookie: '__Host-oop_session=t' } }), w.env, {});
+  const all = await (await get()).text();
+  assert.ok(all.includes('Todas (2)') && all.includes('Tomada (1)') && all.includes('Chapa (1)') && all.includes('Posto (0)'));
+  assert.ok(all.includes('/moderation.js'));
+  // The socket photo has its socket selected among the station's two.
+  assert.ok(all.includes(`<option value="${SOCKET1}" selected>PT*EZC*E*AMD*00051*1 · T2 · 22 kW</option>`));
+  assert.ok(all.includes(`<option value="${SOCKET2}">`));
+  const plates = await (await get('?categoria=chapa')).text();
+  assert.ok(plates.includes(PLATE) && !plates.includes(`value="${PHOTO}"`));
+  assert.ok(plates.includes('aria-current="page">Chapa (1)'));
+  // Anything else is no filter.
+  assert.ok((await (await get('?categoria=local')).text()).includes(`value="${PHOTO}"`));
+});
+
+test('approve as another category: moved first, then approved', async () => {
+  const w = await world();
+  const r = await decide(post({ photo: PHOTO, action: 'approve', category: 'chapa', socket: SOCKET1 }), w.env, w.fetcher, NOW);
+  assert.match(where(r), /\?mudou=chapa&ok=approve$/);
+  assert.deepEqual(w.photo(), { station_id: S, evse_compact: null, kind: 'plate', status: 'published' });
+  assert.deepEqual(w.moves(), [{ from_category: 'tomada', to_category: 'chapa', to_socket: null }]);
+  // Panoramax: the tags of the move, then the upload set made public.
+  assert.deepEqual(w.calls.filter((c) => c.method === 'PATCH').map((c) => c.url),
+    [`https://pano.test/api/pictures/${PIC}`, 'https://pano.test/api/upload_sets/set-1']);
+});
+
+test('approve with another socket of the same station', async () => {
+  const w = await world();
+  const r = await decide(post({ photo: PHOTO, action: 'approve', category: 'tomada', socket: SOCKET2 }), w.env, w.fetcher, NOW);
+  assert.match(where(r), /mudou=tomada/);
+  assert.equal(w.photo().evse_compact, SOCKET2);
+  assert.deepEqual(w.moves(), [{ from_category: 'tomada', to_category: 'tomada', to_socket: SOCKET2 }]);
+});
+
+test('approve as it is: no move', async () => {
+  const w = await world();
+  const r = await decide(post({ photo: PHOTO, action: 'approve', category: 'tomada', socket: SOCKET1 }), w.env, w.fetcher, NOW);
+  assert.match(where(r), /\?ok=(approve|main)/);
+  assert.ok(!where(r).includes('mudou'));
+  assert.deepEqual(w.moves(), []);
+  assert.equal(w.photo().status, 'published');
+});
+
+test('a move that fails approves nothing', async () => {
+  const w = await world();
+  const r = await decide(post({ photo: PHOTO, action: 'approve', category: 'tomada', socket: 'PTXXXE000' }), w.env, w.fetcher, NOW);
+  assert.match(where(r), /erro=move_bad_target/);
+  assert.deepEqual(w.photo(), { station_id: S, evse_compact: SOCKET1, kind: 'photo', status: 'pending' });
+  assert.deepEqual(w.moves(), []);
+  assert.ok(!w.calls.some((c) => c.url.includes('/api/upload_sets/')));
+});
+
+test('moved, then Panoramax down: still in the queue, and the page says so', async () => {
+  const w = await world({ panoDown: true });
+  const r = await decide(post({ photo: PHOTO, action: 'approve', category: 'posto' }), w.env, w.fetcher, NOW);
+  assert.match(where(r), /mudou=posto&erro=moved_panoramax/);
+  assert.deepEqual(w.photo(), { station_id: S, evse_compact: null, kind: 'photo', status: 'pending' });
+  const html = queuePage('pt', [], { moved: 'posto', error: 'moved_panoramax' });
+  assert.ok(html.includes('Categoria mudada para Posto.') && html.includes('continua na fila'));
+});
+
+test('queuePage: the photo’s category checked, Tomada off without socket codes', () => {
+  const row: QueueRow = {
+    id: PHOTO, station_id: S, station_name: 'Posto', operator: 'EZ', evse_compact: null, kind: 'plate', credit: 'Ana',
+    taken_at: null, exif_lat: null, exif_lon: null, distance_m: null, created_at: '2026-11-29T10:00:00Z',
+  };
+  const html = queuePage('pt', [row], {});
+  assert.ok(html.includes('value="chapa" checked'));
+  assert.ok(html.includes('value="tomada" disabled'));
+  assert.ok(html.includes('id="queue-msg"') && html.includes('"approveAs":"Mudar para {name} e aprovar"'));
+  assert.ok(!html.includes('<select id="socket-'));
+});
+
+test('uploadPage: three category cards, no default, and no «Local» yet', () => {
+  const page = uploadPage('pt', { user: { name: 'Ana' } as never, enabled: true, sending: true });
+  assert.equal(page.match(/name="category"/g)?.length, 3);
+  assert.ok(!page.includes('value="local"'));
+  assert.ok(!/name="category" value="\w+" checked/.test(page));
+  assert.ok(page.includes('"effects":{"posto":'));
+  assert.equal(uploadPage('en', { user: { name: 'Ana' } as never, enabled: true }).match(/name="category"/g)?.length, 3);
+});

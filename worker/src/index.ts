@@ -32,6 +32,7 @@ import { groupPage } from './grupo.ts';
 import { evseBody, mainPhotoBody, searchBody, stationBody } from './bodies.ts';
 import { creditPage, getCredit } from './photopage.ts';
 import { PROMOTE_ACTION, lostHtml, promoteMain } from './mains.ts';
+import { changesHtml } from './locationchanges.ts';
 import { DISSOLVED_ACTION, moveDissolved } from './dissolved.ts';
 import { currentUser } from './auth.ts';
 import { canModerate } from './moderation.ts';
@@ -549,6 +550,8 @@ export default {
     if (pathname === '/en/report') return takedownHtml('en', request, env, TURNSTILE_HEADERS);
     if (pathname === '/admin/remocoes') return takedownsHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/takedowns') return takedownsHtml('en', request, env, HTML_HEADERS);
+    if (pathname === '/admin/locais-mudados') return changesHtml('pt', request, env, HTML_HEADERS);
+    if (pathname === '/en/admin/changed-locations') return changesHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/admin/sem-principal') return lostHtml('pt', request, env, HTML_HEADERS);
     for (const lang of ['pt', 'en'] as const) {
       const m = pathname.match(STATION_ADMIN_ROUTE[lang]);

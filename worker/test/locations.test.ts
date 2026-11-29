@@ -6,7 +6,9 @@ import { test } from 'node:test';
 import {
   checkDissolved, diffLocations, locationsSql, toLocationRows, type CurrentLocation, type FeedHub, type FeedStationArea,
 } from '../scripts/lib/locations.ts';
+import { tokenHash } from '../src/auth.ts';
 import worker from '../src/index.ts';
+import { CHANGES_SQL } from '../src/locationchanges.ts';
 import { d1 } from './d1.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
@@ -38,13 +40,13 @@ function world() {
 }
 const IDS = new Set(['EDP-LSB-00001', 'EDP-LSB-00002', 'CPW-LSB-00005', 'EDP-PRT-00001']);
 
-function importInto(db: ReturnType<typeof d1>, f = feed()) {
+function importInto(db: ReturnType<typeof d1>, f = feed(), at = AT) {
   const rows = toLocationRows(f)!;
   const current = db.sql.prepare('SELECT * FROM locations').all() as unknown as CurrentLocation[];
   const members = db.sql.prepare('SELECT id, location_id, area_id FROM stations WHERE location_id IS NOT NULL OR area_id IS NOT NULL')
     .all() as never;
   const d = diffLocations(rows, current, members, IDS);
-  for (const s of locationsSql(d, AT)) db.sql.exec(s);
+  for (const s of locationsSql(d, at)) db.sql.exec(s);
   return d;
 }
 
@@ -85,7 +87,7 @@ test('the import writes, then writes nothing on a rerun, then dissolves', () => 
 });
 
 test('dissolving most locations at once is refused, also all of one level', () => {
-  const none = { upsert: [], members: [], successors: [], revived: [] };
+  const none = { upsert: [], members: [], successors: [], revived: [], changes: [] };
   const areas = Array.from({ length: 100 }, (_, i) => ({ id: `EST-w${i}`, level: 'estacao', status: 'active' }) as CurrentLocation);
   const hubs = Array.from({ length: 20 }, (_, i) => ({ id: `HUB-w${i}`, level: 'hub', status: 'active' }) as CurrentLocation);
   const current = [...areas, ...hubs];
@@ -112,6 +114,40 @@ test('a dissolved location keeps who took over, and loses it when it comes back'
   const back = importInto(db);
   assert.deepEqual(back.revived, ['HUB-w100']);
   assert.deepEqual(succ(), []);
+});
+
+test('each import lists the locations it changed, for moderators', async () => {
+  const db = world();
+  const T1 = '2000-01-02T00:00:00.000Z', T2 = '2000-01-03T00:00:00.000Z', T3 = '2000-03-01T00:00:00.000Z';
+  const changes = (at: string) => db.sql.prepare('SELECT location_id, change FROM location_changes WHERE changed_at = ? ORDER BY location_id')
+    .all(at).map((r) => ({ ...r }));
+  importInto(db, feed(), T1);
+  assert.deepEqual(changes(T1), [{ location_id: 'EST-w200', change: 'new' }, { location_id: 'HUB-w100', change: 'new' }]);
+  // An unchanged rerun writes no line.
+  assert.equal(importInto(db, feed(), T2).changes.length, 0);
+  // The hub goes: dissolved, and its area takes the stations.
+  importInto(db, feed([], [{ ...area, hub: null }]), T2);
+  assert.deepEqual(changes(T2), [{ location_id: 'EST-w200', change: 'changed' }, { location_id: 'HUB-w100', change: 'dissolved' }]);
+  // A station leaving an area the run does not otherwise touch.
+  const d = importInto(db, feed([], [{ ...area, hub: null, sites: ['EDP-LSB-00001'] }]), T3);
+  assert.deepEqual(d.changes, [{ location_id: 'EST-w200', change: 'stations' }]);
+  // Lines older than 30 days went with that run.
+  assert.deepEqual([changes(T1).length, changes(T2).length], [0, 0]);
+  // The list reads in primary-key order, no sort and no scan of locations.
+  const plan = db.sql.prepare(`EXPLAIN QUERY PLAN ${CHANGES_SQL}`).all().map((r) => String(r.detail)).join('\n');
+  assert.doesNotMatch(plan, /TEMP B-TREE|SCAN l\b/);
+
+  db.sql.exec(`INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES
+      ('mod', 1, 'Mo', 'moderator', 'x', 'x'), ('ana', 2, 'Ana', 'contributor', 'x', 'x');
+    INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES
+      ('${await tokenHash('m')}', 'mod', 'x', '2999-01-01'), ('${await tokenHash('a')}', 'ana', 'x', '2999-01-01');`);
+  const as = (t: string, path: string) => worker.fetch(new Request(SITE + path, { headers: { cookie: `__Host-oop_session=${t}` } }), { DB: db } as never, {} as never);
+  const html = await (await as('m', '/admin/locais-mudados')).text();
+  assert.match(html, /Import de 2000-03-01 00:00 UTC/);
+  assert.match(html, /Ganharam ou perderam postos \(1\)/);
+  assert.match(html, /href="\/locais\/EST-w200"/);
+  assert.equal((await as('a', '/en/admin/changed-locations')).status, 403);
+  assert.equal((await get(db, '/admin/locais-mudados')).status, 302);
 });
 
 const get = (db: ReturnType<typeof d1>, path: string) => worker.fetch(new Request(SITE + path), { DB: db } as never, {} as never);

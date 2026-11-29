@@ -1,0 +1,127 @@
+// Locations: the import's pure part (scripts/lib/locations.ts), its SQL run
+// on the real migrations, and the page and the API that read it back.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  checkDissolved, diffLocations, locationsSql, toLocationRows, type CurrentLocation, type FeedHub, type FeedStationArea,
+} from '../scripts/lib/locations.ts';
+import worker from '../src/index.ts';
+import { d1 } from './d1.ts';
+
+const SITE = 'https://olhaoposto.ocarroeletrico.com';
+const AT = '2000-01-02T00:00:00+00:00';
+
+// A mall hub: a station area of two stations on floor -1, and a loose station.
+const hub: FeedHub = {
+  id: 'HUB-w100', name: 'Centro Comercial X', kind: 'mall', osm: { element: 'way/100' }, lat: 38.75, lon: -9.19,
+  sites: ['EDP-LSB-00001', 'EDP-LSB-00002', 'CPW-LSB-00005'], stationAreas: ['EST-w200'], stalls: 1,
+};
+const area: FeedStationArea = {
+  id: 'EST-w200', name: 'Centro Comercial X', osm: { element: 'way/200' }, lat: 38.7495, lon: -9.1905,
+  sites: ['EDP-LSB-00001', 'EDP-LSB-00002'], hub: 'HUB-w100', level: '-1',
+};
+const feed = (h: FeedHub[] = [hub], a: FeedStationArea[] = [area]) => ({ hubs: h, stationAreas: a });
+
+function world() {
+  const db = d1();
+  db.sql.exec(`
+    INSERT INTO stations (id, code, operator, name, municipality, status, lat, lon, updated_at) VALUES
+      ('EDP-LSB-00001', 'LSB-00001', 'EDP', 'CC X 1', 'Lisboa', 'active', 38.7495, -9.1905, '2000-01-01'),
+      ('EDP-LSB-00002', 'LSB-00002', 'EDP', 'CC X 2', 'Lisboa', 'active', 38.7496, -9.1905, '2000-01-01'),
+      ('CPW-LSB-00005', 'LSB-00005', 'Capwatt', 'LSB-00005', 'Lisboa', 'active', 38.75, -9.189, '2000-01-01'),
+      ('EDP-PRT-00001', 'PRT-00001', 'EDP', 'Porto', 'Porto', 'active', 41.1, -8.6, '2000-01-01');
+    INSERT INTO evses (station_id, point_id, connector, max_kw, status, dc, updated_at) VALUES
+      ('EDP-LSB-00001', '1', 'CCS', 50, 'active', 1, '2000-01-01');
+  `);
+  return db;
+}
+const IDS = new Set(['EDP-LSB-00001', 'EDP-LSB-00002', 'CPW-LSB-00005', 'EDP-PRT-00001']);
+
+function importInto(db: ReturnType<typeof d1>, f = feed()) {
+  const rows = toLocationRows(f)!;
+  const current = db.sql.prepare('SELECT * FROM locations').all() as unknown as CurrentLocation[];
+  const members = db.sql.prepare('SELECT id, location_id, area_id FROM stations WHERE location_id IS NOT NULL OR area_id IS NOT NULL')
+    .all() as never;
+  const d = diffLocations(rows, current, members, IDS);
+  for (const s of locationsSql(d, AT)) db.sql.exec(s);
+  return d;
+}
+
+test('a feed without locations touches nothing', () => {
+  assert.equal(toLocationRows({}), null);
+  assert.equal(toLocationRows({ hubs: [] }), null);
+});
+
+test('a station takes the hub as its location and keeps its station area', () => {
+  const r = toLocationRows(feed())!;
+  const by = new Map(r.members.map((m) => [m.id, m]));
+  assert.deepEqual(by.get('EDP-LSB-00001'), { id: 'EDP-LSB-00001', location_id: 'HUB-w100', area_id: 'EST-w200' });
+  assert.deepEqual(by.get('CPW-LSB-00005'), { id: 'CPW-LSB-00005', location_id: 'HUB-w100', area_id: null });
+  const a = r.locations.find((l) => l.id === 'EST-w200')!;
+  assert.equal(a.hub_id, 'HUB-w100');
+  assert.equal(a.floor, '-1');
+  // Without a hub, the station area is the location.
+  const alone = toLocationRows(feed([], [{ ...area, hub: null }]))!;
+  assert.equal(alone.members[0].location_id, 'EST-w200');
+});
+
+test('the import writes, then writes nothing on a rerun, then dissolves', () => {
+  const db = world();
+  const first = importInto(db);
+  assert.equal(first.upsert.length, 2);
+  assert.equal(first.members.length, 3);
+  const again = importInto(db);
+  assert.deepEqual([again.upsert.length, again.members.length, again.dissolved.length], [0, 0, 0]);
+  // The hub leaves the model: dissolved, never deleted, and its stations lose it.
+  const gone = importInto(db, feed([], [{ ...area, hub: null }]));
+  assert.deepEqual(gone.dissolved, ['HUB-w100']);
+  const hubRow = db.sql.prepare(`SELECT status FROM locations WHERE id = 'HUB-w100'`).get() as { status: string };
+  assert.equal(hubRow.status, 'dissolved');
+  const loose = db.sql.prepare(`SELECT location_id, area_id FROM stations WHERE id = 'CPW-LSB-00005'`).get();
+  assert.deepEqual({ ...loose }, { location_id: null, area_id: null });
+  const inArea = db.sql.prepare(`SELECT location_id FROM stations WHERE id = 'EDP-LSB-00001'`).get() as { location_id: string };
+  assert.equal(inArea.location_id, 'EST-w200');
+});
+
+test('dissolving most locations at once is refused', () => {
+  const current = Array.from({ length: 30 }, (_, i) => ({ id: `EST-w${i}`, status: 'active' }) as CurrentLocation);
+  assert.match(checkDissolved({ upsert: [], members: [], dissolved: current.slice(0, 10).map((c) => c.id) }, current) ?? '', /refusing/);
+  assert.equal(checkDissolved({ upsert: [], members: [], dissolved: ['EST-w1'] }, current), null);
+});
+
+const get = (db: ReturnType<typeof d1>, path: string) => worker.fetch(new Request(SITE + path), { DB: db } as never, {} as never);
+
+test('the API and the page show a hub with its zones', async () => {
+  const db = world();
+  importInto(db);
+  const r = await get(db, '/api/v1/locations/HUB-w100');
+  assert.equal(r.status, 200);
+  const body = await r.json() as Record<string, any>;
+  assert.equal(body.level, 'hub');
+  assert.equal(body.stallsNotInNap, 1);
+  assert.deepEqual(body.stationAreas.map((a: { id: string; stations: string[] }) => [a.id, a.stations]),
+    [['EST-w200', ['EDP-LSB-00001', 'EDP-LSB-00002']]]);
+  assert.deepEqual(body.stations.map((s: { id: string }) => s.id).sort(), ['CPW-LSB-00005', 'EDP-LSB-00001', 'EDP-LSB-00002']);
+
+  const page = await (await get(db, '/locais/HUB-w100')).text();
+  assert.match(page, /Centro Comercial X/);
+  assert.match(page, /Outros postos no local/);
+  assert.match(page, /href="\/locais\/EST-w200"/);
+  const en = await get(db, '/en/locations/EST-w200');
+  assert.equal(en.status, 200);
+  assert.match(await en.text(), /Part of <a href="\/en\/locations\/HUB-w100">/);
+});
+
+test('a station says where it is; unknown and malformed ids are 404', async () => {
+  const db = world();
+  importInto(db);
+  const st = await (await get(db, '/api/v1/stations/CPW-LSB-00005')).json() as Record<string, any>;
+  assert.equal(st.location.id, 'HUB-w100');
+  assert.equal(st.location.name, 'Centro Comercial X');
+  const none = await (await get(db, '/api/v1/stations/EDP-PRT-00001')).json() as Record<string, any>;
+  assert.equal(none.location, null);
+  assert.match(await (await get(db, '/postos/CPW-LSB-00005')).text(), /Fica em <a href="\/locais\/HUB-w100">/);
+  assert.equal((await get(db, '/api/v1/locations/HUB-w999')).status, 404);
+  assert.equal((await get(db, '/locais/not-an-id')).status, 404);
+});

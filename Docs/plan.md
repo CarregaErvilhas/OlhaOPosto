@@ -37,9 +37,8 @@ Falta uma tabela:
 | Tabela | Colunas principais | Notas |
 | --- | --- | --- |
 | `osm_edits` | `osm_element`, `key`, `value`, `photo_id`, `changeset`, `written_at` | O que o bot escreveu no OSM, para só alterar valores dele |
-| `locations` | `id`, `level` (`hub` ou `estacao`), `name`, `kind`, `osm_element`, `hub_id`, `lat`, `lon`, `status`, `updated_at` | Os hubs e as estações do modelo do NAP dashboard (ver *Locais: hubs e estações*). `hub_id`: o hub de uma estação que está dentro de um. `status`: `active` ou `dissolved` |
 
-E colunas novas: `stations.location_id`; `photos.category`, `photos.location_id` e `photos.part` (ver *Categorias das fotos*).
+E colunas novas: `photos.category`, `photos.location_id` e `photos.part` (ver *Categorias das fotos*).
 
 E uma coluna para o motivo de uma recusa em `photos` (hoje fica só o estado `removed`, quem decidiu e quando).
 
@@ -116,15 +115,11 @@ O **local** de um posto é o nível de cima que existir: o hub, ou a estação q
 
 O que é cada nível, os membros, o nome, como se corrige e o que quem lê o modelo pode esperar está no [`Docs/hubs.md` do Architecture](https://github.com/CarregaErvilhas/Architecture/blob/main/Docs/hubs.md), a cópia única do grupo. Só o NAP dashboard decide os locais (`stationAreas` e `hubs` no modelo da rede). O olh'o'posto não os define nem edita os nomes; esta secção é a parte dele.
 
-- **Import:** o `scripts/import-stations.ts` lê também `stationAreas` e `hubs`, para a tabela `locations` e para `stations.location_id` (o local de cada posto). Um local que sai do modelo passa a `dissolved` e nunca se apaga, como os postos `missing_from_nap`.
-- **ID e link estático:** o ID é o elemento do OSM com o prefixo do nível: `HUB-w42645796` (Centro Comercial Colombo) e `EST-w1355046979` (Auchan Cascais). O link `pictures.ocarroeletrico.com/HUB-w42645796.jpg` (ou `EST-….jpg`) serve a foto principal do local (a vista geral), com as mesmas regras dos postos e das tomadas.
-- **Página `/locais/{id}` (`/en/locations/{id}`):**
-  - a vista geral;
-  - «Como encontrar os carregadores»: a entrada e a sinalética;
-  - num hub, as zonas (as estações e os postos soltos); numa estação, os postos;
-  - os links estáticos e as fotos que faltam;
-  - o elemento no OSM e a ligação ao NAP dashboard.
-- **API e MCP:** `GET /api/v1/locations/{id}` e a ferramenta `get_location`. O `get_station` passa a dizer o local do posto.
+O import, a tabela `locations`, a página `/locais/{id}`, a API e o `get_location` já estão feitos ([`arquitetura.md`](arquitetura.md#locais)). Falta:
+
+- **Link estático:** `pictures.ocarroeletrico.com/HUB-w42645796.jpg` (ou `EST-….jpg`) serve a foto principal do local (a vista geral), com as mesmas regras dos postos e das tomadas. Precisa das categorias das fotos (a categoria «Local»).
+- **Página `/locais/{id}`:** a vista geral, «Como encontrar os carregadores» (a entrada e a sinalética), os links estáticos e as fotos que faltam, quando houver fotos de locais.
+- **Página de um local dissolvido:** dizer que locais o substituíram.
 - **Panoramax:** as fotos de um local levam `OlhaOPosto|location=HUB-w…` (ou `EST-w…`) em vez de `OlhaOPosto|site`. As vistas gerais são fotos «ao nível da rua», o que ajuda na conversa sobre a federação.
 - **Pontos:** a primeira foto de um local conta como a primeira de um posto.
 - **Quando um local muda no modelo:**

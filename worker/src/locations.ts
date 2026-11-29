@@ -1,0 +1,226 @@
+// Locations (Docs/arquitetura.md, *Locais*): the hubs and station areas the
+// NAP dashboard decides (Architecture Docs/hubs.md), imported by
+// scripts/import-stations.ts. A location is read only here: the page
+// /locais/{id} (/en/locations/{id}), GET /api/v1/locations/{id} and the MCP
+// tool get_location share getLocation and locationBody.
+import { BRAND, NAP_DASHBOARD, SITE, esc, layout, nap, stationPath, type Lang } from './pages.ts';
+import { isPublic } from './types.ts';
+
+export const LOCATION_ID = /^(HUB|EST)-[wr]\d{1,15}$/;
+
+export interface LocationRow {
+  id: string;
+  level: 'hub' | 'estacao';
+  name: string | null;
+  kind: string | null;
+  osm_element: string | null;
+  hub_id: string | null;
+  floor: string | null;
+  address: string | null;
+  municipality: string | null;
+  lat: number;
+  lon: number;
+  stalls: number;
+  status: 'active' | 'dissolved';
+  updated_at: string;
+}
+
+export interface LocationStation {
+  id: string;
+  code: string | null;
+  name: string | null;
+  operator: string | null;
+  municipality: string | null;
+  status: string;
+  area_id: string | null;
+  sockets: number;
+  has_photo: number;
+}
+
+export interface FoundLocation {
+  location: LocationRow;
+  hub: LocationRow | null;          // a station area's hub
+  areas: LocationRow[];             // a hub's station areas
+  stations: LocationStation[];
+}
+
+export const locationPath = (lang: Lang, id: string) =>
+  (lang === 'pt' ? '/locais/' : '/en/locations/') + encodeURIComponent(id);
+
+const COLS = 'id, level, name, kind, osm_element, hub_id, floor, address, municipality, lat, lon, stalls, status, updated_at';
+
+export async function getLocation(env: { DB: D1Database }, id: string): Promise<FoundLocation | null> {
+  if (!LOCATION_ID.test(id)) return null;
+  // One round trip: the location, its hub or its areas, and its stations.
+  // A hub's stations are the ones whose location is the hub; a station area's,
+  // the ones in that area (also when the area sits in a hub).
+  const [loc, related, stations] = await env.DB.batch([
+    env.DB.prepare(`SELECT ${COLS} FROM locations WHERE id = ?`).bind(id),
+    env.DB.prepare(
+      `SELECT ${COLS} FROM locations
+        WHERE (hub_id = ?1 AND status = 'active') OR id = (SELECT hub_id FROM locations WHERE id = ?1)
+        ORDER BY name, id`,
+    ).bind(id),
+    env.DB.prepare(
+      `SELECT s.id, s.code, s.name, s.operator, s.municipality, s.status, s.area_id,
+              (SELECT COUNT(*) FROM evses e WHERE e.station_id = s.id AND e.status = 'active') AS sockets,
+              EXISTS (SELECT 1 FROM selections sel WHERE sel.station_id = s.id AND sel.target = s.id
+                         AND sel.published_at IS NOT NULL AND sel.lost_at IS NULL) AS has_photo
+         FROM stations s
+        WHERE s.location_id = ?1 OR s.area_id = ?1
+        ORDER BY s.operator, s.id`,
+    ).bind(id),
+  ]);
+  const l = (loc.results as LocationRow[])[0];
+  if (!l) return null;
+  const rel = related.results as LocationRow[];
+  return {
+    location: l,
+    hub: rel.find((r) => r.id === l.hub_id) ?? null,
+    areas: l.level === 'hub' ? rel.filter((r) => r.hub_id === l.id) : [],
+    stations: (stations.results as LocationStation[]).filter(isPublic),
+  };
+}
+
+// GET /api/v1/locations/{id}, and the MCP tool get_location.
+export function locationBody(f: FoundLocation) {
+  const l = f.location;
+  const station = (s: LocationStation) => ({
+    id: s.id, code: s.code, name: s.name, operator: s.operator, municipality: s.municipality,
+    status: s.status, sockets: s.sockets, hasPhoto: s.has_photo === 1, page: SITE + stationPath('pt', s.id),
+  });
+  const area = (a: LocationRow) => ({ id: a.id, name: a.name, floor: a.floor, page: SITE + locationPath('pt', a.id) });
+  return {
+    id: l.id,
+    level: l.level === 'hub' ? 'hub' : 'stationArea',
+    name: l.name,
+    kind: l.kind,
+    address: l.address,
+    municipality: l.municipality ?? f.stations.find((s) => s.municipality)?.municipality ?? null,
+    floor: l.floor,
+    lat: l.lat,
+    lon: l.lon,
+    status: l.status,
+    osm: l.osm_element,
+    // Charging bays OSM maps there that the NAP does not publish.
+    stallsNotInNap: l.stalls,
+    hub: f.hub ? area(f.hub) : null,
+    stationAreas: f.areas.map((a) => ({ ...area(a), stations: f.stations.filter((s) => s.area_id === a.id).map((s) => s.id) })),
+    stations: f.stations.map(station),
+    page: SITE + locationPath('pt', l.id),
+    updatedAt: l.updated_at,
+  };
+}
+
+const L = {
+  pt: {
+    hub: 'Hub', area: 'Estação de carregamento', dissolved: 'Já não é um local',
+    dissolvedNotice: 'O modelo da rede deixou de juntar estes postos num local. A página fica, para os links continuarem a funcionar.',
+    stations: (n: number) => (n === 1 ? '1 posto' : `${n} postos`),
+    zones: 'Zonas', loose: 'Outros postos no local', inHub: 'Faz parte de', floor: (f: string) => `piso ${f}`,
+    sockets: (n: number) => (n === 1 ? '1 tomada' : `${n} tomadas`), photo: 'com foto', noPhoto: 'sem foto',
+    stalls: (n: number) => `Mais ${n} ${n === 1 ? 'lugar' : 'lugares'} de carregamento que o NAP não publica (OpenStreetMap).`,
+    about: 'Os locais vêm do OpenStreetMap: uma estação é a área à volta dos carregadores, um hub é o lugar (centro comercial, área de serviço…) com várias estações ou postos. Quem os decide é o postos, no modelo da rede.',
+    osmTitle: 'No OpenStreetMap', osmView: 'Ver no OpenStreetMap', alsoNap: 'Ver no postos (estado e preços)',
+    dataTitle: 'Dados', dataJson: 'JSON deste local', unnamed: 'Local sem nome',
+    desc: (n: string, k: number) => `${n}: ${k} postos de carregamento juntos. Fotos e links estáticos no ${BRAND}.`,
+    noLocation: (id: string) => `Não há nenhum local com o código ${id}.`,
+  },
+  en: {
+    hub: 'Hub', area: 'Charging station', dissolved: 'No longer a location',
+    dissolvedNotice: 'The network model no longer groups these chargers into a location. The page stays, so links keep working.',
+    stations: (n: number) => (n === 1 ? '1 charger' : `${n} chargers`),
+    zones: 'Zones', loose: 'Other chargers here', inHub: 'Part of', floor: (f: string) => `level ${f}`,
+    sockets: (n: number) => (n === 1 ? '1 socket' : `${n} sockets`), photo: 'has a photo', noPhoto: 'no photo',
+    stalls: (n: number) => `Plus ${n} charging ${n === 1 ? 'bay' : 'bays'} the NAP does not publish (OpenStreetMap).`,
+    about: 'Locations come from OpenStreetMap: a charging station is the area around the chargers, a hub is the place (shopping centre, service area…) with several stations or chargers. The postos site decides them, in the network model.',
+    osmTitle: 'On OpenStreetMap', osmView: 'View on OpenStreetMap', alsoNap: 'See it on postos (status and prices)',
+    dataTitle: 'Data', dataJson: 'JSON for this location', unnamed: 'Unnamed location',
+    desc: (n: string, k: number) => `${n}: ${k} charging stations together. Photos and static links on ${BRAND}.`,
+    noLocation: (id: string) => `There is no location with the code ${id}.`,
+  },
+};
+
+export const locationMessages = (lang: Lang) => L[lang];
+
+const OSM_ELEMENT = /^(node|way|relation)\/\d+$/;
+
+function title(l: LocationRow, t: (typeof L)['pt']): string {
+  return l.name ?? ([l.address, l.municipality].filter(Boolean).join(', ') || t.unnamed);
+}
+
+// Names, addresses and operators come from OSM and the NAP: nap() escapes them
+// and marks them pt-PT on the English page.
+export function locationPage(lang: Lang, f: FoundLocation): string {
+  const t = L[lang];
+  const l = f.location;
+  const name = title(l, t);
+  const stationItem = (s: LocationStation) => `<li><a href="${stationPath(lang, s.id)}"><code>${esc(s.id)}</code></a>` +
+    `${s.name && s.name !== s.id ? ` · ${nap(lang, s.name)}` : ''}${s.operator ? ` · ${nap(lang, s.operator)}` : ''}` +
+    ` <span class="hint">(${t.sockets(s.sockets)}, ${s.has_photo ? t.photo : t.noPhoto})</span></li>`;
+  const list = (xs: LocationStation[]) => `<ul class="also" role="list">\n${xs.map(stationItem).join('\n')}\n</ul>`;
+  let zones = '';
+  if (l.level === 'hub') {
+    const inAreas = new Set(f.areas.map((a) => a.id));
+    const loose = f.stations.filter((s) => !s.area_id || !inAreas.has(s.area_id));
+    zones = `<h2>${t.zones}</h2>\n` + f.areas.map((a) => {
+      const xs = f.stations.filter((s) => s.area_id === a.id);
+      // Inside a mall every zone tends to carry the mall's name: then who runs it tells them apart.
+      const ops = [...new Set(xs.map((s) => s.operator).filter((o): o is string => !!o))].join(' · ');
+      const label = a.name && a.name !== l.name ? a.name : ops || a.name;
+      return `<h3><a href="${locationPath(lang, a.id)}">${label ? nap(lang, label) : esc(a.id)}</a>` +
+        `${a.floor ? ` (${t.floor(esc(a.floor))})` : ''}</h3>\n${list(xs)}`;
+    }).join('\n') + (loose.length ? `\n<h3>${t.loose}</h3>\n${list(loose)}` : '');
+  } else {
+    zones = list(f.stations);
+  }
+  const osm = l.osm_element && OSM_ELEMENT.test(l.osm_element)
+    ? `<a target="_blank" rel="noopener" href="https://www.openstreetmap.org/${esc(l.osm_element)}">${t.osmView}</a>`
+    : `<a target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${l.lat}&amp;mlon=${l.lon}#map=18/${l.lat}/${l.lon}">${t.osmView}</a>`;
+  const first = f.stations.find((s) => s.code && s.status === 'active');
+  const place = [l.name ? l.address : null, l.municipality ?? f.stations.find((s) => s.municipality)?.municipality].filter(Boolean).join(', ');
+  const body = `<p class="operator">${l.level === 'hub' ? t.hub : t.area}</p>
+<div class="title-row">
+  <div>
+    <h1>${l.name ? nap(lang, name) : esc(name)}</h1>
+    ${place ? `<p class="subtitle">${nap(lang, place)}</p>` : ''}
+  </div>
+  <div class="chips">
+    ${l.status === 'dissolved' ? `<span class="chip warn">${t.dissolved}</span>` : ''}
+    <span class="chip">${t.stations(f.stations.length)}</span>
+    ${l.floor ? `<span class="chip">${t.floor(esc(l.floor))}</span>` : ''}
+  </div>
+</div>
+${l.status === 'dissolved' ? `<p class="notice">${t.dissolvedNotice}</p>\n` : ''}<div class="columns">
+  <section>
+    ${f.hub ? `<p>${t.inHub} <a href="${locationPath(lang, f.hub.id)}">${f.hub.name ? nap(lang, f.hub.name) : esc(f.hub.id)}</a>.</p>` : ''}
+    ${zones}
+    ${l.stalls ? `<p class="hint">${t.stalls(l.stalls)}</p>` : ''}
+    <p class="hint">${t.about}</p>
+  </section>
+  <div class="side">
+    <section class="card">
+      <h2>${t.osmTitle}</h2>
+      ${l.osm_element ? `<p><code>${esc(l.osm_element)}</code></p>` : ''}
+      ${osm}
+    </section>
+    ${first ? `<section class="card">
+      <ul class="also" role="list"><li><a target="_blank" rel="noopener" href="${NAP_DASHBOARD}/?q=${encodeURIComponent(l.name ?? first.code ?? '')}">${t.alsoNap}</a></li></ul>
+    </section>` : ''}
+    <section class="card">
+      <h2>${t.dataTitle}</h2>
+      <a target="_blank" rel="noopener" href="/api/v1/locations/${encodeURIComponent(l.id)}">${t.dataJson}</a>
+    </section>
+  </div>
+</div>`;
+  return layout({
+    lang,
+    title: `${name} · ${BRAND}`,
+    description: t.desc(name, f.stations.length),
+    path: locationPath(lang, l.id),
+    alternates: { pt: locationPath('pt', l.id), en: locationPath('en', l.id) },
+    noindex: l.status === 'dissolved',
+    body,
+    script: true,
+  });
+}

@@ -2,6 +2,7 @@
 // read-only API and sign-in with OpenStreetMap (auth.ts). Fonts, CSS and icons in public/ are Workers static assets,
 // served before this code runs. Static photo links are served by the R2
 // bucket on pictures.ocarroeletrico.com, never by this Worker (Docs/arquitetura.md).
+import { getLocation, locationBody, locationMessages, locationPage } from './locations.ts';
 import { ROLE_ACTION, setRole, usersHtml } from './admin.ts';
 import { decisionsHtml } from './decisions.ts';
 import { OWN_THUMB_PREFIX, ownThumbnail, uploadsHtml } from './uploads.ts';
@@ -152,6 +153,19 @@ async function stationJson(env: Env, id: string): Promise<Response> {
   return found ? json(stationBody(found)) : notFound();
 }
 
+
+async function locationJson(env: Env, id: string): Promise<Response> {
+  const found = await getLocation(env, id);
+  return found ? json(locationBody(found)) : notFound();
+}
+
+function locationHtml(lang: Lang) {
+  return async (env: Env, id: string): Promise<Response> => {
+    const found = await getLocation(env, id);
+    if (!found) return pageNotFound(lang, locationMessages(lang).noLocation(id));
+    return html(lang, locationPage(lang, found));
+  };
+}
 
 // GET /api/v1/photos/{id}. A published photo is public; its author and the
 // moderators also read the others, so nothing cached for them is shared.
@@ -369,6 +383,9 @@ async function searchHtml(lang: Lang, env: Env, url: URL): Promise<Response> {
 type Handler = (env: Env, value: string) => Promise<Response>;
 const ROUTES: [RegExp, Handler, () => Response][] = [
   [/^\/api\/v1\/stations\/([^/]+)$/, stationJson, notFound],
+  [/^\/api\/v1\/locations\/([^/]+)$/, locationJson, notFound],
+  [/^\/locais\/([^/]+)$/, locationHtml('pt'), () => pageNotFound('pt', locationMessages('pt').noLocation('?'))],
+  [/^\/en\/locations\/([^/]+)$/, locationHtml('en'), () => pageNotFound('en', locationMessages('en').noLocation('?'))],
   [/^\/api\/v1\/evses\/([^/]+)$/, evseJson, notFound],
   [/^\/postos\/([^/]+)$/, stationHtml('pt'), () => pageNotFound('pt', messages('pt').badStation)],
   [/^\/tomadas\/([^/]+)$/, evseHtml('pt'), () => pageNotFound('pt', messages('pt').badSocket)],

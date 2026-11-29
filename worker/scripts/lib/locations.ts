@@ -1,0 +1,177 @@
+// Pure part of the locations import: the feed's `stationAreas` and `hubs`
+// (the NAP dashboard decides them, Architecture Docs/hubs.md) -> rows of
+// `locations` and the location of each station -> diff against D1 -> SQL.
+// No I/O here (test/locations.test.ts).
+
+import { sqlValue } from './stations.ts';
+
+export interface FeedStationArea {
+  id: string;                 // EST-w1355046979
+  name?: string | null;
+  osm?: { element?: string | null } | null;
+  lat: number;
+  lon: number;
+  sites: string[];
+  hub?: string | null;        // the hub it sits in, if any
+  level?: string | null;      // OSM level (-1)
+  stalls?: number;
+}
+
+export interface FeedHub {
+  id: string;                 // HUB-w42645796
+  name?: string | null;       // null: an unnamed place (a car park); address/city instead
+  kind?: string | null;       // the OSM place kind: mall, services, retail…
+  osm?: { element?: string | null } | null;
+  lat: number;
+  lon: number;
+  sites: string[];
+  stationAreas?: string[];
+  address?: string | null;
+  city?: string | null;
+  stalls?: number;
+}
+
+export interface LocationRow {
+  id: string;
+  level: 'hub' | 'estacao';
+  name: string | null;
+  kind: string | null;
+  osm_element: string | null;
+  hub_id: string | null;
+  floor: string | null;
+  address: string | null;
+  municipality: string | null;
+  lat: number;
+  lon: number;
+  stalls: number;
+}
+
+export const LOCATION_COLUMNS = ['id', 'level', 'name', 'kind', 'osm_element', 'hub_id', 'floor', 'address',
+  'municipality', 'lat', 'lon', 'stalls'] as const;
+
+// Each station's place: `location_id` the level on top (the hub, else the
+// station area), `area_id` its station area (the zone inside a hub).
+export interface Membership {
+  id: string;
+  location_id: string | null;
+  area_id: string | null;
+}
+
+export interface CurrentLocation extends LocationRow {
+  status: string;
+}
+
+const ID = /^(HUB|EST)-[wr]\d+$/;
+
+// null: the feed has no locations (older than them, or the dump was missing):
+// nothing is read, written or dissolved.
+export function toLocationRows(feed: { stationAreas?: FeedStationArea[]; hubs?: FeedHub[] }):
+  { locations: LocationRow[]; members: Membership[] } | null {
+  if (!Array.isArray(feed.stationAreas) || !Array.isArray(feed.hubs)) return null;
+  const locations: LocationRow[] = [];
+  const top = new Map<string, Membership>();
+  const at = (sid: string) => {
+    let m = top.get(sid);
+    if (!m) top.set(sid, (m = { id: sid, location_id: null, area_id: null }));
+    return m;
+  };
+  for (const h of feed.hubs) {
+    if (!ID.test(h.id) || !h.id.startsWith('HUB-')) continue;
+    locations.push({
+      id: h.id, level: 'hub', name: h.name ?? null, kind: h.kind ?? null, osm_element: h.osm?.element ?? null,
+      hub_id: null, floor: null, address: h.address ?? null, municipality: h.city ?? null,
+      lat: h.lat, lon: h.lon, stalls: h.stalls ?? 0,
+    });
+    for (const s of h.sites) at(s).location_id = h.id;
+  }
+  const hubs = new Set(locations.map((l) => l.id));
+  for (const a of feed.stationAreas) {
+    if (!ID.test(a.id) || !a.id.startsWith('EST-')) continue;
+    const hub = a.hub && hubs.has(a.hub) ? a.hub : null;
+    locations.push({
+      id: a.id, level: 'estacao', name: a.name ?? null, kind: null, osm_element: a.osm?.element ?? null,
+      hub_id: hub, floor: a.level ?? null, address: null, municipality: null,
+      lat: a.lat, lon: a.lon, stalls: a.stalls ?? 0,
+    });
+    for (const s of a.sites) {
+      const m = at(s);
+      m.area_id = a.id;
+      if (!m.location_id) m.location_id = a.id;
+    }
+  }
+  return { locations, members: [...top.values()] };
+}
+
+export interface LocationDiff {
+  upsert: LocationRow[];      // new, changed, or back after being dissolved
+  dissolved: string[];        // active in D1, gone from the feed
+  members: Membership[];      // stations whose location or area changed (null: left it)
+}
+
+export function diffLocations(
+  rows: { locations: LocationRow[]; members: Membership[] },
+  current: CurrentLocation[],
+  currentMembers: Membership[],
+  stationIds: ReadonlySet<string>,
+): LocationDiff {
+  const cur = new Map(current.map((c) => [c.id, c]));
+  const same = (a: LocationRow, b: CurrentLocation) =>
+    b.status === 'active' && LOCATION_COLUMNS.every((k) => (a[k] ?? null) === (b[k] ?? null));
+  const upsert = rows.locations.filter((r) => { const c = cur.get(r.id); return !c || !same(r, c); });
+  const inFeed = new Set(rows.locations.map((r) => r.id));
+  const dissolved = current.filter((c) => c.status === 'active' && !inFeed.has(c.id)).map((c) => c.id);
+
+  const want = new Map(rows.members.filter((m) => stationIds.has(m.id)).map((m) => [m.id, m]));
+  const had = new Map(currentMembers.map((c) => [c.id, c]));
+  const members: Membership[] = [];
+  for (const m of want.values()) {
+    const c = had.get(m.id);
+    if (!c || c.location_id !== m.location_id || c.area_id !== m.area_id) members.push(m);
+  }
+  // A station that had a location and no longer has one.
+  for (const c of currentMembers) {
+    if ((c.location_id || c.area_id) && !want.has(c.id)) members.push({ id: c.id, location_id: null, area_id: null });
+  }
+  return { upsert, dissolved, members };
+}
+
+// A broken model dissolving most locations at once is refused, like the
+// stations' missing_from_nap guard.
+export const MAX_DISSOLVED_SHARE = 0.2;
+
+export function checkDissolved(d: LocationDiff, current: CurrentLocation[]): string | null {
+  const active = current.filter((c) => c.status === 'active').length;
+  if (active < 20) return null;
+  const share = d.dissolved.length / active;
+  return share > MAX_DISSOLVED_SHARE
+    ? `refusing: ${d.dissolved.length} of ${active} active locations would be dissolved ` +
+      `(over ${MAX_DISSOLVED_SHARE * 100}%). Check the feed; rerun with --allow-mass-missing if it is right.`
+    : null;
+}
+
+const ROWS_PER_INSERT = 100;
+
+export function locationsSql(d: LocationDiff, generatedAt: string): string[] {
+  const at = sqlValue(generatedAt);
+  const out: string[] = [];
+  // Hubs first: a station area's hub_id references its hub.
+  const rows = [...d.upsert].sort((a, b) => (a.level === b.level ? 0 : a.level === 'hub' ? -1 : 1));
+  for (let i = 0; i < rows.length; i += ROWS_PER_INSERT) {
+    const part = rows.slice(i, i + ROWS_PER_INSERT);
+    out.push(
+      `INSERT INTO locations (${LOCATION_COLUMNS.join(', ')}, status, updated_at) VALUES\n  ` +
+      part.map((r) => `(${LOCATION_COLUMNS.map((c) => sqlValue(r[c])).join(', ')}, 'active', ${at})`).join(',\n  ') +
+      `\nON CONFLICT (id) DO UPDATE SET ${LOCATION_COLUMNS.filter((c) => c !== 'id').map((c) => `${c} = excluded.${c}`).join(', ')}, ` +
+      `status = 'active', updated_at = excluded.updated_at;`,
+    );
+  }
+  for (const m of d.members) {
+    out.push(`UPDATE stations SET location_id = ${sqlValue(m.location_id)}, area_id = ${sqlValue(m.area_id)} ` +
+      `WHERE id = ${sqlValue(m.id)};`);
+  }
+  // Never deleted: the static link and the page keep working.
+  for (const id of d.dissolved) {
+    out.push(`UPDATE locations SET status = 'dissolved', updated_at = ${at} WHERE id = ${sqlValue(id)} AND status = 'active';`);
+  }
+  return out;
+}

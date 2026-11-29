@@ -128,9 +128,19 @@ Para haver fotos de um posto antes de ele abrir (as mais difíceis de arranjar d
 - **Fusão manual:** a página `/admin/postos-fora-do-nap` lista também os postos em construção com fotos que saíram do OSM ou que têm um posto do NAP parecido (mesmo elemento ou um dos códigos, a qualquer distância, porque há postos com as coordenadas erradas no NAP e certas no OSM; ou a menos de 60 m), com a sugestão. A fusão automática nunca usa a distância. O moderador junta-os com as mesmas instruções da fusão automática.
 - **Nunca são apagados.** Um que sai do OSM sem entrar no NAP passa a `missing_from_osm` e fica com a página e as fotos.
 
+## Locais
+
+Os postos juntam-se em dois níveis, os dois vindos do OpenStreetMap: a **estação** (`EST-w…`, a área `amenity=charging_station` à volta dos carregadores, por exemplo os 15 postos do Auchan Cascais) e o **hub** (`HUB-w…` ou `HUB-r…`, um lugar como um centro comercial ou uma área de serviço, com várias estações ou postos, por exemplo o Centro Comercial Colombo). O **local** de um posto é o nível de cima que existir. Quem os decide é o NAP dashboard (`stationAreas` e `hubs` no modelo da rede), com as regras do [`Docs/hubs.md` do Architecture](https://github.com/CarregaErvilhas/Architecture/blob/main/Docs/hubs.md); o olh'o'posto não os define nem edita os nomes.
+
+- **Import** (`scripts/lib/locations.ts`, no mesmo `scripts/import-stations.ts`): a tabela `locations` (nível, nome, tipo de lugar, elemento OSM, o hub de uma estação, o piso, a morada de um hub sem nome, os lugares que o NAP não publica) e, por posto, `stations.location_id` (o local) e `stations.area_id` (a estação, a zona dentro de um hub). Um feed sem as duas chaves não mexe em nada. Um local que sai do modelo passa a `dissolved` e nunca se apaga; o import recusa dissolver mais de 20 % de uma vez (`--allow-mass-missing`).
+- **Página** `/locais/{id}` (`/en/locations/{id}`): o nome, num hub as zonas (as estações, com o operador e o piso, e os outros postos) e numa estação os postos, cada um com as tomadas e se tem foto; o elemento OSM e a ligação ao postos. A página de um posto diz «Fica em» com o link para o local. Um local `dissolved` fica com a página, `noindex`.
+- **API e MCP:** `GET /api/v1/locations/{id}` e a ferramenta `get_location` (`locationBody`, o mesmo JSON); o `GET /api/v1/stations/{id}` e o `get_station` trazem `location` (`id`, `name`, `page`) ou `null`.
+
+Ainda por fazer, no [`plan.md`](plan.md): a foto principal e o link estático de um local, que precisam das categorias das fotos.
+
 ## Site e API
 
-O Worker serve as páginas dos postos em pt-PT (`/postos/{id}`) e em inglês (`/en/stations/{id}`), a procura de uma tomada pelo código EVSE (`/tomadas/{evse}`, `/en/sockets/{evse}`), a pesquisa de postos (`/pesquisa`, `/en/search`, também no formulário da página inicial), a API de leitura (`/api/v1/stations?q=`, `/api/v1/stations?lat=&lon=`, `/api/v1/stations/{id}`, `/api/v1/evses/{evse}`, `/api/v1/photos/{id}`, `/api/v1/photos.json`, `/api/v1/main-photos`, `/api/v1/ranking`, e a descrição em OpenAPI 3.1, `/api/v1/openapi.json`), a lista dos postos sem foto (`/postos/sem-foto`, `/en/stations/without-photo`), a política de privacidade (`/privacidade`), as condições de utilização (`/condicoes`), o ranking (`/ranking`), o servidor MCP (`/mcp`, abaixo), o `sitemap.xml`, o `robots.txt` e o `llms.txt`. As páginas HTML levam o cabeçalho `Link: </llms.txt>; rel="describedby"; type="text/markdown"`, para os agentes encontrarem o `llms.txt`.
+O Worker serve as páginas dos postos em pt-PT (`/postos/{id}`) e em inglês (`/en/stations/{id}`), a procura de uma tomada pelo código EVSE (`/tomadas/{evse}`, `/en/sockets/{evse}`), os locais (`/locais/{id}`, `/en/locations/{id}`), a pesquisa de postos (`/pesquisa`, `/en/search`, também no formulário da página inicial), a API de leitura (`/api/v1/stations?q=`, `/api/v1/stations?lat=&lon=`, `/api/v1/stations/{id}`, `/api/v1/locations/{id}`, `/api/v1/evses/{evse}`, `/api/v1/photos/{id}`, `/api/v1/photos.json`, `/api/v1/main-photos`, `/api/v1/ranking`, e a descrição em OpenAPI 3.1, `/api/v1/openapi.json`), a lista dos postos sem foto (`/postos/sem-foto`, `/en/stations/without-photo`), a política de privacidade (`/privacidade`), as condições de utilização (`/condicoes`), o ranking (`/ranking`), o servidor MCP (`/mcp`, abaixo), o `sitemap.xml`, o `robots.txt` e o `llms.txt`. As páginas HTML levam o cabeçalho `Link: </llms.txt>; rel="describedby"; type="text/markdown"`, para os agentes encontrarem o `llms.txt`.
 
 A página inicial mostra os três postos com as fotos publicadas mais recentes (data de aprovação), cada um com até quatro miniaturas do Panoramax ligadas às páginas de crédito, os autores e a licença. Só entram fotos do olh'o'posto, sem as chapas; sem fotos, a secção não aparece.
 
@@ -241,7 +251,8 @@ As ferramentas (`src/mcp.ts`, descrições em inglês) chamam as mesmas funçõe
 | Ferramenta | Faz | Precisa de |
 | --- | --- | --- |
 | `search_stations` | Por texto, por coordenadas e raio, ou só por filtros: operador (`opc`), concelho, `has_photo` (`searchStations`, `nearStations` e `filterStations`, como a API REST) | — |
-| `get_station` | Posto (pelo id ou pelo código EVSE de uma tomada), tomadas e as fotos principais | — |
+| `get_station` | Posto (pelo id ou pelo código EVSE de uma tomada), tomadas, as fotos principais e o local | — |
+| `get_location` | Um local (hub ou estação), as zonas e os postos ([Locais](#locais)) | — |
 | `get_photo_link` | Link estático de um posto ou tomada num tamanho, com a atribuição; ou a página de envio, se ainda não há foto | — |
 | `list_missing_photos` | Postos ativos, ou tomadas com código EVSE, sem foto, por concelho ou operador, para campanhas | — |
 | `list_main_photos` | Todas as fotos principais (como `/api/v1/main-photos`), às páginas | — |

@@ -82,6 +82,19 @@ export function openApiSpec() {
           },
         },
       },
+      '/locations/{id}': {
+        get: {
+          tags: ['Stations'],
+          operationId: 'getLocation',
+          summary: 'A location: a hub or a charging station',
+          description: 'Locations group stations at one place, from OpenStreetMap: a charging station (`EST-…`, the area around a group of chargers) or a hub (`HUB-…`, a place such as a shopping centre with several stations). The NAP dashboard network model decides them. A `dissolved` one is no longer grouped; it still answers.',
+          parameters: [idParam('id', 'Location id, e.g. `HUB-w42645796` or `EST-w1355046979`.', 'HUB-w42645796')],
+          responses: {
+            200: json(ref('Location'), 'The location, its station areas and its stations.'),
+            404: err('`not_found`.'),
+          },
+        },
+      },
       '/evses/{evse}': {
         get: {
           tags: ['Stations'],
@@ -275,12 +288,25 @@ export function openApiSpec() {
           type: 'object',
           properties: { id: str, evse: nstr, compact: nstr, connector: nstr, kw: { type: ['number', 'null'] }, dc: { type: 'boolean' }, status: str, photo: nullable(ref('PhotoLink')) },
         },
+        Location: {
+          type: 'object',
+          properties: {
+            id: str, level: { enum: ['hub', 'stationArea'] }, name: nstr, kind: nstr, address: nstr, municipality: nstr,
+            floor: nstr, lat: num, lon: num, status: { enum: ['active', 'dissolved'] }, osm: nstr,
+            stallsNotInNap: { type: 'integer', description: 'Charging bays OpenStreetMap maps there that the NAP does not publish.' },
+            hub: nullable({ type: 'object', properties: { id: str, name: nstr, floor: nstr, page: str } }),
+            stationAreas: { type: 'array', items: { type: 'object', properties: { id: str, name: nstr, floor: nstr, page: str, stations: { type: 'array', items: str } } } },
+            stations: { type: 'array', items: { type: 'object', properties: { id: str, code: nstr, name: nstr, operator: nstr, municipality: nstr, status: str, sockets: { type: 'integer' }, hasPhoto: { type: 'boolean' }, page: str } } },
+            page: str, updatedAt: str,
+          },
+        },
         Station: {
           type: 'object',
           properties: {
             id: str, code: nstr, name: nstr, operator: ref('Operator'), address: nstr, municipality: nstr, region: nstr,
             lat: num, lon: num, status: str, osm: nstr, photo: nullable(ref('PhotoLink')),
             points: { type: 'array', items: ref('Point') }, updatedAt: str,
+            location: nullable({ type: 'object', properties: { id: str, name: nstr, page: str }, description: 'The hub, else the charging station, the station belongs to: `GET /locations/{id}`.' }),
             lifecycle: { const: 'construction', description: 'Only on stations under construction (id OSM-w… or OSM-n…, from OpenStreetMap, not in the NAP yet). They do not charge, have no sockets and no static link; they merge into their NAP station later and the old id answers 301.' },
             codes: { type: 'array', items: str, description: 'Under construction only: the MOBI.E codes in the OSM tags.' },
             photos: { type: 'array', description: 'The other published photos, the ones that are not a main photo (for a station under construction, all of them). No static link: the thumbnail is on Panoramax, the page is the photo\'s credit page.', items: { type: 'object', properties: { id: str, kind: { enum: ['photo', 'plate'] }, socket: nstr, credit: nstr, license: str, attribution: str, page: str, thumb: str } } },

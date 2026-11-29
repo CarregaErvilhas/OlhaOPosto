@@ -115,16 +115,10 @@ O **local** de um posto é o nível de cima que existir: o hub, ou a estação q
 
 O que é cada nível, os membros, o nome, como se corrige e o que quem lê o modelo pode esperar está no [`Docs/hubs.md` do Architecture](https://github.com/CarregaErvilhas/Architecture/blob/main/Docs/hubs.md), a cópia única do grupo. Só o NAP dashboard decide os locais (`stationAreas` e `hubs` no modelo da rede). O olh'o'posto não os define nem edita os nomes; esta secção é a parte dele.
 
-O import, a tabela `locations`, a página `/locais/{id}`, a API, o `get_location` e as fotos do local (a principal, o link estático, a etiqueta `OlhaOPosto|location`, os pontos) já estão feitos ([`arquitetura.md`](arquitetura.md#locais)). Falta:
+O import, a tabela `locations`, a página `/locais/{id}`, a API, o `get_location` as fotos do local (a principal, o link estático, a etiqueta `OlhaOPosto|location`, os pontos) e os locais que se desfazem já estão feitos ([`arquitetura.md`](arquitetura.md#locais)). Falta:
 
 - **Página `/locais/{id}`:** separar «Como encontrar os carregadores» (a entrada e a sinalética) da vista geral, e listar as fotos que faltam.
-- **Página de um local dissolvido:** dizer que locais o substituíram.
-- **Quando um local muda no modelo:**
-  - A área que fica no OSM mantém o ID, e nada muda.
-  - Um local que se desfaz passa a `dissolved`. Acontece quando a área é apagada, quando fica com menos de dois postos ou unidades, ou quando uma estação passa a estar dentro de um hub novo:
-    - o link estático continua a servir a última principal, porque o link nunca muda;
-    - a página diz que locais o substituíram;
-    - as fotos «Local» dele aparecem na moderação para mover.
+- **Quando um local muda no modelo** (um local que se desfaz já está feito: a página diz para onde foram os postos, o link estático fica e as fotos «Local» aparecem na moderação para mover, ver a [`arquitetura.md`](arquitetura.md#locais)):
   - A mesma área redesenhada no OSM (ID novo, os mesmos postos): um moderador confirma o alias, com `301`, como nos aliases dos postos (`/admin/postos-fora-do-nap`).
   - Os moderadores veem, depois de cada import, a lista dos locais que mudaram.
 

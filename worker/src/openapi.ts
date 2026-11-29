@@ -326,6 +326,7 @@ export function openApiSpec() {
           properties: {
             id: str, level: { enum: ['hub', 'stationArea'] }, name: nstr, kind: nstr, address: nstr, municipality: nstr,
             floor: nstr, lat: num, lon: num, status: { enum: ['active', 'dissolved'] }, osm: nstr,
+            successors: { type: 'array', description: 'A dissolved location only: the locations its stations moved to when it was dissolved. Empty otherwise.', items: { type: 'object', properties: { id: str, name: nstr, floor: nstr, page: str, level: { enum: ['hub', 'stationArea'] }, status: { enum: ['active', 'dissolved'] } } } },
             stallsNotInNap: { type: 'integer', description: 'Charging bays OpenStreetMap maps there that the NAP does not publish.' },
             hub: nullable({ type: 'object', properties: { id: str, name: nstr, floor: nstr, page: str } }),
             stationAreas: { type: 'array', items: { type: 'object', properties: { id: str, name: nstr, floor: nstr, page: str, stations: { type: 'array', items: str } } } },

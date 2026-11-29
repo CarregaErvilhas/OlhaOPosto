@@ -139,7 +139,10 @@ export async function movePhoto(
   const target = typeof input.target === 'string' && input.target.trim()
     ? input.target
     : category === 'tomada' ? photo.evse_compact ?? ''
-    : category === 'local' ? photo.location_id ?? photo.st_location ?? ''
+    // (a dissolved location's photo goes to where its station is now)
+    : category === 'local'
+      ? (photo.location_id && (photo.location_id === photo.st_location || photo.location_id === photo.st_area)
+        ? photo.location_id : photo.st_location ?? '')
     : photo.station_id;
   if (!target || target.length > 80) return fail(category === 'local' ? 'other_place' : 'bad_target', 400);
   const place = await resolve(env, category, target, photo);
@@ -155,10 +158,14 @@ export async function movePhoto(
     return fail('unchanged', 409);
   }
 
-  // 1. The main photos it leaves.
+  // 1. The main photos it leaves. Never a dissolved location's: its static
+  // link keeps the last main photo it had, since the link never changes, and
+  // nothing else can become its main photo (src/publish.ts).
   const keep = photo.status === 'published' ? mainTargets(to) : [];
-  const { results: live } = await db(env).prepare('SELECT target FROM selections WHERE photo_id = ? AND lost_at IS NULL')
-    .bind(id).all<{ target: string }>();
+  const { results: live } = await db(env).prepare(
+    `SELECT sel.target FROM selections sel LEFT JOIN locations l ON l.id = sel.target
+      WHERE sel.photo_id = ? AND sel.lost_at IS NULL AND (l.status IS NULL OR l.status <> 'dissolved')`,
+  ).bind(id).all<{ target: string }>();
   const lost = live.map((r) => r.target).filter((t) => !keep.includes(t));
   const urls = lost.flatMap(pictureUrls);
   const nowIso = now.toISOString();

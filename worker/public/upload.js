@@ -1,5 +1,5 @@
 // Upload page: open the photos (JPEG or HEIC, one or several), read their
-// EXIF, suggest the station (from the GPS, a map or a search), look for faces and let the person mark faces and
+// EXIF, ask what the photo shows (its category), suggest the station (from the GPS, a map or a search), look for faces and let the person mark faces and
 // number plates, and re-encode each photo without metadata.
 // Everything that touches the photo runs on the device; the only requests
 // are station lookups on our own API, with the GPS rounded to about 100 m
@@ -32,7 +32,8 @@ function init(form, M) {
 
   const photo = $('photo');
   const photoStatus = $('photo-status');
-  const sections = ['step-station', 'step-blur', 'step-send'].map($);
+  const sections = ['step-category', 'step-station', 'step-blur', 'step-send'].map($);
+  const categoryList = $('category-list');
   const stationIntro = $('station-intro');
   const stationsBox = $('stations');
   const stationList = $('station-list');
@@ -42,6 +43,8 @@ function init(form, M) {
   const targetList = $('target-list');
   const targetNote = $('target-note');
   const targetLink = $('target-link');
+  const targetSummary = $('target-summary');
+  const targetEffect = $('target-effect');
   const preview = $('preview');
   const zonesEl = $('zones');
   const drawButton = $('draw');
@@ -65,11 +68,16 @@ function init(form, M) {
   /** Areas to blur, as fractions of the image: { x, y, w, h, on }. */
   let zones = [];
   let station = null;
+  // The station's details are in: its sockets are listed.
+  let stationReady = false;
+  // What the photo shows (src/categories.ts): posto, tomada or chapa. The
+  // server takes the three fields it always took: station, target (the
+  // station or a socket's code) and kind ('plate' for a rating plate).
+  let category = null;
+  // The station has sockets, but none with an EVSE code to link to.
+  let noSockets = false;
   let target = null;
-  // What the photo shows: 'photo' (the station or a socket) or 'plate' (a charger's rating plate).
   let kind = 'photo';
-  // The radio value of the rating plate choice (never a station id or EVSE code).
-  const PLATE = '-plate';
   // ?tomada=: the socket to pick once the preset station is listed (first photo only).
   let wantSocket = M.presetSocket;
   let lookup = 0;
@@ -181,6 +189,9 @@ function init(form, M) {
     meta = null;
     zones = [];
     station = null;
+    stationReady = false;
+    category = null;
+    for (const i of categoryList.querySelectorAll('input')) i.checked = false;
     target = null;
     kind = 'photo';
     detectRun++;
@@ -193,6 +204,8 @@ function init(form, M) {
     stationList.replaceChildren();
     targetsBox.hidden = true;
     targetList.replaceChildren();
+    targetSummary.hidden = true;
+    say(targetNote, '');
     zonesEl.replaceChildren();
     say(stationIntro, '');
     say(sendStatus, '');
@@ -295,9 +308,9 @@ function init(form, M) {
 
   async function pickStation(id) {
     station = id;
-    target = null;
+    stationReady = false;
     const mine = ++lookup;
-    targetsBox.hidden = true;
+    applyTarget();
     let s;
     try {
       s = await api(`/api/v1/stations/${encodeURIComponent(id)}`);
@@ -314,33 +327,45 @@ function init(form, M) {
     // the power and the EVSE code of its sticker to tell them apart.
     const points = s.points ?? [];
     const sockets = points.map((p, i) => ({ ...p, n: i + 1 })).filter((p) => p.compact);
-    targetList.replaceChildren(
-      choice('target', s.id, [el('span', {}, M.general)]),
-      ...sockets.map((p) => choice('target', p.compact, [
-        el('span', {}, fill(M.socket, { n: p.n })),
-        el('span', { className: 'meta' }, [p.connector, p.kw ? `${km.format(p.kw)} kW` : null].filter(Boolean).join(' · ')),
-        el('span', { className: 'meta mono' }, p.evse),
-      ])),
-      choice('target', PLATE, [el('span', {}, M.plate), el('span', { className: 'meta' }, M.plateMeta)]),
-    );
-    say(targetNote, sockets.length === 0 && points.length > 0 ? M.noEvse : '');
-    // No default: the person says what the photo shows (the station, a
-    // socket or a rating plate). A link from a socket (?tomada=) picks that one.
+    targetList.replaceChildren(...sockets.map((p) => choice('target', p.compact, [
+      el('span', {}, fill(M.socket, { n: p.n })),
+      el('span', { className: 'meta' }, [p.connector, p.kw ? `${km.format(p.kw)} kW` : null].filter(Boolean).join(' · ')),
+      el('span', { className: 'meta mono' }, p.evse),
+    ])));
+    noSockets = sockets.length === 0 && points.length > 0;
+    // A link from a socket (?tomada=) picks that socket, and so the category.
     const wanted = wantSocket && sockets.find((p) => p.compact === wantSocket);
     wantSocket = null;
-    const pick = wanted ? wanted.compact : null;
-    if (pick) targetList.querySelector(`input[value="${CSS.escape(pick)}"]`).checked = true;
-    setTarget(pick);
-    targetsBox.hidden = false;
+    if (wanted) {
+      targetList.querySelector(`input[value="${CSS.escape(wanted.compact)}"]`).checked = true;
+      categoryList.querySelector('input[value="tomada"]').checked = true;
+      category = 'tomada';
+    }
+    stationReady = true;
+    applyTarget();
   }
 
-  targetList.addEventListener('change', (e) => setTarget(e.target.value));
+  // No default category: the person says what the photo shows.
+  categoryList.addEventListener('change', (e) => {
+    category = e.target.value;
+    applyTarget();
+  });
+  targetList.addEventListener('change', applyTarget);
 
-  function setTarget(value) {
+  // The three fields the server takes, from the category, the station and,
+  // for a socket, the one checked.
+  function applyTarget() {
+    const ready = Boolean(category && station && stationReady);
+    const socket = targetList.querySelector('input:checked')?.value ?? null;
+    kind = category === 'chapa' ? 'plate' : 'photo';
+    target = !ready ? null : category === 'tomada' ? socket : station;
+    targetsBox.hidden = !(ready && category === 'tomada' && targetList.children.length);
+    say(targetNote, ready && category === 'tomada' && noSockets ? M.noEvse : '');
+    targetSummary.hidden = !ready;
+    if (!ready) return;
+    say(targetEffect, M.effects[category]);
     // A rating plate goes on the station, in its own gallery: no static link.
-    kind = value === PLATE ? 'plate' : 'photo';
-    target = value === PLATE ? station : value;
-    say(targetLink, !target ? '' : kind === 'plate' ? M.plateNoLink : `${M.host}/${target}.jpg`);
+    say(targetLink, category === 'chapa' ? M.plateNoLink : target ? `${M.host}/${target}.jpg` : '');
   }
 
   function el(tag, props, children) {
@@ -535,12 +560,15 @@ function init(form, M) {
     // One photo, one upload: a second click would send a re-encoded copy.
     if (sent) return say(sendStatus, M.sent);
     if (!target) {
-      if (station) {
+      if (!category) {
         say(sendStatus, M.chooseTarget);
-        targetList.querySelector('input')?.focus();
-      } else {
+        categoryList.querySelector('input')?.focus();
+      } else if (!station) {
         say(sendStatus, M.chooseStation);
         searchInput.focus();
+      } else {
+        say(sendStatus, M.chooseSocket);
+        targetList.querySelector('input')?.focus();
       }
       return;
     }

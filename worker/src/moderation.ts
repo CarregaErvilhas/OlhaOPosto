@@ -8,6 +8,11 @@
 // Reject: the upload set is deleted on Panoramax, the staging copies are
 // deleted, and the row turns `removed` (the privacy policy promises both).
 //
+// Before approving, the moderator can change the category or the socket
+// (src/categories.ts): the approve form carries them, and a change goes
+// through movePhoto first (src/move.ts). Moving, then approving: the
+// approval publishes the photo where it now is.
+//
 // approved_by/approved_at record who decided and when, for either outcome.
 // Every decision is a compare-and-set on status = 'pending', so two
 // moderators on the same photo cannot both act on it.
@@ -20,6 +25,8 @@ import { publishMain } from './publish.ts';
 import { awardApproval, type PointsDb } from './points.ts';
 import { cleanNote, isReason, reasonOptions, type Reason } from './reasons.ts';
 import { lostSectionFor } from './mains.ts';
+import { CATEGORY, MOVABLE, categoryIcon, categoryOf, categorySql, isMovable, type Movable } from './categories.ts';
+import { movePhoto } from './move.ts';
 
 export const decisionsPath = (lang: Lang) => (lang === 'pt' ? '/admin/decisoes' : '/en/admin/decisions');
 export const queuePath = (lang: Lang) => (lang === 'pt' ? '/admin/fila' : '/en/admin/queue');
@@ -32,6 +39,8 @@ export const canModerate = (role: string) => role === 'moderator' || role === 'a
 
 export { FAR_M };
 const QUEUE_LIMIT = 50;
+// movePhoto errors the queue explains; the rest show as move_failed.
+const MOVE_SHOWN = new Set(['unavailable', 'bad_target', 'other_place', 'ambiguous_target']);
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -58,7 +67,17 @@ const T = {
     building: 'Posto em construção: numa obra há trabalhadores e carrinhas com o nome da empresa. Vê as caras e os letreiros com atenção antes de aprovar.',
     station: 'Posto',
     socket: 'Tomada',
-    plate: 'Chapa (placa de características): vai para a galeria das chapas, nunca é a principal',
+    category: 'Categoria',
+    socketPick: 'Tomada',
+    effect: 'O que muda',
+    keep: 'Fica como está.',
+    change: 'Passa de {from} a {to}.',
+    socketChange: 'Muda de tomada.',
+    approveAs: 'Mudar para {name} e aprovar',
+    keys: 'Atalhos na foto com o foco: 1 Posto, 2 Tomada, 3 Chapa.',
+    filter: 'Filtrar por categoria',
+    all: 'Todas',
+    moved: (name: string) => `Categoria mudada para ${name}.`,
     sentBy: 'Enviada por',
     sentAt: 'Enviada em',
     takenAt: 'Tirada em',
@@ -81,6 +100,12 @@ const T = {
       bad: 'Pedido inválido.',
       reason: 'Escolhe o motivo da recusa.',
       publish: 'Mas a cópia para o link estático falhou; a próxima aprovação deste posto tenta outra vez.',
+      move_unavailable: 'A base de dados não aceita escritas neste momento (o limite diário). Nada mudou; tenta mais tarde.',
+      move_bad_target: 'Essa tomada já não está no NAP. Nada mudou.',
+      move_other_place: 'Esse alvo é de outro sítio. Nada mudou.',
+      move_ambiguous_target: 'Esse código de tomada está em vários postos. Nada mudou; muda-a pela API ou pelo MCP, com o posto.',
+      move_failed: 'Não foi possível mudar a categoria. Nada mudou.',
+      moved_panoramax: 'A categoria mudou, mas o Panoramax não respondeu: a foto continua na fila, por aprovar.',
     } as Record<string, string>,
     forbidden: 'Esta página é só para moderadores e administradores.',
     back: 'Voltar à conta',
@@ -93,7 +118,17 @@ const T = {
     building: 'Station under construction: building sites have workers, and vans with the company name. Check faces and lettering carefully before approving.',
     station: 'Station',
     socket: 'Socket',
-    plate: 'Rating plate: goes to the rating plates gallery, never the main photo',
+    category: 'Category',
+    socketPick: 'Socket',
+    effect: 'What changes',
+    keep: 'It stays as it is.',
+    change: 'From {from} to {to}.',
+    socketChange: 'Another socket.',
+    approveAs: 'Change to {name} and approve',
+    keys: 'Shortcuts on the focused photo: 1 Station, 2 Socket, 3 Plate.',
+    filter: 'Filter by category',
+    all: 'All',
+    moved: (name: string) => `Category changed to ${name}.`,
     sentBy: 'Sent by',
     sentAt: 'Sent on',
     takenAt: 'Taken on',
@@ -116,6 +151,12 @@ const T = {
       bad: 'Invalid request.',
       reason: 'Choose the reason for refusing.',
       publish: 'But copying it to the static link failed; the next approval for this station tries again.',
+      move_unavailable: 'The database is not taking writes right now (the daily limit). Nothing changed; try later.',
+      move_bad_target: 'That socket is no longer in the NAP. Nothing changed.',
+      move_other_place: 'That target is somewhere else. Nothing changed.',
+      move_ambiguous_target: 'That socket code is on several stations. Nothing changed; move it through the API or the MCP, with the station.',
+      move_failed: 'Couldn’t change the category. Nothing changed.',
+      moved_panoramax: 'The category changed, but Panoramax did not answer: the photo is still in the queue, not approved.',
     } as Record<string, string>,
     forbidden: 'This page is only for moderators and admins.',
     back: 'Back to account',
@@ -140,7 +181,47 @@ export interface QueueRow {
   station_source?: string;
 }
 
-function card(lang: Lang, r: QueueRow): string {
+// A socket of a queued photo's station, for the category's socket choice.
+export interface QueueSocket {
+  station_id: string;
+  evse_compact: string;
+  evse_id: string | null;
+  connector: string | null;
+  max_kw: number | null;
+}
+
+const fill = (s: string, vars: Record<string, string>) => s.replace(/\{(\w+)\}/g, (_, k: string) => vars[k] ?? '');
+
+// The approve form: the category (and, for a socket, which one) with the
+// photo's own checked. public/moderation.js keeps «O que muda» and the
+// button's words in step with the choice, and adds the 1–3 shortcuts;
+// without it the form still sends the choice.
+function approveForm(lang: Lang, r: QueueRow, sockets: QueueSocket[]): string {
+  const t = T[lang];
+  const cur = categoryOf(r) as Movable;
+  const id = esc(r.id);
+  const known = sockets.some((x) => x.evse_compact === r.evse_compact);
+  const options = [
+    ...(r.evse_compact && !known ? [`<option value="${esc(r.evse_compact)}" selected>${esc(r.evse_compact)}</option>`] : []),
+    ...sockets.map((x) => `<option value="${esc(x.evse_compact)}"${x.evse_compact === r.evse_compact ? ' selected' : ''}>` +
+      esc([x.evse_id ?? x.evse_compact, x.connector, x.max_kw ? `${x.max_kw} kW` : null].filter(Boolean).join(' · ')) + '</option>'),
+  ];
+  const cards = MOVABLE.map((c, i) => {
+    const off = c === 'tomada' && options.length === 0;
+    return `<label class="choice cat-card"><input type="radio" name="category" value="${c}"${c === cur ? ' checked' : ''}${off ? ' disabled' : ''}>` +
+      `${categoryIcon(c, CATEGORY[c].colour)}<span class="choice-text"><strong>${CATEGORY[c].name[lang]}</strong> <kbd>${i + 1}</kbd></span></label>`;
+  }).join('');
+  return `<form method="post" action="${DECIDE_ACTION}" class="approve-form" data-category="${cur}" data-socket="${esc(r.evse_compact ?? '')}">` +
+    `<input type="hidden" name="photo" value="${id}">` +
+    `<input type="hidden" name="action" value="approve">` +
+    `<input type="hidden" name="lang" value="${lang}">` +
+    `<fieldset class="queue-cat"><legend>${t.category}</legend><div class="choices cat-cards">${cards}</div></fieldset>` +
+    (options.length ? `<p class="queue-socket"><label for="socket-${id}">${t.socketPick}</label> <select id="socket-${id}" name="socket">${options.join('')}</select></p>` : '') +
+    `<div class="target-summary"><p><strong>${t.effect}:</strong> <span data-effect>${t.keep} ${CATEGORY[cur].effect[lang]}</span></p></div>` +
+    `<button type="submit" class="button" data-approve>${t.approve}</button></form>`;
+}
+
+function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = []): string {
   const t = T[lang];
   const building = r.station_source === 'osm' ? `<p class="notice">${t.building}</p>` : '';
   const warn = building + (r.distance_m === null
@@ -152,21 +233,17 @@ function card(lang: Lang, r: QueueRow): string {
     ? `<a href="https://www.openstreetmap.org/?mlat=${r.exif_lat}&amp;mlon=${r.exif_lon}#map=19/${r.exif_lat}/${r.exif_lon}" target="_blank" rel="noopener">${r.exif_lat.toFixed(5)}, ${r.exif_lon.toFixed(5)}</a>`
     : '—';
   const img = `${STAGING_PREFIX}${encodeURIComponent(r.id)}/`;
-  const decide = (action: 'approve', cls: string) =>
-    `<form method="post" action="${DECIDE_ACTION}">` +
-    `<input type="hidden" name="photo" value="${esc(r.id)}">` +
-    `<input type="hidden" name="action" value="${action}">` +
-    `<input type="hidden" name="lang" value="${lang}">` +
-    `<button type="submit" class="${cls}">${t[action]}</button></form>`;
-  return `<article class="queue-item">
+  const cat = categoryOf(r);
+  // tabindex: a click anywhere on the card gives it the focus the shortcuts act on.
+  return `<article class="queue-item" tabindex="-1">
 <a href="${img}main.jpg" target="_blank" rel="noopener"><img src="${img}thumb.jpg" alt="" loading="lazy"></a>
 <div>
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.station_id)}" target="_blank" rel="noopener">${esc(r.station_name ?? r.station_id)}</a> <span class="muted">${esc(r.station_id)}${r.operator ? ` · ${esc(r.operator)}` : ''}</span></p>
-${r.evse_compact ? `<p><strong>${t.socket}:</strong> ${esc(r.evse_compact)}</p>` : ''}${r.kind === 'plate' ? `<p><span class="chip">${t.plate}</span></p>` : ''}
+<p><span class="chip">${categoryIcon(cat, CATEGORY[cat].colour)} ${CATEGORY[cat].name[lang]}</span>${r.evse_compact ? ` <strong>${t.socket}:</strong> ${esc(r.evse_compact)}` : ''}</p>
 <p><strong>${t.sentBy}:</strong> <span lang="">${esc(r.credit ?? '—')}</span> · <strong>${t.sentAt}:</strong> ${esc(r.created_at.slice(0, 16).replace('T', ' '))}</p>
 <p><strong>${t.takenAt}:</strong> ${esc(r.taken_at ? r.taken_at.slice(0, 16).replace('T', ' ') : t.unknown)} · <strong>${t.gps}:</strong> ${gps}</p>
 ${warn}
-<div class="queue-actions">${decide('approve', 'button')}</div>
+<div class="queue-actions">${approveForm(lang, r, sockets)}</div>
 <form method="post" action="${DECIDE_ACTION}" class="reject-form">
 <input type="hidden" name="photo" value="${esc(r.id)}">
 <input type="hidden" name="action" value="reject">
@@ -180,17 +257,52 @@ ${warn}
 </article>`;
 }
 
-export function queuePage(lang: Lang, rows: QueueRow[], p: { ok?: string; error?: string; lost?: string }): string {
+// ?categoria=posto|tomada|chapa: the queue of one category.
+export const queueFilter = (v: string | null): Movable | null => (isMovable(v) ? v : null);
+
+export interface QueueView {
+  ok?: string;
+  error?: string;
+  lost?: string;
+  // The category just moved to (?mudou=), for the notice.
+  moved?: string | null;
+  filter?: Movable | null;
+  // Pending photos per category, for the filter.
+  counts?: Partial<Record<Movable, number>>;
+  sockets?: QueueSocket[];
+}
+
+function filterNav(lang: Lang, filter: Movable | null, counts: Partial<Record<Movable, number>>): string {
+  const t = T[lang];
+  const total = MOVABLE.reduce((n, c) => n + (counts[c] ?? 0), 0);
+  const link = (c: Movable | null, label: string, n: number) =>
+    `<a class="chip${c === filter ? ' ok' : ''}" href="${queuePath(lang)}${c ? `?categoria=${c}` : ''}"${c === filter ? ' aria-current="page"' : ''}>${label} (${n})</a>`;
+  return `<nav class="chips" aria-label="${esc(t.filter)}">${link(null, t.all, total)}` +
+    MOVABLE.map((c) => link(c, CATEGORY[c].name[lang], counts[c] ?? 0)).join('') + '</nav>';
+}
+
+export function queuePage(lang: Lang, rows: QueueRow[], p: QueueView): string {
   const t = T[lang];
   const parts = [`<h1>${t.title}</h1>`];
+  const moved = p.moved && isMovable(p.moved) ? t.moved(CATEGORY[p.moved].name[lang]) : '';
   const ok = p.ok ? t.ok[p.ok] : undefined;
-  if (ok) parts.push(`<p class="notice" role="status">${ok}</p>`);
+  if (ok || moved) parts.push(`<p class="notice" role="status">${[moved, ok].filter(Boolean).join(' ')}</p>`);
   const err = p.error ? t.errors[p.error] : undefined;
   if (err) parts.push(`<p class="notice" role="alert">${esc(err)}</p>`);
   parts.push(`<p>${t.intro}</p>`);
+  if (p.counts) parts.push(filterNav(lang, p.filter ?? null, p.counts));
   if (rows.length === 0) parts.push(`<p>${t.empty}</p>`);
   else {
-    parts.push(rows.map((r) => card(lang, r)).join('\n'));
+    const msg = {
+      order: MOVABLE,
+      names: Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].name[lang]])),
+      effects: Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].effect[lang]])),
+      keep: t.keep, change: t.change, socketChange: t.socketChange, approve: t.approve, approveAs: t.approveAs,
+    };
+    parts.push(`<script type="application/json" id="queue-msg">${JSON.stringify(msg).replace(/</g, '\\u003c')}</script>`);
+    parts.push(`<p class="hint">${t.keys}</p>`);
+    const sockets = p.sockets ?? [];
+    parts.push(rows.map((r) => card(lang, r, sockets.filter((x) => x.station_id === r.station_id))).join('\n'));
     if (rows.length >= QUEUE_LIMIT) parts.push(`<p class="muted">${t.more(QUEUE_LIMIT)}</p>`);
   }
   // Targets that lost their main photo, to choose the next one (src/mains.ts).
@@ -202,6 +314,7 @@ export function queuePage(lang: Lang, rows: QueueRow[], p: { ok?: string; error?
     description: t.title,
     noindex: true,
     switchTo: { pt: queuePath('pt'), en: queuePath('en') },
+    module: rows.length ? '/moderation.js' : undefined,
     body: parts.join('\n'),
   });
 }
@@ -231,18 +344,38 @@ export async function queueHtml(lang: Lang, request: Request, env: PhotoEnv, hea
   const user = await currentUser(request, env).catch(() => null);
   if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(queuePath(lang))}`);
   if (!canModerate(user.role)) return page(lang, forbiddenPage(lang), 403, headers);
+  const url = new URL(request.url);
+  const filter = queueFilter(url.searchParams.get('categoria'));
+  // D1 Free counts rows read: all three read only the pending photos (the
+  // photos_status_created index) and, for the sockets, those stations' points
+  // (the evses primary key starts with station_id).
   const { results } = await db(env).prepare(
     `SELECT p.id, p.station_id, s.name AS station_name, s.operator, p.evse_compact, p.kind, p.credit,
             p.taken_at, p.exif_lat, p.exif_lon, p.distance_m, p.created_at, s.status AS station_status, s.source AS station_source
        FROM photos p JOIN stations s ON s.id = p.station_id
-      WHERE p.status = 'pending'
+      WHERE p.status = 'pending'${filter ? ` AND ${categorySql('p')} = ?` : ''}
       ORDER BY p.created_at
       LIMIT ${QUEUE_LIMIT}`,
-  ).all<QueueRow>();
-  const url = new URL(request.url);
+  ).bind(...(filter ? [filter] : [])).all<QueueRow>();
+  const { results: byCategory } = await db(env).prepare(
+    `SELECT ${categorySql('p')} AS category, COUNT(*) AS n FROM photos p WHERE p.status = 'pending' GROUP BY 1`,
+  ).all<{ category: Movable; n: number }>();
+  const rows = results ?? [];
+  const stations = [...new Set(rows.map((r) => r.station_id))];
+  const sockets = stations.length
+    ? (await db(env).prepare(
+      `SELECT station_id, evse_compact, evse_id, connector, max_kw FROM evses
+        WHERE station_id IN (${stations.map(() => '?').join(', ')}) AND COALESCE(evse_compact, '') <> ''
+        ORDER BY station_id, point_id`,
+    ).bind(...stations).all<QueueSocket>()).results ?? []
+    : [];
   const lost = await lostSectionFor(lang, env, request, 'queue');
-  return page(lang, queuePage(lang, results ?? [], {
+  return page(lang, queuePage(lang, rows, {
     lost,
+    filter,
+    counts: Object.fromEntries((byCategory ?? []).map((r) => [r.category, r.n])),
+    sockets,
+    moved: url.searchParams.get('mudou'),
     ok: url.searchParams.get('ok') ?? undefined,
     error: url.searchParams.get('erro') ?? undefined,
   }), 200, headers);
@@ -285,8 +418,8 @@ export async function decide(request: Request, env: PhotoEnv, fetcher: Fetch = f
   if (!env.PANORAMAX_TOKEN) return back('erro=closed');
 
   const photo = await db(env).prepare(
-    `SELECT panoramax_set, station_id, evse_compact FROM photos WHERE id = ? AND status = 'pending'`,
-  ).bind(id).first<{ panoramax_set: string | null; station_id: string; evse_compact: string | null }>();
+    `SELECT panoramax_set, station_id, evse_compact, kind FROM photos WHERE id = ? AND status = 'pending'`,
+  ).bind(id).first<{ panoramax_set: string | null; station_id: string; evse_compact: string | null; kind?: string | null }>();
   if (!photo) return back('erro=stale');
   if (action === 'reject') {
     const reason = form.get('reason');
@@ -295,33 +428,50 @@ export async function decide(request: Request, env: PhotoEnv, fetcher: Fetch = f
     return back(r === true ? 'ok=reject' : `erro=${r}`);
   }
 
+  // A new category or socket first (src/move.ts). A move that fails stops
+  // here, before anything is approved.
+  let moved: Movable | null = null;
+  const category = form.get('category');
+  if (isMovable(category)) {
+    const socket = form.get('socket');
+    const target = category === 'tomada' ? (typeof socket === 'string' ? socket : '') : photo.station_id;
+    const same = category === categoryOf(photo) && (category !== 'tomada' || target === photo.evse_compact);
+    if (!same) {
+      const m = await movePhoto(env, user, id, { category, target }, fetcher, now);
+      if ('error' in m) return back(`erro=move_${MOVE_SHOWN.has(m.error) ? m.error : 'failed'}`);
+      moved = category;
+    }
+  }
+  const done = (q: string) => back(moved ? `mudou=${moved}&${q}` : q);
+
   const base = env.PANORAMAX_URL ?? PANORAMAX_URL;
   const headers = { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto' };
   const set = photo.panoramax_set ? `${base}/api/upload_sets/${encodeURIComponent(photo.panoramax_set)}` : null;
+  const panoramaxDown = moved ? 'erro=moved_panoramax' : 'erro=panoramax';
 
-  if (!set) return back('erro=panoramax');
+  if (!set) return done(panoramaxDown);
   const r = await fetcher(set, {
     method: 'PATCH',
     headers: { ...headers, 'content-type': 'application/json' },
     body: JSON.stringify({ visibility: 'anyone' }),
   }).catch(() => null);
-  if (!r?.ok) return back('erro=panoramax');
+  if (!r?.ok) return done(panoramaxDown);
 
   const res = await db(env).prepare(
     `UPDATE photos SET status = 'published', approved_by = ?, approved_at = ? WHERE id = ? AND status = 'pending'`,
   ).bind(user.id, now.toISOString(), id).run();
-  if (res.meta.changes !== 1) return back('erro=stale');
+  if (res.meta.changes !== 1) return done('erro=stale');
   // Points go to the author, not to the moderator (src/points.ts).
   await awardApproval(env.DB as unknown as PointsDb, id, now).catch(() => []);
   // Main photo of its socket and station when they have none (src/publish.ts).
   // The approval stands either way; a failed publish only loses the link.
   try {
     const targets = await publishMain(env, id, user.id, fetcher, now);
-    if (targets.length) return back('ok=main');
+    if (targets.length) return done('ok=main');
   } catch {
-    return back('ok=approve&erro=publish');
+    return done('ok=approve&erro=publish');
   }
-  return back('ok=approve');
+  return done('ok=approve');
 }
 
 // Reject one pending photo: its upload set deleted on Panoramax, the staging

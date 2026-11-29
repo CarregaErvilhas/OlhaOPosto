@@ -1,6 +1,8 @@
 // Why a photo was refused (Docs/arquitetura.md, *Moderação*): a fixed list of
 // codes, shown to the author on their uploads page and chosen by the
 // moderator in the queue. The codes are the CHECK in migration 0016.
+// wrong_station is for a photo of somewhere else: a wrong category or socket
+// of the right place is moved (src/move.ts), not refused.
 import type { Lang } from './pages.ts';
 
 export const REASONS = ['wrong_station', 'privacy', 'quality', 'duplicate', 'advertising', 'other'] as const;
@@ -11,7 +13,7 @@ export const isReason = (v: unknown): v is Reason => typeof v === 'string' && (R
 // In plain words, for the author. «other» says to read the note, if any.
 export const REASON_TEXT: Record<Lang, Record<Reason, string>> = {
   pt: {
-    wrong_station: 'Não é deste posto ou tomada',
+    wrong_station: 'É de outro sítio, não deste posto',
     privacy: 'Mostra dados pessoais (caras, matrículas, casas)',
     quality: 'Qualidade fraca (desfocada, escura ou cortada)',
     duplicate: 'Já temos uma foto igual ou muito parecida',
@@ -19,7 +21,7 @@ export const REASON_TEXT: Record<Lang, Record<Reason, string>> = {
     other: 'Outro motivo',
   },
   en: {
-    wrong_station: 'Not of this station or socket',
+    wrong_station: 'Of another place, not this station',
     privacy: 'Shows personal data (faces, number plates, homes)',
     quality: 'Poor quality (blurry, dark or cropped)',
     duplicate: 'We already have the same or a very similar photo',

@@ -133,23 +133,11 @@ O import, a tabela `locations`, a página `/locais/{id}`, a API e o `get_locatio
 
 ## Categorias das fotos
 
-A lista (`src/categories.ts`), a categoria em cada foto da API e do MCP, e o `movePhoto` (`PATCH /api/v1/photos/{id}`, MCP `move_photo`, histórico, «Categoria corrigida») já estão feitos ([`arquitetura.md`](arquitetura.md#categorias-das-fotos)). A categoria não é uma coluna: vem de `kind` e `evse_compact`. Falta:
+A lista (`src/categories.ts`), a categoria em cada foto da API e do MCP, o `movePhoto` (`PATCH /api/v1/photos/{id}`, MCP `move_photo`, histórico, «Categoria corrigida»), os cartões do envio e a categoria na fila de moderação já estão feitos ([`arquitetura.md`](arquitetura.md#categorias-das-fotos)). A categoria não é uma coluna: vem de `kind` e `evse_compact`. Falta:
 
 - **Local:** as colunas `photos.location_id` e `photos.part` (vista geral, entrada ou sinalética), o envio e o `movePhoto` para `local`, o link estático do local e a etiqueta `OlhaOPosto|location` (ver *Locais*). Só a vista geral pode ser principal.
-- **Envio:**
-  - A categoria passa a ser a primeira escolha, em quatro cartões, cada um com ícone, nome e uma frase (`hint` em `src/categories.ts`).
-  - Depois vem «Ligar a», que muda com a categoria:
-    - Local: o hub ou a estação, pelo GPS da foto, e a parte;
-    - Posto: os postos do mais perto para o mais longe;
-    - Tomada: o posto e o código do autocolante;
-    - Chapa: o carregador.
-  - Uma linha no fim diz o que acontece à foto: se pode passar a principal, ou se nunca passa.
-  - «Local» só aparece quando o posto pertence a um hub ou a uma estação.
-- **Fila de moderação:**
-  - Tem um filtro por categoria.
-  - A categoria e o alvo mudam-se antes de aprovar (`movePhoto`), com atalhos de 1 a 4 para a categoria.
-  - Um quadro «O que muda» explica o efeito, e o botão passa a «Mudar para X e aprovar».
-  - O `wrong_station` fica só para fotos de outro sítio.
+- **Envio, com «Local»:** o quarto cartão, que só aparece quando o posto pertence a um hub ou a uma estação; «Ligar a» passa a escolher o hub ou a estação pelo GPS da foto, e a parte.
+- **Fila de moderação:** mover para outro posto do mesmo local (hoje só pela API e pelo MCP; a fila muda a categoria e a tomada dentro do mesmo posto), e o atalho 4 para «Local».
 - **«Fotos de um local ou posto»:** uma página nova de moderação. Mostra as fotos publicadas numa coluna por categoria, com seleção múltipla e «Mover para…». Avisa quando uma das fotos é a principal de algum alvo.
 - **Visitantes:** um «Categoria errada?» na página de crédito (`/p/{id}`), que aparece na moderação com uma bandeira. A política de privacidade muda no mesmo PR, se isto guardar alguma coisa nova.
 

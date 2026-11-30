@@ -205,6 +205,8 @@ function init(form, M) {
     stationReady = false;
     stationLocation = null;
     localCard.hidden = true;
+    // The next photo may never reach applyTarget (no GPS): drop the card now.
+    showLocation(null);
     category = null;
     for (const i of categoryList.querySelectorAll('input')) i.checked = false;
     target = null;
@@ -407,6 +409,9 @@ function init(form, M) {
   /** Location details by id, fetched once per page. */
   const locations = new Map();
   let shownLocation = null;
+  // The location whose details are being fetched: a failed fetch clears it,
+  // so the next call tries again.
+  let loadingLocation = null;
   // Codes of this many prefixes at most; the rest is «+N».
   const CODE_GROUPS = 3;
 
@@ -419,7 +424,7 @@ function init(form, M) {
       locationCard.hidden = true;
       return;
     }
-    if (shownLocation === loc.id && !locationCard.hidden) return;
+    if (shownLocation === loc.id && !locationCard.hidden && (locations.has(loc.id) || loadingLocation === loc.id)) return;
     shownLocation = loc.id;
     say(locationName, loc.name ?? loc.id);
     say(locationMeta, '');
@@ -428,10 +433,13 @@ function init(form, M) {
     locationCard.hidden = false;
     let body = locations.get(loc.id);
     if (!body) {
+      loadingLocation = loc.id;
       try {
         body = await api(`/api/v1/locations/${encodeURIComponent(loc.id)}`);
       } catch {
         return;
+      } finally {
+        if (loadingLocation === loc.id) loadingLocation = null;
       }
       if (body) locations.set(loc.id, body);
     }

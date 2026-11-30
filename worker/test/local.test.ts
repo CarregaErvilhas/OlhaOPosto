@@ -9,6 +9,7 @@ import { tokenHash, type SessionUser } from '../src/auth.ts';
 import { getStation } from '../src/data.ts';
 import worker from '../src/index.ts';
 import { getLocation } from '../src/locations.ts';
+import { getPhoto } from '../src/photoapi.ts';
 import { lostTargets } from '../src/mains.ts';
 import { decide, queueHtml } from '../src/moderation.ts';
 import { movePhoto } from '../src/move.ts';
@@ -90,6 +91,16 @@ test('the station page keeps its own main photo and gallery; the location page s
   const loc = await getLocation(env as never, HUB);
   assert.equal(loc!.main?.photo_id, OVERVIEW);
   assert.deepEqual(loc!.photos.map((p) => [p.id, p.part]), [[ENTRANCE, 'entrance']]);
+});
+
+test('the API gives a location\'s main photo the location\'s static links, never its station\'s', async () => {
+  const w = world();
+  await publishMain(w.env, OVERVIEW, 'mod', w.fetcher, NOW);
+  const { photo } = (await getPhoto(w.env as never, OVERVIEW)) as { photo: Record<string, any> };
+  assert.equal(photo.isMain, true);
+  assert.equal(photo.location, HUB);
+  assert.equal(photo.sizes.thumb.url, `https://pictures.ocarroeletrico.com/${HUB}.thumb.jpg`);
+  assert.equal(photo.sizes.full.url, `https://pictures.ocarroeletrico.com/${HUB}.full.jpg`);
 });
 
 test('points: the first photo of a location counts once for the location, whichever station', async () => {

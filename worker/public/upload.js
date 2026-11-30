@@ -409,9 +409,10 @@ function init(form, M) {
   /** Location details by id, fetched once per page. */
   const locations = new Map();
   let shownLocation = null;
-  // The location whose details are being fetched: a failed fetch clears it,
-  // so the next call tries again.
-  let loadingLocation = null;
+  // Fetches in flight, by location id: going back to a location that is
+  // still loading waits for the same request. A failed one is dropped, so
+  // the next call tries again.
+  const pendingLocations = new Map();
   // Codes of this many prefixes at most; the rest is «+N».
   const CODE_GROUPS = 3;
 
@@ -424,7 +425,7 @@ function init(form, M) {
       locationCard.hidden = true;
       return;
     }
-    if (shownLocation === loc.id && !locationCard.hidden && (locations.has(loc.id) || loadingLocation === loc.id)) return;
+    if (shownLocation === loc.id && !locationCard.hidden && (locations.has(loc.id) || pendingLocations.has(loc.id))) return;
     shownLocation = loc.id;
     say(locationName, loc.name ?? loc.id);
     say(locationMeta, '');
@@ -433,13 +434,15 @@ function init(form, M) {
     locationCard.hidden = false;
     let body = locations.get(loc.id);
     if (!body) {
-      loadingLocation = loc.id;
+      let request = pendingLocations.get(loc.id);
+      if (!request) {
+        request = api(`/api/v1/locations/${encodeURIComponent(loc.id)}`).finally(() => pendingLocations.delete(loc.id));
+        pendingLocations.set(loc.id, request);
+      }
       try {
-        body = await api(`/api/v1/locations/${encodeURIComponent(loc.id)}`);
+        body = await request;
       } catch {
         return;
-      } finally {
-        if (loadingLocation === loc.id) loadingLocation = null;
       }
       if (body) locations.set(loc.id, body);
     }

@@ -11,9 +11,8 @@ Este documento só tem o que ainda não existe. O que já está a funcionar (ser
 2. **O site para pessoas.** Falta:
 - detetor de matrículas no browser (ver *Desfocagem*);
 - confirmar num iPhone que o GPS de uma foto HEIC chega à página (o seletor do iOS pode converter para JPEG e tirar o GPS) e o tempo de CPU do envio em produção;
-- o `charger_photos.py` do NAP dashboard a perguntar também ao nosso Panoramax;
 - entrada na federação, depois da conversa com a comunidade;
-3. **Bot e agentes.** Bot do OSM (depois da aprovação da comunidade) e o `photos.json` lido pelo NAP dashboard e pelo ohmigo.
+3. **Bot e agentes.** Bot do OSM (depois da aprovação da comunidade).
 4. **Desfocagem no servidor**, quando houver uma GPU a um custo razoável.
 
 ## Panoramax: etiquetas e federação
@@ -63,17 +62,13 @@ Outras alternativas a procurar: convidar o autor a reenviar a foto pelo olh'o'po
 - desligado até a comunidade aprovar. A aprovação não é opcional: sem ela, a conta pode ser bloqueada e as edições revertidas. Por isso a conversa começa já na fase 1.
 - **Manual** (feito, `arquitetura.md`, *Links estáticos*): a página do posto e a página de crédito da foto principal oferecem o link para o iD e a etiqueta, sem precisar de aprovação nenhuma.
 
-## Ligação ao NAP dashboard e ao ohmigo
-
-Na fase 3, o refresh do NAP dashboard lê a exportação `olhaoposto.ocarroeletrico.com/api/v1/photos.json` como uma fonte nova do `charger_photos.py`, incluindo as fotos por tomada. As miniaturas continuam a ser copiadas para `/photos/` do próprio site, para o browser de quem lê não pedir nada a terceiros. O ohmigo recebe-as pelo `ohmigo_chargers.json`. Antes disso, as fotos do olh'o'posto podem chegar pelo OSM (`panoramax=`), mas o `charger_photos.py` só resolve UUIDs pela pesquisa federada (`api.panoramax.xyz`): até o servidor entrar na federação, é preciso que também pergunte a `panoramax.ocarroeletrico.com/api` (tarefa da fase 2).
-
 ## API e llms.txt
 
 A camada de serviço no Worker serve a página, a API REST e o servidor MCP ([`arquitetura.md`](arquitetura.md), *Servidor MCP*), para as regras (validação, licença, desfocagem, moderação) serem as mesmas para pessoas e para agentes: os *handlers* do `src/index.ts` são finos e a lógica está em funções (`src/photoapi.ts`, `src/data.ts`, `src/publish.ts`, `src/takedown.ts`). O que já existe está em [`api.md`](api.md).
 
 ### API REST (`/api/v1`)
 
-Feita, em [`api.md`](api.md) (e em OpenAPI 3.1 em `/api/v1/openapi.json`). Falta ligar o `charger_photos.py` do NAP dashboard ao `photos.json` (ver *Ligação ao NAP dashboard e ao ohmigo*).
+Feita, em [`api.md`](api.md) (e em OpenAPI 3.1 em `/api/v1/openapi.json`).
 
 ### llms.txt
 

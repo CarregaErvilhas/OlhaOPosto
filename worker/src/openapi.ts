@@ -337,7 +337,9 @@ export function openApiSpec() {
           type: 'object',
           description: 'The main photo of a station or socket.',
           properties: {
-            target: str, credit: str, license: { const: LICENSE }, licenseUrl: str,
+            target: str,
+            photoId: { type: 'string', description: 'The photo behind the static link now. The link stays the same when the main photo changes: add `?v=<photoId>` where you show it, so no browser keeps the old photo under the new credit.' },
+            credit: str, license: { const: LICENSE }, licenseUrl: str,
             attribution: { type: 'string', description: 'Text ready to paste next to the photo.' },
             sizes: ref('Sizes'), page: str, panoramax: nstr, report: str,
           },
@@ -354,9 +356,28 @@ export function openApiSpec() {
             successors: { type: 'array', description: 'A dissolved location only: the locations its stations moved to when it was dissolved. Empty otherwise.', items: { type: 'object', properties: { id: str, name: nstr, floor: nstr, page: str, level: { enum: ['hub', 'stationArea'] }, status: { enum: ['active', 'dissolved'] } } } },
             stallsNotInNap: { type: 'integer', description: 'Charging bays OpenStreetMap maps there that the NAP does not publish.' },
             hub: nullable({ type: 'object', properties: { id: str, name: nstr, floor: nstr, page: str } }),
-            stationAreas: { type: 'array', items: { type: 'object', properties: { id: str, name: nstr, floor: nstr, page: str, stations: { type: 'array', items: str } } } },
+            stationAreas: { type: 'array', description: 'A hub\'s station areas, each with its own main photo and other photos, so one request gives the hub\'s photos.', items: { type: 'object', properties: { id: str, name: nstr, floor: nstr, page: str, stations: { type: 'array', items: str }, photo: nullable(ref('LocationPhoto')), photos: { type: 'array', items: ref('LocationOtherPhoto') } } } },
             stations: { type: 'array', items: { type: 'object', properties: { id: str, code: nstr, name: nstr, operator: nstr, municipality: nstr, status: str, sockets: { type: 'integer' }, hasPhoto: { type: 'boolean' }, page: str } } },
+            photo: nullable(ref('LocationPhoto')),
+            photos: { type: 'array', items: ref('LocationOtherPhoto') },
             page: str, updatedAt: str,
+          },
+        },
+        LocationPhoto: {
+          type: 'object',
+          description: 'A location\'s main photo (an overview), behind the static link pictures.ocarroeletrico.com/<location id>.jpg.',
+          properties: {
+            target: str, photoId: str, credit: str, license: { const: LICENSE },
+            attribution: { type: 'string', description: 'Text ready to paste next to the photo.' },
+            sizes: ref('Sizes'), creditPage: str,
+          },
+        },
+        LocationOtherPhoto: {
+          type: 'object',
+          description: 'Another published photo of a location: no static link, the Panoramax thumbnail and the credit page.',
+          properties: {
+            id: str, category: { const: 'local' }, part: str, credit: str, license: { const: LICENSE },
+            attribution: str, page: str, thumb: str,
           },
         },
         Station: {

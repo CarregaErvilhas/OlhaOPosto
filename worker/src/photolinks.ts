@@ -16,6 +16,9 @@ export const reportPath = (target?: string) =>
 
 export interface PhotoLink {
   target: string;
+  // The photo behind the link now: a client adds it to the link (?v=) so a
+  // browser does not keep the old photo under the new credit.
+  photoId?: string;
   credit: string;
   license: typeof LICENSE;
   licenseUrl: string;
@@ -33,12 +36,14 @@ export function photoLink(p: {
   panoramaxId: string | null | undefined;
   lat: number;
   lon: number;
+  photoId?: string | null;
 }): PhotoLink {
   const base = `${PICTURES}/${encodeURIComponent(p.target)}`;
   const credit = p.credit ?? BRAND;
   const anchor = p.target === p.stationId ? '' : socketAnchor(p.target);
   return {
     target: p.target,
+    ...(p.photoId ? { photoId: p.photoId } : {}),
     credit,
     license: LICENSE,
     licenseUrl: LICENSE_URL,

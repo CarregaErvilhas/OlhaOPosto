@@ -27,6 +27,7 @@ import { PANORAMAX_URL, type PhotoEnv } from './photos.ts';
 import { PICTURES, SITE, photoPath } from './pages.ts';
 import { STATION_ID } from './types.ts';
 import { awardRefresh, type PointsDb } from './points.ts';
+import { forgetPhoto } from './placecache.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -147,8 +148,20 @@ async function claim(env: PublishEnv, p: Approved, userId: string, now: string):
 // Publishes an approved photo as main where its targets have none. Returns
 // the targets published. On a failure the claims are released, so the next
 // approval of that target can try again, and the error goes up.
+// Every approval comes through here, also of a photo that becomes no main
+// photo: either way the places that show it forget their cached JSON.
 export async function publishMain(
   env: PublishEnv, photoId: string, userId: string, fetcher: Fetch = fetch, now = new Date(),
+): Promise<string[]> {
+  try {
+    return await publishMainNow(env, photoId, userId, fetcher, now);
+  } finally {
+    await forgetPhoto(env, photoId, fetcher);
+  }
+}
+
+async function publishMainNow(
+  env: PublishEnv, photoId: string, userId: string, fetcher: Fetch, now: Date,
 ): Promise<string[]> {
   if (!env.PICTURES || !env.STAGING) return [];
   const p = await db(env).prepare(
@@ -309,6 +322,9 @@ export async function chooseMain(
     const urls = targets.flatMap(pictureUrls);
     const cacheError = await purge(env, urls, fetcher).catch((err) => String(err));
     if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
+    // The JSON of the places that show it (src/placecache.ts), apart: those
+    // copies expire in minutes, so a failure there is not queued.
+    await forgetPhoto(env, photoId, fetcher);
 
     // +2 for the author when the replaced main photo was over 12 months old.
     // A lost main photo has published_at NULL: filling a gap is no refresh.

@@ -10,6 +10,7 @@ import { tokenHash } from '../src/auth.ts';
 import worker from '../src/index.ts';
 import { CHANGES_SQL } from '../src/locationchanges.ts';
 import { REDRAWN_SQL, confirmRedrawn } from '../src/locationaliases.ts';
+import { placeUrls, placesOfPhoto } from '../src/placecache.ts';
 import { d1 } from './d1.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
@@ -268,6 +269,34 @@ test('the location page shows how to find the chargers apart, and the photos sti
   assert.doesNotMatch(await (await get(db, '/locais/EST-w200')).text(), /Fotos que faltam/);
 });
 
+test('a hub brings its station areas\' photos; a location page previews its overview', async () => {
+  const db = world();
+  importInto(db);
+  db.sql.exec(`INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('ana', 2, 'Ana', 'contributor', 'x', 'x');
+    INSERT INTO photos (id, station_id, location_id, part, uploader_id, panoramax_set, panoramax_id, credit, status, created_at, approved_at) VALUES
+      ('00000000-0000-4000-8000-000000000004', 'EDP-LSB-00001', 'EST-w200', 'overview', 'ana', 's', 'po', 'Ana', 'published', 'x', '2'),
+      ('00000000-0000-4000-8000-000000000005', 'EDP-LSB-00001', 'EST-w200', 'signs', 'ana', 's', 'ps', 'Ana', 'published', 'x', '3');
+    INSERT INTO selections (target, station_id, photo_id, chosen_at, published_at) VALUES
+      ('EST-w200', 'EDP-LSB-00001', '00000000-0000-4000-8000-000000000004', 'x', 'x');`);
+  const hubBody = await (await get(db, '/api/v1/locations/HUB-w100')).json() as Record<string, any>;
+  const zone = hubBody.stationAreas[0];
+  assert.equal(zone.photo.target, 'EST-w200');
+  assert.equal(zone.photo.photoId, '00000000-0000-4000-8000-000000000004');
+  assert.equal(zone.photo.sizes.thumb.url, 'https://pictures.ocarroeletrico.com/EST-w200.thumb.jpg');
+  // The main photo is not repeated among the others.
+  assert.deepEqual(zone.photos.map((p: { id: string }) => p.id), ['00000000-0000-4000-8000-000000000005']);
+  assert.equal(hubBody.photo, null);
+  // The area's own JSON has no areas.
+  const areaBody = await (await get(db, '/api/v1/locations/EST-w200')).json() as Record<string, any>;
+  assert.equal(areaBody.photo.photoId, '00000000-0000-4000-8000-000000000004');
+  assert.deepEqual(areaBody.stationAreas, []);
+  // The overview is the link preview of the location's page; a hub without one keeps the default.
+  const page = await (await get(db, '/locais/EST-w200')).text();
+  assert.match(page, /<meta property="og:image" content="https:\/\/pictures\.ocarroeletrico\.com\/EST-w200\.jpg\?v=00000000">/);
+  assert.match(page, /<meta name="twitter:card" content="summary_large_image">/);
+  assert.match(await (await get(db, '/locais/HUB-w100')).text(), /og:image" content="https:\/\/olhaoposto\.ocarroeletrico\.com\/icon-512\.png"/);
+});
+
 test('a station says where it is; unknown and malformed ids are 404', async () => {
   const db = world();
   importInto(db);
@@ -279,4 +308,19 @@ test('a station says where it is; unknown and malformed ids are 404', async () =
   assert.match(await (await get(db, '/postos/CPW-LSB-00005')).text(), /Fica em <a href="\/locais\/HUB-w100">/);
   assert.equal((await get(db, '/api/v1/locations/HUB-w999')).status, 404);
   assert.equal((await get(db, '/locais/not-an-id')).status, 404);
+});
+
+test('a photo of a station area purges its station, its area and the hub (src/placecache.ts)', async () => {
+  const db = world();
+  importInto(db);
+  db.sql.exec(`INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('ana', 2, 'Ana', 'contributor', 'x', 'x');
+    INSERT INTO photos (id, station_id, location_id, part, uploader_id, panoramax_set, panoramax_id, credit, status, created_at, approved_at) VALUES
+      ('00000000-0000-4000-8000-000000000006', 'EDP-LSB-00001', 'EST-w200', 'overview', 'ana', 's', 'po', 'Ana', 'published', 'x', 'x');`);
+  const env = { DB: db } as never;
+  const urls = placeUrls(await placesOfPhoto(env, '00000000-0000-4000-8000-000000000006'));
+  const memo = (k: string) => `${SITE}/__memo/${encodeURIComponent(k)}`;
+  assert.deepEqual(urls.sort(), [
+    `${SITE}/api/v1/photos.json`, memo('location/EST-w200'), memo('location/HUB-w100'), memo('station/EDP-LSB-00001'),
+  ].sort());
+  assert.deepEqual(placeUrls(await placesOfPhoto(env, 'nope')), [`${SITE}/api/v1/photos.json`]);
 });

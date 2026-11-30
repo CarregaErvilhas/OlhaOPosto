@@ -61,6 +61,9 @@ export interface FoundLocation {
   // A dissolved location: the ones that took over its stations (written by
   // the import when it dissolved it, migrations/0025).
   successors: LocationRow[];
+  // A hub's station areas: the main photo and the other photos of each, so
+  // one request gives a hub with all its photos (the postos site asks live).
+  areaPhotos: Record<string, { main: FoundLocation['main']; photos: LocationPhoto[] }>;
 }
 
 // The location page shows this many of its photos.
@@ -70,6 +73,16 @@ export const locationPath = (lang: Lang, id: string) =>
   (lang === 'pt' ? '/locais/' : '/en/locations/') + encodeURIComponent(id);
 
 const COLS = 'id, level, name, kind, osm_element, hub_id, floor, address, municipality, lat, lon, stalls, status, updated_at';
+
+// A location's main photo (its static link) and its other published photos.
+const MAIN_SQL =
+  `SELECT sel.photo_id, p.credit, p.panoramax_id
+     FROM selections sel JOIN photos p ON p.id = sel.photo_id
+    WHERE sel.target = ? AND sel.published_at IS NOT NULL AND sel.lost_at IS NULL AND p.status = 'published'`;
+const PHOTOS_SQL =
+  `SELECT id, part, credit, panoramax_id FROM photos
+    WHERE location_id = ? AND status = 'published' AND origin = 'olhaoposto' AND panoramax_id IS NOT NULL
+    ORDER BY approved_at DESC, id LIMIT ${PHOTO_LIMIT}`;
 
 export async function getLocation(env: { DB: D1Database }, id: string): Promise<FoundLocation | null> {
   if (!LOCATION_ID.test(id)) return null;
@@ -95,16 +108,8 @@ export async function getLocation(env: { DB: D1Database }, id: string): Promise<
         WHERE s.location_id = ?1 OR s.area_id = ?1
         ORDER BY s.operator, s.id`,
     ).bind(id),
-    env.DB.prepare(
-      `SELECT sel.photo_id, p.credit, p.panoramax_id
-         FROM selections sel JOIN photos p ON p.id = sel.photo_id
-        WHERE sel.target = ? AND sel.published_at IS NOT NULL AND sel.lost_at IS NULL AND p.status = 'published'`,
-    ).bind(id),
-    env.DB.prepare(
-      `SELECT id, part, credit, panoramax_id FROM photos
-        WHERE location_id = ? AND status = 'published' AND origin = 'olhaoposto' AND panoramax_id IS NOT NULL
-        ORDER BY approved_at DESC, id LIMIT ${PHOTO_LIMIT}`,
-    ).bind(id),
+    env.DB.prepare(MAIN_SQL).bind(id),
+    env.DB.prepare(PHOTOS_SQL).bind(id),
     env.DB.prepare(
       `SELECT ${COLS.split(', ').map((c) => `l.${c}`).join(', ')}
          FROM location_successors ls JOIN locations l ON l.id = ls.successor_id
@@ -114,15 +119,40 @@ export async function getLocation(env: { DB: D1Database }, id: string): Promise<
   const l = (loc.results as LocationRow[])[0];
   if (!l) return null;
   const rel = related.results as LocationRow[];
+  const areas = l.level === 'hub' ? rel.filter((r) => r.hub_id === l.id) : [];
+  const mainOf = (rows: unknown[]) => (rows as NonNullable<FoundLocation['main']>[])[0] ?? null;
+  const others = (rows: unknown[], m: FoundLocation['main']) => (rows as LocationPhoto[]).filter((p) => p.id !== m?.photo_id);
+  const own = mainOf(main.results);
   return {
     location: l,
     hub: rel.find((r) => r.id === l.hub_id) ?? null,
-    areas: l.level === 'hub' ? rel.filter((r) => r.hub_id === l.id) : [],
+    areas,
     stations: (stations.results as LocationStation[]).filter(isPublic),
-    main: (main.results as FoundLocation['main'][])[0] ?? null,
-    photos: (photos.results as LocationPhoto[]).filter((p) => p.id !== (main.results as { photo_id: string }[])[0]?.photo_id),
+    main: own,
+    photos: others(photos.results, own),
     successors: successors.results as LocationRow[],
+    areaPhotos: await areaPhotos(env, areas.map((a) => a.id), mainOf, others),
   };
+}
+
+// The photos of a hub's station areas: a second round trip, only for a hub
+// with areas (the same two queries as above, on the same indexes, per area).
+async function areaPhotos(
+  env: { DB: D1Database }, ids: string[],
+  mainOf: (rows: unknown[]) => FoundLocation['main'],
+  others: (rows: unknown[], m: FoundLocation['main']) => LocationPhoto[],
+): Promise<FoundLocation['areaPhotos']> {
+  if (!ids.length) return {};
+  const got = await env.DB.batch(ids.flatMap((id) => [
+    env.DB.prepare(MAIN_SQL).bind(id),
+    env.DB.prepare(PHOTOS_SQL).bind(id),
+  ]));
+  const out: FoundLocation['areaPhotos'] = {};
+  ids.forEach((id, i) => {
+    const m = mainOf(got[2 * i].results);
+    out[id] = { main: m, photos: others(got[2 * i + 1].results, m) };
+  });
+  return out;
 }
 
 // GET /api/v1/locations/{id}, and the MCP tool get_location.
@@ -133,6 +163,26 @@ export function locationBody(f: FoundLocation) {
     status: s.status, sockets: s.sockets, hasPhoto: s.has_photo === 1, page: SITE + stationPath('pt', s.id),
   });
   const area = (a: LocationRow) => ({ id: a.id, name: a.name, floor: a.floor, page: SITE + locationPath('pt', a.id) });
+  // The overview behind the static link pictures.*/<id>.jpg (.thumb, .full).
+  // photoId tells a new main photo from the old one under the same link.
+  const mainBody = (id: string, m: FoundLocation['main']) => (m ? {
+    target: id,
+    photoId: m.photo_id,
+    credit: m.credit ?? BRAND,
+    license: 'CC-BY-SA-4.0',
+    attribution: `© ${m.credit ?? BRAND}, CC BY-SA 4.0, via ${BRAND}`,
+    sizes: {
+      thumb: { url: `${PICTURES}/${id}.thumb.jpg` }, main: { url: `${PICTURES}/${id}.jpg` }, full: { url: `${PICTURES}/${id}.full.jpg` },
+    },
+    creditPage: SITE + photoPath('pt', m.photo_id),
+  } : null);
+  // Its other published photos (the overview, the entrance, the signs).
+  const photosBody = (list: LocationPhoto[]) => list.map((p) => ({
+    id: p.id, category: 'local', part: p.part, credit: p.credit ?? BRAND, license: 'CC-BY-SA-4.0',
+    attribution: `© ${p.credit ?? BRAND}, CC BY-SA 4.0, via ${BRAND}`,
+    page: SITE + photoPath('pt', p.id),
+    thumb: `${PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}/thumb.jpg`,
+  }));
   return {
     id: l.id,
     level: l.level === 'hub' ? 'hub' : 'stationArea',
@@ -150,24 +200,13 @@ export function locationBody(f: FoundLocation) {
     // Charging bays OSM maps there that the NAP does not publish.
     stallsNotInNap: l.stalls,
     hub: f.hub ? area(f.hub) : null,
-    stationAreas: f.areas.map((a) => ({ ...area(a), stations: f.stations.filter((s) => s.area_id === a.id).map((s) => s.id) })),
-    stations: f.stations.map(station),
-    // The overview behind the static link pictures.*/<id>.jpg (.thumb, .full).
-    photo: f.main ? {
-      target: l.id,
-      credit: f.main.credit ?? BRAND,
-      license: 'CC-BY-SA-4.0',
-      attribution: `© ${f.main.credit ?? BRAND}, CC BY-SA 4.0, via ${BRAND}`,
-      sizes: { thumb: { url: `${PICTURES}/${l.id}.thumb.jpg` }, main: { url: `${PICTURES}/${l.id}.jpg` }, full: { url: `${PICTURES}/${l.id}.full.jpg` } },
-      creditPage: SITE + photoPath('pt', f.main.photo_id),
-    } : null,
-    // Its other published photos (the overview, the entrance, the signs).
-    photos: f.photos.map((p) => ({
-      id: p.id, category: 'local', part: p.part, credit: p.credit ?? BRAND, license: 'CC-BY-SA-4.0',
-      attribution: `© ${p.credit ?? BRAND}, CC BY-SA 4.0, via ${BRAND}`,
-      page: SITE + photoPath('pt', p.id),
-      thumb: `${PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}/thumb.jpg`,
+    stationAreas: f.areas.map((a) => ({
+      ...area(a), stations: f.stations.filter((s) => s.area_id === a.id).map((s) => s.id),
+      photo: mainBody(a.id, f.areaPhotos[a.id]?.main ?? null), photos: photosBody(f.areaPhotos[a.id]?.photos ?? []),
     })),
+    stations: f.stations.map(station),
+    photo: mainBody(l.id, f.main),
+    photos: photosBody(f.photos),
     page: SITE + locationPath('pt', l.id),
     updatedAt: l.updated_at,
   };
@@ -369,5 +408,7 @@ ${l.status === 'dissolved' ? dissolvedNotice(lang, f) : ''}<div class="columns">
     noindex: l.status === 'dissolved',
     body,
     script: true,
+    // The overview as the link preview, as a station's page does with its main photo.
+    image: f.main ? { url: shownPicture(l.id, '', f.main.photo_id), alt: `${t.mainAlt(name)} · © ${f.main.credit ?? BRAND}, CC BY-SA 4.0` } : undefined,
   });
 }

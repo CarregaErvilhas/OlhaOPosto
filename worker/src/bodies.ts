@@ -13,7 +13,7 @@ export function stationBody(found: { station: StationRow; points: PointRow[]; ma
   const photo = (target: string | null) => {
     const m = target ? mains[target] : undefined;
     return m && target
-      ? photoLink({ target, stationId: s.id, credit: m.credit, panoramaxId: m.panoramax_id, lat: s.lat, lon: s.lon })
+      ? photoLink({ target, stationId: s.id, credit: m.credit, panoramaxId: m.panoramax_id, lat: s.lat, lon: s.lon, photoId: m.photo_id })
       : null;
   };
   return {
@@ -115,6 +115,8 @@ export function mainPhotoBody(r: MainPhotoRow) {
     full: `${base}.full.jpg`,
     page: `${SITE}${stationPath('pt', r.station_id)}${anchor}`,
     panoramax: r.panoramax_id,
+    // The photo behind the link now (it changes when the main photo does).
+    photoId: r.photo_id,
     publishedAt: r.published_at,
   };
 }

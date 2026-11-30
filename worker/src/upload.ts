@@ -95,7 +95,14 @@ const T = {
       chooseSocket: 'Escolhe a tomada da foto.',
       plateNoLink: 'As chapas ficam na galeria do posto, sem link estático.',
       partNoLink: 'A entrada e a sinalética ficam na página do local, sem link estático.',
-      localOf: 'Local: {name}',
+      stepLocal: '3 · Local',
+      stationsLocal: 'Foto tirada junto a',
+      localStations: '{n} postos',
+      localStation: '1 posto',
+      localCodes: 'Postos:',
+      moreCodes: '+{n}',
+      noOperator: 'operador desconhecido',
+      localNote: 'A foto fica no local. O posto só diz onde foi tirada.',
       noEvse: 'As tomadas deste posto não têm código EVSE no NAP: escolhe «Posto» ou «Chapa».',
       zone: 'Zona {n}',
       zoneOn: 'desfocada',
@@ -212,7 +219,14 @@ const T = {
       chooseSocket: 'Choose the socket in the photo.',
       plateNoLink: 'Rating plates go to the station’s gallery, with no static link.',
       partNoLink: 'The entrance and the signs go to the location’s page, with no static link.',
-      localOf: 'Location: {name}',
+      stepLocal: '3 · Location',
+      stationsLocal: 'Photo taken next to',
+      localStations: '{n} stations',
+      localStation: '1 station',
+      localCodes: 'Stations:',
+      moreCodes: '+{n}',
+      noOperator: 'unknown operator',
+      localNote: 'The photo goes on the location. The station only says where it was taken.',
       noEvse: 'This station’s sockets have no EVSE code in the NAP: choose «Station» or «Plate».',
       zone: 'Area {n}',
       zoneOn: 'blurred',
@@ -296,7 +310,7 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
   const effects = Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].effect[lang]]));
   return `${sending ? `<p class="hint">${t.moderated}</p>` : `<p class="notice">${t.building}</p>`}
 <noscript><p class="notice">${t.noScript}</p></noscript>
-<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, station: station ?? null, presetSocket: socket ?? null, effects, ...t.js })}</script>
+<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, station: station ?? null, presetSocket: socket ?? null, effects, stepStation: t.stepStation, stationsLegend: t.stationsLegend, ...t.js })}</script>
 <form id="upload" class="upload" hidden>
 <section class="card" aria-labelledby="h-photo">
   <h2 id="h-photo">${t.stepPhoto}</h2>
@@ -317,9 +331,15 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
 </section>
 <section class="card" id="step-station" aria-labelledby="h-station" hidden>
   <h2 id="h-station">${t.stepStation}</h2>
+  <div id="location-card" class="location-card" hidden>
+    <p><strong id="location-name" lang="pt-PT"></strong> <span id="location-meta" class="meta"></span></p>
+    <p id="location-operators"></p>
+    <p id="location-codes" class="hint mono"></p>
+    <p class="hint">${t.js.localNote}</p>
+  </div>
   <p id="station-intro" class="hint" role="status"></p>
   <fieldset id="stations" hidden>
-    <legend>${t.stationsLegend}</legend>
+    <legend id="stations-legend">${t.stationsLegend}</legend>
     <div class="choices" id="station-list"></div>
   </fieldset>
   <div class="station-search">
@@ -342,7 +362,6 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
   </div>
   <fieldset id="parts" hidden>
     <legend>${t.partsLegend}</legend>
-    <p id="parts-location" class="hint"></p>
     <div class="choices">
     ${PARTS.map((x) => `<label class="choice"><input type="radio" name="part" value="${x}"${x === 'overview' ? ' checked' : ''}>` +
       `<span class="choice-text"><span>${PART_NAME[x][lang]}</span><span class="meta">${PART_HINT[x][lang]}</span></span></label>`).join('\n    ')}

@@ -243,6 +243,7 @@ export type MainPhotoRow = {
   code: string | null;
   credit: string | null;
   panoramax_id: string | null;
+  photo_id: string;
   published_at: string;
 };
 

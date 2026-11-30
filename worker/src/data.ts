@@ -108,7 +108,7 @@ export async function recentPhotoStations(env: Env): Promise<RecentStation[]> {
 // <target>.jpg, .thumb.jpg and .full.jpg on pictures.*.
 export async function listMainPhotos(env: Env): Promise<MainPhotoRow[]> {
   const { results } = await env.DB.prepare(
-    `SELECT sel.target, sel.station_id, s.code, p.credit, p.panoramax_id, sel.published_at
+    `SELECT sel.target, sel.station_id, s.code, p.credit, p.panoramax_id, p.id AS photo_id, sel.published_at
        FROM selections sel
        JOIN photos p ON p.id = sel.photo_id
        JOIN stations s ON s.id = sel.station_id

@@ -140,15 +140,15 @@ Para as páginas do próprio site: `{ "role", "moderator" }` da sessão (o *cook
 
 ### `GET /main-photos`
 
-Lista de todas as fotos principais publicadas (licença CC BY-SA 4.0), para sites que copiem as miniaturas com o crédito (o NAP dashboard lê uma vez por dia). A lista pode ter alguns minutos de atraso; uma foto removida sai logo da cópia do Worker.
+Lista de todas as fotos principais publicadas (licença CC BY-SA 4.0), para sites que liguem ou copiem as miniaturas com o crédito (o NAP dashboard lê-a em cada refresh e liga aos links, sem copiar). A lista pode ter alguns minutos de atraso; uma foto removida sai logo da cópia do Worker.
 
 ```bash
 curl 'https://olhaoposto.ocarroeletrico.com/api/v1/main-photos'
 ```
 
-Resposta: `{ "license": "CC-BY-SA-4.0", "photos": [ { "target", "station": { "id", "code" }, "credit", "thumb", "main", "full", "page", "panoramax", "publishedAt" } ] }`.
+Resposta: `{ "license": "CC-BY-SA-4.0", "photos": [ { "target", "station": { "id", "code" }, "credit", "thumb", "main", "full", "page", "panoramax", "photoId", "publishedAt" } ] }`.
 
-Os URLs de imagem apontam para `pictures.ocarroeletrico.com`.
+Os URLs de imagem apontam para `pictures.ocarroeletrico.com`. `photoId` é a foto que lá está agora: junta `?v=<photoId>` ao link onde o mostrares (ver *Objeto `photo`*).
 
 ## Fotos
 

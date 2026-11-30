@@ -115,6 +115,8 @@ export function mainPhotoBody(r: MainPhotoRow) {
     full: `${base}.full.jpg`,
     page: `${SITE}${stationPath('pt', r.station_id)}${anchor}`,
     panoramax: r.panoramax_id,
+    // The photo behind the link now (it changes when the main photo does).
+    photoId: r.photo_id,
     publishedAt: r.published_at,
   };
 }

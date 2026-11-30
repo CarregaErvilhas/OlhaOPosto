@@ -328,6 +328,12 @@ label[for="photo"], .station-search label { font-weight: 600; }
 .cat-icon { flex: none; }
 .target-summary { margin-top: 12px; padding: 10px 12px; border-left: 3px solid var(--accent); border-radius: 6px; background: var(--accent-soft); }
 .target-summary p { margin: 0 0 4px; }
+/* «Local» on the upload page: the location the photo goes to, above the station it was taken next to. */
+.location-card { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 10px; background: var(--accent-soft); }
+.location-card[hidden] { display: none; }
+.location-card p { margin: 0 0 4px; overflow-wrap: anywhere; }
+.location-card p:last-child { margin: 0; }
+.location-card .meta { font-size: 0.875rem; color: var(--muted); }
 .target-summary p:last-child { margin-bottom: 0; }
 #target-link { overflow-wrap: anywhere; }
 .button.secondary { color: var(--accent-strong); background: var(--surface); border-color: var(--control); }

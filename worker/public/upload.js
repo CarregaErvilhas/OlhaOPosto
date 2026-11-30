@@ -9,6 +9,7 @@
 // otherwise the page stops at the prepared files.
 import { isCleanJpeg, readExif, stripMetadata } from './jpeg.js';
 import { isHeic, readHeicExif } from './heif.js';
+import { groupCodes, operatorCounts } from './codes.js';
 
 const MAX_BYTES = 40 * 1024 * 1024;
 // Below this, the map shows no stations (the nearby API caps at 5 km).
@@ -45,7 +46,13 @@ function init(form, M) {
   const targetLink = $('target-link');
   const targetSummary = $('target-summary');
   const partsBox = $('parts');
-  const partsLocation = $('parts-location');
+  const stationHeading = $('h-station');
+  const stationsLegend = $('stations-legend');
+  const locationCard = $('location-card');
+  const locationName = $('location-name');
+  const locationMeta = $('location-meta');
+  const locationOperators = $('location-operators');
+  const locationCodes = $('location-codes');
   const localCard = categoryList.querySelector('input[value="local"]').closest('label');
   const targetEffect = $('target-effect');
   const preview = $('preview');
@@ -380,7 +387,7 @@ function init(form, M) {
     // ("not focusable"). A disabled fieldset takes them out of validation.
     targetsBox.disabled = targetsBox.hidden;
     partsBox.hidden = !(ready && category === 'local');
-    if (ready && category === 'local') say(partsLocation, fill(M.localOf, { name: stationLocation.name ?? stationLocation.id }));
+    showLocation(ready && category === 'local' ? stationLocation : null);
     say(targetNote, ready && category === 'tomada' && noSockets ? M.noEvse : '');
     targetSummary.hidden = !ready;
     if (!ready) return;
@@ -392,6 +399,51 @@ function init(form, M) {
       return;
     }
     say(targetLink, category === 'chapa' ? M.plateNoLink : target ? `${M.host}/${target}.jpg` : '');
+  }
+
+  // «Local»: step 3 is about the location, not the station. The station
+  // stays listed, as where the photo was taken (its coordinates go to
+  // Panoramax), under the location's name, operators and codes.
+  /** Location details by id, fetched once per page. */
+  const locations = new Map();
+  let shownLocation = null;
+  // Codes of this many prefixes at most; the rest is «+N».
+  const CODE_GROUPS = 3;
+
+  async function showLocation(loc) {
+    const on = Boolean(loc);
+    say(stationHeading, on ? M.stepLocal : M.stepStation);
+    say(stationsLegend, on ? M.stationsLocal : M.stationsLegend);
+    if (!on) {
+      shownLocation = null;
+      locationCard.hidden = true;
+      return;
+    }
+    if (shownLocation === loc.id && !locationCard.hidden) return;
+    shownLocation = loc.id;
+    say(locationName, loc.name ?? loc.id);
+    say(locationMeta, '');
+    say(locationOperators, '');
+    say(locationCodes, '');
+    locationCard.hidden = false;
+    let body = locations.get(loc.id);
+    if (!body) {
+      try {
+        body = await api(`/api/v1/locations/${encodeURIComponent(loc.id)}`);
+      } catch {
+        return;
+      }
+      if (body) locations.set(loc.id, body);
+    }
+    // Another location (or category) took over while this one loaded.
+    if (!body || shownLocation !== loc.id) return;
+    const stations = body.stations ?? [];
+    const count = stations.length === 1 ? M.localStation : fill(M.localStations, { n: stations.length });
+    say(locationMeta, [body.municipality, count].filter(Boolean).join(' · '));
+    say(locationOperators, operatorCounts(stations).map((o) => `${o.name ?? M.noOperator} (${o.n})`).join(', '));
+    const groups = groupCodes(stations.map((s) => s.id));
+    const shown = groups.slice(0, CODE_GROUPS).join(' · ');
+    say(locationCodes, `${M.localCodes} ${shown}${groups.length > CODE_GROUPS ? ' · ' + fill(M.moreCodes, { n: groups.length - CODE_GROUPS }) : ''}`);
   }
 
   function el(tag, props, children) {

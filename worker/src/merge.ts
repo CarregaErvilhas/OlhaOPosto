@@ -20,6 +20,9 @@ export const MERGE_SQL: readonly string[] = [
                          THEN COALESCE(site_tag_old, station_id) ELSE site_tag_old END,
      station_id = ?2
    WHERE station_id = ?1`,
+  // Comments follow (src/comments.ts). New ones only go on NAP stations, but
+  // a re-key by hand (src/aliases.ts) moves a NAP station too.
+  `UPDATE comments SET station_id = ?2 WHERE station_id = ?1`,
   `UPDATE stations SET status = 'merged', updated_at = ?4 WHERE id = ?1 AND source = 'osm'`,
 ];
 

@@ -24,6 +24,7 @@ import { openApiSpec } from './openapi.ts';
 import { noPhotoData, noPhotoPage } from './nophoto.ts';
 import { ranking, type RankingRow } from './points.ts';
 import { MAIN_PHOTOS_MEMO, memo } from './memo.ts';
+import { PLACE_TTL, locationMemoKey, stationMemoKey } from './placecache.ts';
 import {
   PICTURES, SITE, evseChoicePage, homePage, messages, notFoundPage, rankingPage, rankingPath, searchPage, socketAnchor, stationPage, stationPath, type Lang,
 } from './pages.ts';
@@ -159,11 +160,21 @@ function param(raw: string): string | null {
   }
 }
 
-async function stationJson(env: Env, id: string): Promise<Response> {
-  const alias = await getStationAlias(env, id);
-  if (alias) return new Response(null, { status: 301, headers: { location: `/api/v1/stations/${encodeURIComponent(alias)}`, 'cache-control': 'no-store' } });
-  const found = await getStation(env, id);
-  return found ? json(stationBody(found)) : notFound();
+// A redirect the browser can follow from another site (the postos site asks
+// these live): CORS on the 301 too, it is checked before following.
+const movedJson = (location: string) =>
+  new Response(null, { status: 301, headers: { location, 'cache-control': 'no-store', 'access-control-allow-origin': '*' } });
+
+// GET /api/v1/stations/{id}. The alias and the station are kept a few
+// minutes in this data centre (src/placecache.ts): the postos site asks for
+// it each time someone opens a station there.
+async function stationJson(env: Env, id: string, url: URL): Promise<Response> {
+  const got = await memo(url.origin, stationMemoKey(id), PLACE_TTL, async () => {
+    const alias = await getStationAlias(env, id);
+    return alias ? { alias } : { found: await getStation(env, id) };
+  });
+  if ('alias' in got && got.alias) return movedJson(`/api/v1/stations/${encodeURIComponent(got.alias)}`);
+  return 'found' in got && got.found ? json(stationBody(got.found)) : notFound();
 }
 
 
@@ -180,11 +191,15 @@ async function commentsJson(env: Env, id: string, url: URL): Promise<Response> {
   return json(await commentsBody(url.origin, env, id, url.searchParams.get('limit')), 200, 'public, max-age=300');
 }
 
-async function locationJson(env: Env, id: string): Promise<Response> {
-  const found = await getLocation(env, id);
-  const alias = found?.location.status === 'dissolved' ? await getLocationAlias(env, id) : null;
-  if (alias) return new Response(null, { status: 301, headers: { location: `/api/v1/locations/${encodeURIComponent(alias)}`, 'cache-control': 'no-store' } });
-  return found ? json(locationBody(found)) : notFound();
+// GET /api/v1/locations/{id}, kept like a station (src/placecache.ts).
+async function locationJson(env: Env, id: string, url: URL): Promise<Response> {
+  const got = await memo(url.origin, locationMemoKey(id), PLACE_TTL, async () => {
+    const found = await getLocation(env, id);
+    const alias = found?.location.status === 'dissolved' ? await getLocationAlias(env, id) : null;
+    return { found, alias };
+  });
+  if (got.alias) return movedJson(`/api/v1/locations/${encodeURIComponent(got.alias)}`);
+  return got.found ? json(locationBody(got.found)) : notFound();
 }
 
 function locationHtml(lang: Lang) {

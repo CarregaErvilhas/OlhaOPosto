@@ -57,6 +57,8 @@ Resposta: `{ "id", "code", "name", "operator": { "id", "name" }, "address", "mun
 
 `photo` é a foto principal do posto ou da tomada, ou `null` quando não há (ver *Objeto `photo`*, abaixo).
 
+O Worker guarda a resposta 5 minutos em cada centro de dados (a do local também, abaixo), e limpa-a quando uma foto desse posto é aprovada, movida, trocada como principal, escondida ou retirada. Um id antigo responde `301` com CORS, para o browser o seguir a partir de outro site.
+
 `photos` são as outras fotos enviadas pelo olh'o'posto e publicadas, as que não são principais de nada (no máximo 24): `[ { "id", "kind", "socket", "credit", "license", "attribution", "page", "thumb" } ]` (`socket` é o código EVSE compacto da tomada que a foto mostra, ou `null` para o posto em geral; `kind` é `photo`, ou `plate` para a chapa de um carregador, a placa de características, que nunca é a foto principal). Não têm link estático: `thumb` é a miniatura do Panoramax e `page` a página de crédito. Num posto sem mais fotos vem `[]`.
 
 `externalPhotos` são as fotos que outras pessoas puseram no OSM e estão noutro sítio (Panoramax, Wikimedia Commons), no máximo 12, só como referência. Nunca são a foto principal, não têm link estático e não entram em `/main-photos`:
@@ -98,11 +100,18 @@ curl 'https://olhaoposto.ocarroeletrico.com/api/v1/evses/PTEDPELSB9005001'
 
 Resposta: `{ "evse", "compact", "station": { "id", "name", "operator", "photo" }, "point": { ... }, "photo", "updatedAt" }`. `photo` é a da tomada e `station.photo` a do posto; cada uma pode ser `null`. Os `candidates` de um `300` têm a mesma forma.
 
+### `GET /locations/{id}`
+
+Um local: um hub (`HUB-w…`, `HUB-r…`) ou uma estação de carregamento (`EST-w…`). Resposta: `{ "id", "level", "name", "kind", "address", "municipality", "floor", "lat", "lon", "status", "successors", "osm", "stallsNotInNap", "hub", "stationAreas": [ { "id", "name", "floor", "page", "stations", "photo", "photos" } ], "stations", "photo", "photos", "page", "updatedAt" }`.
+
+`photo` é a vista geral do local, com o link estático `pictures.ocarroeletrico.com/<id do local>.jpg` (`target`, `photoId`, `credit`, `license`, `attribution`, `sizes`, `creditPage`), ou `null`. `photos` são as outras fotos do local (vista geral, entrada, sinalética), com a miniatura do Panoramax e a página de crédito. Num hub, cada estação em `stationAreas` traz também as suas `photo` e `photos`: um pedido chega para mostrar as fotos de um hub. Um local desfeito redesenhado responde `301`, com CORS.
+
 ### Objeto `photo`
 
 ```json
 {
   "target": "EZC-AMD-00051",
+  "photoId": "0b1c2d3e-…",
   "credit": "Ana",
   "license": "CC-BY-SA-4.0",
   "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
@@ -121,7 +130,7 @@ Resposta: `{ "evse", "compact", "station": { "id", "name", "operator", "photo" }
 - `maxPx` é o lado maior, não a largura: a foto mantém a proporção.
 - `attribution` é o texto pronto a colar ao lado da foto (a licença pede o crédito); é o mesmo texto do XMP de cada ficheiro, que aponta para a página de crédito da foto (`/p/{photo_id}`).
 - `page` é a página do posto (com `#t-<tomada>` numa tomada); `panoramax` pode ser `null`; `report` abre o formulário de remoção já preenchido.
-- Os URLs de imagem são estáveis: quando a foto principal muda, o URL continua o mesmo.
+- Os URLs de imagem são estáveis: quando a foto principal muda, o URL continua o mesmo. `photoId` é a foto que está lá agora: quem mostra a imagem pode juntar `?v=<photoId>` ao link, e um browser que já tinha a antiga pede a nova (a chave da cache da Cloudflare ignora a *query*). Na `/evses/{evse}` não vem.
 
 ## Fotos principais
 

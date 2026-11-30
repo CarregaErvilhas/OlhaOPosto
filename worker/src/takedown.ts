@@ -35,6 +35,7 @@ import { canModerate, STAGING_PREFIX } from './moderation.ts';
 import { lostSectionFor } from './mains.ts';
 import { allowed, clientIp, type RateLimiter } from './ratelimit.ts';
 import { MAIN_PHOTOS_MEMO, memoUrl } from './memo.ts';
+import { placeUrls, placesOfPhoto } from './placecache.ts';
 import { compactCode, STATION_ID } from './types.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -340,6 +341,8 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
   }
   // A main photo is also in the Worker's copy of /api/v1/main-photos (src/memo.ts).
   if (results.length) purge.push(memoUrl(SITE, MAIN_PHOTOS_MEMO));
+  // And the JSON of the places that show it (src/placecache.ts).
+  purge.push(...placeUrls(await placesOfPhoto(env, photoId).catch(() => ({}))));
   if (!(await purgeUrls(env, purge, fetcher))) failed.push('purge');
   else if (!failed.includes('pictures') && results.length) {
     await db(env).prepare(`UPDATE selections SET lost_at = ?, published_at = NULL WHERE photo_id = ? AND lost_at IS NULL`)

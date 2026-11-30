@@ -33,6 +33,7 @@ import { SITE_TAG } from './construction.ts';
 import { PANORAMAX_URL } from './photos.ts';
 import { pictureUrls, publishMain, purgeUrls, queuePurge, type PublishEnv } from './publish.ts';
 import { PHOTO_ID } from './photopage.ts';
+import { placeUrls } from './placecache.ts';
 import type { SessionUser } from './auth.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -209,6 +210,13 @@ export async function movePhoto(
   const published = photo.status === 'published'
     ? await publishMain(env, id, user.id, fetcher, now).catch((): string[] => { mainError = true; return []; })
     : [];
+
+  // A published photo: the cached JSON of the places it left goes too
+  // (src/placecache.ts); publishMain above did its new places.
+  if (photo.status === 'published') {
+    const left = { stations: [photo.station_id], locations: [photo.location_id, photo.st_location, photo.st_area] };
+    await purgeUrls(env, placeUrls(left), fetcher).catch(() => false);
+  }
 
   // 4. Panoramax.
   await syncMoveTags(env, fetcher, id).catch(() => 0);

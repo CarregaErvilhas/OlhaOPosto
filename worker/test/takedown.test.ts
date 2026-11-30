@@ -206,10 +206,13 @@ test('takedown: report filed anonymously, our copies hidden at once, with purges
   assert.deepEqual(selections(w), []);
   assert.deepEqual(lost(w), ['EZC-AMD-00051', 'PTEZCEAMD000511']);   // lost, not "never had one"
   const purge = JSON.parse(w.calls.find((c) => c.url.includes('purge_cache'))!.body!).files as string[];
-  assert.equal(purge.length, 10);
+  assert.equal(purge.length, 12);
   assert.ok(purge.includes('https://pictures.ocarroeletrico.com/EZC-AMD-00051.full.jpg'));
   // The Worker's copy of /api/v1/main-photos goes too (src/memo.ts).
   assert.ok(purge.includes(`${SITE}/__memo/main-photos`));
+  // And the station's cached JSON and the gallery export (src/placecache.ts).
+  assert.ok(purge.includes(`${SITE}/__memo/${encodeURIComponent('station/EZC-AMD-00051')}`));
+  assert.ok(purge.includes(`${SITE}/api/v1/photos.json`));
   assert.ok(purge.includes(`https://panoramax.ocarroeletrico.com/api/pictures/${PIC}/sd.jpg`));
   // The API stops showing it.
   const api = await (await worker.fetch(new Request(`${SITE}/api/v1/stations/EZC-AMD-00051`), w.env as never, {} as never)).json() as Record<string, any>;

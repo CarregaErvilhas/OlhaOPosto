@@ -13,7 +13,7 @@ export function stationBody(found: { station: StationRow; points: PointRow[]; ma
   const photo = (target: string | null) => {
     const m = target ? mains[target] : undefined;
     return m && target
-      ? photoLink({ target, stationId: s.id, credit: m.credit, panoramaxId: m.panoramax_id, lat: s.lat, lon: s.lon })
+      ? photoLink({ target, stationId: s.id, credit: m.credit, panoramaxId: m.panoramax_id, lat: s.lat, lon: s.lon, photoId: m.photo_id })
       : null;
   };
   return {

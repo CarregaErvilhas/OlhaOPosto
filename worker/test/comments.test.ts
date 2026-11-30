@@ -158,7 +158,7 @@ test('API and station section: published only, newest first, escaped, count beyo
 
   const html = commentsSection('pt', S, await stationComments(w.env, S, 2), 'pendente');
   assert.match(html, /c3 &lt;script&gt;/);
-  assert.doesNotMatch(html, /<script>/);
+  assert.doesNotMatch(html, /<script/i);
   assert.match(html, /Há mais 2 comentários mais antigos\./);
   assert.match(html, /um moderador vê-o antes de aparecer/);
   assert.match(html, /action="\/comentarios"/);

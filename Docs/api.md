@@ -78,6 +78,16 @@ Resposta: `{ "id", "code", "name", "operator": { "id", "name" }, "address", "mun
 
 **Postos em construção.** Um posto que o OpenStreetMap diz estar em obra e o NAP ainda não tem (id `OSM-w…` ou `OSM-n…`, o elemento OSM) traz também `"lifecycle": "construction"`, `"codes": ["ALM-00114", "ALM-00155"]` (os códigos MOBI.E que o OSM traz, pode ser vazio); em `photos` vêm todas as fotos publicadas, porque não tem principal. Não carrega: não o apresentes como sítio para carregar. Não tem tomadas, `photo` é sempre `null` e não há link estático. Quando o NAP o publica, junta-se ao posto do NAP: as fotos passam para lá e o id antigo responde `301`. Na pesquisa (`GET /stations?q=` e `?lat=&lon=`) também vêm com `lifecycle`; o `has_photo=false` deixa-os de fora.
 
+### `GET /stations/{id}/comments`
+
+Os comentários publicados de um posto, o mais recente primeiro. `limit` de 1 a 50 (por omissão 20). Escrevem-se na página do posto, não pela API.
+
+```bash
+curl 'https://olhaoposto.ocarroeletrico.com/api/v1/stations/EZC-AMD-00051/comments?limit=3'
+```
+
+Resposta: `{ "station", "count", "url", "results": [{ "id", "author", "text", "created_at" }] }`. `count` conta todos os publicados, também os que ficam fora do `limit`. `url` é a secção de comentários da página do posto. `text` é texto simples: mostra-o escapado, com as quebras de linha. Um id antigo responde `301`, como o posto. Cache de 5 minutos.
+
 ### `GET /evses/{evse}`
 
 Tomada pelo código EVSE (com ou sem `*`). Se o código repetir, responde `300` com `{ "error": "ambiguous", "candidates": [...] }`.

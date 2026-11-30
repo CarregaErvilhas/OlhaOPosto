@@ -82,6 +82,31 @@ export function openApiSpec() {
           },
         },
       },
+      '/stations/{id}/comments': {
+        get: {
+          tags: ['Stations'],
+          operationId: 'getStationComments',
+          summary: 'The published comments on a station',
+          description: 'Free text from signed-in accounts, newest first, already moderated. Plain text: show it escaped, with its line breaks. Comments are written on the station page (`url`), not through the API.',
+          parameters: [
+            idParam('id', 'Station id, e.g. `EZC-AMD-00051`.', 'EZC-AMD-00051'),
+            { name: 'limit', in: 'query', required: false, description: 'How many, 1 to 50 (default 20).', schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } },
+          ],
+          responses: {
+            200: json({
+              type: 'object',
+              properties: {
+                station: str,
+                count: { type: 'integer', description: 'All published comments, also those beyond `limit`.' },
+                url: { type: 'string', description: 'The comments on the station page, where people read them all and write.' },
+                results: { type: 'array', items: { type: 'object', properties: { id: str, author: str, text: str, created_at: str } } },
+              },
+            }, 'The comments.'),
+            301: { description: 'The station was renamed: follow `Location`.' },
+            404: err('`not_found`.'),
+          },
+        },
+      },
       '/locations/{id}': {
         get: {
           tags: ['Stations'],

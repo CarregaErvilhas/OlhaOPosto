@@ -217,6 +217,16 @@ ${reasons('pt')}
 <li>Se a categoria atual está certa, carrega em «Está certa: fechar».</li>
 </ol>
 
+<h2 id="comentarios">Como se moderam os comentários</h2>
+<p>Os comentários dos postos estão em «Comentários» (<a href="/admin/comentarios">/admin/comentarios</a>), com duas listas, e contam no sino.</p>
+<ol>
+<li>No topo, o que espera por ti, o mais antigo primeiro: o primeiro comentário de cada conta (os seguintes publicam direto) e os escondidos por três denúncias.</li>
+<li>O primeiro comentário: «Publicar» se cumpre as <a href="/condicoes#comentarios">condições</a>, senão «Esconder». Depois de um publicado, a conta comenta sem fila.</li>
+<li>Um denunciado: «Manter» publica-o de novo e apaga as denúncias; «Esconder» é definitivo.</li>
+<li>Em baixo, os últimos publicados, para veres o que entrou sem fila. «Esconder» também ali.</li>
+</ol>
+<p>Na página do posto, o teu «Denunciar» esconde o comentário logo, sem esperar por mais denúncias. Ninguém edita o texto de outra pessoa: ou fica, ou sai.</p>
+
 <h2 id="construcao">Como se tratam postos em construção e postos fora do NAP</h2>
 <ul>
 <li><strong>Fotos de postos em construção:</strong> modera-as como as outras, com o aviso da fila em mente. Não têm foto principal nem link estático até o posto entrar no NAP.</li>
@@ -256,7 +266,7 @@ ${reasons('pt')}
 <p>Um moderador só muda entre contribuidor e de confiança, e nunca mexe em moderadores nem administradores. Um administrador dá qualquer papel. Ninguém muda o próprio papel. Cada mudança fica registada em «Mudado por».</p>
 
 <h2 id="sino">Como funciona o sino</h2>
-<p>O sino no topo das páginas conta o que chegou desde a última vez que o limpaste, em cinco listas: fotos à espera na fila, contas novas, pedidos de remoção abertos, alvos que ficaram sem principal e postos fora do NAP com fotos. «Locais que mudaram» não entra.</p>
+<p>O sino no topo das páginas conta o que chegou desde a última vez que o limpaste, em seis listas: fotos à espera na fila, comentários à espera ou denunciados, contas novas, pedidos de remoção abertos, alvos que ficaram sem principal e postos fora do NAP com fotos. «Locais que mudaram» não entra.</p>
 <ol>
 <li>Carrega no sino: vais para a conta, que mostra quantas novidades há ao lado de cada lista.</li>
 <li>Trata o que for preciso.</li>
@@ -421,6 +431,16 @@ ${reasons('en')}
 <li>If the current category is right, press “It is right: close”.</li>
 </ol>
 
+<h2 id="comments">How to moderate comments</h2>
+<p>Station comments are in “Comments” (<a href="/en/admin/comments">/en/admin/comments</a>), with two lists, and count in the bell.</p>
+<ol>
+<li>At the top, what waits for you, oldest first: each account’s first comment (the next ones publish directly) and those hidden by three reports.</li>
+<li>A first comment: “Publish” if it meets the <a href="/en/terms#comentarios">terms</a>, otherwise “Hide”. Once one is published, the account comments without the queue.</li>
+<li>A reported one: “Keep” publishes it again and deletes the reports; “Hide” is final.</li>
+<li>Below, the latest published, to see what came in without the queue. “Hide” works there too.</li>
+</ol>
+<p>On the station page, your own “Report” hides the comment at once, without waiting for more reports. Nobody edits someone else’s text: it stays or it goes.</p>
+
 <h2 id="construction">How to handle stations under construction and stations missing from the NAP</h2>
 <ul>
 <li><strong>Photos of stations under construction:</strong> moderate them like the others, with the queue’s warning in mind. They have no main photo and no static link until the station is in the NAP.</li>
@@ -460,7 +480,7 @@ ${reasons('en')}
 <p>A moderator only switches between contributor and trusted, and never touches moderators or admins. An admin gives any role. Nobody changes their own role. Each change is recorded under “Changed by”.</p>
 
 <h2 id="bell">How the bell works</h2>
-<p>The bell at the top of the pages counts what came in since you last cleared it, in five lists: photos waiting in the queue, new accounts, open removal requests, targets left without a main photo and stations missing from the NAP with photos. “Changed locations” is not counted.</p>
+<p>The bell at the top of the pages counts what came in since you last cleared it, in six lists: photos waiting in the queue, comments waiting or reported, new accounts, open removal requests, targets left without a main photo and stations missing from the NAP with photos. “Changed locations” is not counted.</p>
 <ol>
 <li>Press the bell: it takes you to your account page, which shows the news next to each list.</li>
 <li>Handle what needs handling.</li>

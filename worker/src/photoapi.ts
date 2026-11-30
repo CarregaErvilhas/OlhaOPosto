@@ -76,9 +76,11 @@ const pano = (r: Pick<PhotoRow, 'panoramax_id'>) => (r.panoramax_id ? `${PANORAM
 
 // The main photo has the stable static links, with known sizes. Another
 // published photo is served by Panoramax only (its own thumbnail and the
-// 2048 px version), the same images the credit page shows.
+// 2048 px version), the same images the credit page shows. A location's main
+// photo is behind the location's link (HUB-….jpg), not its station's: that
+// one is the station's own main photo, a different picture.
 function sizesOf(r: PhotoRow): Record<string, { url: string; maxPx: number | null }> | null {
-  const target = r.evse_compact ?? r.station_id;
+  const target = r.location_id ?? r.evse_compact ?? r.station_id;
   if (r.is_main) {
     const base = `${PICTURES}/${encodeURIComponent(target)}`;
     return {

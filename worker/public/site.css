@@ -451,6 +451,9 @@ kbd { font: inherit; font-size: 0.75rem; padding: 1px 6px; border: 1px solid var
 .main-photo { margin: 0; }
 .main-photo img { display: block; width: 100%; height: auto; border-radius: 12px; background: var(--empty); }
 .main-photo figcaption { margin-top: 8px; font-size: 0.875rem; color: var(--muted); }
+.location-thumb { margin: 8px 0 0; }
+.location-thumb img { display: block; width: 160px; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: var(--empty); }
+.location-thumb figcaption { margin-top: 4px; font-size: 0.75rem; color: var(--muted); }
 img.thumb { object-fit: cover; height: 48px; border-style: solid; }
 
 /* Ranking */

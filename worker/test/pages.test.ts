@@ -182,6 +182,21 @@ test('stationPage: main photo with credit, socket thumbnails, upload link when e
   assert.ok(!empty.includes('.thumb.jpg'));
 });
 
+test('stationPage: the location\'s main photo under «Fica em» only while the station has none', () => {
+  const at = station({ location_id: 'EST-w1', location_name: 'Zunder <A8>', location_photo_id: 'abcdef1234', location_photo_credit: '<i>Alex</i>' });
+  const page = stationPage('pt', at, [point()]);
+  assert.ok(page.includes('class="location-thumb"'));
+  assert.ok(page.includes('src="https://pictures.ocarroeletrico.com/EST-w1.thumb.jpg?v=abcdef12"'));
+  assert.ok(page.includes('href="/locais/EST-w1"><img'));
+  assert.ok(page.includes('alt="Vista geral de Zunder &lt;A8&gt;"'));
+  assert.ok(page.includes('&lt;i&gt;Alex&lt;/i&gt;'));
+  // The station's own static link does not change.
+  assert.ok(page.includes('https://pictures.ocarroeletrico.com/EZC-AMD-00051.jpg'));
+  assert.ok(!stationPage('pt', at, [point()], { 'EZC-AMD-00051': { credit: 'Ana' } }).includes('location-thumb'));
+  assert.ok(!stationPage('pt', at, [point()], {}, [], [{ id: 'ph1', credit: 'Ana', panoramax_id: 'p1' }]).includes('location-thumb'));
+  assert.ok(!stationPage('pt', station({ location_id: 'EST-w1' }), [point()]).includes('location-thumb'));
+});
+
 test('stationPage: see also links to the NAP dashboard, and to Panoramax once there is a photo', () => {
   const none = stationPage('pt', station(), [point()]);
   assert.ok(none.includes('href="https://postos.ocarroeletrico.com/?posto=AMD-00051"'));

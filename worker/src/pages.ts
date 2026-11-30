@@ -129,6 +129,7 @@ const T = {
     creditAlt: (code: string) => `Foto da tomada ${code}: ver o crédito`,
     askRemoval: 'Pedir remoção',
     photoAlt: (id: string) => `Foto principal do posto ${id}`,
+    locationAlt: (name: string) => `Vista geral de ${name}`,
     hint: 'A foto principal é escolhida pela comunidade. O link estático continua o mesmo quando ela muda.',
     linksTitle: 'Links estáticos',
     linksIntro: 'Para apps, mapas e o OSM. Devolvem 404 enquanto não houver foto principal.',
@@ -303,6 +304,7 @@ const T = {
     creditAlt: (code: string) => `Photo of socket ${code}: see the credit`,
     askRemoval: 'Ask for removal',
     photoAlt: (id: string) => `Main photo of station ${id}`,
+    locationAlt: (name: string) => `Overview of ${name}`,
     hint: 'The community picks the main photo. The static link stays the same when it changes.',
     linksTitle: 'Static links',
     linksIntro: 'For apps, maps and OSM. They return 404 until there is a main photo.',
@@ -761,13 +763,23 @@ export function stationPage(
       ? `<li><a target="_blank" rel="noopener" href="${PANORAMAX_URL}/viewer?focus=map&amp;map=19/${s.lat}/${s.lon}&amp;pic=${encodeURIComponent(main.panoramax_id)}">${t.alsoPano}</a></li>`
       : '',
   ].filter(Boolean);
+  // No photo of the station yet, but its location has a main photo: its
+  // thumbnail (the location's static link) under «Fica em», with its credit.
+  const locationHref = s.location_id ? `${lang === 'pt' ? '/locais/' : '/en/locations/'}${encodeURIComponent(s.location_id)}` : '';
+  const locationThumb = s.location_id && s.location_photo_id && !main && !pics.length
+    ? `
+    <figure class="location-thumb">
+      <a href="${locationHref}"><img src="${shownPicture(s.location_id, '.thumb', s.location_photo_id)}" alt="${esc(t.locationAlt(s.location_name ?? s.location_id))}" loading="lazy"></a>
+      <figcaption>${t.photoBy} <a href="${photoPath(lang, s.location_photo_id)}"><span lang="">${esc(s.location_photo_credit ?? BRAND)}</span></a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.${lang === 'pt' ? 'pt' : 'en'}" rel="license noopener" target="_blank">CC BY-SA 4.0</a></figcaption>
+    </figure>`
+    : '';
   const operatorData = [s.operator ? nap(lang, s.operator) : null, s.opc ? `(${esc(s.opc)})` : null].filter(Boolean).join(' ');
   const body = `<p class="operator">${operator ? nap(lang, operator) : t.unknownOperator}</p>
 <div class="title-row">
   <div>
     <h1>${esc(s.id)}</h1>
     ${subtitle ? `<p class="subtitle">${nap(lang, subtitle)}</p>` : ''}
-    ${s.location_id ? `<p class="subtitle">${t.atLocation} <a href="${lang === 'pt' ? '/locais/' : '/en/locations/'}${encodeURIComponent(s.location_id)}">${s.location_name ? nap(lang, s.location_name) : esc(s.location_id)}</a></p>` : ''}
+    ${s.location_id ? `<p class="subtitle">${t.atLocation} <a href="${locationHref}">${s.location_name ? nap(lang, s.location_name) : esc(s.location_id)}</a></p>` : ''}${locationThumb}
   </div>
   <div class="chips">
     ${building

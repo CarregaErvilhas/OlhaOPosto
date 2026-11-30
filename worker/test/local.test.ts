@@ -88,6 +88,8 @@ test('the station page keeps its own main photo and gallery; the location page s
   const st = await getStation(env, S);
   assert.deepEqual(Object.keys(st!.mains), []);
   assert.deepEqual(st!.own.map((p) => p.id), [STATION_PHOTO]);
+  // The location's main photo rides along, for the thumbnail under «Fica em».
+  assert.equal(st!.station.location_photo_id, OVERVIEW);
   const loc = await getLocation(env as never, HUB);
   assert.equal(loc!.main?.photo_id, OVERVIEW);
   assert.deepEqual(loc!.photos.map((p) => [p.id, p.part]), [[ENTRANCE, 'entrance']]);

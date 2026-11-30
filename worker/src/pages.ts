@@ -229,6 +229,7 @@ const T = {
     placePhotos: 'Fotos de um local ou posto',
     missingStations: 'Postos fora do NAP',
     moderationQueue: 'Fila de moderação',
+    commentsQueue: 'Comentários',
     manual: 'Manual de moderação',
     alertsLabel: 'Novidades',
     alertsBell: (n: number) => (n === 1 ? '1 novidade na administração' : `${n} novidades na administração`),
@@ -402,6 +403,7 @@ const T = {
     placePhotos: 'Photos of a location or station',
     missingStations: 'Stations missing from the NAP',
     moderationQueue: 'Moderation queue',
+    commentsQueue: 'Comments',
     manual: 'Moderators’ manual',
     alertsLabel: 'News',
     alertsBell: (n: number) => (n === 1 ? '1 new item in the admin' : `${n} new items in the admin`),
@@ -718,6 +720,8 @@ function ownGallery(lang: Lang, stationId: string, photos: OwnPhoto[], heading =
 
 export function stationPage(
   lang: Lang, s: StationRow, points: PointRow[], mains: MainPhotos = {}, externals: ExternalPhoto[] = [], own: OwnPhoto[] = [],
+  // The comments section, already rendered (src/comments.ts); empty for a station under construction.
+  comments = '',
 ): string {
   const t = T[lang];
   const building = underConstruction(s);
@@ -832,7 +836,7 @@ ${missing ? `<p class="notice">${t.missingNotice}</p>\n` : ''}${building ? `<p c
       <a target="_blank" rel="noopener" href="/api/v1/stations/${encodeURIComponent(s.id)}">${t.dataJson}</a>
     </section>
   </div>
-</div>`;
+</div>${comments ? `\n${comments}` : ''}`;
   return layout({
     lang,
     title: `${s.id}${s.name ? ` · ${s.name}` : ''} · ${BRAND}`,
@@ -889,8 +893,9 @@ export function notFoundPage(lang: Lang, what: string): string {
 // The admin lists, each with what came in since the bell was last cleared,
 // and the button that clears it (src/alerts.ts). #alertas is where the bell
 // in the header points.
-const STAFF_LINKS: [AlertKind, Record<Lang, string>, 'moderationQueue' | 'manageUsers' | 'takedowns' | 'withoutMain' | 'missingStations'][] = [
+const STAFF_LINKS: [AlertKind, Record<Lang, string>, 'moderationQueue' | 'manageUsers' | 'takedowns' | 'withoutMain' | 'missingStations' | 'commentsQueue'][] = [
   ['queue', { pt: '/admin/fila', en: '/en/admin/queue' }, 'moderationQueue'],
+  ['comments', { pt: '/admin/comentarios', en: '/en/admin/comments' }, 'commentsQueue'],
   ['users', { pt: '/admin/utilizadores', en: '/en/admin/users' }, 'manageUsers'],
   ['takedowns', { pt: '/admin/remocoes', en: '/en/admin/takedowns' }, 'takedowns'],
   ['noMain', { pt: '/admin/sem-principal', en: '/en/admin/no-main' }, 'withoutMain'],
@@ -939,7 +944,7 @@ export function accountPage(
     parts.push(
       `<p>${t.signedIn} <strong lang="">${esc(p.user.name)}</strong>.</p>`,
       `<p>${t.roleLabel} ${esc(t.roles[p.user.role] ?? p.user.role)}</p>`,
-      `<p><a class="button" href="${uploadPath(lang)}">${t.uploadLink}</a> <a class="button secondary" href="${lang === 'pt' ? '/conta/envios' : '/en/account/uploads'}">${lang === 'pt' ? 'Os meus envios' : 'My uploads'}</a></p>`,
+      `<p><a class="button" href="${uploadPath(lang)}">${t.uploadLink}</a> <a class="button secondary" href="${lang === 'pt' ? '/conta/envios' : '/en/account/uploads'}">${lang === 'pt' ? 'Os meus envios' : 'My uploads'}</a> <a class="button secondary" href="${lang === 'pt' ? '/conta/comentarios' : '/en/account/comments'}">${lang === 'pt' ? 'Os meus comentários' : 'My comments'}</a></p>`,
       ...(p.user.role === 'moderator' || p.user.role === 'admin' ? [staffLinks(lang, p.alerts)] : []),
       ...(p.sections ? [p.sections] : []),
       `<form method="post" action="/auth/logout?next=${encodeURIComponent(here)}">` +

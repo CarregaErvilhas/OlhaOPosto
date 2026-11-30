@@ -22,6 +22,9 @@ export interface StationRow {
   // Its location (src/locations.ts): the hub, else the station area. Only from getStation.
   location_id?: string | null;
   location_name?: string | null;
+  // The location's main photo, when it has one. Only from getStation.
+  location_photo_id?: string | null;
+  location_photo_credit?: string | null;
 }
 
 export interface PointRow {

@@ -25,10 +25,16 @@ export async function getStation(env: Env, id: string): Promise<{ station: Stati
   // (Eastern Europe), so every extra query is another trip from the edge.
   const [station, points, mains, externals, own] = await env.DB.batch([
     env.DB.prepare(
-      `SELECT id, code, opc, operator, name, address, municipality, region, lat, lon,
-              status, osm_ref, updated_at, source, codes, location_id,
-              (SELECT name FROM locations WHERE id = stations.location_id) AS location_name
-         FROM stations WHERE id = ?`,
+      `SELECT s.id, s.code, s.opc, s.operator, s.name, s.address, s.municipality, s.region, s.lat, s.lon,
+              s.status, s.osm_ref, s.updated_at, s.source, s.codes, s.location_id,
+              (SELECT name FROM locations WHERE id = s.location_id) AS location_name,
+              lp.id AS location_photo_id, lp.credit AS location_photo_credit
+         FROM stations s
+         -- The location's main photo (its static link): the page shows its
+         -- thumbnail when the station has no photo of its own.
+         LEFT JOIN selections lsel ON lsel.target = s.location_id AND lsel.published_at IS NOT NULL AND lsel.lost_at IS NULL
+         LEFT JOIN photos lp ON lp.id = lsel.photo_id AND lp.status = 'published'
+        WHERE s.id = ?`,
     ).bind(id),
     env.DB.prepare(
       `SELECT point_id, evse_id, evse_compact, connector, max_kw, dc, status

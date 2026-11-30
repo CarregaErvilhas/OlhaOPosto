@@ -193,6 +193,7 @@ test('stationPage: the location\'s main photo under «Fica em» only while the s
   // The station's own static link does not change.
   assert.ok(page.includes('https://pictures.ocarroeletrico.com/EZC-AMD-00051.jpg'));
   assert.ok(!stationPage('pt', at, [point()], { 'EZC-AMD-00051': { credit: 'Ana' } }).includes('location-thumb'));
+  assert.ok(!stationPage('pt', at, [point()], { PTEZCEAMD000511: { credit: 'Ana' } }).includes('location-thumb'));
   assert.ok(!stationPage('pt', at, [point()], {}, [], [{ id: 'ph1', credit: 'Ana', panoramax_id: 'p1' }]).includes('location-thumb'));
   assert.ok(!stationPage('pt', station({ location_id: 'EST-w1' }), [point()]).includes('location-thumb'));
 });

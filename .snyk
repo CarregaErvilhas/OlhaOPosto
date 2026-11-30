@@ -1,0 +1,8 @@
+# Snyk (https://snyk.io): paths Snyk Code skips.
+# brand/ is a submodule, scanned in its own repository. Tests use fake
+# secrets and local servers on purpose.
+version: v1.25.0
+exclude:
+  global:
+    - brand/**
+    - worker/test/**

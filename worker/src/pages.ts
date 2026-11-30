@@ -763,10 +763,10 @@ export function stationPage(
       ? `<li><a target="_blank" rel="noopener" href="${PANORAMAX_URL}/viewer?focus=map&amp;map=19/${s.lat}/${s.lon}&amp;pic=${encodeURIComponent(main.panoramax_id)}">${t.alsoPano}</a></li>`
       : '',
   ].filter(Boolean);
-  // No photo of the station or its sockets yet, but its location has a main photo: its
+  // No photo of the station or its sockets yet (ours or external), but its location has a main photo: its
   // thumbnail (the location's static link) under «Fica em», with its credit.
   const locationHref = s.location_id ? `${lang === 'pt' ? '/locais/' : '/en/locations/'}${encodeURIComponent(s.location_id)}` : '';
-  const locationThumb = s.location_id && s.location_photo_id && !Object.keys(mains).length && !pics.length
+  const locationThumb = s.location_id && s.location_photo_id && !Object.keys(mains).length && !pics.length && !externals.length
     ? `
     <figure class="location-thumb">
       <a href="${locationHref}"><img src="${shownPicture(s.location_id, '.thumb', s.location_photo_id)}" alt="${esc(t.locationAlt(s.location_name ?? s.location_id))}" loading="lazy"></a>

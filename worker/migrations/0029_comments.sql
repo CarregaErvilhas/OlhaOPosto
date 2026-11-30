@@ -6,13 +6,15 @@
 -- (later ones publish at once); 'published'; 'reported' when three accounts
 -- reported it, hidden until a moderator keeps it or hides it; 'hidden' by a
 -- moderator, for good.
--- The author deletes their own; deleting the account deletes them all.
+-- The author deletes their own: 'deleted', text emptied at once, the row
+-- kept a day so deleting does not free a place in the daily cap, then the
+-- cron removes it. Deleting the account deletes them all.
 CREATE TABLE comments (
   id         TEXT PRIMARY KEY,                 -- random UUID
   station_id TEXT NOT NULL REFERENCES stations (id),
   user_id    TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-  body       TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 1000),
-  status     TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'published', 'reported', 'hidden')),
+  body       TEXT NOT NULL CHECK (length(body) <= 1000 AND (status = 'deleted' OR length(body) >= 1)),
+  status     TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'published', 'reported', 'hidden', 'deleted')),
   created_at TEXT NOT NULL,
   decided_by TEXT REFERENCES users (id) ON DELETE SET NULL,
   decided_at TEXT

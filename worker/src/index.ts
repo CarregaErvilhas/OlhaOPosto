@@ -38,7 +38,7 @@ import { PROMOTE_ACTION, lostHtml, promoteMain } from './mains.ts';
 import { changesHtml } from './locationchanges.ts';
 import {
   COMMENT_DECIDE, COMMENT_DELETE, COMMENT_REPORT, COMMENT_SUBMIT, STATION_COMMENTS, commentsAdminHtml, commentsBody, commentsSection,
-  decideComment, deleteComment, myCommentsHtml, reportComment, stationComments, submitComment,
+  decideComment, deleteComment, myCommentsHtml, purgeDeleted, reportComment, stationComments, submitComment,
 } from './comments.ts';
 import { FLAG_CLOSE, FLAG_SUBMIT, closeFlag, flagHtml, submitFlag } from './flags.ts';
 import { PLACE_MAIN_ACTION, PLACE_MOVE_ACTION, movePlacePhotos, placePhotosHtml, promotePlaceMain } from './placephotos.ts';
@@ -172,7 +172,8 @@ async function stationJson(env: Env, id: string): Promise<Response> {
 async function commentsJson(env: Env, id: string, url: URL): Promise<Response> {
   const alias = await getStationAlias(env, id);
   if (alias) {
-    return new Response(null, { status: 301, headers: { location: `/api/v1/stations/${encodeURIComponent(alias)}/comments${url.search}`, 'cache-control': 'no-store' } });
+    // CORS on the redirect too: the browser checks it before following.
+    return new Response(null, { status: 301, headers: { location: `/api/v1/stations/${encodeURIComponent(alias)}/comments${url.search}`, 'cache-control': 'no-store', 'access-control-allow-origin': '*' } });
   }
   const s = await env.DB.prepare(`SELECT source FROM stations WHERE id = ?`).bind(id).first<{ source: string }>();
   if (!s) return notFound();
@@ -655,6 +656,7 @@ export default {
       .then(() => afterMerges(env, fetch)).catch(() => {})
       .then(() => syncMoveTags(env, fetch)).catch(() => {})
       .then(() => drainPurgeQueue(env, fetch)).catch(() => {})
+      .then(() => purgeDeleted(env)).catch(() => {})
       .then(async () => { if (env.OAUTH_KV) await (await oauth()).purgeOAuth(env); }).catch(() => {}));
   },
 } satisfies ExportedHandler<Env & TakedownEnv & OAuthEnv>;

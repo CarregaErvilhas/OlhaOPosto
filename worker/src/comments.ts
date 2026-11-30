@@ -9,8 +9,10 @@
 // - «Denunciar» needs an account, one per account and comment. REPORTS_TO_HIDE
 //   reports from different accounts hide it ('reported') until a moderator
 //   keeps it or hides it for good; a moderator's own report hides it at once.
-// - The author deletes their own on «Os meus comentários»; deleting the
-//   account deletes them (ON DELETE CASCADE).
+// - The author deletes their own on «Os meus comentários»: the text goes at
+//   once ('deleted'), the row a day later (purgeDeleted, from the cron), so
+//   deleting never frees a place in the daily cap. Deleting the account
+//   deletes them (ON DELETE CASCADE).
 //
 // D1 cost: the station page and the API read a station's published comments
 // by index (comments_station), the API through memo; the moderation list and
@@ -293,7 +295,7 @@ export async function myCommentsHtml(lang: Lang, request: Request, env: AuthEnv,
   const { results } = await db(env).prepare(
     `SELECT c.id, c.station_id, s.name AS station_name, c.body, c.status, c.created_at
        FROM comments c JOIN stations s ON s.id = c.station_id
-      WHERE c.user_id = ? ORDER BY c.created_at DESC LIMIT 500`,
+      WHERE c.user_id = ? AND c.status <> 'deleted' ORDER BY c.created_at DESC LIMIT 500`,
   ).bind(user.id).all<MineRow>();
   const ok = new URL(request.url).searchParams.get('apagado');
   const parts = [`<h1>${t.mineTitle}</h1>`, `<p>${t.mineIntro}</p>`];
@@ -323,9 +325,13 @@ export async function deleteComment(request: Request, env: AuthEnv): Promise<Res
   if (!user) return loginTo(myCommentsPath(lang));
   const id = String(form.get('comentario') ?? '');
   if (UUID.test(id)) {
-    const c = await db(env).prepare('DELETE FROM comments WHERE id = ? AND user_id = ? RETURNING station_id')
-      .bind(id.toLowerCase(), user.id).first<{ station_id: string }>();
-    if (c) await purge(new URL(request.url).origin, c.station_id);
+    const c = await db(env).prepare(
+      `UPDATE comments SET status = 'deleted', body = '' WHERE id = ? AND user_id = ? AND status <> 'deleted' RETURNING station_id`,
+    ).bind(id.toLowerCase(), user.id).first<{ station_id: string }>();
+    if (c) {
+      await db(env).prepare('DELETE FROM comment_reports WHERE comment_id = ?').bind(id.toLowerCase()).run();
+      await purge(new URL(request.url).origin, c.station_id);
+    }
   }
   return redirect(`${myCommentsPath(lang)}?apagado=1`);
 }
@@ -406,4 +412,12 @@ export async function decideComment(request: Request, env: AuthEnv, now = new Da
     await purge(new URL(request.url).origin, c.station_id);
   }
   return redirect(`${commentsAdminPath(lang)}?feito=1`);
+}
+
+// From the cron: deleted comments leave once they no longer count for the
+// daily cap. Few rows (comments_user does not cover status, but the deleted
+// ones are what an account deleted in a day at most).
+export async function purgeDeleted(env: { DB: unknown }, now = new Date()): Promise<void> {
+  const before = new Date(now.getTime() - 24 * 3600 * 1000).toISOString();
+  await db(env).prepare(`DELETE FROM comments WHERE status = 'deleted' AND created_at < ?`).bind(before).run();
 }

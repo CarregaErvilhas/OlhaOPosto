@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { tokenHash } from '../src/auth.ts';
 import {
   COMMENTS_PER_DAY, COMMENT_MAX, OPEN_SQL, RECENT_SQL, cleanBody, commentsAdminHtml, commentsBody, commentsSection,
-  decideComment, deleteComment, myCommentsHtml, reportComment, stationComments, submitComment,
+  decideComment, deleteComment, myCommentsHtml, purgeDeleted, reportComment, stationComments, submitComment,
 } from '../src/comments.ts';
 import { MERGE_SQL, mergeBinds } from '../src/merge.ts';
 import { d1 } from './d1.ts';
@@ -80,6 +80,13 @@ test('posting: empty, over the daily cap, or on a station under construction is 
   assert.match(where(await w.post('tru', 'x', 'NOPE')), /comentario=station/);
   for (let i = 0; i < COMMENTS_PER_DAY; i++) await w.post('tru', `c${i}`, S, new Date(NOW.getTime() - i * 1000));
   assert.match(where(await w.post('tru', 'mais um')), /comentario=limit/);
+  // Deleting one does not free a place; the cron removes it a day later.
+  await deleteComment(w.req('/conta/comentarios/apagar', { comentario: w.rows()[0].id }, 'tru'), w.env);
+  assert.match(where(await w.post('tru', 'outra vez')), /comentario=limit/);
+  await purgeDeleted(w.env, NOW);
+  assert.equal(w.rows().filter((r) => r.status === 'deleted').length, 1);
+  await purgeDeleted(w.env, new Date(NOW.getTime() + 25 * 3600 * 1000));
+  assert.equal(w.rows().filter((r) => r.status === 'deleted').length, 0);
   assert.match(where(await w.post('tru', 'amanhã', S, new Date(NOW.getTime() + 24 * 3600 * 1000))), /comentario=ok/);
 });
 
@@ -122,7 +129,10 @@ test('«Os meus comentários»: every status, and only the author deletes', asyn
   assert.doesNotMatch(html, /Outro/);
   await deleteComment(w.req('/conta/comentarios/apagar', { comentario: other.id }, 'ana'), w.env);
   await deleteComment(w.req('/conta/comentarios/apagar', { comentario: mine.id }, 'ana'), w.env);
-  assert.deepEqual(w.rows().map((r) => r.body), ['Outro']);
+  assert.deepEqual(w.rows().filter((r) => r.status !== 'deleted').map((r) => r.body), ['Outro']);
+  assert.deepEqual(w.rows().filter((r) => r.status === 'deleted').map((r) => r.body), ['']);
+  const after = await (await myCommentsHtml('pt', new Request(`${SITE}/conta/comentarios`, { headers: { cookie: '__Host-oop_session=ana' } }), w.env, {})).text();
+  assert.match(after, /Ainda não fizeste nenhum comentário/);
 });
 
 test('the account’s deletion takes its comments and reports with it', async () => {

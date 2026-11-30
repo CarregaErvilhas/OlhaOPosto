@@ -31,6 +31,14 @@ function fixture() {
       ('p-g2', 'GONE-NEW', 'old', 'x5', 'published', '${T0}');
     INSERT INTO selections (target, station_id, photo_id, chosen_at, published_at, lost_at) VALUES
       ('S1', 'S1', 'p-done', '${T0}', '${T0}', '${AFTER}');
+    INSERT INTO comments (id, station_id, user_id, body, status, created_at) VALUES
+      ('c-old', 'S1', 'old', 'a', 'pending', '${T0}'),
+      ('c-new', 'S1', 'new', 'b', 'pending', '${AFTER}'),
+      ('c-pub', 'S1', 'old', 'c', 'published', '${AFTER}'),
+      ('c-rep', 'S1', 'old', 'd', 'reported', '${T0}'),
+      ('c-rep-old', 'S1', 'old', 'e', 'reported', '${T0}');
+    INSERT INTO comment_reports (comment_id, user_id, reported_at) VALUES
+      ('c-rep', 'mod', '${T0}'), ('c-rep', 'new', '${AFTER}'), ('c-rep-old', 'new', '${T0}');
   `);
   return db;
 }
@@ -52,8 +60,9 @@ test('alertCounts: only what came in after the mark and still needs someone', as
     { id: 'r3', issue: 'privacy', status: 'open', ts_opened: '2026-02-20T10:00:00.123+00:00' },
   ];
   const c = await alertCounts(db as unknown as AlertsDb, 'mod', new Date(), reports);
-  // GONE-BARE has no photos, so it is not in the list at all.
-  assert.deepEqual(c, { queue: 1, users: 1, takedowns: 1, noMain: 1, missing: 1 });
+  // GONE-BARE has no photos, so it is not in the list at all. Comments: the
+  // first comment that came in after, and the one whose last report did.
+  assert.deepEqual(c, { queue: 1, comments: 2, users: 1, takedowns: 1, noMain: 1, missing: 1 });
   await clearAlerts(db as unknown as AlertsDb, 'mod', new Date('2026-04-01T00:00:00Z'));
   assert.equal(alertTotal(await alertCounts(db as unknown as AlertsDb, 'mod', new Date(), reports)), 0);
 });
@@ -76,13 +85,13 @@ test('alertsJson: 403 and the hint cleared without a staff session', async () =>
 test('accountPage: badges on the lists with news and the clear button', () => {
   const html = accountPage('pt', {
     user: { name: 'Mod', role: 'moderator' }, enabled: true,
-    alerts: { queue: 2, users: 0, takedowns: 1, noMain: 0, missing: 0 },
+    alerts: { queue: 2, comments: 0, users: 0, takedowns: 1, noMain: 0, missing: 0 },
   });
   assert.equal(html.match(/class="alert-badge"/g)?.length, 2);
   assert.ok(html.includes('2 novas'));
   assert.ok(html.includes('name="action" value="clear_alerts"'));
   assert.ok(html.includes('id="alertas"'));
-  const quiet = accountPage('pt', { user: { name: 'Mod', role: 'moderator' }, enabled: true, alerts: { queue: 0, users: 0, takedowns: 0, noMain: 0, missing: 0 } });
+  const quiet = accountPage('pt', { user: { name: 'Mod', role: 'moderator' }, enabled: true, alerts: { queue: 0, comments: 0, users: 0, takedowns: 0, noMain: 0, missing: 0 } });
   assert.ok(!quiet.includes('clear_alerts'));
   const contributor = accountPage('pt', { user: { name: 'Ana', role: 'contributor' }, enabled: true });
   assert.ok(!contributor.includes('id="alertas"'));

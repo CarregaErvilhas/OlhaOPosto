@@ -1,5 +1,5 @@
 // The alert bell for moderators and admins: what came in since they last
-// cleared it, in the five admin lists.
+// cleared it, in the six admin lists.
 //
 // The header is in every page, and most pages are public and cached, so the
 // bell is never in the HTML with a number. The header carries it empty and
@@ -25,7 +25,7 @@ export const STAFF_COOKIE = '__Host-oop_staff';
 export const staffCookie = (on: boolean) =>
   `${STAFF_COOKIE}=${on ? '1' : ''}; Path=/; Max-Age=${on ? SESSION_TTL : 0}; Secure; SameSite=Lax`;
 
-export const ALERT_KINDS = ['queue', 'users', 'takedowns', 'noMain', 'missing'] as const;
+export const ALERT_KINDS = ['queue', 'comments', 'users', 'takedowns', 'noMain', 'missing'] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 export type AlertCounts = Record<AlertKind, number>;
 
@@ -45,7 +45,7 @@ export const alertReports = (env: PublishEnv, fetcher: typeof fetch = fetch) =>
 
 // Same lists as their pages: only what still needs someone (a photo still
 // waiting, a request still open, a target still without its main photo), and
-// only what arrived after `seen`. Removal requests are Panoramax reports, not
+// only what arrived after `seen` (a comment hidden by reports: its last report). Removal requests are Panoramax reports, not
 // rows (src/takedown.ts), so they come in as `reports`; when Panoramax cannot
 // be read they count as none, as the bell is a hint and the page says more. Accounts have no "done", so every new one
 // counts until cleared. Stations missing from the NAP come from the page's own
@@ -55,9 +55,12 @@ export const alertReports = (env: PublishEnv, fetcher: typeof fetch = fetch) =>
 const COUNTS = `SELECT
   (SELECT COUNT(*) FROM photos WHERE status = 'pending' AND created_at > ?1) AS queue,
   (SELECT COUNT(*) FROM users WHERE created_at > ?1) AS users,
-  (SELECT COUNT(*) FROM selections WHERE lost_at IS NOT NULL AND lost_at > ?1) AS noMain`;
+  (SELECT COUNT(*) FROM selections WHERE lost_at IS NOT NULL AND lost_at > ?1) AS noMain,
+  (SELECT COUNT(*) FROM comments c WHERE c.status IN ('pending', 'reported')
+      AND CASE c.status WHEN 'pending' THEN c.created_at
+          ELSE (SELECT MAX(r.reported_at) FROM comment_reports r WHERE r.comment_id = c.id) END > ?1) AS comments`;
 
-const ZERO: AlertCounts = { queue: 0, users: 0, takedowns: 0, noMain: 0, missing: 0 };
+const ZERO: AlertCounts = { queue: 0, comments: 0, users: 0, takedowns: 0, noMain: 0, missing: 0 };
 
 export const alertTotal = (c: AlertCounts) => ALERT_KINDS.reduce((n, k) => n + c[k], 0);
 

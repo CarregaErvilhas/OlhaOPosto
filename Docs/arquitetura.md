@@ -114,6 +114,8 @@ A lista de postos válidos vem do NAP (fonte oficial): mais de 8 900 locais e 19
 | `station_aliases` | `old_id` (PK), `new_id` (FK), `created_by`, `created_at` | Re-keys do NAP: o link antigo responde `301` para o novo |
 | `points` | `id` (autoincrement), `user_id` (FK), `photo_id` (FK), `points`, `reason` (`approved`, `first_photo`, `refresh`), `month`, `created_at` | Gamificação (*Pontos e ranking*, abaixo). Uma linha por atribuição; só contam as de fotos `published` |
 | `api_tokens` | `id`, `user_id` (FK), `token_hash` (único, SHA-256), `prefix`, `name`, `scopes`, `created_at`, `expires_at`, `last_used_at`, `revoked_at` | *Tokens* de API: uma cópia da tabela não abre nada |
+| `comments` | `id` (UUID), `station_id` (FK), `user_id` (FK, `ON DELETE CASCADE`), `body` (até 1000), `status` (`pending`, `published`, `reported`, `hidden`), `created_at`, `decided_by` (FK), `decided_at` | Comentários dos postos (*Comentários*, abaixo; migração `0029`) |
+| `comment_reports` | `comment_id` + `user_id` (PK, ambos FK com `ON DELETE CASCADE`), `reported_at` | Uma denúncia por conta e comentário; três escondem-no até um moderador decidir |
 | `review_queue` | `id`, `kind` (`new_station`), `station_id` (FK), `payload` (JSON), `submitted_by`, `status` (`pending`, `approved`, `rejected`), `decided_by`, `decided_at`, `note`, `created_at` | Vazia: era das propostas de postos, que saíram. As fotos têm o estado em `photos`, e os pedidos de remoção vivem no Panoramax |
 
 ## Postos em construção
@@ -269,6 +271,17 @@ Há postos com uma foto que alguém pôs no OSM (`panoramax=`, `wikimedia_common
 ## Pedidos de remoção
 
 Assentam nas denúncias do próprio Panoramax (`src/takedown.ts`). O formulário `/report` (com Turnstile; o botão «Report» do nosso `/viewer` abre-o) cria a denúncia e oculta logo as nossas cópias. Os moderadores decidem no painel `/admin/remocoes`. Uma regra WAF só deixa passar as denúncias que vêm do Worker, e um *cron* de 6 em 6 horas (e o painel, ao abrir) repete as ocultações que falharam a meio. Uma principal oculta ou removida sai logo do `pictures` (*Links estáticos*, acima). Detalhe em [`cloudflare.md`](cloudflare.md), secção 4.
+
+## Comentários
+
+Texto livre de quem tem conta, sobre um posto do NAP (`src/comments.ts`, migração `0029`, tabelas `comments` e `comment_reports`). Aparecem no fim da página do posto e, os três mais recentes, no site postos, que os lê pela API (`GET /api/v1/stations/{id}/comments`).
+
+- **Escrever** (`POST /comentarios`): só com sessão. Um visitante sem sessão vai para o login e volta à página. Texto simples até 1000 caracteres, escapado na página e com as quebras de linha pelo CSS. Nunca há links clicáveis. Até 10 por conta em 24 horas. Não há comentários em postos em construção, que se juntam a outro.
+- **Moderação**: o primeiro comentário de cada conta fica `pending` até um moderador o publicar. Depois de um publicado, ou numa conta `trusted` ou acima, publicam logo. A página `/admin/comentarios` mostra os que esperam e os últimos publicados, e o sino conta os novos.
+- **Denúncias** (`POST /comentarios/denunciar`): uma por conta e comentário. Com três de contas diferentes, o comentário fica `reported` (escondido) até um moderador o manter (apaga as denúncias) ou o esconder (`hidden`, definitivo). A denúncia de um moderador esconde logo.
+- **Do autor**: «Os meus comentários» (`/conta/comentarios`) mostra todos, com o estado, e apaga-os: o texto sai logo (`deleted`), a linha um dia depois (o *cron* de 6 em 6 horas), para apagar não abrir lugar no limite diário. Apagar a conta apaga os comentários e as denúncias (`ON DELETE CASCADE`). Não se editam: apaga-se e escreve-se de novo, para um texto publicado não mudar depois de moderado.
+- **Junções e renomeações** de postos levam os comentários (`MERGE_SQL`). A API segue os ids antigos com `301`.
+- **Custo na D1**: a página do posto e a API leem os comentários publicados desse posto pelo índice `comments_station`. A API passa pelo `memo` (5 minutos, apagado neste centro de dados a cada escrita). A lista de moderação e o sino leem só os abertos, pelo índice parcial `comments_open`. Escritas: no máximo 10 por conta e por dia.
 
 ## Pontos e ranking
 

@@ -18,7 +18,7 @@
     "deploy": "node scripts/deploy.ts"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261113.1",
+    "@cloudflare/workers-types": "5.20261116.1",
     "@mediapipe/tasks-vision": "1.2.3",
     "@types/node": "24.19.2",
     "leaflet": "1.9.4",

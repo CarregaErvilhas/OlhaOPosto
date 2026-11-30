@@ -43,6 +43,8 @@ O `pictures-staging` tem de ser um bucket à parte, não um prefixo em `pictures
 - **Browser TTL: o do objeto.** O Worker grava cada objeto com `Cache-Control: public, max-age=86400` (`httpMetadata.cacheControl` no `put`). Sem isso o browser não recebe `Cache-Control` nenhum.
 - **Query strings fora da chave de cache.** `?x=1` serve a mesma cópia, por isso ninguém fura a cache para gerar leituras Classe B no R2.
 
+**Hotlink Protection da zona** (ligada para toda a zona, fora do bucket): um pedido de imagem com o `Referer` de um site fora da zona leva `403`, aqui e no `panoramax.*`. Sem `Referer`, ou de um site da zona (o postos), passa. Por isso um mapa web ou um assistente noutro site não mostra os links estáticos no browser, apesar do CORS abaixo. O porquê e quem depende: [`cloudflare-zone.md`](https://github.com/CarregaErvilhas/Architecture/blob/main/Docs/cloudflare-zone.md) no Architecture.
+
 **CORS no bucket** (`public-read`): `GET` e `HEAD` de qualquer origem, `maxAgeSeconds` 86400. Um `<img>` não precisa disto, mas os mapas web (MapLibre) carregam imagens por `fetch` e falham sem `Access-Control-Allow-Origin`. Testado: com `Origin` a resposta leva `*`, também quando vem da cache (HIT).
 
 Verificar:

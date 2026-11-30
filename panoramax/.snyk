@@ -1,0 +1,13 @@
+# Temporary Snyk ignores. `expires` must keep the full timestamp format, or the
+# ignore never expires. When geovisio allows gunicorn 27, upgrade and delete this.
+version: v1.25.0
+ignore:
+  SNYK-PYTHON-GUNICORN-22743256:
+    - '*':
+        reason: Waiting for geovisio to allow gunicorn 27 (it requires gunicorn~=26.2.0).
+        expires: 2027-02-28T00:00:00.000Z
+  SNYK-PYTHON-GUNICORN-22743310:
+    - '*':
+        reason: ASGI parser only; pano runs a WSGI app. The upgrade also waits for geovisio.
+        expires: 2027-02-28T00:00:00.000Z
+patch: {}

@@ -36,6 +36,10 @@ import { evseBody, mainPhotoBody, searchBody, stationBody } from './bodies.ts';
 import { creditPage, getCredit, listSitemapPhotos } from './photopage.ts';
 import { PROMOTE_ACTION, lostHtml, promoteMain } from './mains.ts';
 import { changesHtml } from './locationchanges.ts';
+import {
+  COMMENT_DECIDE, COMMENT_DELETE, COMMENT_REPORT, COMMENT_SUBMIT, STATION_COMMENTS, commentsAdminHtml, commentsBody, commentsSection,
+  decideComment, deleteComment, myCommentsHtml, purgeDeleted, reportComment, stationComments, submitComment,
+} from './comments.ts';
 import { FLAG_CLOSE, FLAG_SUBMIT, closeFlag, flagHtml, submitFlag } from './flags.ts';
 import { PLACE_MAIN_ACTION, PLACE_MOVE_ACTION, movePlacePhotos, placePhotosHtml, promotePlaceMain } from './placephotos.ts';
 import { REDRAWN_ACTION, confirmRedrawn, getLocationAlias } from './locationaliases.ts';
@@ -163,6 +167,19 @@ async function stationJson(env: Env, id: string): Promise<Response> {
 }
 
 
+// GET /api/v1/stations/{id}/comments: the published comments (src/comments.ts),
+// for the postos site and other apps. An old id answers 301 like the station.
+async function commentsJson(env: Env, id: string, url: URL): Promise<Response> {
+  const alias = await getStationAlias(env, id);
+  if (alias) {
+    // CORS on the redirect too: the browser checks it before following.
+    return new Response(null, { status: 301, headers: { location: `/api/v1/stations/${encodeURIComponent(alias)}/comments${url.search}`, 'cache-control': 'no-store', 'access-control-allow-origin': '*' } });
+  }
+  const s = await env.DB.prepare(`SELECT source FROM stations WHERE id = ?`).bind(id).first<{ source: string }>();
+  if (!s) return notFound();
+  return json(await commentsBody(url.origin, env, id, url.searchParams.get('limit')), 200, 'public, max-age=300');
+}
+
 async function locationJson(env: Env, id: string): Promise<Response> {
   const found = await getLocation(env, id);
   const alias = found?.location.status === 'dissolved' ? await getLocationAlias(env, id) : null;
@@ -275,7 +292,7 @@ async function homeHtml(lang: Lang, env: Env): Promise<Response> {
 }
 
 function stationHtml(lang: Lang) {
-  return async (env: Env, id: string): Promise<Response> => {
+  return async (env: Env, id: string, url?: URL): Promise<Response> => {
     const alias = await getStationAlias(env, id);
     if (alias) return new Response(null, { status: 301, headers: { location: stationPath(lang, alias), 'cache-control': 'no-store' } });
     const found = await getStation(env, id);
@@ -289,7 +306,11 @@ function stationHtml(lang: Lang) {
       ...HTML_HEADERS,
       'content-security-policy': hosts.length ? csp.replace("img-src 'self'", `img-src 'self' ${hosts.join(' ')}`) : csp,
     };
-    return new Response(stationPage(lang, found.station, found.points, found.mains, found.externals, found.own), {
+    // Comments only on NAP stations (src/comments.ts): one under construction merges away.
+    const comments = found.station.source === 'nap'
+      ? commentsSection(lang, id, await stationComments(env, id, STATION_COMMENTS), url?.searchParams.get('comentario') ?? null)
+      : '';
+    return new Response(stationPage(lang, found.station, found.points, found.mains, found.externals, found.own, comments), {
       status: 200,
       headers: {
         ...headers,
@@ -431,8 +452,9 @@ async function searchHtml(lang: Lang, env: Env, url: URL): Promise<Response> {
   return html(lang, searchPage(lang, q, results, PAGE_RESULTS), 200, 'no-store');
 }
 
-type Handler = (env: Env, value: string) => Promise<Response>;
+type Handler = (env: Env, value: string, url: URL) => Promise<Response>;
 const ROUTES: [RegExp, Handler, () => Response][] = [
+  [/^\/api\/v1\/stations\/([^/]+)\/comments$/, commentsJson, notFound],
   [/^\/api\/v1\/stations\/([^/]+)$/, stationJson, notFound],
   [/^\/api\/v1\/locations\/([^/]+)$/, locationJson, notFound],
   [/^\/locais\/([^/]+)$/, locationHtml('pt'), () => pageNotFound('pt', locationMessages('pt').noLocation('?'))],
@@ -487,6 +509,10 @@ export default {
     if (request.method === 'POST' && pathname === PROMOTE_ACTION) return promoteMain(request, env);
     if (request.method === 'POST' && pathname === DISSOLVED_ACTION) return moveDissolved(request, env);
     if (request.method === 'POST' && pathname === REDRAWN_ACTION) return confirmRedrawn(request, env);
+    if (request.method === 'POST' && pathname === COMMENT_SUBMIT) return submitComment(request, env);
+    if (request.method === 'POST' && pathname === COMMENT_REPORT) return reportComment(request, env);
+    if (request.method === 'POST' && pathname === COMMENT_DELETE) return deleteComment(request, env);
+    if (request.method === 'POST' && pathname === COMMENT_DECIDE) return decideComment(request, env);
     if (request.method === 'POST' && pathname === FLAG_SUBMIT) return submitFlag(request, env);
     if (request.method === 'POST' && pathname === FLAG_CLOSE) return closeFlag(request, env);
     if (request.method === 'POST' && pathname === PLACE_MOVE_ACTION) return movePlacePhotos(request, env);
@@ -534,7 +560,7 @@ export default {
       const m = pathname.match(re);
       if (!m) continue;
       const value = param(m[1]);
-      return value === null ? bad() : handler(env, value);
+      return value === null ? bad() : handler(env, value, url);
     }
     if (pathname === '/api/v1/main-photos') return mainPhotosJson(env, url);
     // Who is signed in here, for a cached page that shows moderators more
@@ -565,6 +591,10 @@ export default {
     if (pathname === '/conta') return accountHtml('pt', request, env, HTML_HEADERS, undefined, await agentGrants(env));
     if (pathname === '/en/account') return accountHtml('en', request, env, HTML_HEADERS, undefined, await agentGrants(env));
     if (pathname === ALERTS_JSON) return alertsJson(request, env);
+    if (pathname === '/conta/comentarios') return myCommentsHtml('pt', request, env, HTML_HEADERS);
+    if (pathname === '/en/account/comments') return myCommentsHtml('en', request, env, HTML_HEADERS);
+    if (pathname === '/admin/comentarios') return commentsAdminHtml('pt', request, env, HTML_HEADERS);
+    if (pathname === '/en/admin/comments') return commentsAdminHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/conta/envios') return uploadsHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/account/uploads') return uploadsHtml('en', request, env, HTML_HEADERS);
     if (pathname.startsWith(OWN_THUMB_PREFIX)) return ownThumbnail(request, env, pathname.slice(OWN_THUMB_PREFIX.length));
@@ -626,6 +656,7 @@ export default {
       .then(() => afterMerges(env, fetch)).catch(() => {})
       .then(() => syncMoveTags(env, fetch)).catch(() => {})
       .then(() => drainPurgeQueue(env, fetch)).catch(() => {})
+      .then(() => purgeDeleted(env)).catch(() => {})
       .then(async () => { if (env.OAUTH_KV) await (await oauth()).purgeOAuth(env); }).catch(() => {}));
   },
 } satisfies ExportedHandler<Env & TakedownEnv & OAuthEnv>;

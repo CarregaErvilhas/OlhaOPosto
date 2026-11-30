@@ -568,7 +568,7 @@ geovisio==2.17.0 \
     --hash=sha256:a005c6dc9e2c8b4bbb34e231b3c0964a22050293956db4ae50840ee942c86659 \
     --hash=sha256:a7821cc5d855438db06c18c49d4be74ccc949523fdc02569625fddd08e780646
     # via -r requirements.in
-gunicorn==26.2.0 \
+gunicorn==27.0.0 \
     --hash=sha256:62b864895d9ebff0b2f9867ba04fe811c93121596540830c9c916d0769668447 \
     --hash=sha256:bd249d0b3f7972f7432f0a6b6ff3b3ee2d129f70cd1ff6c09a9dd9e29a2b88e3
     # via geovisio

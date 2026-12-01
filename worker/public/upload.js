@@ -980,16 +980,24 @@ function init(form, M) {
   const placeInput = $('place-q');
   const placeGo = $('place-go');
   let lastPlaceAt = 0;
+  // Each search, coordinates included, supersedes the ones before it.
+  let placeGen = 0;
   async function goToPlace() {
     if (!map) return;
     map.invalidateSize();
     const q = placeInput.value.trim();
+    const gen = ++placeGen;
+    placeGo.disabled = false;
     if (!q) return say(mapStatus, M.placeEmpty);
     const xy = parseCoords(q);
     if (xy) return map.setView([xy.lat, xy.lon], 17);
-    const wait = lastPlaceAt + 1100 - Date.now();
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    lastPlaceAt = Date.now();
+    // Only numbers and symbols but not valid coordinates: never sent out.
+    if (!/\p{L}/u.test(q)) return say(mapStatus, M.placeBadCoords);
+    // Reserve the next slot before waiting, so quick repeats queue up.
+    const at = Math.max(Date.now(), lastPlaceAt + 1100);
+    lastPlaceAt = at;
+    if (at > Date.now()) await new Promise((r) => setTimeout(r, at - Date.now()));
+    if (gen !== placeGen) return;
     say(mapStatus, M.placeSearching);
     placeGo.disabled = true;
     try {
@@ -998,6 +1006,7 @@ function init(form, M) {
       const r = await fetch(url, { referrerPolicy: 'strict-origin', credentials: 'omit' });
       if (!r.ok) throw new Error(String(r.status));
       const [hit] = await r.json();
+      if (gen !== placeGen) return;
       if (!hit) return say(mapStatus, M.placeNone);
       // mapStations (on the moveend this causes) puts the place name in front.
       placeNote = fill(M.placeFound, { name: hit.display_name });
@@ -1008,14 +1017,14 @@ function init(form, M) {
         map.setView([Number(hit.lat), Number(hit.lon)], 17);
       }
     } catch {
-      say(mapStatus, M.placeFailed);
+      if (gen === placeGen) say(mapStatus, M.placeFailed);
     } finally {
-      placeGo.disabled = false;
+      if (gen === placeGen) placeGo.disabled = false;
     }
   }
   placeGo.addEventListener('click', goToPlace);
   placeInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); goToPlace(); }
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); goToPlace(); }
   });
 
   locateButton.addEventListener('click', () => {

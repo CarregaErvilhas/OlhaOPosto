@@ -9,7 +9,7 @@ import { currentUser, page, sameOrigin, type AuthEnv, type SessionUser } from '.
 import { BRAND, accountPath, esc, layout, stationPath, type Lang } from './pages.ts';
 interface Env { DB: D1Database; }
 import { canModerate } from './moderation.ts';
-import { MERGE_SQL, mergeBinds } from './merge.ts';
+import { MERGE_SQL, mergeBinds, osmElements } from './merge.ts';
 import { distanceM } from './types.ts';
 import { placeMemoUrls, placeUrls } from './placecache.ts';
 import { purgeUrls, type PublishEnv } from './publish.ts';
@@ -33,7 +33,8 @@ export interface MissingStation {
   alias: string | null;
   source: string;
   status: string;
-  // A NAP station that may be this one under construction: same OSM element
+  lifecycle?: string | null;
+  // A NAP station that may be this one from OSM: same OSM element (its own or a charge_point's)
   // or one of its codes (at any distance), or less than SUGGEST_M away.
   suggest: string | null;
 }
@@ -45,13 +46,14 @@ const WITH_PHOTOS = `EXISTS (SELECT 1 FROM photos p WHERE p.station_id = s.id AN
 // the same OSM element first, then one of its codes, then the nearest within
 // SUGGEST_M. Element and codes at any distance: some NAP stations have wrong
 // coordinates that only OSM has right. Each lookup is on an index.
-async function suggestion(env: Env, r: { osm_ref: string | null; codes: string | null; lat: number; lon: number }): Promise<string | null> {
+async function suggestion(env: Env, r: { osm_ref: string | null; osm_stalls?: string | null; codes: string | null; lat: number; lon: number }): Promise<string | null> {
   const codes = (r.codes ?? '').split(' ').filter(Boolean).slice(0, 20);
+  const elements = osmElements(r).slice(0, 40);
   type Nap = { id: string; code: string | null; osm_ref: string | null; lat: number; lon: number };
   const pick = `SELECT id, code, osm_ref, lat, lon FROM stations`;
   const live = `source = 'nap' AND status = 'active'`;
-  const byElement = r.osm_ref
-    ? (await db(env).prepare(`${pick} WHERE osm_ref = ? AND ${live}`).bind(r.osm_ref).all<Nap>()).results
+  const byElement = elements.length
+    ? (await db(env).prepare(`${pick} WHERE osm_ref IN (${elements.map(() => '?').join(', ')}) AND ${live}`).bind(...elements).all<Nap>()).results
     : [];
   const byCode = codes.length
     ? (await db(env).prepare(`${pick} WHERE code IN (${codes.map(() => '?').join(', ')}) AND ${live}`).bind(...codes).all<Nap>()).results
@@ -62,7 +64,7 @@ async function suggestion(env: Env, r: { osm_ref: string | null; codes: string |
     .filter((n) => distanceM(r.lat, r.lon, n.lat, n.lon) <= SUGGEST_M);
   const all = new Map<string, Nap>();
   for (const n of [...byElement, ...byCode, ...near]) all.set(n.id, n);
-  const score = (n: Nap) => (n.osm_ref && n.osm_ref === r.osm_ref ? 2 : 0) + (n.code && codes.includes(n.code) ? 1 : 0);
+  const score = (n: Nap) => (n.osm_ref && elements.includes(n.osm_ref) ? 2 : 0) + (n.code && codes.includes(n.code) ? 1 : 0);
   return [...all.values()]
     .sort((a, b) => score(b) - score(a) || distanceM(r.lat, r.lon, a.lat, a.lon) - distanceM(r.lat, r.lon, b.lat, b.lon))[0]?.id ?? null;
 }
@@ -73,7 +75,7 @@ async function suggestion(env: Env, r: { osm_ref: string | null; codes: string |
 // that changed or got a photo after it.
 export async function missingStationsWithPhotos(env: Env, since?: string): Promise<MissingStation[]> {
   const query = db(env).prepare(
-    `SELECT s.id, s.name, s.operator, s.source, s.status, s.osm_ref, s.codes, s.lat, s.lon,
+    `SELECT s.id, s.name, s.operator, s.source, s.status, s.lifecycle, s.osm_ref, s.osm_stalls, s.codes, s.lat, s.lon,
             (SELECT COUNT(*) FROM photos p WHERE p.station_id = s.id AND p.origin = 'olhaoposto' AND p.status IN ('pending', 'published', 'hidden')) AS photo_count,
             a.new_id AS alias
        FROM stations s
@@ -84,13 +86,13 @@ export async function missingStationsWithPhotos(env: Env, since?: string): Promi
           AND p.status IN ('pending', 'published', 'hidden') AND p.created_at > ?1))`}
       ORDER BY s.id`,
   );
-  const { results } = await (since === undefined ? query : query.bind(since)).all<Omit<MissingStation, 'suggest'> & { osm_ref: string | null; codes: string | null; lat: number; lon: number }>();
+  const { results } = await (since === undefined ? query : query.bind(since)).all<Omit<MissingStation, 'suggest'> & { osm_ref: string | null; osm_stalls: string | null; codes: string | null; lat: number; lon: number }>();
   const out: MissingStation[] = [];
   for (const r of results) {
     const suggest = r.source === 'osm' ? await suggestion(env, r) : null;
     // Still under construction and nothing in the NAP yet: nothing to do.
     if (r.source === 'osm' && r.status === 'active' && !suggest) continue;
-    out.push({ id: r.id, name: r.name, operator: r.operator, photo_count: r.photo_count, alias: r.alias, source: r.source, status: r.status, suggest });
+    out.push({ id: r.id, name: r.name, operator: r.operator, photo_count: r.photo_count, alias: r.alias, source: r.source, status: r.status, lifecycle: r.lifecycle, suggest });
   }
   return out;
 }
@@ -116,6 +118,8 @@ const T = {
     intro: 'Postos que deixaram de aparecer no NAP mas ainda têm fotos, e postos em construção com fotos que o import não juntou sozinho a um posto do NAP. Escreve o código do posto novo para o link antigo passar a responder 301. Num posto em construção, as fotos passam também para o posto do NAP.',
     building: 'Em construção (OSM)',
     buildingGone: 'Fora da lista de obras do OSM',
+    osmOnly: 'Ao serviço, só no OSM',
+    osmOnlyGone: 'Saiu do OSM',
     suggest: 'Sugestão',
     merge: 'Juntar ao posto do NAP',
     empty: 'Nenhum posto fora do NAP com fotos.',
@@ -135,6 +139,8 @@ const T = {
     intro: 'Stations that left the NAP but still have photos, and stations under construction with photos that the import did not merge into a NAP station on its own. Write the new station code so the old link answers 301. For a station under construction, its photos move to the NAP station too.',
     building: 'Under construction (OSM)',
     buildingGone: 'Off the OSM works list',
+    osmOnly: 'In service, only on OSM',
+    osmOnlyGone: 'Off OSM',
     suggest: 'Suggestion',
     merge: 'Merge into the NAP station',
     empty: 'No missing stations with photos.',
@@ -182,8 +188,9 @@ export async function aliasesHtml(lang: Lang, request: Request, env: Env & AuthE
   else {
     const items = rows.map((r) => {
       const alias = r.alias ? `<span>${esc(r.alias)}</span>` : '—';
-      const building = r.source === 'osm';
-      const mark = building ? ` <span class="chip warn">${r.status === 'missing_from_osm' ? t.buildingGone : t.building}</span>` : '';
+      const gone = r.status === 'missing_from_osm';
+      const label = r.lifecycle === 'operating' ? (gone ? t.osmOnlyGone : t.osmOnly) : (gone ? t.buildingGone : t.building);
+      const mark = r.source === 'osm' ? ` <span class="chip warn">${label}</span>` : '';
       const suggest = r.suggest ? ` · ${t.suggest}: <a href="${stationPath(lang, r.suggest)}">${esc(r.suggest)}</a>` : '';
       return `<article class="alias-item">
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.id)}">${esc(r.id)}</a>${r.name ? ` · ${esc(r.name)}` : ''}${r.operator ? ` · ${esc(r.operator)}` : ''}${mark}</p>
@@ -192,7 +199,7 @@ export async function aliasesHtml(lang: Lang, request: Request, env: Env & AuthE
 <input type="hidden" name="old" value="${esc(r.id)}">
 <input type="hidden" name="lang" value="${lang}">
 <label>${t.newCode} <input name="new" required maxlength="64"${r.suggest ? ` value="${esc(r.suggest)}"` : ''}></label>
-<button type="submit" class="button secondary">${building ? t.merge : t.save}</button>
+<button type="submit" class="button secondary">${r.source === 'osm' ? t.merge : t.save}</button>
 </form>
 </article>`;
     });

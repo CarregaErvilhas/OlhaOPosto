@@ -239,7 +239,8 @@ ${reasons('pt')}
 <ul>
 <li><strong>Fotos de postos em construção:</strong> modera-as como as outras, com o aviso da fila em mente. Não têm foto principal nem link estático até o posto entrar no NAP.</li>
 <li><strong>Fusão automática:</strong> quando o NAP publica o posto, o import junta-o sozinho (mesmo elemento OSM e código), as fotos passam para o posto do NAP e o código antigo redireciona.</li>
-<li><strong>Fusão à mão:</strong> abre «Postos fora do NAP». Os postos em construção que o import não juntou têm a marca «Em construção (OSM)» ou «Fora da lista de obras do OSM» e, quando há, uma «Sugestão». Confirma que é o mesmo posto, deixa ou escreve o «Código novo» e carrega em «Juntar ao posto do NAP».</li>
+<li><strong>Postos só no OSM:</strong> postos ao serviço que o NAP não publica (um Continente, um hotel). Modera as fotos como as outras; juntam-se ao posto do NAP da mesma maneira.</li>
+<li><strong>Fusão à mão:</strong> abre «Postos fora do NAP». Os postos do OSM que o import não juntou têm a marca «Em construção (OSM)», «Fora da lista de obras do OSM», «Ao serviço, só no OSM» ou «Saiu do OSM» e, quando há, uma «Sugestão». Quando o NAP publica um posto por carregador, a sugestão é só um deles: escolhe o que a foto mostra. Confirma que é o mesmo posto, deixa ou escreve o «Código novo» e carrega em «Juntar ao posto do NAP».</li>
 <li><strong>Posto que mudou de código no NAP:</strong> na mesma página, escreve o código do posto novo em «Código novo» e carrega em «Criar alias». O link antigo passa a responder 301 para o posto novo.</li>
 </ul>
 
@@ -461,7 +462,8 @@ ${reasons('en')}
 <ul>
 <li><strong>Photos of stations under construction:</strong> moderate them like the others, with the queue’s warning in mind. They have no main photo and no static link until the station is in the NAP.</li>
 <li><strong>Automatic merge:</strong> when the NAP publishes the station, the import merges it on its own (same OSM element and code), the photos move to the NAP station and the old code redirects.</li>
-<li><strong>Merge by hand:</strong> open “Stations missing from the NAP”. Stations under construction the import did not merge are marked “Under construction (OSM)” or “Off the OSM works list” and, when there is one, have a “Suggestion”. Check it is the same station, keep or type the “New code” and press “Merge into the NAP station”.</li>
+<li><strong>Stations only on OSM:</strong> stations in service that the NAP does not publish (a Continente, a hotel). Moderate their photos like the others; they merge into the NAP station the same way.</li>
+<li><strong>Merge by hand:</strong> open “Stations missing from the NAP”. Stations from OSM the import did not merge are marked “Under construction (OSM)”, “Off the OSM works list”, “In service, only on OSM” or “Off OSM” and, when there is one, have a “Suggestion”. When the NAP publishes one station per charger, the suggestion is only one of them: pick the one the photo shows. Check it is the same station, keep or type the “New code” and press “Merge into the NAP station”.</li>
 <li><strong>A station whose code changed in the NAP:</strong> on the same page, type the new station’s code under “New code” and press “Create alias”. The old link then answers 301 to the new station.</li>
 </ul>
 

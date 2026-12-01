@@ -1,6 +1,6 @@
 // Import of stations and charge points from the NAP dashboard network model
-// into D1, and of the stations under construction that OSM knows of (the
-// feed's `planned` array, scripts/lib/construction.ts), with their merges
+// into D1, and of the stations only OSM knows of: under construction (the
+// feed's `planned` array) and in service (`operating`), scripts/lib/construction.ts, with their merges
 // into the NAP stations they become. Runs in GitHub Actions (.github/workflows/import-stations.yml),
 // not in the Worker: parsing the ~12 MB feed does not fit the 10 ms CPU limit
 // of a Free-plan Cron Trigger.
@@ -23,7 +23,7 @@ import {
   type CurrentEvse, type CurrentStation, type ExternalPhotoRow, EVSE_COLUMNS, STATION_COLUMNS,
 } from './lib/stations.ts';
 import {
-  checkConstructionMissing, constructionSql, diffConstruction, toConstructionRows, type CurrentRow,
+  checkConstructionMissing, constructionSql, diffConstruction, toConstructionRows, type CurrentRow, type Lifecycle,
 } from './lib/construction.ts';
 import {
   checkDissolved, diffLocations, LOCATION_COLUMNS, locationsSql, toLocationRows, type CurrentLocation, type Membership,
@@ -81,21 +81,32 @@ d1(target, (db) => {
   // Stations under construction. The NAP stations they may merge into are D1
   // as this run leaves it: the feed's rows active, the ones it dropped gone.
   const osmCurrent = db.query<CurrentRow>(
-    `SELECT id, source, status, code, codes, operator, name, municipality, region, lat, lon, osm_ref FROM stations WHERE source = 'osm'`,
+    `SELECT id, source, status, code, codes, operator, name, municipality, region, lat, lon, osm_ref, lifecycle, osm_stalls, access
+       FROM stations WHERE source = 'osm'`,
   );
+  // NAP stations flagged as still in service on OSM (missing from the NAP).
+  const flagged = new Set(db.query<{ id: string }>(`SELECT id FROM stations WHERE source = 'nap' AND lifecycle = 'operating'`).map((r) => r.id));
   const gone = new Set(d.missingStations);
   const nap = new Map(current.stations.filter((s) => s.source === 'nap')
-    .map((s) => [s.id, { id: s.id, status: gone.has(s.id) ? 'missing_from_nap' : s.status, code: s.code, osm_ref: s.osm_ref }]));
+    .map((s) => [s.id, { id: s.id, status: gone.has(s.id) ? 'missing_from_nap' : s.status, code: s.code, osm_ref: s.osm_ref, lifecycle: flagged.has(s.id) ? 'operating' : null }]));
   for (const s of rows.stations) {
-    if (!d.conflicts.includes(s.id)) nap.set(s.id, { id: s.id, status: 'active', code: s.code, osm_ref: s.osm_ref });
+    if (!d.conflicts.includes(s.id)) nap.set(s.id, { id: s.id, status: 'active', code: s.code, osm_ref: s.osm_ref, lifecycle: flagged.has(s.id) ? 'operating' : null });
   }
-  const planned = feed.planned === undefined ? null : toConstructionRows(feed.planned);
-  const cd = diffConstruction(planned, osmCurrent, [...nap.values()]);
-  console.log(planned === null
-    ? `under construction: no planned array in the feed; merges ${cd.merges.length}`
-    : `under construction: ${planned.length} in the feed, +/~${cd.upsert.length} missing ${cd.missing.length}` +
-      ` merges ${cd.merges.length}` + (cd.merges.length ? ` (${cd.merges.map((m) => `${m.from}->${m.to}`).join(', ')})` : ''));
-  const cRefusal = checkConstructionMissing(cd, osmCurrent);
+  // Under construction (`planned`) and in service only on OSM (`operating`),
+  // one list: a site that opens keeps its id and moves from one to the other.
+  const present = new Set<Lifecycle>([...(feed.planned === undefined ? [] : ['construction' as const]),
+    ...(feed.operating === undefined ? [] : ['operating' as const])]);
+  const osmRows = present.size ? toConstructionRows([...(feed.planned ?? []), ...(feed.operating ?? [])]) : null;
+  const cd = diffConstruction(osmRows, osmCurrent, [...nap.values()], present);
+  const count = (l: Lifecycle) => (osmRows ?? []).filter((r) => r.lifecycle === l).length;
+  console.log(osmRows === null
+    ? `from OSM: no planned or operating array in the feed; merges ${cd.merges.length}`
+    : `from OSM: ${count('construction')} under construction, ${count('operating')} in service` +
+      (present.has('operating') ? '' : ' (no operating array)') +
+      `, +/~${cd.upsert.length} missing ${cd.missing.length} merges ${cd.merges.length}` +
+      (cd.merges.length ? ` (${cd.merges.map((m) => `${m.from}->${m.to}`).join(', ')})` : '') +
+      ` | NAP stations gone but in service on OSM: +${cd.napInService?.length ?? 0} -${cd.napCleared?.length ?? 0}`);
+  const cRefusal = checkConstructionMissing(cd, osmCurrent, flagged.size);
   if (cRefusal && !values['allow-mass-missing']) throw new Error(cRefusal);
 
   // External photos (references to Panoramax and Commons, never copies). Ours

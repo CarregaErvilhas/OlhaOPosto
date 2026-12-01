@@ -1,17 +1,25 @@
-// Pure part of the import of stations under construction (Docs/arquitetura.md,
-// *Postos em construção*): the `planned` array of the feed -> rows -> diff against D1
-// -> SQL, and the merges into NAP stations. No I/O, like stations.ts.
+// Pure part of the import of the stations only OpenStreetMap has
+// (Docs/arquitetura.md, *Postos em construção* and *Postos só no OSM*): the
+// `planned` and `operating` arrays of the feed -> rows -> diff against D1 ->
+// SQL, and the merges into NAP stations. No I/O, like stations.ts.
 //
-// Only `lifecycle: "construction"` is imported: a planned site has nothing to
-// photograph yet. The NAP rows come from stations.ts; this file never writes
-// them.
+// From `planned` only `lifecycle: "construction"` is imported: a planned site
+// has nothing to photograph yet. `operating` are stations OSM maps as open and
+// in service that the NAP does not publish. The NAP rows come from
+// stations.ts; this file only sets their `lifecycle` flag (missing from the
+// NAP, still in service on OSM).
 
-import { MERGE_SQL, autoMerge, osmElement } from '../../src/merge.ts';
+import { MERGE_SQL, autoMerge, osmElement, osmElements } from '../../src/merge.ts';
 import { sqlValue } from './stations.ts';
+
+export type Lifecycle = 'construction' | 'operating';
+const LIFECYCLES: readonly string[] = ['construction', 'operating'];
+const ACCESS: readonly string[] = ['yes', 'customers'];
 
 export interface FeedPlanned {
   id: string;
-  osm?: { element?: string | null } | null;
+  osm?: { element?: string | null; stalls?: string[] | null } | null;
+  access?: string | null;   // operating only: yes, customers
   lifecycle?: string | null;
   codes?: string[] | null;
   name?: string | null;
@@ -33,6 +41,9 @@ export interface ConstructionRow {
   lat: number;
   lon: number;
   osm_ref: string;       // way/1551836005
+  lifecycle: Lifecycle;
+  osm_stalls: string | null;   // node/1 node/2: its charge_points
+  access: string | null;       // operating only
 }
 
 // What D1 has, for the stations under construction and the NAP stations they
@@ -50,9 +61,14 @@ export interface CurrentRow {
   lat: number;
   lon: number;
   osm_ref: string | null;
+  lifecycle: string | null;
+  osm_stalls: string | null;
+  access: string | null;
 }
 
-export const CONSTRUCTION_FIELDS = ['code', 'codes', 'operator', 'name', 'municipality', 'region', 'lat', 'lon', 'osm_ref'] as const;
+export const CONSTRUCTION_FIELDS = [
+  'code', 'codes', 'operator', 'name', 'municipality', 'region', 'lat', 'lon', 'osm_ref', 'lifecycle', 'osm_stalls', 'access',
+] as const;
 export const CONSTRUCTION_COLUMNS = ['id', ...CONSTRUCTION_FIELDS] as const;
 
 const str = (v: unknown): string | null =>
@@ -60,13 +76,16 @@ const str = (v: unknown): string | null =>
 
 // MOBI.E codes as the feed expands them (ALM-00114); anything else is dropped.
 const CODE = /^[A-Z]{3}-\d{4,5}$/;
+const ELEMENT = /^(node|way)\/\d+$/;
 
+// The entries of `planned` and `operating` together: the same element may move
+// from one to the other between two feeds (a site that opened), and keeps its id.
 export function toConstructionRows(planned: FeedPlanned[]): ConstructionRow[] {
   const out: ConstructionRow[] = [];
   const seen = new Set<string>();
   for (const p of planned) {
     const id = str(p.id);
-    if (!id || p.lifecycle !== 'construction' || seen.has(id)) continue;
+    if (!id || !LIFECYCLES.includes(p.lifecycle ?? '') || seen.has(id)) continue;
     // The id is the OSM element; one that does not say which is no use for
     // the merge, and a page with it could never be found again.
     const element = osmElement(id);
@@ -74,10 +93,13 @@ export function toConstructionRows(planned: FeedPlanned[]): ConstructionRow[] {
     if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
     seen.add(id);
     const codes = [...new Set((p.codes ?? []).map((c) => (typeof c === 'string' ? c.trim().toUpperCase() : '')).filter((c) => CODE.test(c)))];
+    const stalls = [...new Set((p.osm?.stalls ?? []).filter((e): e is string => typeof e === 'string' && ELEMENT.test(e) && e !== element))];
+    const lifecycle = p.lifecycle as Lifecycle;
+    const access = lifecycle === 'operating' && ACCESS.includes(p.access ?? '') ? (p.access as string) : null;
     out.push({
       id, code: codes[0] ?? null, codes: codes.length ? codes.join(' ') : null,
       operator: str(p.operator), name: str(p.name), municipality: str(p.city), region: str(p.region),
-      lat: p.lat, lon: p.lon, osm_ref: element,
+      lat: p.lat, lon: p.lon, osm_ref: element, lifecycle, osm_stalls: stalls.length ? stalls.join(' ') : null, access,
     });
   }
   return out;
@@ -92,40 +114,69 @@ export interface ConstructionDiff {
   upsert: ConstructionRow[];   // new, changed, or back from missing_from_osm
   missing: string[];           // active, no longer in the feed, not merging
   merges: Merge[];
+  // NAP stations missing from the NAP that OSM still maps as in service: their
+  // `lifecycle` becomes 'operating' (napInService) or goes back to NULL
+  // (napCleared). Absent when the feed has no `operating` array.
+  napInService?: string[];
+  napCleared?: string[];
+}
+
+export interface NapRow {
+  id: string;
+  status: string;
+  code: string | null;
+  osm_ref: string | null;
+  lifecycle?: string | null;
 }
 
 function changed(a: ConstructionRow, b: CurrentRow): boolean {
   return CONSTRUCTION_FIELDS.some((f) => (a[f] ?? null) !== (b[f] ?? null));
 }
 
-// `rows` is null when the feed has no `planned` array at all (an older feed):
-// then nothing is added or marked missing, and only the merges run.
+const ALL: ReadonlySet<Lifecycle> = new Set(['construction', 'operating']);
+
+// `rows` is null when the feed has neither `planned` nor `operating` (an older
+// feed): then nothing is added or marked missing, and only the merges run.
+// `present`: the lifecycles whose array the feed has. A station whose array is
+// absent is never marked missing (a feed from before `operating` existed).
 // `nap` is every NAP station after this import (D1 updated with the feed).
 export function diffConstruction(
   rows: ConstructionRow[] | null,
   current: CurrentRow[],
-  nap: { id: string; status: string; code: string | null; osm_ref: string | null }[],
+  nap: NapRow[],
+  present: ReadonlySet<Lifecycle> = ALL,
 ): ConstructionDiff {
   const d: ConstructionDiff = { upsert: [], missing: [], merges: [] };
-  const byElement = new Map<string, typeof nap>();
-  for (const n of nap) {
-    if (n.status !== 'active' || !n.osm_ref) continue;
-    byElement.set(n.osm_ref, [...(byElement.get(n.osm_ref) ?? []), n]);
-  }
-  // The NAP station this one merges into on its own, if exactly one matches.
-  const target = (c: { osm_ref: string | null; codes: string | null }): string | null => {
-    const hits = (byElement.get(c.osm_ref ?? '') ?? []).filter((n) => autoMerge(c, n));
-    return hits.length === 1 ? hits[0].id : null;
+  const index = (keep: (n: NapRow) => boolean) => {
+    const m = new Map<string, NapRow[]>();
+    for (const n of nap) if (keep(n) && n.osm_ref) m.set(n.osm_ref, [...(m.get(n.osm_ref) ?? []), n]);
+    return m;
+  };
+  const byElement = index((n) => n.status === 'active');
+  // The NAP stations a station from OSM matches by element: its own, or one of
+  // its charge_points (most Continente NAP stations are matched to one).
+  const hitsOf = (m: Map<string, NapRow[]>, c: { osm_ref: string | null; osm_stalls?: string | null }) =>
+    [...new Set(osmElements(c).flatMap((e) => m.get(e) ?? []))];
+  // The NAP station this one merges into on its own: exactly one matches by
+  // element, and the codes agree. A shop whose charge_points are several NAP
+  // stations is a moderator's call (src/aliases.ts suggests one), even when a
+  // code would single one out: the photos may be of any of them.
+  const target = (c: { osm_ref: string | null; codes: string | null; osm_stalls?: string | null }): string | null => {
+    const hits = hitsOf(byElement, c);
+    return hits.length === 1 && autoMerge(c, hits[0]) ? hits[0].id : null;
   };
 
   const cur = new Map(current.filter((c) => c.source === 'osm').map((c) => [c.id, c]));
+  // What this feed says about a station, over what D1 stored: a charge_point
+  // or code OSM no longer has must not merge it.
+  const fresh = new Map((rows ?? []).map((r) => [r.id, r]));
   const merging = new Set<string>();
-  // Every station under construction in D1, also the ones the feed dropped:
-  // the NAP and OSM change at their own pace, so the merge cannot wait to see
-  // both in the same run.
+  // Every station from OSM in D1, also the ones the feed dropped: the NAP and
+  // OSM change at their own pace, so the merge cannot wait to see both in the
+  // same run.
   for (const c of cur.values()) {
     if (c.status === 'merged') continue;
-    const to = target(c);
+    const to = target(fresh.get(c.id) ?? c);
     if (to) {
       d.merges.push({ from: c.id, to });
       merging.add(c.id);
@@ -133,35 +184,73 @@ export function diffConstruction(
   }
   if (rows === null) return d;
 
+  // A station in service on OSM that is a NAP station gone from the NAP (same
+  // element or charge_point, or one of its codes): no second page. The NAP
+  // station keeps its photos and says OSM still has it in service.
+  const goneByElement = index((n) => n.status === 'missing_from_nap');
+  const goneByCode = new Map<string, NapRow[]>();
+  for (const n of nap) {
+    if (n.status === 'missing_from_nap' && n.code) goneByCode.set(n.code, [...(goneByCode.get(n.code) ?? []), n]);
+  }
+  const inService = new Set<string>();
+  // Every such NAP station it may be: by element or charge_point (when the
+  // codes agree, as in autoMerge), or by one of its codes.
+  const goneTwins = (r: ConstructionRow): NapRow[] => {
+    const codes = (r.codes ?? '').split(' ').filter(Boolean);
+    const byElement = hitsOf(goneByElement, r).filter((n) => !codes.length || (n.code !== null && codes.includes(n.code)));
+    return [...new Set([...byElement, ...codes.flatMap((c) => goneByCode.get(c) ?? [])])];
+  };
+
   const inFeed = new Set<string>();
   for (const r of rows) {
     inFeed.add(r.id);
     const c = cur.get(r.id);
-    // A new one whose OSM element an active NAP station already carries is
-    // open (the NAP wins; OSM is behind): leave it out. Also when it matches
-    // several NAP stations (a shop with one element for many NAP sites),
-    // which no merge could pick from. It has no photos to keep.
+    // Flagged all: OSM has a charger in service where each of them was.
+    const twins = r.lifecycle === 'operating' ? goneTwins(r) : [];
+    for (const n of twins) inService.add(n.id);
+    // A new one whose OSM element (or a charge_point's) an active NAP station
+    // already carries is that station (the NAP wins; OSM is behind): leave it
+    // out. Also when it matches several NAP stations, which no merge could
+    // pick from. It has no photos to keep.
     if (!c) {
-      if (!byElement.has(r.osm_ref)) d.upsert.push(r);
+      if (!hitsOf(byElement, r).length && !twins.length) d.upsert.push(r);
       continue;
     }
     if (c.status === 'merged' || merging.has(c.id)) continue;
+    // A stored one (built here, then opened) that is a NAP station gone from
+    // the NAP: one page, the NAP one, with its photos and an alias. Only when
+    // it is exactly one; several are a moderator's call, like an active match.
+    if (twins.length === 1) {
+      d.merges.push({ from: c.id, to: twins[0].id });
+      merging.add(c.id);
+      continue;
+    }
     if (c.status !== 'active' || changed(r, c)) d.upsert.push(r);
   }
   for (const c of cur.values()) {
-    if (c.status === 'active' && !inFeed.has(c.id) && !merging.has(c.id)) d.missing.push(c.id);
+    const listed = present.has((c.lifecycle ?? 'construction') as Lifecycle);
+    if (c.status === 'active' && listed && !inFeed.has(c.id) && !merging.has(c.id)) d.missing.push(c.id);
+  }
+  if (present.has('operating')) {
+    d.napInService = [...inService].filter((id) => nap.find((n) => n.id === id)?.lifecycle !== 'operating').sort();
+    d.napCleared = nap.filter((n) => n.lifecycle === 'operating' && !inService.has(n.id)).map((n) => n.id).sort();
   }
   return d;
 }
 
-// Guard against a broken `planned` array marking every station under
-// construction as gone: refuse over half of a real set.
-export function checkConstructionMissing(d: ConstructionDiff, current: CurrentRow[]): string | null {
+// Guard against a broken `planned` or `operating` array marking every
+// station from OSM as gone: refuse over half of a real set.
+// The same for the NAP stations flagged as still in service on OSM
+// (`flagged`, how many D1 has): a cut `operating` array would clear them all.
+export function checkConstructionMissing(d: ConstructionDiff, current: CurrentRow[], flagged = 0): string | null {
   const active = current.filter((c) => c.source === 'osm' && c.status === 'active').length;
-  return active >= 10 && d.missing.length > active / 2
-    ? `refusing: ${d.missing.length} of ${active} stations under construction would become missing_from_osm. ` +
-      'Check the feed; rerun with --allow-mass-missing if it is right.'
-    : null;
+  const cleared = d.napCleared?.length ?? 0;
+  const what = active >= 10 && d.missing.length > active / 2
+    ? `${d.missing.length} of ${active} stations from OSM would become missing_from_osm`
+    : flagged >= 10 && cleared > flagged / 2
+      ? `${cleared} of ${flagged} NAP stations would lose their in-service-on-OSM flag`
+      : null;
+  return what ? `refusing: ${what}. Check the feed; rerun with --allow-mass-missing if it is right.` : null;
 }
 
 const ROWS_PER_INSERT = 100;
@@ -196,6 +285,14 @@ export function constructionSql(d: ConstructionDiff, generatedAt: string): strin
   for (const ids of chunks(d.missing, IDS_PER_UPDATE)) {
     out.push(`UPDATE stations SET status = 'missing_from_osm', updated_at = ${at} ` +
       `WHERE source = 'osm' AND status = 'active' AND id IN (${ids.map(sqlValue).join(', ')});`);
+  }
+  for (const ids of chunks(d.napInService ?? [], IDS_PER_UPDATE)) {
+    out.push(`UPDATE stations SET lifecycle = 'operating', updated_at = ${at} ` +
+      `WHERE source = 'nap' AND status = 'missing_from_nap' AND id IN (${ids.map(sqlValue).join(', ')});`);
+  }
+  for (const ids of chunks(d.napCleared ?? [], IDS_PER_UPDATE)) {
+    out.push(`UPDATE stations SET lifecycle = NULL, updated_at = ${at} ` +
+      `WHERE source = 'nap' AND lifecycle IS NOT NULL AND id IN (${ids.map(sqlValue).join(', ')});`);
   }
   for (const m of d.merges) out.push(...mergeStatements(m, generatedAt).map((s) => `${s};`));
   return out;

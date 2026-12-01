@@ -49,6 +49,8 @@ export interface Feed {
   // Stations under construction or planned, from OSM (scripts/lib/construction.ts).
   // Absent in feeds older than that array.
   planned?: FeedPlanned[];
+  // Stations OSM maps as in service that the NAP does not publish.
+  operating?: FeedPlanned[];
   // Hubs and station areas (scripts/lib/locations.ts). Absent in older feeds.
   stationAreas?: FeedStationArea[];
   hubs?: FeedHub[];
@@ -110,6 +112,7 @@ export function validateFeed(feed: unknown): Feed {
     throw new Error('feed: unexpected shape (schema 1 with generatedAt and sites[] expected)');
   }
   if (f.planned !== undefined && !Array.isArray(f.planned)) throw new Error('feed: planned must be an array');
+  if (f.operating !== undefined && !Array.isArray(f.operating)) throw new Error('feed: operating must be an array');
   return f;
 }
 

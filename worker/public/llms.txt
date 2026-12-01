@@ -6,6 +6,8 @@ Pages are in European Portuguese, with English under /en/. Station and socket da
 
 Stations under construction come from OpenStreetMap before the NAP lists them: ids like `OSM-w1551836005` (the OSM element), `lifecycle: "construction"` in the API, with the MOBI.E `codes` the OSM tags carry. They do not charge yet. They take photos (listed in `photos`), but have no sockets and no static link; when the NAP publishes the station, they merge into it, their photos move with them and the old id answers 301.
 
+Stations in service that only OpenStreetMap has (a chain outside MOBI.E, a hotel's charger, one the NAP dropped) come the same way: `lifecycle: "operating"`, with `access` (`yes`, or `customers` for the place's customers). They work, according to OSM, but there is no price or live status here. They take photos and merge into their NAP station if the NAP ever publishes it. A NAP station that left the NAP while OSM still maps it as in service carries `inServiceOnOsm: true`.
+
 ## Pages
 
 - [Station page](https://olhaoposto.ocarroeletrico.com/en/stations/EZC-AMD-00051): `/en/stations/{station id}` in English, `/postos/{station id}` in Portuguese.

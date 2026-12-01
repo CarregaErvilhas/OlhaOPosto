@@ -15,10 +15,15 @@ export interface StationRow {
   status: string;
   osm_ref: string | null;
   updated_at: string;
-  // 'osm': a station under construction (Docs/arquitetura.md, *Postos em construção*), with
-  // its MOBI.E codes, space separated.
+  // 'osm': a station only OpenStreetMap has (Docs/arquitetura.md, *Postos em construção*
+  // and *Postos só no OSM*), with its MOBI.E codes, space separated.
   source: string;
   codes: string | null;
+  // On an OSM row: 'construction' | 'operating'. On a NAP row missing from the
+  // NAP: 'operating' while OSM still maps it as in service, else null.
+  lifecycle?: string | null;
+  // An OSM row in service: 'yes' or 'customers'.
+  access?: string | null;
   // Its location (src/locations.ts): the hub, else the station area. Only from getStation.
   location_id?: string | null;
   location_name?: string | null;
@@ -80,9 +85,18 @@ export function compactCode(raw: string): string | null {
 export const PUBLIC_STATUSES = ['active', 'missing_from_nap', 'missing_from_osm'] as const;
 export const PUBLIC_SQL = `(${PUBLIC_STATUSES.map((s) => `'${s}'`).join(', ')})`;
 export const isPublic = (s: { status: string }) => (PUBLIC_STATUSES as readonly string[]).includes(s.status);
-// A station under construction: no sockets, no main photo, no static link
+// A station only OpenStreetMap has: no sockets, no main photo, no static link
 // until it merges into its NAP station.
-export const underConstruction = (s: { source?: string | null }) => s.source === 'osm';
+export const fromOsm = (s: { source?: string | null }) => s.source === 'osm';
+// One of those being built (rows from before lifecycle existed are too).
+export const underConstruction = (s: { source?: string | null; lifecycle?: string | null }) =>
+  s.source === 'osm' && s.lifecycle !== 'operating';
+// One of those in service, that the NAP does not publish.
+export const osmInService = (s: { source?: string | null; lifecycle?: string | null }) =>
+  s.source === 'osm' && s.lifecycle === 'operating';
+// A NAP station gone from the NAP that OSM still maps as in service.
+export const goneButInService = (s: { source?: string | null; status?: string; lifecycle?: string | null }) =>
+  s.source === 'nap' && s.status === 'missing_from_nap' && s.lifecycle === 'operating';
 
 // Beyond this, a photo is considered far from its station (Docs/plan.md).
 export const FAR_M = 300;
@@ -99,6 +113,7 @@ export interface SearchRow {
   lon: number;
   status: string;
   source: string;
+  lifecycle?: string | null;
 }
 
 // What a person typed, as an FTS5 query: every word must match, each as a
@@ -243,6 +258,7 @@ export type RecentStation = {
   municipality: string | null;
   source: string;
   status: string;
+  lifecycle?: string | null;
   photos: { id: string; credit: string | null; panoramax_id: string }[];
 };
 

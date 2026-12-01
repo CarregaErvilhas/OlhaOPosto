@@ -24,7 +24,7 @@ test('osmElement reads the feed id; anything else is not one', () => {
   assert.equal(osmElement('EZC-AMD-00051'), null);
 });
 
-test('only construction is imported; codes are cleaned; odd ids are skipped', () => {
+test('only construction and operating are imported; codes are cleaned; odd ids are skipped', () => {
   const rows = toConstructionRows([
     planned('OSM-w1'),
     planned('OSM-w2', { lifecycle: 'planned' }),
@@ -38,6 +38,7 @@ test('only construction is imported; codes are cleaned; odd ids are skipped', ()
   assert.deepEqual(rows[0], {
     id: 'OSM-w1', code: 'ALM-00114', codes: 'ALM-00114 ALM-00155', operator: 'Mota-Engil',
     name: 'ALM-00114/155', municipality: 'Almada', region: 'CONT', lat: 38.67, lon: -9.16, osm_ref: 'way/1',
+    lifecycle: 'construction', osm_stalls: null, access: null,
   });
   assert.equal(rows[1].codes, 'ALM-00001');
   assert.equal(rows[2].codes, null);
@@ -141,4 +142,136 @@ test('constructionSql: upsert, missing and merge on the real schema', () => {
   // A second merge of the same pair changes nothing.
   for (const s of mergeStatements({ from: 'OSM-w1', to: 'MOT-ALM-00114' }, 't4')) db.sql.exec(s);
   assert.equal((db.sql.prepare('SELECT site_tag_old FROM photos WHERE id = ?').get('p1') as { site_tag_old: string }).site_tag_old, 'OSM-w1');
+});
+
+// Stations in service that only OSM has (the feed's `operating` array).
+const operating = (id: string, extra: Partial<FeedPlanned> = {}): FeedPlanned =>
+  planned(id, { lifecycle: 'operating', codes: [], name: 'Continente Peniche', operator: 'Continente', access: 'yes', ...extra });
+
+test('operating rows keep their charge_points and access; construction ones never get an access', () => {
+  const [a, b] = toConstructionRows([
+    operating('OSM-w1', { osm: { element: 'way/1', stalls: ['node/2', 'node/2', 'bad', 'way/1', 'node/3'] }, access: 'customers' }),
+    planned('OSM-w4', { access: 'yes' } as Partial<FeedPlanned>),
+  ]);
+  assert.equal(a.lifecycle, 'operating');
+  assert.equal(a.osm_stalls, 'node/2 node/3');
+  assert.equal(a.access, 'customers');
+  assert.equal(b.access, null);
+  assert.equal(toConstructionRows([operating('OSM-w5', { access: 'private' })])[0].access, null);
+});
+
+test('a NAP station matched to a charge_point merges the OSM station; two of them leave it to a moderator', () => {
+  const [a, b] = toConstructionRows([
+    operating('OSM-w1', { osm: { element: 'way/1', stalls: ['node/11', 'node/12'] } }),
+    operating('OSM-w2', { osm: { element: 'way/2', stalls: ['node/21', 'node/22'] } }),
+  ]);
+  const nap = [napAt('CNT-1', 'node/12', 'X'), napAt('CNT-2', 'node/21', 'Y'), napAt('CNT-3', 'node/22', 'Z')];
+  const d = diffConstruction([a, b], [current(a), current(b)], nap);
+  assert.deepEqual(d.merges, [{ from: 'OSM-w1', to: 'CNT-1' }]);
+  // Not new: an active NAP station on a charge_point means it is open in the NAP already.
+  assert.deepEqual(diffConstruction([a, b], [], nap).upsert, []);
+  assert.equal(autoMerge({ osm_ref: 'way/1', codes: null, osm_stalls: 'node/11 node/12' }, { osm_ref: 'node/11', code: 'X' }), true);
+});
+
+test('a station in service on OSM that left the NAP gets no second page: the NAP station is flagged', () => {
+  const [byElement, byCode, other] = toConstructionRows([
+    operating('OSM-n1', { osm: { element: 'node/1' } }),
+    operating('OSM-n2', { codes: ['PTL-00007'] }),
+    operating('OSM-n3'),
+  ]);
+  const nap = [napAt('HRZ-1', 'node/1', 'AAA-00001', 'missing_from_nap'), napAt('HRZ-PTL-00007', null, 'PTL-00007', 'missing_from_nap'),
+    { ...napAt('OLD-1', 'node/9', 'BBB-00001', 'missing_from_nap'), lifecycle: 'operating' },
+    { ...napAt('BACK-1', 'node/8', 'CCC-00001'), lifecycle: 'operating' }];
+  const d = diffConstruction([byElement, byCode, other], [], nap);
+  assert.deepEqual(d.upsert.map((r) => r.id), ['OSM-n3']);
+  assert.deepEqual(d.napInService, ['HRZ-1', 'HRZ-PTL-00007']);
+  // No longer listed by OSM, or back in the NAP: the flag goes.
+  assert.deepEqual(d.napCleared, ['BACK-1', 'OLD-1']);
+  // Already flagged: nothing to write again.
+  assert.deepEqual(diffConstruction([byElement], [], [{ ...nap[0], lifecycle: 'operating' }]).napInService, []);
+  // A feed without `operating` leaves the flags alone.
+  const old = diffConstruction([], [], nap, new Set(['construction']));
+  assert.equal(old.napInService, undefined);
+  assert.equal(old.napCleared, undefined);
+});
+
+test('a feed without the operating array keeps the stations in service; a site that opened keeps its id', () => {
+  const [built] = toConstructionRows([planned('OSM-w1')]);
+  const [open] = toConstructionRows([operating('OSM-w2')]);
+  const cur = [current(built), current(open)];
+  assert.deepEqual(diffConstruction([built], cur, [], new Set(['construction'])).missing, []);
+  assert.deepEqual(diffConstruction([built], cur, []).missing, ['OSM-w2']);
+  // Under construction yesterday, in service today: updated, never missing.
+  const [opened] = toConstructionRows([operating('OSM-w1')]);
+  const d = diffConstruction([opened, open], cur, []);
+  assert.deepEqual(d.upsert.map((r) => [r.id, r.lifecycle]), [['OSM-w1', 'operating']]);
+  assert.deepEqual(d.missing, []);
+});
+
+test('constructionSql: lifecycle, charge_points and the NAP flag on the real schema', () => {
+  const db = d1();
+  db.sql.exec(`INSERT INTO stations (id, code, name, lat, lon, osm_ref, status, updated_at) VALUES
+    ('HRZ-PTL-00007', 'PTL-00007', 'Ponte de Lima', 41.77, -8.59, NULL, 'missing_from_nap', 'x'),
+    ('EDP-1', 'AAA-00001', 'Back', 41.0, -8.0, NULL, 'active', 'x');
+    UPDATE stations SET lifecycle = 'operating' WHERE id = 'EDP-1';`);
+  const [a] = toConstructionRows([operating('OSM-w1', { osm: { element: 'way/1', stalls: ['node/2'] }, access: 'customers' })]);
+  for (const s of constructionSql({ upsert: [a], missing: [], merges: [], napInService: ['HRZ-PTL-00007'], napCleared: ['EDP-1'] }, 't1')) db.sql.exec(s);
+  assert.deepEqual(db.sql.prepare('SELECT id, source, status, lifecycle, osm_stalls, access FROM stations ORDER BY id').all().map((r) => ({ ...r })), [
+    { id: 'EDP-1', source: 'nap', status: 'active', lifecycle: null, osm_stalls: null, access: null },
+    { id: 'HRZ-PTL-00007', source: 'nap', status: 'missing_from_nap', lifecycle: 'operating', osm_stalls: null, access: null },
+    { id: 'OSM-w1', source: 'osm', status: 'active', lifecycle: 'operating', osm_stalls: 'node/2', access: 'customers' },
+  ]);
+  // The CHECKs hold.
+  assert.throws(() => db.sql.exec(`UPDATE stations SET access = 'private' WHERE id = 'OSM-w1'`));
+  assert.throws(() => db.sql.exec(`UPDATE stations SET lifecycle = 'planned' WHERE id = 'OSM-w1'`));
+});
+
+test('several NAP stations on the charge_points: no automatic merge, even when a code singles one out', () => {
+  const [a] = toConstructionRows([operating('OSM-w1', { codes: ['CNT-00001'], osm: { element: 'way/1', stalls: ['node/11', 'node/12'] } })]);
+  const nap = [napAt('CNT-1', 'node/11', 'CNT-00001'), napAt('CNT-2', 'node/12', 'CNT-00002')];
+  assert.deepEqual(diffConstruction([a], [current(a)], nap).merges, []);
+});
+
+test('the merge reads the feed over what D1 stored: a charge_point OSM dropped does not merge', () => {
+  const [stored] = toConstructionRows([operating('OSM-w1', { osm: { element: 'way/1', stalls: ['node/12'] } })]);
+  const [now] = toConstructionRows([operating('OSM-w1', { osm: { element: 'way/1', stalls: [] } })]);
+  const nap = [napAt('CNT-1', 'node/12', 'X')];
+  assert.deepEqual(diffConstruction([now], [current(stored)], nap).merges, []);
+  // Gone from the feed: what D1 stored is all there is.
+  assert.deepEqual(diffConstruction([], [current(stored)], nap).merges, [{ from: 'OSM-w1', to: 'CNT-1' }]);
+});
+
+test('a stored station that opens as a NAP station gone from the NAP merges into it', () => {
+  const [built] = toConstructionRows([planned('OSM-n1', { codes: ['PTL-00007'] })]);
+  const [opened] = toConstructionRows([operating('OSM-n1', { codes: ['PTL-00007'] })]);
+  const d = diffConstruction([opened], [current(built)], [napAt('HRZ-PTL-00007', null, 'PTL-00007', 'missing_from_nap')]);
+  assert.deepEqual(d.merges, [{ from: 'OSM-n1', to: 'HRZ-PTL-00007' }]);
+  assert.deepEqual(d.upsert, []);
+  assert.deepEqual(d.missing, []);
+  assert.deepEqual(d.napInService, ['HRZ-PTL-00007']);
+});
+
+test('the guard refuses to clear over half of ten or more in-service flags', () => {
+  const nap = Array.from({ length: 10 }, (_, i) => ({ ...napAt(`X-${i}`, null, null, 'missing_from_nap'), lifecycle: 'operating' }));
+  const d = diffConstruction([], [], nap);
+  assert.equal(d.napCleared?.length, 10);
+  assert.match(checkConstructionMissing(d, [], 10) ?? '', /refusing: 10 of 10 NAP stations/);
+  assert.equal(checkConstructionMissing(d, [], 30), null);
+});
+
+test('gone from the NAP: several candidates never merge, and a code mismatch is no match', () => {
+  const [built] = toConstructionRows([planned('OSM-w1', { codes: [] })]);
+  const [opened] = toConstructionRows([operating('OSM-w1', { osm: { element: 'way/1', stalls: ['node/11', 'node/12'] } })]);
+  const two = [napAt('A-1', 'node/11', 'AAA-00001', 'missing_from_nap'), napAt('B-1', 'node/12', 'BBB-00001', 'missing_from_nap')];
+  const d = diffConstruction([opened], [current(built)], two);
+  assert.deepEqual(d.merges, []);
+  assert.deepEqual(d.upsert.map((r) => r.id), ['OSM-w1']);
+  assert.deepEqual(d.napInService, ['A-1', 'B-1']);
+  // A new one is still not created: it is one of them.
+  assert.deepEqual(diffConstruction([opened], [], two).upsert, []);
+  // Same element, but OSM names another code: not that station.
+  const [coded] = toConstructionRows([operating('OSM-n5', { codes: ['CCC-00009'] })]);
+  const other = diffConstruction([coded], [], [napAt('C-1', 'node/5', 'CCC-00001', 'missing_from_nap')]);
+  assert.deepEqual(other.upsert.map((r) => r.id), ['OSM-n5']);
+  assert.deepEqual(other.napInService, []);
 });

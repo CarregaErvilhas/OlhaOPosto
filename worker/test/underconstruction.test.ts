@@ -173,3 +173,39 @@ test('a NAP station page shows its other published photos, never its main twice'
   const alone = await (await worker.fetch(new Request(`${SITE}/postos/MOT-ALM-00114`), w.env as never, ctx)).text();
   assert.ok(!alone.includes('Outras fotos'));
 });
+
+// Stations in service that only OSM has (lifecycle 'operating'): the same
+// mechanics, other words; and a NAP station that left the NAP but is still in
+// service on OSM.
+test('a station in service only on OSM: its own chip and notice, lifecycle and access in the API', async () => {
+  const w = await world();
+  w.db.sql.exec(`
+    INSERT INTO stations (id, code, name, municipality, lat, lon, source, status, osm_ref, osm_stalls, lifecycle, access, updated_at) VALUES
+      ('OSM-w3', NULL, 'Continente Modelo Peniche', 'Peniche', 39.3679, -9.3842, 'osm', 'active', 'way/3', 'node/31 node/32', 'operating', 'customers', 'x');
+    INSERT INTO stations (id, code, name, lat, lon, status, updated_at, lifecycle) VALUES
+      ('HRZ-PTL-00007', 'PTL-00007', 'Ponte de Lima', 41.77, -8.59, 'missing_from_nap', 'x', 'operating');
+    INSERT INTO photos (id, station_id, panoramax_set, panoramax_id, credit, uploader_id, approved_by, status, approved_at, created_at) VALUES
+      ('00000000-0000-0000-0000-00000000000c', 'OSM-w3', 's3', 'pic-c', 'Ana', 'ana', 'ana', 'published', '2026-03-01', '2026-03-01');`);
+  const ctx = { waitUntil() {} } as never;
+  const api = await (await worker.fetch(new Request(`${SITE}/api/v1/stations/OSM-w3`), w.env as never, ctx)).json() as Record<string, unknown>;
+  assert.equal(api.lifecycle, 'operating');
+  assert.equal(api.access, 'customers');
+  assert.deepEqual(api.codes, []);
+  const page = await (await worker.fetch(new Request(`${SITE}/postos/OSM-w3`), w.env as never, ctx)).text();
+  assert.ok(page.includes('Ao serviço, só no OSM'));
+  assert.ok(page.includes('o NAP não o publica'));
+  assert.ok(page.includes('só para os clientes do local'));
+  assert.ok(!page.includes('Em construção'));
+  const search = await (await worker.fetch(new Request(`${SITE}/api/v1/stations?q=Peniche`), w.env as never, ctx)).json() as { results: { id: string; lifecycle?: string }[] };
+  assert.deepEqual(search.results.map((r) => [r.id, r.lifecycle]), [['OSM-w3', 'operating']]);
+  // Gone from the NAP, still in service on OSM.
+  const gone = await (await worker.fetch(new Request(`${SITE}/api/v1/stations/HRZ-PTL-00007`), w.env as never, ctx)).json() as Record<string, unknown>;
+  assert.equal(gone.inServiceOnOsm, true);
+  assert.equal(gone.lifecycle, undefined);
+  const gonePage = await (await worker.fetch(new Request(`${SITE}/postos/HRZ-PTL-00007`), w.env as never, ctx)).text();
+  assert.ok(gonePage.includes('o OpenStreetMap ainda o dá como ao serviço'));
+  // A NAP station on one of its charge_points is the moderators' suggestion.
+  w.db.sql.exec(`INSERT INTO stations (id, code, name, lat, lon, osm_ref, updated_at) VALUES ('CNT-1', NULL, 'Continente', 39.0, -9.0, 'node/32', 'x')`);
+  const rows = await missingStationsWithPhotos(w.env as never);
+  assert.deepEqual(rows.filter((r) => r.id === 'OSM-w3').map((r) => [r.suggest, r.lifecycle]), [['CNT-1', 'operating']]);
+});

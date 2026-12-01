@@ -28,7 +28,7 @@ const T = {
     noScript: 'Esta página precisa de JavaScript: a foto é tratada no teu dispositivo, não no servidor.',
     stepPhoto: '1 · Foto',
     photoLabel: 'Escolher a foto',
-    photoHint: 'JPEG ou HEIC. Podes escolher várias: tratas uma de cada vez, e o posto da anterior fica sugerido para a seguinte.',
+    photoHint: 'JPEG ou HEIC. Podes escolher várias, de uma vez ou aos poucos: tratas uma de cada vez, e o posto da anterior fica sugerido para a seguinte.',
     dropHint: 'Ou arrasta as fotos para aqui.',
     stepCategory: '2 · Categoria',
     categoryLegend: 'O que mostra esta foto?',
@@ -71,6 +71,12 @@ const T = {
       queue: 'Foto {n} de {all}.',
       queueDone: 'Já trataste todas as fotos que escolheste.',
       skip: 'Saltar esta foto',
+      repeated: 'Já na lista, não repetida: {names}.',
+      remove: 'Remover',
+      removeName: 'Remover {name}',
+      removed: '{name} saiu da lista.',
+      itemOpen: 'aberta',
+      itemSent: 'enviada',
       previous: 'Posto da foto anterior:',
       detecting: 'A procurar caras na foto…',
       detected: '{n} caras encontradas e desfocadas. Confirma se não falta nenhuma, e marca as matrículas.',
@@ -156,7 +162,7 @@ const T = {
     noScript: 'This page needs JavaScript: the photo is handled on your device, not on the server.',
     stepPhoto: '1 · Photo',
     photoLabel: 'Choose the photo',
-    photoHint: 'JPEG or HEIC. You can pick several: you handle one at a time, and the previous photo’s station is suggested for the next.',
+    photoHint: 'JPEG or HEIC. You can pick several, all at once or a few at a time: you handle one at a time, and the previous photo’s station is suggested for the next.',
     dropHint: 'Or drag your photos here.',
     stepCategory: '2 · Category',
     categoryLegend: 'What does this photo show?',
@@ -198,6 +204,12 @@ const T = {
       queue: 'Photo {n} of {all}.',
       queueDone: 'You have handled every photo you picked.',
       skip: 'Skip this photo',
+      repeated: 'Already in the list, not added again: {names}.',
+      remove: 'Remove',
+      removeName: 'Remove {name}',
+      removed: '{name} was removed from the list.',
+      itemOpen: 'open',
+      itemSent: 'sent',
       previous: 'Station of the previous photo:',
       detecting: 'Looking for faces in the photo…',
       detected: '{n} faces found and blurred. Check that none is missing, and mark the number plates.',
@@ -328,6 +340,7 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
   <p id="photo-hint" class="hint">${t.photoHint}</p>
   <p id="drop-note" class="status" role="status"></p>
   <p id="photo-queue" class="hint" hidden></p>
+  <ul id="photo-list" class="photo-list" role="list" hidden></ul>
   <p id="photo-status" class="status" role="status"></p>
 </section>
 <section class="card" id="step-category" aria-labelledby="h-category" hidden>

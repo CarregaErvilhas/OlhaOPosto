@@ -10,6 +10,7 @@
 import { isCleanJpeg, readExif, stripMetadata } from './jpeg.js';
 import { isHeic, readHeicExif } from './heif.js';
 import { groupCodes, operatorCounts } from './codes.js';
+import { addPhotos, opensAdded, removePhoto } from './queue.js';
 
 const MAX_BYTES = 40 * 1024 * 1024;
 // Below this, the map shows no stations (the nearby API caps at 5 km).
@@ -65,6 +66,7 @@ function init(form, M) {
   const sendStatus = $('send-status');
   const result = $('result');
   const queueEl = $('photo-queue');
+  const listEl = $('photo-list');
   const nextButton = $('next-photo');
   const skipButton = $('skip-photo');
   const detectButton = $('detect');
@@ -103,6 +105,12 @@ function init(form, M) {
   /** The files picked, and which one is open. */
   let queue = [];
   let current = -1;
+  // The open photo could not be read; the photos already sent; a send under way.
+  let failed = false;
+  const sentFiles = new WeakSet();
+  let busy = false;
+  // Goes up when the open photo changes: a slower one still opening is dropped.
+  let openRun = 0;
   /** The station of the last photo sent, suggested for the next one. */
   let lastStation = null;
 
@@ -120,12 +128,30 @@ function init(form, M) {
     }
   }
 
+  // The picker replaces the input's files: add them to the list, then put the
+  // whole list back, so `required` and the file count stay true. A cancelled
+  // picker may empty the input, which only puts the list back.
   photo.addEventListener('change', () => {
-    say(dropNote, '');
-    queue = [...(photo.files ?? [])];
-    current = -1;
-    openNext();
+    const picked = [...(photo.files ?? [])];
+    const length = queue.length;
+    const { queue: all, added, repeated } = addPhotos(queue, picked);
+    queue = all;
+    syncInput();
+    say(dropNote, repeated.length ? fill(M.repeated, { names: repeated.map((f) => f.name).join(', ') }) : '');
+    if (!added.length) return;
+    if (opensAdded(length, current, !busy && (sent || failed))) {
+      current = length - 1;
+      openNext();
+    } else {
+      showQueue();
+    }
   });
+
+  function syncInput() {
+    const list = new DataTransfer();
+    for (const f of queue) list.items.add(f);
+    photo.files = list.files;
+  }
 
   // Dropped files go into the same input as picked ones. A drop ignores
   // `accept`, and the browser would also decode a PNG or WebP, so filter here.
@@ -151,7 +177,7 @@ function init(form, M) {
     for (const f of photos) picked.items.add(f);
     photo.files = picked.files;
     photo.dispatchEvent(new Event('change', { bubbles: true }));
-    if (photos.length < files.length) say(dropNote, M.dropSkipped);
+    if (photos.length < files.length) say(dropNote, [dropNote.textContent, M.dropSkipped].filter(Boolean).join(' '));
   });
   // A drop that misses the zone would open the file in the tab and lose the form.
   document.addEventListener('dragover', (e) => {
@@ -169,6 +195,45 @@ function init(form, M) {
     const more = current + 1 < queue.length;
     nextButton.hidden = !(sent && more);
     skipButton.hidden = !(more && !sent);
+    // Moving on mid-send would mark the wrong photo as sent.
+    skipButton.disabled = busy;
+    nextButton.disabled = busy;
+    showList();
+  }
+
+  function showList() {
+    listEl.hidden = !queue.length;
+    listEl.replaceChildren(...queue.map((file, i) => {
+      const state = sentFiles.has(file) ? M.itemSent : i === current ? M.itemOpen : '';
+      const button = el('button', { type: 'button', className: 'linkbtn', disabled: busy && i === current }, M.remove);
+      button.setAttribute('aria-label', fill(M.removeName, { name: file.name }));
+      button.addEventListener('click', () => remove(file));
+      const item = el('li', {}, [
+        el('span', { className: 'photo-name' }, file.name),
+        ...(state ? [el('span', { className: 'meta' }, state)] : []),
+        button,
+      ]);
+      if (i === current) item.setAttribute('aria-current', 'true');
+      return item;
+    }));
+  }
+
+  function remove(file) {
+    const index = queue.indexOf(file);
+    if (index < 0 || (busy && index === current)) return;
+    const next = removePhoto(queue, current, index);
+    queue = next.queue;
+    current = next.current;
+    syncInput();
+    say(dropNote, fill(M.removed, { name: file.name }));
+    if (next.reopen) {
+      current--;
+      openNext();
+    } else {
+      showQueue();
+    }
+    const buttons = listEl.querySelectorAll('button');
+    (buttons[Math.min(index, buttons.length - 1)] ?? photo).focus();
   }
 
   nextButton.addEventListener('click', openNext);
@@ -187,14 +252,14 @@ function init(form, M) {
 
   // A canvas or bitmap of the photo, upright, and its metadata. HEIC goes to
   // the browser first (Safari decodes it) and to libheif when that fails.
-  async function open(file) {
+  async function open(file, mine) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (isHeic(bytes)) {
       const m = readHeicExif(bytes);
       try {
         return { image: await decode(file), meta: m };
       } catch {
-        say(photoStatus, M.heic);
+        if (mine === openRun) say(photoStatus, M.heic);
         const { decodeHeic } = await import('./heic.js');
         return { image: await decodeHeic(bytes), meta: m };
       }
@@ -202,16 +267,24 @@ function init(form, M) {
     return { image: await decode(file), meta: readExif(bytes) };
   }
 
+  function fail(text) {
+    failed = true;
+    say(photoStatus, text);
+  }
+
   async function openPhoto(file) {
-    if (file.size > MAX_BYTES) return say(photoStatus, M.tooBig);
+    const mine = openRun;
+    if (file.size > MAX_BYTES) return fail(M.tooBig);
     say(photoStatus, M.reading);
     let opened;
     try {
-      opened = await open(file);
+      opened = await open(file, mine);
     } catch {
-      return say(photoStatus, M.notJpeg);
+      if (mine === openRun) fail(M.notJpeg);
+      return;
     }
     const { image } = opened;
+    if (mine !== openRun) return image.close?.();
     meta = opened.meta;
     const scale = Math.min(1, SIZES[0] / Math.max(image.width, image.height));
     base = document.createElement('canvas');
@@ -236,7 +309,10 @@ function init(form, M) {
   }
 
   function reset() {
+    openRun++;
     sent = false;
+    failed = false;
+    say(photoStatus, '');
     base = null;
     meta = null;
     zones = [];
@@ -702,6 +778,8 @@ function init(form, M) {
     }
     const button = e.submitter;
     if (button) button.disabled = true;
+    busy = true;
+    showQueue();
     clearResult();
     say(sendStatus, M.preparing);
     try {
@@ -725,6 +803,9 @@ function init(form, M) {
       say(sendStatus, err.message === 'metadata' ? M.notClean : M.failed);
     } finally {
       if (button) button.disabled = false;
+      busy = false;
+      showQueue();
+      if (sent && !nextButton.hidden) nextButton.focus();
     }
   });
 
@@ -760,12 +841,11 @@ function init(form, M) {
     }
     if (r.ok) {
       sent = true;
+      sentFiles.add(queue[current]);
       if (stationPos && stationPos.id === station) lastStation = stationPos;
       showResult(out, false);
       const body = await r.json().catch(() => ({}));
       say(sendStatus, body.status === 'published' ? M.sentPublished : M.sent);
-      showQueue();
-      if (!nextButton.hidden) nextButton.focus();
       return;
     }
     const code = await r.json().then((j) => j.error).catch(() => null);

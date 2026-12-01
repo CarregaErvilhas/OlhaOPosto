@@ -307,6 +307,12 @@ label[for="photo"], .station-search label { font-weight: 600; }
 .drop-zone.drag-over { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--accent-soft); }
 .upload fieldset { border: 0; margin: 12px 0 0; padding: 0; min-width: 0; }
 .upload legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
+.photo-list { margin: 8px 0 0; padding: 0; list-style: none; }
+.photo-list li { display: flex; align-items: baseline; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+.photo-list[hidden] { display: none; }
+.photo-list li[aria-current] .photo-name { font-weight: 600; }
+.photo-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.photo-list button { min-height: 24px; }
 /* Live regions stay in the page when empty, or a screen reader may miss the first message. */
 .status:empty { margin: 0; }
 .status { margin: 8px 0 0; font-size: 0.9375rem; }

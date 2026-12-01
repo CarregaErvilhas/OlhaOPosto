@@ -320,6 +320,7 @@ test('the overview\'s OSM tag goes on the location\'s area, not on a station', a
   // A dissolved location: no tag to add.
   importInto(db, feed([], []));
   assert.doesNotMatch(await (await get(db, '/locais/EST-w200')).text(), /id="osm-tag"/);
+  assert.doesNotMatch(await (await get(db, `/p/${PHOTO}`)).text(), /id="osm-tag"/);
 });
 
 test('a station says where it is; unknown and malformed ids are 404', async () => {

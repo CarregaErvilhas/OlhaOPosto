@@ -36,6 +36,8 @@ export interface CreditRow {
   location_osm?: string | null;
   location_lat?: number | null;
   location_lon?: number | null;
+  // A dissolved location's area is no longer one: no tag to add there.
+  location_status?: string | null;
 }
 
 // Where the tag of a main photo goes: the location's element for a location
@@ -61,7 +63,7 @@ export async function getCredit(env: { DB: D1Database }, id: string): Promise<Cr
                      WHERE sel.target = coalesce(p.location_id, p.evse_compact, p.station_id)
                        AND sel.photo_id = p.id AND sel.published_at IS NOT NULL) AS is_main,
             s.name AS station_name, s.lat, s.lon, s.osm_ref, s.status AS station_status,
-            l.osm_element AS location_osm, l.lat AS location_lat, l.lon AS location_lon
+            l.osm_element AS location_osm, l.lat AS location_lat, l.lon AS location_lon, l.status AS location_status
        FROM photos p JOIN stations s ON s.id = p.station_id
        LEFT JOIN locations l ON l.id = p.location_id
       WHERE p.id = ? AND p.status = 'published' AND p.origin = 'olhaoposto'`,
@@ -173,7 +175,7 @@ export function creditPage(lang: Lang, r: CreditRow): string {
     ? `${PANORAMAX_URL}/viewer?focus=map&map=19/${r.lat}/${r.lon}&pic=${encodeURIComponent(r.panoramax_id)}`
     : null;
   let osm = '';
-  if (r.is_main && r.panoramax_id) {
+  if (r.is_main && r.panoramax_id && r.location_status !== 'dissolved') {
     const edit = osmEditUrl(osmTarget(r));
     osm = `<section class="card" id="osm">
       <h2>${t.osmTitle}</h2>

@@ -993,11 +993,12 @@ function init(form, M) {
     if (xy) return map.setView([xy.lat, xy.lon], 17);
     // Only numbers and symbols but not valid coordinates: never sent out.
     if (!/\p{L}/u.test(q)) return say(mapStatus, M.placeBadCoords);
-    // Reserve the next slot before waiting, so quick repeats queue up.
-    const at = Math.max(Date.now(), lastPlaceAt + 1100);
-    lastPlaceAt = at;
-    if (at > Date.now()) await new Promise((r) => setTimeout(r, at - Date.now()));
+    // Wait for 1.1 s after the last request that went out; a newer search
+    // during the wait replaces this one, so only the latest is sent.
+    const wait = lastPlaceAt + 1100 - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     if (gen !== placeGen) return;
+    lastPlaceAt = Date.now();
     say(mapStatus, M.placeSearching);
     placeGo.disabled = true;
     try {

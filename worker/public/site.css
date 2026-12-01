@@ -183,6 +183,26 @@ main { flex: 1 0 auto; padding: 24px 0 64px; }
 .site-footer { border-top: 1px solid var(--line); background: var(--surface); font-size: 0.875rem; color: var(--muted); }
 .site-footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-top: 20px; padding-bottom: 20px; }
 
+/* «Voltar ao topo» (theme.js adds .show after a screenful of scroll). */
+.to-top {
+  position: fixed; z-index: 40; visibility: hidden; opacity: 0;
+  right: calc(16px + env(safe-area-inset-right));
+  bottom: calc(16px + env(safe-area-inset-bottom) + var(--install-space, 0px));
+  width: 48px; height: 48px; display: grid; place-items: center; border-radius: 50%;
+  background: var(--surface); color: var(--accent); border: 1px solid var(--control);
+  box-shadow: 0 6px 16px rgb(21 27 34 / .18);
+}
+.to-top.show { visibility: visible; opacity: 1; }
+.to-top:hover { background: var(--accent-soft); color: var(--accent-strong); }
+.to-top svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* Room under the footer, so the last links can scroll clear of it. */
+:root:has(.to-top.show) .site-footer .wrap { padding-bottom: calc(80px + env(safe-area-inset-bottom) + var(--install-space, 0px)); }
+@media (prefers-reduced-motion: no-preference) {
+  .to-top { transition: opacity .2s ease, visibility .2s; }
+}
+@media (forced-colors: active) { .to-top { border-color: LinkText; } }
+@media print { .to-top { display: none; } }
+
 /* Station title */
 .operator { margin: 0 0 6px; font-size: 0.875rem; color: var(--muted); }
 .title-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px 24px; margin-bottom: 24px; }
@@ -495,7 +515,7 @@ table.ranking .num { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* Upload: map */
 .station-map { margin: 16px 0 0; }
-.map { height: 320px; border-radius: 12px; border: 1px solid var(--line); margin: 8px 0; }
+.map { isolation: isolate; height: 320px; border-radius: 12px; border: 1px solid var(--line); margin: 8px 0; }
 /* The group (/grupo): each site's mascot beside a speech bubble, alternating sides,
    as on the other sites of the group. --c is that site's colour, only for the circle
    behind the mascot and the dot before its address: text keeps the page's colours. */

@@ -276,3 +276,9 @@ test('stationPage: link previews show the main photo with its credit, else the m
   const building = stationPage('pt', station({ id: 'OSM-w1', source: 'osm', osm_ref: 'way/1' }), [], { 'OSM-w1': { credit: 'Ana' } });
   assert.ok(!building.includes('og:image" content="https://pictures.'));
 });
+
+test('every page has the back-to-top link, labelled in its language', () => {
+  assert.match(homePage('pt'), /<header class="site-header" id="top">/);
+  assert.match(homePage('pt'), /<a class="to-top" href="#top" aria-label="Voltar ao topo">/);
+  assert.match(homePage('en'), /<a class="to-top" href="#top" aria-label="Back to top">/);
+});

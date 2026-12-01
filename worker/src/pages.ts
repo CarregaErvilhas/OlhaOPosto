@@ -77,6 +77,7 @@ const T = {
     themeDark: 'Escuro',
     footerData: 'Fotos CC BY-SA 4.0 · Dados dos postos: NAP Portugal (MOBI.E) e © contribuidores do OpenStreetMap (ODbL)',
     footerCode: 'Código (MIT)',
+    toTop: 'Voltar ao topo',
     footerPrivacy: 'Privacidade',
     footerTerms: 'Condições',
     footerGroup: 'O grupo',
@@ -252,6 +253,7 @@ const T = {
     themeDark: 'Dark',
     footerData: 'Photos CC BY-SA 4.0 · Station data: NAP Portugal (MOBI.E) and © OpenStreetMap contributors (ODbL)',
     footerCode: 'Source code (MIT)',
+    toTop: 'Back to top',
     footerPrivacy: 'Privacy',
     footerTerms: 'Terms',
     footerGroup: 'The group',
@@ -469,6 +471,7 @@ export function osmEditUrl(row: { evse_compact: string | null; osm_ref: string |
 }
 
 const ICON_CAMERA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="3.5"/><path d="M8 6l1.5-2h5L16 6"/></svg>';
+const ICON_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
 // The alert bell in the header (src/alerts.ts); alerts.js shows it.
 const ICON_BELL = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const ICON_COPY = '<svg class="idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 012-2h10"/></svg>';
@@ -572,7 +575,7 @@ ${head.join('\n')}
 <script src="/alerts.js" defer></script>
 ${p.script ? '<script src="/site.js" defer></script>\n' : ''}${p.module ? `<script type="module" src="${esc(p.module)}"></script>\n` : ''}</head>
 <body>
-<header class="site-header">
+<header class="site-header" id="top">
   <div class="wrap">
     <a class="brand" href="${homePath(p.lang)}">
       <img src="/pic-icon.svg" alt="" width="34" height="34">
@@ -608,6 +611,7 @@ ${p.body}
     <button class="linkbtn" type="button" data-install-open>${t.installOpen}</button>
   </div>
 </footer>
+<a class="to-top" href="#top" aria-label="${esc(t.toTop)}">${ICON_UP}</a>
 ${installMarkup(t)}
 </body>
 </html>

@@ -122,7 +122,7 @@ ${toc('Índice', PT_TOC)}
 <li>Marca «Escolher para aprovar» em cada uma, ou «Escolher as primeiras ${BULK_LIMIT}» na barra por cima da lista. São no máximo ${BULK_LIMIT} de cada vez.</li>
 <li>Carrega em «Aprovar selecionadas (n)» e confirma.</li>
 </ol>
-<p>Cada foto é aprovada como se carregasses no «Aprovar» dela. A mensagem diz quantas foram aprovadas e quantas passaram a principal. Uma foto que falhe (o Panoramax não respondeu, ou outro moderador decidiu primeiro) continua na fila, com o motivo no cartão; as outras ficam aprovadas. Recusar não se faz em lote: cada recusa leva o seu motivo e não se desfaz.</p>
+<p>Cada foto é aprovada como se carregasses no «Aprovar» dela. A mensagem diz quantas foram aprovadas e quantas passaram a principal. Uma foto que falhe (o Panoramax não respondeu, ou outro moderador decidiu primeiro) continua na fila, com o motivo no cartão (ou na mensagem, se não estiver na página); as outras ficam aprovadas. Recusar não se faz em lote: cada recusa leva o seu motivo e não se desfaz.</p>
 
 <h2 id="recusar">Como se recusa uma foto</h2>
 <ol>
@@ -344,7 +344,7 @@ ${toc('Contents', EN_TOC)}
 <li>Tick “Pick to approve” on each one, or “Pick the first ${BULK_LIMIT}” in the bar above the list. At most ${BULK_LIMIT} at a time.</li>
 <li>Press “Approve selected (n)” and confirm.</li>
 </ol>
-<p>Each photo is approved as if you pressed its own “Approve”. The message says how many were approved and how many became the main photo. A photo that fails (Panoramax did not answer, or another moderator decided first) stays in the queue, with the reason on its card; the others stay approved. There is no bulk reject: each rejection takes its own reason and cannot be undone.</p>
+<p>Each photo is approved as if you pressed its own “Approve”. The message says how many were approved and how many became the main photo. A photo that fails (Panoramax did not answer, or another moderator decided first) stays in the queue, with the reason on its card (or in the message, if it is not on the page); the others stay approved. There is no bulk reject: each rejection takes its own reason and cannot be undone.</p>
 
 <h2 id="reject">How to reject a photo</h2>
 <ol>

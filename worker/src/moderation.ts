@@ -125,6 +125,8 @@ const T = {
       move_ambiguous_target: 'Esse código de tomada está em vários postos. Nada mudou; muda-a pela API ou pelo MCP, com o posto.',
       move_failed: 'Não foi possível mudar a categoria. Nada mudou.',
       moved_panoramax: 'A categoria mudou, mas o Panoramax não respondeu: a foto continua na fila, por aprovar.',
+      approve_failed: 'A base de dados não aceitou a aprovação. Nada mudou; tenta mais tarde.',
+      approve_exposed: 'A base de dados não aceitou a aprovação e o Panoramax não deixou voltar a esconder a foto, que pode já estar pública. Aprova-a outra vez mais tarde.',
       bulk_none: 'Não escolheste nenhuma foto.',
       bulk_limit: `Escolhe no máximo ${BULK_LIMIT} fotos de cada vez. Nada mudou.`,
     } as Record<string, string>,
@@ -143,7 +145,7 @@ const T = {
       done: (n: number) => (n === 1 ? '1 foto aprovada.' : `${n} fotos aprovadas.`),
       mains: (n: number) => (n === 1 ? '1 publicada como foto principal.' : `${n} publicadas como foto principal.`),
       unpublished: (n: number) => `Em ${n}, a cópia para o link estático falhou; a próxima aprovação desses postos tenta outra vez.`,
-      failed: (n: number) => (n === 1 ? '1 foto não foi aprovada e continua na fila, assinalada abaixo.' : `${n} fotos não foram aprovadas e continuam na fila, assinaladas abaixo.`),
+      failed: (n: number) => (n === 1 ? '1 foto não foi aprovada: o motivo está no cartão dela, ou aqui se não estiver nesta página.' : `${n} fotos não foram aprovadas: o motivo está no cartão de cada uma, ou aqui as que não estão nesta página.`),
       why: {
         stale: 'Não aprovada: já tinha sido decidida por outra pessoa.',
         panoramax: 'Não aprovada: o Panoramax não respondeu. Nada mudou; tenta outra vez.',
@@ -205,6 +207,8 @@ const T = {
       move_ambiguous_target: 'That socket code is on several stations. Nothing changed; move it through the API or the MCP, with the station.',
       move_failed: 'Couldn’t change the category. Nothing changed.',
       moved_panoramax: 'The category changed, but Panoramax did not answer: the photo is still in the queue, not approved.',
+      approve_failed: 'The database did not take the approval. Nothing changed; try later.',
+      approve_exposed: 'The database did not take the approval and Panoramax did not let the photo be hidden again, so it may already be public. Approve it again later.',
       bulk_none: 'You did not pick any photo.',
       bulk_limit: `Pick at most ${BULK_LIMIT} photos at a time. Nothing changed.`,
     } as Record<string, string>,
@@ -223,7 +227,7 @@ const T = {
       done: (n: number) => (n === 1 ? '1 photo approved.' : `${n} photos approved.`),
       mains: (n: number) => (n === 1 ? '1 published as the main photo.' : `${n} published as the main photo.`),
       unpublished: (n: number) => `For ${n}, copying to the static link failed; the next approval for those stations tries again.`,
-      failed: (n: number) => (n === 1 ? '1 photo was not approved and is still in the queue, marked below.' : `${n} photos were not approved and are still in the queue, marked below.`),
+      failed: (n: number) => (n === 1 ? '1 photo was not approved: the reason is on its card, or here if it is not on this page.' : `${n} photos were not approved: the reason is on each one’s card, or here for those not on this page.`),
       why: {
         stale: 'Not approved: someone else had already decided on it.',
         panoramax: 'Not approved: Panoramax did not answer. Nothing changed; try again.',
@@ -395,10 +399,11 @@ export interface QueueView {
 // The bulk bar: the form the cards' checkboxes belong to, «pick the first
 // N», the button with the count, and the confirmation. All hidden without
 // public/moderation.js, which keeps the count and opens the confirmation.
-function bulkBar(lang: Lang): string {
+function bulkBar(lang: Lang, filter: Movable | null): string {
   const t = T[lang].bulk;
   return `<form id="bulk-approve" class="bulk-bar" method="post" action="${BULK_ACTION}" hidden>` +
     `<input type="hidden" name="lang" value="${lang}">` +
+    (filter ? `<input type="hidden" name="categoria" value="${filter}">` : '') +
     `<label class="choice"><input type="checkbox" data-bulk-all> ${t.all}</label>` +
     `<button type="button" class="button" data-bulk-open disabled>${fill(t.button, { n: '0' })}</button>` +
     `<p class="hint">${t.note}</p>` +
@@ -430,7 +435,14 @@ export function queuePage(lang: Lang, rows: QueueRow[], p: QueueView): string {
     const b = p.bulk;
     const done = [t.bulk.done(b.approved), b.mains ? t.bulk.mains(b.mains) : '', b.unpublished ? t.bulk.unpublished(b.unpublished) : ''];
     parts.push(`<p class="notice" role="status">${done.filter(Boolean).join(' ')}</p>`);
-    if (b.failed.size) parts.push(`<p class="notice" role="alert">${t.bulk.failed(b.failed.size)}</p>`);
+    if (b.failed.size) {
+      // A failed photo the page does not show (past the first QUEUE_LIMIT, or
+      // decided since): its id and why, here, since it has no card.
+      const shown = new Set(rows.map((r) => r.id));
+      const rest = [...b.failed].filter(([id]) => !shown.has(id));
+      parts.push(`<div class="notice" role="alert"><p>${t.bulk.failed(b.failed.size)}</p>` +
+        (rest.length ? `<ul>${rest.map(([id, why]) => `<li><code>${esc(id)}</code>: ${t.bulk.why[why]}</li>`).join('')}</ul>` : '') + '</div>');
+    }
   }
   parts.push(`<p>${t.intro}</p>`);
   if (p.counts) parts.push(filterNav(lang, p.filter ?? null, p.counts));
@@ -445,7 +457,7 @@ export function queuePage(lang: Lang, rows: QueueRow[], p: QueueView): string {
     };
     parts.push(`<script type="application/json" id="queue-msg">${JSON.stringify(msg).replace(/</g, '\\u003c')}</script>`);
     parts.push(`<p class="hint">${t.keys}</p>`);
-    parts.push(bulkBar(lang));
+    parts.push(bulkBar(lang, p.filter ?? null));
     const sockets = p.sockets ?? [];
     const siblings = p.siblings ?? [];
     parts.push(rows.map((r) => {
@@ -638,7 +650,13 @@ export async function decide(request: Request, env: PhotoEnv, fetcher: Fetch = f
   }
   const done = (q: string) => back(moved ? `mudou=${moved}&${q}` : q);
 
-  const r = await approvePhoto(env, fetcher, id, user.id, now);
+  let r: Approval;
+  try {
+    r = await approvePhoto(env, fetcher, id, user.id, now);
+  } catch (err) {
+    if (!(err instanceof ApprovalError)) throw err;
+    return done(err.exposed ? 'erro=approve_exposed' : 'erro=approve_failed');
+  }
   if (r === 'panoramax') return done(moved ? 'erro=moved_panoramax' : 'erro=panoramax');
   if (r === 'stale') return done('erro=stale');
   if (r === 'publish') return done('ok=approve&erro=publish');
@@ -659,7 +677,9 @@ export async function approveMany(request: Request, env: PhotoEnv, fetcher: Fetc
     return noStore('bad request', 400);
   }
   const lang: Lang = form.get('lang') === 'en' ? 'en' : 'pt';
-  const back = (q: string) => redirect(`${queuePath(lang)}?${q}`, 303);
+  // Back to the same category, where the photos that failed still are.
+  const filter = queueFilter(String(form.get('categoria') ?? ''));
+  const back = (q: string) => redirect(`${queuePath(lang)}?${filter ? `categoria=${filter}&` : ''}${q}`, 303);
   const user = await currentUser(request, env).catch(() => null);
   if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(queuePath(lang))}`, 303);
   if (!canModerate(user.role)) return noStore('forbidden', 403);
@@ -756,7 +776,12 @@ export async function approvePhoto(
     // D1 refused the write (its daily limit lets reads through): the set goes
     // back to owner-only, as uploads leave it (src/photos.ts), so the photo
     // is not public while the row still says pending. One more request,
-    // only for the photo that hit the error.
+    // only for the photo that hit the error. Not when someone else decided
+    // on it meanwhile: their decision owns the set now. A failed re-read
+    // restores anyway, since D1 is then down and nobody else could decide.
+    const now = await db(env).prepare(`SELECT status FROM photos WHERE id = ?`).bind(id)
+      .first<{ status: string }>().catch(() => ({ status: 'pending' }));
+    if (now && now.status !== 'pending') return 'stale';
     const back = await visibility('owner-only');
     throw new ApprovalError(!back?.ok, err);
   }

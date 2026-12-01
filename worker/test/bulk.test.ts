@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { tokenHash } from '../src/auth.ts';
-import { BULK_LIMIT, approveMany, bulkFailures, queuePage, type QueueRow } from '../src/moderation.ts';
+import { BULK_LIMIT, approveMany, bulkFailures, decide, queuePage, type QueueRow } from '../src/moderation.ts';
 import type { PublishEnv } from '../src/publish.ts';
 import { d1 } from './d1.ts';
 
@@ -95,8 +95,9 @@ async function world(n: number, opts: { failSet?: string; throwOn?: string; fail
   return { db, env, calls, fetcher, r2, status };
 }
 
-const post = (ids: string[], o: { who?: string; origin?: string; lang?: string } = {}) => {
+const post = (ids: string[], o: { who?: string; origin?: string; lang?: string; categoria?: string } = {}) => {
   const body = new URLSearchParams({ lang: o.lang ?? 'pt' });
+  if (o.categoria) body.set('categoria', o.categoria);
   for (const x of ids) body.append('photo', x);
   return new Request(`${SITE}/admin/aprovar-varias`, {
     method: 'POST', headers: { origin: o.origin ?? SITE, cookie: `__Host-oop_session=${o.who ?? 'm'}` }, body,
@@ -199,10 +200,40 @@ test('queuePage: the bulk form, a checkbox per card, the outcome', () => {
   assert.match(html, /<form id="bulk-approve" class="bulk-bar" method="post" action="\/admin\/aprovar-varias" hidden>/);
   assert.equal(html.match(/name="photo" value="[^"]+" form="bulk-approve"/g)?.length, 2);
   assert.ok(html.includes('3 fotos aprovadas. 1 publicada como foto principal.'));
-  assert.ok(html.includes('1 foto não foi aprovada e continua na fila'));
+  assert.ok(html.includes('1 foto não foi aprovada: o motivo está no cartão dela'));
   assert.equal(html.match(/Não aprovada: o Panoramax não respondeu/g)?.length, 1);
   assert.ok(html.includes('<dialog class="bulk-dlg" id="bulk-confirm"'));
   // The single approve and reject forms are as they were.
   assert.equal(html.match(/action="\/admin\/decidir"/g)?.length, 4);
   assert.deepEqual([...bulkFailures(`${id(2)}:panoramax,nope:stale,${id(9)}:weird`)], [[id(2), 'panoramax']]);
+});
+
+test('bulk: back to the same category; a failure off the page is listed in the notice', async () => {
+  const w = await world(1, { failSet: 'set-1' });
+  const res = await approveMany(post([id(1)], { categoria: 'tomada' }), w.env, w.fetcher, NOW);
+  assert.match(res.headers.get('location')!, /^\/admin\/fila\?categoria=tomada&lote=0&falhou=/);
+  const html = queuePage('pt', [row(2)], { bulk: { approved: 0, mains: 0, unpublished: 0, failed: bulkFailures(`${id(1)}:exposed`) } });
+  assert.ok(html.includes(`<li><code>${id(1)}</code>: Não aprovada: a base de dados falhou e o Panoramax`));
+});
+
+test('approve: a D1 error after the PATCH puts the set back, unless someone else decided', async () => {
+  const single = (w: Awaited<ReturnType<typeof world>>) => decide(new Request(`${SITE}/admin/decidir`, {
+    method: 'POST', headers: { origin: SITE, cookie: '__Host-oop_session=m' },
+    body: new URLSearchParams({ photo: id(1), action: 'approve', lang: 'pt' }),
+  }), w.env, w.fetcher, NOW);
+  const w = await world(1, { throwOn: id(1) });
+  assert.equal(query(await single(w)).get('erro'), 'approve_failed');
+  assert.deepEqual(w.calls.map((c) => c.body), ['{"visibility":"anyone"}', '{"visibility":"owner-only"}']);
+  assert.equal(w.status(1), 'pending');
+  const x = await world(1, { throwOn: id(1), failBack: true });
+  assert.equal(query(await single(x)).get('erro'), 'approve_exposed');
+  // Another moderator published it while this write failed: their set stays public.
+  const y = await world(1, { throwOn: id(1) });
+  const run = y.env.DB.prepare.bind(y.env.DB);
+  (y.env as { DB: unknown }).DB = { ...y.env.DB, prepare(sql: string) {
+    if (sql.startsWith(`UPDATE photos SET status = 'published'`)) y.db.sql.exec(`UPDATE photos SET status = 'published' WHERE id = '${id(1)}'`);
+    return run(sql);
+  } };
+  assert.equal(query(await single(y)).get('erro'), 'stale');
+  assert.deepEqual(y.calls.map((c) => c.body), ['{"visibility":"anyone"}']);
 });

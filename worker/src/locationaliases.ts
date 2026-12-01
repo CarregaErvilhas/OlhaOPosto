@@ -139,14 +139,15 @@ export async function confirmRedrawn(request: Request, env: PublishEnv, fetcher:
   } catch {
     return back('stale');
   }
-  // The old location's cached JSON would answer 200 for minutes; the photos
-  // moved, so the new one's and the export go too (src/placecache.ts).
-  await purgeUrls(env, placeUrls({ locations: [oldId, newId] }), fetcher).catch(() => false);
   // The old main photo becomes the new location's, if it has none.
   const main = await db(env).prepare(
     `SELECT o.photo_id FROM selections o WHERE o.target = ? AND o.lost_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM selections n WHERE n.target = ? AND n.lost_at IS NULL)`,
   ).bind(oldId, newId).first<{ photo_id: string }>();
   if (main) await chooseMain(env, newId, main.photo_id, user.id, fetcher, now).catch(() => null);
+  // Last, after the D1 work: the old location's cached JSON would answer 200
+  // for minutes; the photos moved, so the new one's and the export go too
+  // (src/placecache.ts). Best effort, it expires on its own.
+  await purgeUrls(env, placeUrls({ locations: [oldId, newId] }), fetcher).catch(() => false);
   return back('ok');
 }

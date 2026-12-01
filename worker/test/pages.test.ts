@@ -137,6 +137,14 @@ test('ftsQuery: words as quoted prefixes, never FTS syntax', () => {
   for (const q of ['"', '*', 'x"y', 'name:"', '-amd']) assert.ok(!(ftsQuery(q) ?? '').match(/"[^"]*"[^*\s]/));
 });
 
+test('ftsQuery: drops "Portugal" next to a place, keeps it alone (#141)', () => {
+  assert.equal(ftsQuery('beja, portugal'), '"beja"*');
+  assert.equal(ftsQuery('BEJA PORTUGAL'), '"BEJA"*');
+  assert.equal(ftsQuery('Portugal'), '"Portugal"*');
+  assert.equal(ftsQuery('Beja PT'), '"Beja"* AND "PT"*');
+  assert.equal(ftsQuery('Iberdrola Portugal Beja'), '"Iberdrola"* AND "Beja"*');
+});
+
 test('search page: escapes the query, links each language, is not indexed', () => {
   const r: SearchRow = { id: 'EZC-AMD-00051', name: null, opc: 'EZC3', operator: 'EZ', address: 'Rua', municipality: 'Amadora', region: 'CONT', lat: 0, lon: 0, status: 'missing_from_nap', source: 'nap' };
   const evil = '<script>"x"';

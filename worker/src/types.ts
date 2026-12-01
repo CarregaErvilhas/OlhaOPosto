@@ -106,13 +106,20 @@ export interface SearchRow {
 // letter or digit, so quotes, `*`, `:` and FTS operators (NEAR, OR) never reach
 // MATCH as syntax; each word goes in double quotes. One-letter words are
 // dropped (they would match half the table), and the query is capped.
+// "Portugal" is dropped too when other words remain: people type "Beja,
+// Portugal" out of habit, every station is in Portugal, and as an AND term it
+// only matched operators with Portugal in their name (issue #141). "pt" stays:
+// it starts station and socket codes.
 export const MAX_QUERY = 100;
 export const API_MAX_RESULTS = 50;
 const MAX_TERMS = 6;
+const COUNTRY = new Set(['portugal']);
 
 export function ftsQuery(raw: string): string | null {
-  const terms = raw.normalize('NFC').slice(0, MAX_QUERY).split(/[^\p{L}\p{N}]+/u)
-    .filter((t) => t.length >= 2).slice(0, MAX_TERMS);
+  const words = raw.normalize('NFC').slice(0, MAX_QUERY).split(/[^\p{L}\p{N}]+/u)
+    .filter((t) => t.length >= 2);
+  const places = words.filter((t) => !COUNTRY.has(t.toLowerCase()));
+  const terms = (places.length ? places : words).slice(0, MAX_TERMS);
   return terms.length ? terms.map((t) => `"${t}"*`).join(' AND ') : null;
 }
 

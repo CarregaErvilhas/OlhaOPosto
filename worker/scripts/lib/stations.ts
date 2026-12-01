@@ -25,7 +25,7 @@ export interface FeedSite {
   region?: string | null;
   lat: number;
   lon: number;
-  osm?: { element?: string | null } | null;
+  osm?: { element?: string | null; name?: string | null } | null;
   points?: FeedPoint[];
   photos?: FeedPhoto[];
 }
@@ -223,7 +223,10 @@ export function toRows(feed: Feed): { stations: StationRow[]; evses: EvseRow[]; 
       code: str(s.code),
       opc: str(s.operatorId),
       operator: str(s.operator),
-      name: str(s.name),
+      // Many sites have no name in the NAP (most Continente ones); the OSM
+      // name, when the feed has one, beats showing only the code. NAP wins
+      // as soon as it publishes a name.
+      name: str(s.name) ?? str(s.osm?.name),
       address: str(s.address),
       municipality: str(s.city),
       region: str(s.region),

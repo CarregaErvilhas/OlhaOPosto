@@ -46,6 +46,15 @@ test('toRows maps the feed and skips sites without id or coordinates', () => {
   }]);
 });
 
+test('a site without a NAP name takes the OSM name; a NAP name always wins', () => {
+  const r = toRows(feed(
+    site('CNT-A0107PL0001', { name: null, osm: { element: 'way/1', name: 'Maxmat Tapada das Mercês' } }),
+    site('CNT-0232PL0001', { name: ' ', osm: { element: 'node/2', name: '  ' } }),
+    site('ION-X-1', { name: 'IONITY Guarda', osm: { element: 'node/3', name: 'IONITY Guarda Norte' } }),
+  ));
+  assert.deepEqual(r.stations.map((s) => s.name), ['Maxmat Tapada das Mercês', null, 'IONITY Guarda']);
+});
+
 test('the NAP EVSE code is kept as published, plus a form without the `*`', () => {
   const r = toRows(feed(site('EZC-AMD-00051', { points: [
     { id: 'AMD-00051-1', evse: ' PT*EZC*E*AMD*00051*01 ' },

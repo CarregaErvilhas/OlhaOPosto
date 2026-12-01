@@ -49,6 +49,13 @@ test('uploadPage: pt and en carry the same script messages', () => {
   assert.deepEqual(keys('pt'), keys('en'));
 });
 
+test('uploadPage: the link to send another photo goes home and starts hidden', () => {
+  for (const [lang, home] of [['pt', '/'], ['en', '/en/']] as const) {
+    const out = uploadPage(lang, { user, enabled: true, sending: true });
+    assert.ok(out.includes(`<p id="send-another" class="zone-tools" hidden><a class="button" href="${home}">`));
+  }
+});
+
 test('uploadPage: with uploads open the button sends and the page says so', () => {
   const closed = uploadPage('pt', { user, enabled: true });
   const open = uploadPage('pt', { user, enabled: true, sending: true });

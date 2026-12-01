@@ -68,6 +68,7 @@ function init(form, M) {
   const queueEl = $('photo-queue');
   const listEl = $('photo-list');
   const nextButton = $('next-photo');
+  const anotherEl = $('send-another');
   const skipButton = $('skip-photo');
   const detectButton = $('detect');
   const detectStatus = $('detect-status');
@@ -194,6 +195,8 @@ function init(form, M) {
     say(queueEl, current < queue.length ? fill(M.queue, { n: current + 1, all: queue.length }) : M.queueDone);
     const more = current + 1 < queue.length;
     nextButton.hidden = !(sent && more);
+    // Leaving the page drops the queue: only once no photo is left after this one.
+    anotherEl.hidden = !(sent && !more);
     skipButton.hidden = !(more && !sent);
     // Moving on mid-send would mark the wrong photo as sent.
     skipButton.disabled = busy;
@@ -330,6 +333,7 @@ function init(form, M) {
     say(detectStatus, '');
     nextButton.hidden = true;
     skipButton.hidden = true;
+    anotherEl.hidden = true;
     lookup++;
     for (const s of sections) s.hidden = true;
     stationsBox.hidden = true;
@@ -805,7 +809,7 @@ function init(form, M) {
       if (button) button.disabled = false;
       busy = false;
       showQueue();
-      if (sent && !nextButton.hidden) nextButton.focus();
+      if (sent) (nextButton.hidden ? anotherEl.querySelector('a') : nextButton).focus();
     }
   });
 

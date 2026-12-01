@@ -91,12 +91,15 @@ const HTML_HEADERS = {
 // shows the prepared photo from a blob: URL, loads Turnstile (its script and
 // its iframe), compiles WebAssembly (libheif for HEIC, MediaPipe for faces:
 // 'wasm-unsafe-eval' allows compiling wasm, not eval of JavaScript) and,
-// only when the person opens the map, shows OpenStreetMap tiles. Only that
+// only when the person opens the map, shows OpenStreetMap tiles and, when
+// they search an address there, asks Nominatim. Only that
 // page gets these.
 const UPLOAD_HEADERS = {
   ...HTML_HEADERS,
   'content-security-policy': HTML_HEADERS['content-security-policy']
     .replace("img-src 'self'", "img-src 'self' blob: https://tile.openstreetmap.org")
+    // The map's place search asks Nominatim for addresses (public/upload.js).
+    .replace("connect-src 'self'", "connect-src 'self' https://nominatim.openstreetmap.org")
     .replace("default-src 'none';", "default-src 'none'; frame-src https://challenges.cloudflare.com;")
     .replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com"),
 };

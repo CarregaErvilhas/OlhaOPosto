@@ -43,7 +43,7 @@ export const BULK_ACTION = '/admin/aprovar-varias';
 export const BULK_LIMIT = 10;
 const PHOTO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // Why a photo of a bulk request was not approved; it stays in the queue.
-const BULK_FAILED = ['stale', 'panoramax', 'failed', 'skipped'] as const;
+const BULK_FAILED = ['stale', 'panoramax', 'failed', 'exposed', 'skipped'] as const;
 type BulkFailed = (typeof BULK_FAILED)[number];
 // Moderator-only view of the private staging copies.
 export const STAGING_PREFIX = '/admin/staging/';
@@ -148,6 +148,7 @@ const T = {
         stale: 'Não aprovada: já tinha sido decidida por outra pessoa.',
         panoramax: 'Não aprovada: o Panoramax não respondeu. Nada mudou; tenta outra vez.',
         failed: 'Não aprovada: a base de dados falhou. Nada mudou; tenta mais tarde.',
+        exposed: 'Não aprovada: a base de dados falhou e o Panoramax não deixou voltar a esconder a foto, que pode já estar pública. Aprova-a outra vez mais tarde.',
         skipped: 'Não tentada: a base de dados falhou numa foto anterior do mesmo pedido. Nada mudou.',
       } as Record<BulkFailed, string>,
     },
@@ -227,6 +228,7 @@ const T = {
         stale: 'Not approved: someone else had already decided on it.',
         panoramax: 'Not approved: Panoramax did not answer. Nothing changed; try again.',
         failed: 'Not approved: the database failed. Nothing changed; try later.',
+        exposed: 'Not approved: the database failed and Panoramax did not let the photo be hidden again, so it may already be public. Approve it again later.',
         skipped: 'Not tried: the database failed on an earlier photo of the same request. Nothing changed.',
       } as Record<BulkFailed, string>,
     },
@@ -646,8 +648,8 @@ export async function decide(request: Request, env: PhotoEnv, fetcher: Fetch = f
 // POST /admin/aprovar-varias: the ticked photos, approved one by one with
 // approvePhoto, in the order sent. Each one stands alone: a photo that fails
 // stays pending, and the page says which and why. A D1 error stops the loop
-// (the next photos would only make their sets public on Panoramax with no
-// row to match): those left are reported as not tried.
+// (approvePhoto puts that photo's set back to owner-only; the next ones
+// would only hit the same error): those left are reported as not tried.
 export async function approveMany(request: Request, env: PhotoEnv, fetcher: Fetch = fetch, now = new Date()): Promise<Response> {
   if (!sameOrigin(request)) return noStore('forbidden', 403);
   let form: FormData;
@@ -679,8 +681,8 @@ export async function approveMany(request: Request, env: PhotoEnv, fetcher: Fetc
     let r: Approval;
     try {
       r = await approvePhoto(env, fetcher, id, user.id, now);
-    } catch {
-      failed.push([id, 'failed']);
+    } catch (err) {
+      failed.push([id, err instanceof ApprovalError && err.exposed ? 'exposed' : 'failed']);
       broken = true;
       continue;
     }
@@ -717,9 +719,19 @@ export function bulkFailures(v: string | null): Map<string, BulkFailed> {
 //   'stale'             no longer pending (someone else decided);
 //   'panoramax'         Panoramax said no: nothing changed.
 // External requests: at most 3 (the PATCH, the 2048 px copy from Panoramax
-// when it becomes a main photo, and the purge in forgetPhoto). A D1 error
-// throws; the caller decides.
+// when it becomes a main photo, and the purge in forgetPhoto), or 2 when D1
+// refuses the write (the PATCH and the PATCH back). A D1 error throws; the
+// caller decides.
 export type Approval = 'approve' | 'main' | 'publish' | 'stale' | 'panoramax';
+// D1 failed after the set was made public. exposed: putting it back to
+// owner-only failed too, so the photo may be public while still pending.
+export class ApprovalError extends Error {
+  readonly exposed: boolean;
+  constructor(exposed: boolean, cause: unknown) {
+    super(exposed ? 'approval failed; the set may still be public' : 'approval failed; nothing changed', { cause });
+    this.exposed = exposed;
+  }
+}
 export async function approvePhoto(
   env: PhotoEnv, fetcher: Fetch, id: string, moderatorId: string, now: Date,
 ): Promise<Approval> {
@@ -727,17 +739,27 @@ export async function approvePhoto(
     .bind(id).first<{ panoramax_set: string | null }>();
   if (!photo) return 'stale';
   if (!photo.panoramax_set) return 'panoramax';
-  const base = env.PANORAMAX_URL ?? PANORAMAX_URL;
-  const r = await fetcher(`${base}/api/upload_sets/${encodeURIComponent(photo.panoramax_set)}`, {
+  const set = `${env.PANORAMAX_URL ?? PANORAMAX_URL}/api/upload_sets/${encodeURIComponent(photo.panoramax_set)}`;
+  const visibility = (v: 'anyone' | 'owner-only') => fetcher(set, {
     method: 'PATCH',
     headers: { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto', 'content-type': 'application/json' },
-    body: JSON.stringify({ visibility: 'anyone' }),
+    body: JSON.stringify({ visibility: v }),
   }).catch(() => null);
-  if (!r?.ok) return 'panoramax';
+  if (!(await visibility('anyone'))?.ok) return 'panoramax';
 
-  const res = await db(env).prepare(
-    `UPDATE photos SET status = 'published', approved_by = ?, approved_at = ? WHERE id = ? AND status = 'pending'`,
-  ).bind(moderatorId, now.toISOString(), id).run();
+  let res: { meta: { changes: number } };
+  try {
+    res = await db(env).prepare(
+      `UPDATE photos SET status = 'published', approved_by = ?, approved_at = ? WHERE id = ? AND status = 'pending'`,
+    ).bind(moderatorId, now.toISOString(), id).run();
+  } catch (err) {
+    // D1 refused the write (its daily limit lets reads through): the set goes
+    // back to owner-only, as uploads leave it (src/photos.ts), so the photo
+    // is not public while the row still says pending. One more request,
+    // only for the photo that hit the error.
+    const back = await visibility('owner-only');
+    throw new ApprovalError(!back?.ok, err);
+  }
   if (res.meta.changes !== 1) return 'stale';
   // Points go to the author, not to the moderator (src/points.ts).
   await awardApproval(env.DB as unknown as PointsDb, id, now).catch(() => []);

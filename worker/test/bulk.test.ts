@@ -24,7 +24,7 @@ function jpeg(width: number, height: number): Uint8Array {
 
 // n pending socket photos, each on its own station with no main photo yet:
 // the worst case, where every approval also publishes two main photos.
-async function world(n: number, opts: { failSet?: string; throwOn?: string } = {}) {
+async function world(n: number, opts: { failSet?: string; throwOn?: string; failBack?: boolean; hd?: number } = {}) {
   const db = d1();
   const rows: string[] = [];
   for (let i = 1; i <= n; i++) {
@@ -48,11 +48,12 @@ async function world(n: number, opts: { failSet?: string; throwOn?: string } = {
     staging.set(`${id(i)}/thumb.jpg`, jpeg(400, 300));
   }
   const r2 = new Set<string>();
-  const calls: { method: string; url: string }[] = [];
+  const calls: { method: string; url: string; body?: string }[] = [];
   const fetcher = async (url: string, init?: RequestInit) => {
-    calls.push({ method: init?.method ?? 'GET', url });
+    calls.push({ method: init?.method ?? 'GET', url, body: init?.body as string | undefined });
     if (opts.failSet && url.endsWith(`/upload_sets/${opts.failSet}`)) return new Response('no', { status: 500 });
-    if (url.endsWith('/hd.jpg')) return new Response(jpeg(2048, 1536));
+    if (opts.failBack && String(init?.body).includes('owner-only')) return new Response('no', { status: 500 });
+    if (url.endsWith('/hd.jpg')) return opts.hd ? new Response('no', { status: opts.hd }) : new Response(jpeg(2048, 1536));
     return new Response('{}');
   };
   // A D1 that throws on the approval UPDATE of one photo, like a daily limit
@@ -150,6 +151,23 @@ test('bulk: a D1 error stops the loop; the rest are not tried', async () => {
   assert.equal(q.get('falhou'), `${id(2)}:failed,${id(3)}:skipped`);
   assert.deepEqual([w.status(1), w.status(2), w.status(3)], ['published', 'pending', 'pending']);
   assert.ok(!w.calls.some((c) => c.url.endsWith('/set-3')));
+  // The set of the photo that hit the error goes back to owner-only.
+  assert.deepEqual(w.calls.filter((c) => c.url.endsWith('/set-2')).map((c) => [c.method, c.body]),
+    [['PATCH', '{"visibility":"anyone"}'], ['PATCH', '{"visibility":"owner-only"}']]);
+  // Panoramax refusing that too: reported as maybe public.
+  const x = await world(1, { throwOn: id(1), failBack: true });
+  assert.equal(query(await approveMany(post([id(1)]), x.env, x.fetcher, NOW)).get('falhou'), `${id(1)}:exposed`);
+  assert.equal(x.status(1), 'pending');
+});
+
+test('bulk: approved, but the main-photo copy failed', async () => {
+  const w = await world(2, { hd: 500 });
+  const q = query(await approveMany(post([id(1), id(2)]), w.env, w.fetcher, NOW));
+  assert.equal(q.get('lote'), '2');
+  assert.equal(q.get('sem_link'), '2');
+  assert.equal(q.get('principais'), null);
+  assert.equal(w.r2.size, 0);
+  assert.deepEqual([w.status(1), w.status(2)], ['published', 'published']);
 });
 
 test('bulk: refusals change nothing and call nothing', async () => {

@@ -227,6 +227,18 @@ test('submitPhoto: moderators and admins publish at once, even without GPS; trus
   }
 });
 
+test('submitPhoto: a direct publish stays pending when Panoramax refuses to make the set public', async () => {
+  const f = fakes({ role: 'admin' });
+  const base = fakeFetch(f);
+  const fetcher = async (url: string, init?: RequestInit) =>
+    init?.method === 'PATCH' ? new Response('{}', { status: 500 }) : base(url, init);
+  const res = await submitPhoto(upload(), f.env, { waitUntil: (p) => f.waits.push(p) }, fetcher, NOW);
+  const body = await res.json() as Record<string, unknown>;
+  assert.equal(res.status, 201);
+  assert.equal(body.status, 'pending');
+  assert.equal(f.rows.get(body.id as string)!.status, 'pending');
+});
+
 test('submitPhoto: a photo of the station in general has no socket', async () => {
   const f = fakes();
   const { status, body } = await run(f, upload({ meta: { ...goodMeta, target: 'EZC-AMD-00051' } }));

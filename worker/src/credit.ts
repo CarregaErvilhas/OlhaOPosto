@@ -15,6 +15,7 @@ import { isCleanJpeg, stripMetadata } from '../public/jpeg.js';
 import { CACHE_CONTROL, SIZES, pictureUrls, purgeUrls, withXmp, xmpPacket, type PublishEnv } from './publish.ts';
 import { PANORAMAX_URL } from './pages.ts';
 import { nameKey } from './types.ts';
+import { failed } from './tasks.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -315,7 +316,7 @@ async function syncTags(env: PublishEnv, fetcher: Fetch): Promise<number> {
 
 // One batch of each. Called after a change (in waitUntil) and by the cron.
 export async function syncCredits(env: PublishEnv, fetcher: Fetch = fetch): Promise<{ copies: number; tags: number }> {
-  const copies = await syncCopies(env, fetcher).catch(() => 0);
-  const tags = await syncTags(env, fetcher).catch(() => 0);
+  const copies = await syncCopies(env, fetcher).catch(failed('syncCopies', 0));
+  const tags = await syncTags(env, fetcher).catch(failed('syncTags', 0));
   return { copies, tags };
 }

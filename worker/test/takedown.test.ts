@@ -206,7 +206,9 @@ test('takedown: report filed anonymously, our copies hidden at once, with purges
   assert.deepEqual(selections(w), []);
   assert.deepEqual(lost(w), ['EZC-AMD-00051', 'PTEZCEAMD000511']);   // lost, not "never had one"
   const purge = JSON.parse(w.calls.find((c) => c.url.includes('purge_cache'))!.body!).files as string[];
-  assert.equal(purge.length, 12);
+  assert.equal(purge.length, 13);
+  // The sitemap lists the photo's credit page: it goes as soon as the photo does.
+  assert.ok(purge.includes(`${SITE}/sitemap.xml`));
   assert.ok(purge.includes('https://pictures.ocarroeletrico.com/EZC-AMD-00051.full.jpg'));
   // The Worker's copy of /api/v1/main-photos goes too (src/memo.ts).
   assert.ok(purge.includes(`${SITE}/__memo/main-photos`));
@@ -248,6 +250,11 @@ test('takedown: a failed purge keeps the selections, and reconcile finishes the 
   assert.deepEqual(lost(w), []);
   w.pano.purgeFails = false;
   await reconcile(w.env, w.fetcher);
+  // The retry purges the copies again, but not the sitemap: that goes once,
+  // with the hide, so a retry every 6 hours does not rebuild it each time.
+  const retry = JSON.parse(w.calls.filter((c) => c.url.includes('purge_cache')).at(-1)!.body!).files as string[];
+  assert.ok(retry.includes('https://pictures.ocarroeletrico.com/EZC-AMD-00051.full.jpg'));
+  assert.ok(!retry.includes(`${SITE}/sitemap.xml`));
   assert.deepEqual(selections(w), []);
   assert.deepEqual(lost(w), ['EZC-AMD-00051', 'PTEZCEAMD000511']);
   // A lost row is not "still to clear": the next run purges nothing more.

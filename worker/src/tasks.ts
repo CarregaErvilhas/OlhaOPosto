@@ -1,0 +1,26 @@
+// The 6-hour cron's tasks (src/index.ts), one after the other: they share
+// the invocation's subrequest and D1 query limits. A task that fails is
+// logged with its name and the next one still runs; the logs reach Workers
+// Observability (wrangler.json).
+export type Task = readonly [name: string, run: () => Promise<unknown>];
+
+const describe = (err: unknown) => (err instanceof Error ? (err.stack ?? err.message) : String(err));
+
+export async function runTasks(tasks: readonly Task[], log: (...a: unknown[]) => void = console.error): Promise<void> {
+  for (const [name, run] of tasks) {
+    try {
+      await run();
+    } catch (err) {
+      log(`cron task ${name} failed:`, describe(err));
+    }
+  }
+}
+
+// For a task that runs several steps and goes on after one fails (syncCredits,
+// afterMerges): `.catch(failed('syncCopies', 0))` logs the step by name, as
+// runTasks does, and resolves to the fallback.
+export const failed = <T>(name: string, fallback: T, log: (...a: unknown[]) => void = console.error) =>
+  (err: unknown): T => {
+    log(`cron task ${name} failed:`, describe(err));
+    return fallback;
+  };

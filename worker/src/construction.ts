@@ -15,6 +15,7 @@
 // with the takedowns and the credits.
 import { PANORAMAX_URL } from './photos.ts';
 import { publishMain, type PublishEnv } from './publish.ts';
+import { failed } from './tasks.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 interface Stmt {
@@ -92,6 +93,6 @@ export async function syncSiteTags(env: PublishEnv, fetcher: Fetch = fetch): Pro
 
 // Both, one after the other, from the cron (src/index.ts).
 export async function afterMerges(env: PublishEnv, fetcher: Fetch = fetch): Promise<void> {
-  await publishMergedMains(env, fetcher).catch((): string[] => []);
-  await syncSiteTags(env, fetcher).catch(() => 0);
+  await publishMergedMains(env, fetcher).catch(failed<string[]>('publishMergedMains', []));
+  await syncSiteTags(env, fetcher).catch(failed('syncSiteTags', 0));
 }

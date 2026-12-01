@@ -12,7 +12,8 @@ import { currentUser, sameOrigin } from './auth.ts';
 import { LOCATION_ID, locationPath } from './locations.ts';
 import { esc, type Lang } from './pages.ts';
 import type { PhotoEnv } from './photos.ts';
-import { chooseMain, type PublishEnv } from './publish.ts';
+import { chooseMain, purgeUrls, type PublishEnv } from './publish.ts';
+import { placeUrls } from './placecache.ts';
 import { canModerate } from './moderation.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -144,5 +145,12 @@ export async function confirmRedrawn(request: Request, env: PublishEnv, fetcher:
         AND NOT EXISTS (SELECT 1 FROM selections n WHERE n.target = ? AND n.lost_at IS NULL)`,
   ).bind(oldId, newId).first<{ photo_id: string }>();
   if (main) await chooseMain(env, newId, main.photo_id, user.id, fetcher, now).catch(() => null);
+  // Last, after the D1 work: the old location's cached JSON would answer 200
+  // for minutes; the photos moved, so the new one's, their hubs' (a hub's
+  // JSON carries its station areas' photos) and the export go too
+  // (src/placecache.ts). Best effort, it expires on its own.
+  const hubs = await db(env).prepare(`SELECT hub_id FROM locations WHERE id IN (?, ?) AND hub_id IS NOT NULL`)
+    .bind(oldId, newId).all<{ hub_id: string }>().then((r) => r.results.map((h) => h.hub_id)).catch((): string[] => []);
+  await purgeUrls(env, placeUrls({ locations: [oldId, newId, ...hubs] }), fetcher).catch(() => false);
   return back('ok');
 }

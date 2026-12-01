@@ -64,12 +64,22 @@ test('rekey refuses a new station that is already an alias', async () => {
     INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('mod', 1, 'Mo', 'moderator', 'x', 'x');
     INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES ('${await tokenHash('t')}', 'mod', 'x', '2999-01-01');
   `);
+  const purges: string[][] = [];
+  const fetcher = async (url: string, init?: RequestInit) => {
+    if (url.includes('/purge_cache')) purges.push(JSON.parse(String(init!.body)).files);
+    return new Response('{}');
+  };
   const post = (old: string, nw: string) => rekey(new Request(`${SITE}/admin/rekey`, {
     method: 'POST', headers: { origin: SITE, cookie: '__Host-oop_session=t' },
     body: new URLSearchParams({ old, new: nw, lang: 'pt' }),
-  }), { DB: db } as never, new Date('2026-11-29T12:00:00Z'));
+  }), { DB: db, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 'c' } as never, new Date('2026-11-29T12:00:00Z'), fetcher);
   assert.match((await post('EZC-AMD-00001', 'EZC-AMD-00002')).headers.get('location') ?? '', /ok=1/);
+  // Both stations' cached JSON goes at once, so the old one answers 301 now.
+  // No photo moved: the export stays (src/placecache.ts).
+  const memo = (k: string) => `${SITE}/__memo/${encodeURIComponent(k)}`;
+  assert.deepEqual(purges, [[memo('station/EZC-AMD-00001'), memo('station/EZC-AMD-00002')]]);
   assert.match((await post('EZC-AMD-00002', 'EZC-AMD-00001')).headers.get('location') ?? '', /erro=chain/);
+  assert.equal(purges.length, 1);   // a refusal purges nothing
   // B can still move on to C: A follows it, so every alias stays one hop.
   assert.match((await post('EZC-AMD-00002', 'EZC-AMD-00003')).headers.get('location') ?? '', /ok=1/);
   assert.deepEqual(db.sql.prepare('SELECT old_id, new_id FROM station_aliases ORDER BY old_id').all().map((r) => [r.old_id, r.new_id]),

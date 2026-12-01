@@ -223,7 +223,7 @@ const L = {
     sockets: (n: number) => (n === 1 ? '1 tomada' : `${n} tomadas`), noPhoto: 'sem foto',
     stalls: (n: number) => `Mais ${n} ${n === 1 ? 'lugar' : 'lugares'} de carregamento que o NAP não publica (OpenStreetMap).`,
     about: 'Os locais vêm do OpenStreetMap: uma estação é a área à volta dos carregadores, um hub é o lugar (centro comercial, área de serviço…) com várias estações ou postos. Quem os decide é o postos, no modelo da rede.',
-    osmTitle: 'No OpenStreetMap', osmView: 'Ver no OpenStreetMap', alsoNap: 'Ver no postos (estado e preços)',
+    osmTitle: 'No OpenStreetMap', osmView: 'Ver no OpenStreetMap', alsoNap: 'Ver no postos (estado e preços)', alsoPano: 'A foto principal no mapa do Panoramax',
     dataTitle: 'Dados', dataJson: 'JSON deste local', unnamed: 'Local sem nome',
     desc: (n: string, k: number) => `${n}: ${k} postos de carregamento juntos. Fotos e links estáticos no ${BRAND}.`,
     noLocation: (id: string) => `Não há nenhum local com o código ${id}.`,
@@ -248,7 +248,7 @@ const L = {
     sockets: (n: number) => (n === 1 ? '1 socket' : `${n} sockets`), noPhoto: 'no photo',
     stalls: (n: number) => `Plus ${n} charging ${n === 1 ? 'bay' : 'bays'} the NAP does not publish (OpenStreetMap).`,
     about: 'Locations come from OpenStreetMap: a charging station is the area around the chargers, a hub is the place (shopping centre, service area…) with several stations or chargers. The postos site decides them, in the network model.',
-    osmTitle: 'On OpenStreetMap', osmView: 'View on OpenStreetMap', alsoNap: 'See it on postos (status and prices)',
+    osmTitle: 'On OpenStreetMap', osmView: 'View on OpenStreetMap', alsoNap: 'See it on postos (status and prices)', alsoPano: 'The main photo on the Panoramax map',
     dataTitle: 'Data', dataJson: 'JSON for this location', unnamed: 'Unnamed location',
     desc: (n: string, k: number) => `${n}: ${k} charging stations together. Photos and static links on ${BRAND}.`,
     noLocation: (id: string) => `There is no location with the code ${id}.`,
@@ -346,6 +346,16 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
       <p><a class="button" target="_blank" rel="noopener" href="${esc(edit.url)}">${edit.element ? t.osmEditElement : t.osmEditPlace}</a></p>`
     : '';
   const first = f.stations.find((s) => s.code && s.status === 'active');
+  // As on a station page: the Panoramax viewer opens on a photo, so it only
+  // gets a link once there is a main one.
+  const also = [
+    first
+      ? `<li><a target="_blank" rel="noopener" href="${NAP_DASHBOARD}/?q=${encodeURIComponent(l.name ?? first.code ?? '')}">${t.alsoNap}</a></li>`
+      : '',
+    f.main?.panoramax_id
+      ? `<li><a target="_blank" rel="noopener" href="${PANORAMAX_URL}/viewer?focus=map&amp;map=19/${l.lat}/${l.lon}&amp;pic=${encodeURIComponent(f.main.panoramax_id)}">${t.alsoPano}</a></li>`
+      : '',
+  ].filter(Boolean);
   // The overview (static link), the other photos, and a way to send one: the
   // upload page offers «Local» for any station of the location.
   const sendAt = first ?? f.stations[0];
@@ -413,8 +423,10 @@ ${l.status === 'dissolved' ? dissolvedNotice(lang, f) : ''}<div class="columns">
       ${l.osm_element ? `<p><code>${esc(l.osm_element)}</code></p>` : ''}
       ${osm}${osmAdd}
     </section>
-    ${first ? `<section class="card">
-      <ul class="also" role="list"><li><a target="_blank" rel="noopener" href="${NAP_DASHBOARD}/?q=${encodeURIComponent(l.name ?? first.code ?? '')}">${t.alsoNap}</a></li></ul>
+    ${also.length ? `<section class="card">
+      <ul class="also" role="list">
+        ${also.join('\n        ')}
+      </ul>
     </section>` : ''}
     <section class="card">
       <h2>${t.dataTitle}</h2>

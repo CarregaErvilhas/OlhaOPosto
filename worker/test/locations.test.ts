@@ -306,11 +306,12 @@ test('the overview\'s OSM tag goes on the location\'s area, not on a station', a
     INSERT INTO photos (id, station_id, location_id, part, uploader_id, panoramax_set, panoramax_id, credit, status, created_at, approved_at) VALUES
       ('${PHOTO}', 'EDP-LSB-00001', 'EST-w200', 'overview', 'ana', 's', 'pano-loc', 'Ana', 'published', 'x', '2');`);
   // No main photo yet: no tag.
-  assert.doesNotMatch(await (await get(db, '/locais/EST-w200')).text(), /panoramax=/);
+  assert.doesNotMatch(await (await get(db, '/locais/EST-w200')).text(), /panoramax=|\/viewer\?/);
   db.sql.exec(`INSERT INTO selections (target, station_id, photo_id, chosen_at, published_at) VALUES ('EST-w200', 'EDP-LSB-00001', '${PHOTO}', 'x', 'x');`);
   const page = await (await get(db, '/locais/EST-w200')).text();
   assert.match(page, /<code id="osm-tag">panoramax=pano-loc<\/code>/);
   assert.match(page, /id="copy-status"/);
+  assert.match(page, /href="https:\/\/panoramax\.ocarroeletrico\.com\/viewer\?focus=map&amp;map=19\/[-\d.]+\/[-\d.]+&amp;pic=pano-loc">A foto principal no mapa do Panoramax/);
   assert.match(page, /href="https:\/\/www\.openstreetmap\.org\/edit\?editor=id&amp;way=200">Abrir a área no editor iD/);
   // The credit page of the same photo: the area's element, never the station's node.
   const credit = await (await get(db, `/p/${PHOTO}`)).text();

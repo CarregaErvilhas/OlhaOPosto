@@ -26,6 +26,8 @@ zerops:
     deploy:
       # Rolling: o container novo entra antes de o velho sair.
       temporaryShutdown: false
+      # Com a BD de propósito (o /api/configuration lê-a): um container novo só
+      # recebe tráfego quando a API lhe chega. O healthCheck é outro.
       readinessCheck:
         httpGet:
           port: 5000
@@ -81,18 +83,28 @@ zerops:
       # A grelha que o mapa mostra nos zooms 0 a 6 é uma tabela que o
       # Panoramax só atualiza com `db refresh`: sem isto, uma foto aprovada
       # só aparece no mapa a partir do zoom 15.
+      # O crontab não tem `user:` e o `zerops` tem sudo, por isso passa-se ao
+      # `pano` à mão. `--preserve-env`: o sudo limpa o ambiente e o CLI precisa
+      # das variáveis todas do serviço (cria a app inteira). O superuser sai
+      # antes do sudo; o HOME muda-se depois, ou ficava o do `zerops`.
       crontab:
         - timing: "17 * * * *"
           workingDir: /var/www
-          command: env -u PANO_DB_SUPERUSER_URL /opt/venv/bin/panoramax_backend db refresh
+          command: >-
+            env -u PANO_DB_SUPERUSER_URL
+            sudo --preserve-env -u pano
+            env HOME=/tmp
+            /opt/venv/bin/panoramax_backend db refresh
           allContainers: false
       ports:
         - port: 5000
           httpSupport: true
+      # Liveness, sem a BD (panoramax/liveness.py): com um só container, uma
+      # falha curta do Postgres não pode tirar o site do ar.
       healthCheck:
         httpGet:
           port: 5000
-          path: /api/configuration
+          path: /healthz
       envVariables:
         # --- Base de dados. Porta 5432 direta, não o pgBouncer (6432): o
         # Panoramax passa `-c statement_timeout=…` nas opções de arranque da

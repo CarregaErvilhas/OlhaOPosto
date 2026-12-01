@@ -23,10 +23,13 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from geovisio import create_api
 
 import author_override
+import liveness
 import map_override
 
 app = create_api()
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=0, x_prefix=0)
+# Outermost: /healthz never reaches Flask or the database (liveness.py).
+app.wsgi_app = liveness.wrap(app.wsgi_app)
 
 # Photos on the map from zoom 7 (map_override.py). If a geovisio upgrade broke
 # one of its assumptions, the PR checks should have failed already; should it

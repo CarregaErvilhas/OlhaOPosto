@@ -187,32 +187,41 @@ export function diffConstruction(
   // A station in service on OSM that is a NAP station gone from the NAP (same
   // element or charge_point, or one of its codes): no second page. The NAP
   // station keeps its photos and says OSM still has it in service.
-  const gone = nap.filter((n) => n.status === 'missing_from_nap');
   const goneByElement = index((n) => n.status === 'missing_from_nap');
-  const goneByCode = new Map(gone.filter((n) => n.code).map((n) => [n.code as string, n]));
+  const goneByCode = new Map<string, NapRow[]>();
+  for (const n of nap) {
+    if (n.status === 'missing_from_nap' && n.code) goneByCode.set(n.code, [...(goneByCode.get(n.code) ?? []), n]);
+  }
   const inService = new Set<string>();
-  const goneTwin = (r: ConstructionRow): NapRow | undefined =>
-    hitsOf(goneByElement, r)[0] ?? (r.codes ?? '').split(' ').map((c) => goneByCode.get(c)).find(Boolean);
+  // Every such NAP station it may be: by element or charge_point (when the
+  // codes agree, as in autoMerge), or by one of its codes.
+  const goneTwins = (r: ConstructionRow): NapRow[] => {
+    const codes = (r.codes ?? '').split(' ').filter(Boolean);
+    const byElement = hitsOf(goneByElement, r).filter((n) => !codes.length || (n.code !== null && codes.includes(n.code)));
+    return [...new Set([...byElement, ...codes.flatMap((c) => goneByCode.get(c) ?? [])])];
+  };
 
   const inFeed = new Set<string>();
   for (const r of rows) {
     inFeed.add(r.id);
     const c = cur.get(r.id);
-    const twin = r.lifecycle === 'operating' ? goneTwin(r) : undefined;
-    if (twin) inService.add(twin.id);
+    // Flagged all: OSM has a charger in service where each of them was.
+    const twins = r.lifecycle === 'operating' ? goneTwins(r) : [];
+    for (const n of twins) inService.add(n.id);
     // A new one whose OSM element (or a charge_point's) an active NAP station
     // already carries is that station (the NAP wins; OSM is behind): leave it
     // out. Also when it matches several NAP stations, which no merge could
     // pick from. It has no photos to keep.
     if (!c) {
-      if (!hitsOf(byElement, r).length && !twin) d.upsert.push(r);
+      if (!hitsOf(byElement, r).length && !twins.length) d.upsert.push(r);
       continue;
     }
     if (c.status === 'merged' || merging.has(c.id)) continue;
     // A stored one (built here, then opened) that is a NAP station gone from
-    // the NAP: one page, the NAP one, with its photos and an alias.
-    if (twin) {
-      d.merges.push({ from: c.id, to: twin.id });
+    // the NAP: one page, the NAP one, with its photos and an alias. Only when
+    // it is exactly one; several are a moderator's call, like an active match.
+    if (twins.length === 1) {
+      d.merges.push({ from: c.id, to: twins[0].id });
       merging.add(c.id);
       continue;
     }

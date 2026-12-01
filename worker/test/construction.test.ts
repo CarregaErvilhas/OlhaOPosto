@@ -258,3 +258,20 @@ test('the guard refuses to clear over half of ten or more in-service flags', () 
   assert.match(checkConstructionMissing(d, [], 10) ?? '', /refusing: 10 of 10 NAP stations/);
   assert.equal(checkConstructionMissing(d, [], 30), null);
 });
+
+test('gone from the NAP: several candidates never merge, and a code mismatch is no match', () => {
+  const [built] = toConstructionRows([planned('OSM-w1', { codes: [] })]);
+  const [opened] = toConstructionRows([operating('OSM-w1', { osm: { element: 'way/1', stalls: ['node/11', 'node/12'] } })]);
+  const two = [napAt('A-1', 'node/11', 'AAA-00001', 'missing_from_nap'), napAt('B-1', 'node/12', 'BBB-00001', 'missing_from_nap')];
+  const d = diffConstruction([opened], [current(built)], two);
+  assert.deepEqual(d.merges, []);
+  assert.deepEqual(d.upsert.map((r) => r.id), ['OSM-w1']);
+  assert.deepEqual(d.napInService, ['A-1', 'B-1']);
+  // A new one is still not created: it is one of them.
+  assert.deepEqual(diffConstruction([opened], [], two).upsert, []);
+  // Same element, but OSM names another code: not that station.
+  const [coded] = toConstructionRows([operating('OSM-n5', { codes: ['CCC-00009'] })]);
+  const other = diffConstruction([coded], [], [napAt('C-1', 'node/5', 'CCC-00001', 'missing_from_nap')]);
+  assert.deepEqual(other.upsert.map((r) => r.id), ['OSM-n5']);
+  assert.deepEqual(other.napInService, []);
+});

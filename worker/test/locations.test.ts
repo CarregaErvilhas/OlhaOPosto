@@ -186,12 +186,14 @@ test('a station area redrawn in OSM: a moderator confirms it, the old id answers
   assert.equal((await post('a', { old: 'EST-w200', new: 'EST-w300' })).status, 403);
   assert.equal((await post('m', { old: 'EST-w200', new: 'EST-w300' }, 'https://evil.test')).status, 403);
   assert.match((await post('m', { old: 'EST-w200', new: 'HUB-w100' })).headers.get('location') ?? '', /alias=stale/);
+  // The new area sits in a hub: the hub's JSON carries its areas' photos.
+  db.sql.exec(`UPDATE locations SET hub_id = 'HUB-w100' WHERE id = 'EST-w300'`);
   const ok = await post('m', { old: 'EST-w200', new: 'EST-w300' });
   assert.match(ok.headers.get('location') ?? '', /alias=ok#redesenhados/);
-  // Both locations' cached JSON and the export go, in one request; the
+  // Both locations' cached JSON, the hub's and the export go, in one request; the
   // refusals before purged nothing (src/placecache.ts).
   const memo = (k: string) => `${SITE}/__memo/${encodeURIComponent(k)}`;
-  assert.deepEqual(purges, [[`${SITE}/api/v1/photos.json`, memo('location/EST-w200'), memo('location/EST-w300')]]);
+  assert.deepEqual(purges, [[`${SITE}/api/v1/photos.json`, memo('location/EST-w200'), memo('location/EST-w300'), memo('location/HUB-w100')]]);
   assert.deepEqual(candidates(), []);
   const ph = db.sql.prepare(`SELECT location_id, part FROM photos WHERE id = ?`).get(PHOTO) as Record<string, string>;
   assert.deepEqual({ ...ph }, { location_id: 'EST-w300', part: 'entrance' });

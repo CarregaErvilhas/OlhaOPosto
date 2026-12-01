@@ -168,7 +168,7 @@ Tudo o que mexe na foto original acontece no browser: o servidor nunca recebe o 
 3. Procura caras no dispositivo (MediaPipe, BlazeFace) e pré-desenha as zonas; a pessoa confirma, desliga ou acrescenta zonas, também para as matrículas, e cada zona leva um mosaico.
 4. Gera 2048, 1024 e 400 px sem metadados e envia-os, com a data e o GPS à parte. O Worker volta a verificar tudo, guarda a de 2048 px escondida no Panoramax (com as coordenadas do posto, nunca as do GPS) e as outras em `pictures-staging`.
 
-Contas `trusted` publicam logo quando a foto foi tirada a 300 m ou menos de um posto `active`; o resto fica `pending` para a fila (`/admin/fila`), que avisa das fotos sem GPS ou longe do posto. Quem envia aceita as condições de utilização e a licença no primeiro envio (`license_accepted_at`).
+Moderadores e administradores publicam sempre logo (na fila aprovariam a própria foto). Contas `trusted` publicam logo quando a foto foi tirada a 300 m ou menos de um posto `active`; o resto fica `pending` para a fila (`/admin/fila`), que avisa das fotos sem GPS ou longe do posto. Quem envia aceita as condições de utilização e a licença no primeiro envio (`license_accepted_at`).
 
 **O que se faz com o GPS do EXIF.** Sugere o posto e sinaliza fotos longe dele (`distance_m`, e o aviso na fila). Fica só na D1, para a moderação; a API pública mostra a data, nunca as coordenadas de quem tirou a foto. O Panoramax recebe as coordenadas do posto.
 
@@ -262,7 +262,7 @@ Há postos com uma foto que alguém pôs no OSM (`panoramax=`, `wikimedia_common
 
 ## Publicação e gestão de fotos
 
-- **Publicação direta:** contas `trusted` publicam logo no envio, quando o posto está `active` e a foto foi tirada a ≤300 m dele. Caso contrário (contributor, sem GPS, >300 m) fica `pending` para a fila.
+- **Publicação direta:** moderadores e administradores publicam logo no envio, com ou sem GPS. Contas `trusted` publicam logo quando o posto está `active` e a foto foi tirada a ≤300 m dele. Caso contrário (contributor, ou `trusted` sem GPS ou a >300 m) fica `pending` para a fila.
 - **Trocar a principal:** `PUT /api/v1/selections/{target}` com `{ "photo": "<id>" }` (moderador ou administrador; sessão ou *token* `selections:write`) copia os 3 tamanhos por cima e faz *purge* da cache.
 - **Aliases (re-key):** quando o NAP muda o código de um posto, o antigo fica `missing_from_nap`. Um moderador cria o alias em `/admin/postos-fora-do-nap`; o link antigo responde `301` para o novo.
 - **Motivo de recusa:** recusar uma foto na fila (`/admin/fila`) exige um motivo de uma lista fixa (`wrong_station`, `privacy`, `quality`, `duplicate`, `advertising`, `other`, em `src/reasons.ts`) e aceita uma nota curta. Guarda-se em `photos.refusal_reason`, `refusal_note` e `refused_by`. Uma remoção pelo painel `/admin/remocoes` guarda o motivo da denúncia convertido para a mesma lista, sem `refused_by`.

@@ -232,7 +232,7 @@ export function openApiSpec() {
           summary: 'Upload a photo',
           description:
             'Three clean JPEGs of the same picture, already blurred and with no metadata at all (EXIF is refused), plus `meta`. Scope `photos:write`; 50 a day for contributors. ' +
-            '`pending` until a moderator approves it; `published` at once for `trusted` accounts when the photo was taken within 300 m of an active station. The GPS in `meta` is for moderators only.',
+            '`pending` until a moderator approves it; `published` at once for moderators and admins, and for `trusted` accounts when the photo was taken within 300 m of an active station. The GPS in `meta` is for moderators only.',
           security: AUTH,
           requestBody: {
             required: true,

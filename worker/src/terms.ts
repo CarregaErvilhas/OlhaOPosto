@@ -49,7 +49,7 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 
 <h2>Moderação</h2>
 <ul>
-<li>Cada foto de uma conta nova fica escondida até um moderador a aprovar. As contas promovidas à mão a <i>trusted</i> publicam direto quando a foto foi tirada a menos de 300 m de um posto ativo.</li>
+<li>Cada foto de uma conta nova fica escondida até um moderador a aprovar. As contas promovidas à mão a <i>trusted</i> publicam direto quando a foto foi tirada a menos de 300 m de um posto ativo; moderadores e administradores publicam sempre direto.</li>
 <li>Os moderadores podem recusar, ocultar ou apagar qualquer foto, e mudar ou retirar o papel de qualquer conta, sem aviso prévio, quando estas condições não forem cumpridas.</li>
 <li>Qualquer pessoa pode pedir a remoção de uma foto no <a href="${takedownFormPath('pt')}">formulário de remoção</a>. A foto fica oculta logo e um moderador decide em ${DEADLINE_H} horas.</li>
 <li>Para retirar uma foto tua, escreve para ${mail}.</li>
@@ -113,7 +113,7 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 
 <h2>Moderation</h2>
 <ul>
-<li>Every photo from a new account stays hidden until a moderator approves it. Accounts promoted by hand to <i>trusted</i> publish directly when the photo was taken within 300 m of an active station.</li>
+<li>Every photo from a new account stays hidden until a moderator approves it. Accounts promoted by hand to <i>trusted</i> publish directly when the photo was taken within 300 m of an active station; moderators and admins always publish directly.</li>
 <li>Moderators can reject, hide or delete any photo, and change or withdraw any account’s role, without notice, when these terms are not met.</li>
 <li>Anyone can ask for a photo to be taken down with the <a href="${takedownFormPath('en')}">removal form</a>. The photo is hidden straight away and a moderator decides within ${DEADLINE_H} hours.</li>
 <li>To take down one of your photos, write to ${mail}.</li>

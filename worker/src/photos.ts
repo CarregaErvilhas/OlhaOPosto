@@ -323,12 +323,15 @@ export async function submitPhoto(
     ? Math.round(distanceM(meta.exif_lat, meta.exif_lon, target.lat, target.lon))
     : null;
   const evse = meta.target === meta.station ? null : meta.target;
-  // Trusted accounts publish directly when the station is active and the photo
-  // was taken on site. Otherwise it goes to the moderation queue.
-  const autoApprove = user.role === 'trusted'
+  // Moderators and admins publish directly: in the queue they would approve
+  // their own photo anyway, and phones often strip the GPS on sharing. Trusted
+  // accounts publish directly when the station is active and the photo was
+  // taken on site. Everything else goes to the moderation queue.
+  const staff = user.role === 'moderator' || user.role === 'admin';
+  const autoApprove = staff || (user.role === 'trusted'
     && target.status === 'active'
     && distance !== null
-    && distance <= FAR_M;
+    && distance <= FAR_M);
   // The first write. When D1 refuses it (the daily write limit of the Free
   // plan, an outage) nothing exists yet in staging or Panoramax: say so with
   // its own code instead of a bare 500, so the sender knows to retry later.
@@ -345,6 +348,7 @@ export async function submitPhoto(
 
   const staged = [`${id}/main.jpg`, `${id}/thumb.jpg`];
   let setId: string | null = null;
+  let published = false;
   try {
     const jpeg = { httpMetadata: { contentType: 'image/jpeg' } };
     await env.STAGING!.put(staged[0], files.main, jpeg);
@@ -360,25 +364,29 @@ export async function submitPhoto(
     const pictureId = await sendToPanoramax(env, fetcher, id, files.full, {
       lat: target.lat, lon: target.lon, takenAt: captureTime(meta.taken_at, now), semantics,
     }, (s) => { setId = s; });
-    const finalStatus = autoApprove ? 'published' : 'pending';
+    // Make the set public first, like a moderator approving it
+    // (src/moderation.ts): the row only turns `published` once Panoramax says
+    // the set is public. When it refuses, the photo stays `pending` and the
+    // queue approves it later, which retries the same PATCH.
+    if (autoApprove) {
+      const base = env.PANORAMAX_URL ?? PANORAMAX_URL;
+      const r = setId
+        ? await fetcher(`${base}/api/upload_sets/${encodeURIComponent(setId)}`, {
+          method: 'PATCH',
+          headers: { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto', 'content-type': 'application/json' },
+          body: JSON.stringify({ visibility: 'anyone' }),
+        }).catch(() => null)
+        : null;
+      published = Boolean(r?.ok);
+    }
     await env.DB.batch([
       env.DB.prepare(`UPDATE photos SET status = ?, panoramax_set = ?, panoramax_id = ?, approved_by = ?, approved_at = ? WHERE id = ?`)
-        .bind(finalStatus, setId, pictureId, autoApprove ? user.id : null, autoApprove ? createdAt : null, id),
+        .bind(published ? 'published' : 'pending', setId, pictureId, published ? user.id : null, published ? createdAt : null, id),
       env.DB.prepare('UPDATE users SET license_accepted_at = COALESCE(license_accepted_at, ?) WHERE id = ?')
         .bind(createdAt, user.id),
     ]);
-    if (autoApprove) {
-      // Make the set public and publish the static links, like a moderator
-      // approving it (src/moderation.ts + src/publish.ts).
-      const base = env.PANORAMAX_URL ?? PANORAMAX_URL;
-      const headers = { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto' };
-      if (setId) {
-        await fetcher(`${base}/api/upload_sets/${encodeURIComponent(setId)}`, {
-          method: 'PATCH',
-          headers: { ...headers, 'content-type': 'application/json' },
-          body: JSON.stringify({ visibility: 'anyone' }),
-        }).catch(() => {});
-      }
+    if (published) {
+      // Publish the static links (src/publish.ts).
       try {
         const { publishMain } = await import('./publish.ts');
         await publishMain(env, id, user.id, fetcher, now);
@@ -394,7 +402,7 @@ export async function submitPhoto(
     if (err instanceof PanoramaxError && err.status === 409) return reply(409, { error: 'duplicate' });
     return reply(502, { error: 'upload_failed' });
   }
-  return reply(201, { id, status: autoApprove ? 'published' : 'pending' });
+  return reply(201, { id, status: published ? 'published' : 'pending' });
 }
 
 // Panoramax wants a time zone. EXIF often has none; then it is the phone's

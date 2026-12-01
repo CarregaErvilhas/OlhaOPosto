@@ -101,7 +101,7 @@ A lista de postos válidos vem do NAP (fonte oficial): mais de 8 900 locais e 19
 
 | Tabela | Colunas principais | Notas |
 | --- | --- | --- |
-| `stations` | `id` (PK, ex. `EZC-AMD-00051`), `code`, `opc`, `operator`, `name`, `address`, `municipality`, `region`, `lat`, `lon`, `source` (`nap`, `osm`), `status` (`active`, `missing_from_nap`, `missing_from_osm`, `merged`), `osm_ref`, `codes`, `updated_at` | `osm` = posto em construção (id `OSM-w…`/`OSM-n…`, `codes` = os códigos MOBI.E que o OSM traz, separados por espaços). `merged` não é público: o id responde `301` pelo alias |
+| `stations` | `id` (PK, ex. `EZC-AMD-00051`), `code`, `opc`, `operator`, `name`, `address`, `municipality`, `region`, `lat`, `lon`, `source` (`nap`, `osm`), `status` (`active`, `missing_from_nap`, `missing_from_osm`, `merged`), `osm_ref`, `codes`, `updated_at` | `name` é o do NAP; sem nome no NAP, o `name` do OSM que o feed traz. `osm` = posto em construção (id `OSM-w…`/`OSM-n…`, `codes` = os códigos MOBI.E que o OSM traz, separados por espaços). `merged` não é público: o id responde `301` pelo alias |
 | `evses` | `station_id` (FK) + `point_id` (PK), `evse_id` (forma original com `*`), `evse_compact` (sem `*`, índice simples), `connector`, `max_kw`, `dc`, `status` | Uma linha por ponto/tomada. O `point_id` do MOBI.Data repete-se entre postos |
 | `stations_fts` | Índice FTS5 de `id`, `code`, `name`, `address`, `municipality`, `operator`, `opc`, `codes` | Para a pesquisa. Só o índice: o texto fica em `stations`, e três *triggers* mantêm-no a par, por isso o import não muda |
 | `import_state` | `key`, `value` | O `generatedAt` do último feed importado |

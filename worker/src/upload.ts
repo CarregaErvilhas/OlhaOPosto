@@ -29,6 +29,7 @@ const T = {
     stepPhoto: '1 · Foto',
     photoLabel: 'Escolher a foto',
     photoHint: 'JPEG ou HEIC. Podes escolher várias: tratas uma de cada vez, e o posto da anterior fica sugerido para a seguinte.',
+    dropHint: 'Ou arrasta as fotos para aqui.',
     stepCategory: '2 · Categoria',
     categoryLegend: 'O que mostra esta foto?',
     stepStation: '3 · Ligar a',
@@ -64,6 +65,8 @@ const T = {
     js: {
       reading: 'A abrir a foto…',
       notJpeg: 'Não foi possível abrir esta foto. Escolhe um JPEG ou um HEIC.',
+      dropSkipped: 'Alguns ficheiros ficaram de fora: só JPEG ou HEIC.',
+      dropNone: 'Nenhum dos ficheiros largados é JPEG ou HEIC.',
       heic: 'A converter a foto HEIC no teu dispositivo…',
       queue: 'Foto {n} de {all}.',
       queueDone: 'Já trataste todas as fotos que escolheste.',
@@ -154,6 +157,7 @@ const T = {
     stepPhoto: '1 · Photo',
     photoLabel: 'Choose the photo',
     photoHint: 'JPEG or HEIC. You can pick several: you handle one at a time, and the previous photo’s station is suggested for the next.',
+    dropHint: 'Or drag your photos here.',
     stepCategory: '2 · Category',
     categoryLegend: 'What does this photo show?',
     stepStation: '3 · Attach to',
@@ -188,6 +192,8 @@ const T = {
     js: {
       reading: 'Opening the photo…',
       notJpeg: 'Couldn’t open this photo. Choose a JPEG or a HEIC.',
+      dropSkipped: 'Some files were left out: JPEG or HEIC only.',
+      dropNone: 'None of the dropped files is a JPEG or HEIC.',
       heic: 'Converting the HEIC photo on your device…',
       queue: 'Photo {n} of {all}.',
       queueDone: 'You have handled every photo you picked.',
@@ -314,9 +320,13 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
 <form id="upload" class="upload" hidden>
 <section class="card" aria-labelledby="h-photo">
   <h2 id="h-photo">${t.stepPhoto}</h2>
-  <label for="photo">${t.photoLabel}</label>
-  <input id="photo" name="photo" type="file" accept="image/jpeg,image/heic,image/heif,.heic,.heif,.jpg,.jpeg" multiple required aria-describedby="photo-hint">
+  <div id="photo-drop" class="drop-zone">
+    <label for="photo">${t.photoLabel}</label>
+    <input id="photo" name="photo" type="file" accept="image/jpeg,image/heic,image/heif,.heic,.heif,.jpg,.jpeg" multiple required aria-describedby="photo-hint">
+    <p class="drop-hint">${t.dropHint}</p>
+  </div>
   <p id="photo-hint" class="hint">${t.photoHint}</p>
+  <p id="drop-note" class="status" role="status"></p>
   <p id="photo-queue" class="hint" hidden></p>
   <p id="photo-status" class="status" role="status"></p>
 </section>

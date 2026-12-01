@@ -298,6 +298,13 @@ a.button { display: inline-flex; align-items: center; text-decoration: none; }
 .upload h3 { font-size: 1rem; margin: 16px 0 4px; }
 label[for="photo"], .station-search label { font-weight: 600; }
 .upload input[type="file"] { display: block; margin: 6px 0; font: inherit; font-size: max(1rem, 1em); max-width: 100%; }
+/* Drag and drop: the zone only shows where there is a mouse to drag with. */
+.drop-hint { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .drop-zone { margin: 8px 0; padding: 16px; border: 2px dashed var(--dashed); border-radius: 12px; }
+  .drop-hint { display: block; margin: 8px 0 0; color: var(--muted); }
+}
+.drop-zone.drag-over { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--accent-soft); }
 .upload fieldset { border: 0; margin: 12px 0 0; padding: 0; min-width: 0; }
 .upload legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
 /* Live regions stay in the page when empty, or a screen reader may miss the first message. */

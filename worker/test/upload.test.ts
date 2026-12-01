@@ -104,3 +104,13 @@ test('uploadPage: ?tomada= reaches the script, and the targets ask what the phot
   assert.ok(page.includes('"presetSocket":"PTEZCEAMD000511"'));
   assert.ok(page.includes('O que mostra esta foto?'));
 });
+
+test('uploadPage: the drop zone wraps the one file input, in both languages', () => {
+  for (const [lang, hint] of [['pt', 'Ou arrasta as fotos para aqui.'], ['en', 'Or drag your photos here.']] as const) {
+    const page = uploadPage(lang, { user, enabled: true, sending: true });
+    const zone = page.match(/<div id="photo-drop"[\s\S]*?<\/div>/)?.[0] ?? '';
+    assert.match(zone, /<input id="photo"[^>]* multiple required /);
+    assert.ok(zone.includes(hint));
+    assert.equal(page.match(/type="file"/g)?.length, 1);
+  }
+});

@@ -88,7 +88,7 @@ ${toc(PT_TOC)}
 <h2 id="enviar">Enviar uma foto</h2>
 <p>Tudo o que mexe na foto acontece no teu telemóvel ou computador: o original nunca sai de lá. A página <a href="${uploadPath('pt')}">Enviar fotos</a> tem cinco passos:</p>
 <ol>
-<li><strong>1 · Foto:</strong> «Escolher a foto». JPEG ou HEIC, até 40 MB. Podes escolher várias: tratas uma de cada vez, e o posto da anterior fica sugerido para a seguinte.</li>
+<li><strong>1 · Foto:</strong> «Escolher a foto» ou, num computador, arrasta as fotos para a caixa à volta do botão. JPEG ou HEIC, até 40 MB. Podes escolher várias: tratas uma de cada vez, e o posto da anterior fica sugerido para a seguinte.</li>
 <li><strong>2 · Categoria:</strong> «O que mostra esta foto?». Escolhe um dos cartões (abaixo, <a href="#categorias">as categorias</a>).</li>
 <li><strong>3 · Ligar a:</strong> escolhe o posto. Com ${cat('pt', 'tomada')}, escolhe também a tomada, pelo código EVSE do autocolante. Com ${cat('pt', 'local')}, o passo chama-se «3 · Local» e mostra o local, os operadores e os postos que tem; o posto escolhido só diz junto a qual foi tirada a foto. Escolhe a parte. Uma linha diz o que acontece à foto e o link estático que pode ganhar.</li>
 <li><strong>4 · Privacidade:</strong> as caras são procuradas automaticamente e desfocadas. Confirma cada zona e acrescenta as que faltarem com «Desenhar zona». As <strong>matrículas tens de as marcar tu</strong>: a procura automática só encontra caras. Toca numa zona para a ligar ou desligar.</li>
@@ -203,7 +203,7 @@ ${toc(EN_TOC).replace('aria-label="Índice"', 'aria-label="Contents"')}
 <h2 id="send">Sending a photo</h2>
 <p>Everything that touches the photo happens on your phone or computer: the original never leaves it. The <a href="${uploadPath('en')}">Upload photos</a> page has five steps:</p>
 <ol>
-<li><strong>1 · Photo:</strong> “Choose the photo”. JPEG or HEIC, up to 40 MB. You can choose several: you handle one at a time, and the previous photo’s station is suggested for the next.</li>
+<li><strong>1 · Photo:</strong> “Choose the photo” or, on a computer, drag the photos onto the box around the button. JPEG or HEIC, up to 40 MB. You can choose several: you handle one at a time, and the previous photo’s station is suggested for the next.</li>
 <li><strong>2 · Category:</strong> “What does this photo show?”. Pick one of the cards (see <a href="#categories">the categories</a>).</li>
 <li><strong>3 · Attach to:</strong> pick the station. With ${cat('en', 'tomada')}, pick the socket too, by the EVSE code on its sticker. With ${cat('en', 'local')}, the step is called «3 · Location» and shows the location, its operators and its stations; the chosen station only says which one the photo was taken next to. Pick the part. A line says what happens to the photo and which static link it can get.</li>
 <li><strong>4 · Privacy:</strong> faces are found and blurred automatically. Check each area and add any missing one with “Draw an area”. <strong>You must mark number plates yourself</strong>: the automatic search only finds faces. Tap an area to switch it on or off.</li>

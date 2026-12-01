@@ -236,4 +236,18 @@ test('approve: a D1 error after the PATCH puts the set back, unless someone else
   } };
   assert.equal(query(await single(y)).get('erro'), 'stale');
   assert.deepEqual(y.calls.map((c) => c.body), ['{"visibility":"anyone"}']);
+  // Another moderator's approval commits between the re-read and the
+  // restore: the read after the restore sees it, and the set goes public again.
+  const z = await world(1, { throwOn: id(1) });
+  const fz = z.fetcher;
+  const late = async (url: string, init?: RequestInit) => {
+    if (String(init?.body).includes('owner-only')) z.db.sql.exec(`UPDATE photos SET status = 'published' WHERE id = '${id(1)}'`);
+    return fz(url, init);
+  };
+  const res = await decide(new Request(`${SITE}/admin/decidir`, {
+    method: 'POST', headers: { origin: SITE, cookie: '__Host-oop_session=m' },
+    body: new URLSearchParams({ photo: id(1), action: 'approve', lang: 'pt' }),
+  }), z.env, late, NOW);
+  assert.equal(query(res).get('erro'), 'stale');
+  assert.deepEqual(z.calls.map((c) => c.body), ['{"visibility":"anyone"}', '{"visibility":"owner-only"}', '{"visibility":"anyone"}']);
 });

@@ -779,10 +779,16 @@ export async function approvePhoto(
     // only for the photo that hit the error. Not when someone else decided
     // on it meanwhile: their decision owns the set now. A failed re-read
     // restores anyway, since D1 is then down and nobody else could decide.
-    const now = await db(env).prepare(`SELECT status FROM photos WHERE id = ?`).bind(id)
-      .first<{ status: string }>().catch(() => ({ status: 'pending' }));
-    if (now && now.status !== 'pending') return 'stale';
+    // A second read after the restore catches an approval that committed
+    // in between, and makes its set public again: at most 3 requests here.
+    const status = () => db(env).prepare(`SELECT status FROM photos WHERE id = ?`).bind(id)
+      .first<{ status: string }>().then((r) => r?.status ?? null, () => 'pending');
+    if ((await status()) !== 'pending') return 'stale';
     const back = await visibility('owner-only');
+    if ((await status()) === 'published') {
+      await visibility('anyone');
+      return 'stale';
+    }
     throw new ApprovalError(!back?.ok, err);
   }
   if (res.meta.changes !== 1) return 'stale';

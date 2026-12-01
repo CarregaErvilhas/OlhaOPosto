@@ -336,7 +336,9 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
         method: 'PATCH', headers: { ...authed(env), ...json }, body: JSON.stringify({ visibility: 'owner-only' }),
       }).catch(() => null)
       : null;
-    if (!r?.ok) failed.push('panoramax');
+    // 404: the picture is already gone on Panoramax, so do not block clearing
+    // our selection rows forever on retries.
+    if (!r || (!r.ok && r.status !== 404)) failed.push('panoramax');
   }
 
   const { results } = await db(env).prepare(`SELECT target FROM selections WHERE photo_id = ? AND lost_at IS NULL`)

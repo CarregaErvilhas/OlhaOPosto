@@ -257,6 +257,31 @@ async function sendToPanoramax(
   return pictureId;
 }
 
+async function readCappedBody(request: Request, max: number): Promise<Uint8Array | null> {
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > max) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.byteLength; }
+  return out;
+}
+
 // `signedIn` is for callers that have already checked who is sending (the
 // MCP server, src/mcp.ts, with an OAuth grant or a token): everything after
 // the sign-in check is the same.
@@ -274,12 +299,17 @@ export async function submitPhoto(
   const { user, viaToken } = caller;
   // Before the body is read: a burst of uploads from one account is a script.
   if (!(await allowed(env.UPLOAD_LIMIT, user.id))) return reply(429, { error: 'too_fast' });
-  const length = Number(request.headers.get('content-length') ?? 0);
-  if (!Number.isFinite(length) || length < 0 || length > MAX_BODY) return reply(413, { error: 'too_large' });
+  const rawLength = request.headers.get('content-length');
+  if (rawLength !== null) {
+    const length = Number(rawLength);
+    if (!Number.isFinite(length) || length < 0 || length > MAX_BODY) return reply(413, { error: 'too_large' });
+  }
+  const body = await readCappedBody(request, MAX_BODY);
+  if (body === null) return reply(413, { error: 'too_large' });
 
   let form: FormData;
   try {
-    form = await request.formData();
+    form = await new Response(body, { headers: request.headers }).formData();
   } catch {
     return reply(400, { error: 'bad_form' });
   }

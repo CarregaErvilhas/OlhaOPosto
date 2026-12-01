@@ -32,6 +32,8 @@
   Cache-Control: public, no-cache
 /codes.js
   Cache-Control: public, no-cache
+/queue.js
+  Cache-Control: public, no-cache
 # Libraries copied from node_modules at deploy (scripts/vendor.ts): same names
 # across versions, so revalidate. The wasm files are large; a 304 is cheap.
 /vendor/*

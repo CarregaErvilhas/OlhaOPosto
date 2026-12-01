@@ -112,5 +112,6 @@ test('uploadPage: the drop zone wraps the one file input, in both languages', ()
     assert.match(zone, /<input id="photo"[^>]* multiple required /);
     assert.ok(zone.includes(hint));
     assert.equal(page.match(/type="file"/g)?.length, 1);
+    assert.match(page, /<ul id="photo-list"[^>]* hidden><\/ul>/);
   }
 });

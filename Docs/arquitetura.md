@@ -163,7 +163,7 @@ O sino de novidades (`src/alerts.ts`) é só para moderação e administração.
 
 Tudo o que mexe na foto original acontece no browser: o servidor nunca recebe o original nem os metadados. A página `/enviar`:
 
-1. Abre uma ou várias fotos, JPEG ou HEIC (o HEIC pelo browser ou pelo libheif em WebAssembly), e trata-as uma de cada vez.
+1. Abre uma ou várias fotos, JPEG ou HEIC (o HEIC pelo browser ou pelo libheif em WebAssembly), que se vão juntando a uma lista de onde também se podem tirar, e trata-as uma de cada vez.
 2. Lê o GPS e a data do EXIF e sugere os postos a 500 m. Sem GPS: pesquisa por texto ou mapa (OpenStreetMap, só se a pessoa o abrir). O posto da foto anterior fica sugerido para a seguinte.
 3. Procura caras no dispositivo (MediaPipe, BlazeFace) e pré-desenha as zonas; a pessoa confirma, desliga ou acrescenta zonas, também para as matrículas, e cada zona leva um mosaico.
 4. Gera 2048, 1024 e 400 px sem metadados e envia-os, com a data e o GPS à parte. O Worker volta a verificar tudo, guarda a de 2048 px escondida no Panoramax (com as coordenadas do posto, nunca as do GPS) e as outras em `pictures-staging`.

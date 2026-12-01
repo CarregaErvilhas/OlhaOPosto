@@ -7,7 +7,7 @@
 // route here answers "not available yet", so this can ship before the OSM
 // application is registered.
 import { accountPage, accountPath, type Lang } from './pages.ts';
-import { nameKey } from './types.ts';
+import { nameKey, normalizeName } from './types.ts';
 
 // The slices of D1 and ExecutionContext used here, so the tests typecheck
 // under Node without the Workers types. The real ones fit these shapes.
@@ -192,7 +192,9 @@ async function osmUser(env: AuthEnv, code: string, verifier: string, redirectUri
     if (!res.ok) return null;
     const u = ((await res.json()) as { user?: { id?: unknown; display_name?: unknown } }).user;
     if (!u || !Number.isSafeInteger(u.id) || typeof u.display_name !== 'string' || !u.display_name) return null;
-    return { id: u.id as number, name: u.display_name.slice(0, 255) };
+    const name = normalizeName(u.display_name).slice(0, 255);
+    if (!name) return null;
+    return { id: u.id as number, name };
   } finally {
     // OSM tokens do not expire on their own; this one has done its job.
     ctx.waitUntil(

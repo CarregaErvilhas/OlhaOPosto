@@ -162,7 +162,7 @@ export const creditImage = (r: SitemapPhoto) =>
 
 export function creditPage(lang: Lang, r: CreditRow): string {
   const t = T[lang];
-  const target = r.evse_compact ?? r.station_id;
+  const target = r.location_id ?? r.evse_compact ?? r.station_id;
   const credit = r.credit ?? BRAND;
   const date = dateOf(r);
   const image = creditImage(r);
@@ -213,7 +213,7 @@ export function creditPage(lang: Lang, r: CreditRow): string {
           <li><a href="${esc(stationHref)}">${t.stationPage}</a></li>
           ${pano ? `<li><a target="_blank" rel="noopener" href="${esc(pano)}">${t.panoramax}</a></li>` : ''}
           <li><a href="${flagPath(lang, r.id)}" rel="nofollow">${t.wrongCategory}</a></li>
-          <li><a href="${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(target)}" rel="nofollow">${t.report}</a></li>
+          <li><a href="${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(r.id)}" rel="nofollow">${t.report}</a></li>
         </ul>
       </section>
       ${osm}

@@ -3,7 +3,7 @@
 // the CSP allows no inline script.
 // "auto" is no attribute and nothing stored: the CSS follows the OS setting.
 (() => {
-  const KEY = 'vf-theme';
+  const KEY = 'oop.theme';
   const root = document.documentElement;
   const valid = (v) => v === 'light' || v === 'dark';
   let saved = null;

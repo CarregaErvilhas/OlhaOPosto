@@ -14,7 +14,8 @@
 import { isCleanJpeg, stripMetadata } from '../public/jpeg.js';
 import { CACHE_CONTROL, SIZES, pictureUrls, purgeUrls, withXmp, xmpPacket, type PublishEnv } from './publish.ts';
 import { PANORAMAX_URL } from './pages.ts';
-import { nameKey } from './types.ts';
+import { nameKey, normalizeName } from './types.ts';
+export { normalizeName };
 import { failed } from './tasks.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -60,16 +61,6 @@ const INVISIBLE_LETTERS = /[\u115F\u1160\u3164\uFFA0]/u;
 const TOO_MANY_MARKS = /\p{M}{3}/u;
 // A scheme, www. or something that looks like a domain (word.word).
 const URL_LIKE = /(?:[a-z][a-z0-9+.-]*:\/\/|www\.|[\p{L}\p{N}-]{2,}\.[\p{L}]{2,})/iu;
-
-// The name as stored: NFC, every run of whitespace one space, no control
-// or format characters (zero-width spaces, direction marks), trimmed.
-export function normalizeName(raw: string): string {
-  return raw.normalize('NFC')
-    .replace(/[\t\n\v\f\r\p{Z}]+/gu, ' ')
-    .replace(/[\p{Cc}\p{Cf}]/gu, '')
-    .replace(/ {2,}/g, ' ')
-    .trim();
-}
 
 export type CreditError =
   | 'credit_length' | 'credit_chars' | 'credit_url' | 'credit_reserved'
@@ -194,8 +185,8 @@ export async function changeCredit(
 // Per run, within the Free plan's 50 subrequests (shared with the takedown
 // reconcile in the cron) and its CPU time: a JPEG rewrite is a copy of a few
 // MB, a tag is one small PATCH.
-export const COPY_BATCH = 5;
-export const TAG_BATCH = 25;
+export const COPY_BATCH = 2;
+export const TAG_BATCH = 10;
 
 interface PendingCopy {
   target: string;

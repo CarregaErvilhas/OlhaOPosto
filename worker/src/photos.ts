@@ -275,7 +275,7 @@ export async function submitPhoto(
   // Before the body is read: a burst of uploads from one account is a script.
   if (!(await allowed(env.UPLOAD_LIMIT, user.id))) return reply(429, { error: 'too_fast' });
   const length = Number(request.headers.get('content-length') ?? 0);
-  if (length > MAX_BODY) return reply(413, { error: 'too_large' });
+  if (!Number.isFinite(length) || length < 0 || length > MAX_BODY) return reply(413, { error: 'too_large' });
 
   let form: FormData;
   try {

@@ -263,10 +263,11 @@ async function movePhotoJson(request: Request, env: Env & TakedownEnv, id: strin
 // The whole gallery, once a day: the Cache API holds it, and a removal purges
 // it (src/takedown.ts). Like the sitemap, Workers responses are not kept by
 // the CDN on their own.
-async function photosExportJson(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+async function photosExportJson(request: Request, env: Env & RateEnv, ctx: ExecutionContext): Promise<Response> {
   const key = new Request(new URL('/api/v1/photos.json', request.url));
   const hit = typeof caches === 'undefined' ? undefined : await caches.default.match(key);
   if (hit) return hit;
+  if (!(await allowed(env.SEARCH_LIMIT, clientIp(request)))) return tooMany('/api/v1/photos.json');
   const res = json(await exportPhotos(env), 200, 'public, max-age=86400');
   if (typeof caches !== 'undefined') ctx.waitUntil(caches.default.put(key, res.clone()));
   return res;
@@ -286,7 +287,7 @@ async function evseJson(env: Env, raw: string): Promise<Response> {
 const PUBLIC_D1_TTL = 300;
 
 // Every published main photo, for sites that copy the thumbnails with their
-// credit (the NAP dashboard reads this once a day). A few hundred rows at most
+// credit (the NAP dashboard reads this every 6 hours). A few hundred rows at most
 // for a long while; the five minutes of browser cache match the other JSON.
 // Public and unauthenticated: the rows are kept for those same five minutes
 // (src/memo.ts), so a burst of requests reads D1 once, not once per hit. A
@@ -384,10 +385,11 @@ async function rankingJson(env: Env, url: URL): Promise<Response> {
 
 // About 9k stations, read once a day per data centre: Workers responses are
 // not kept by the CDN on their own, so the Cache API holds this one.
-async function sitemap(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+async function sitemap(request: Request, env: Env & RateEnv, ctx: ExecutionContext): Promise<Response> {
   const key = new Request(new URL('/sitemap.xml', request.url));
   const hit = typeof caches === 'undefined' ? undefined : await caches.default.match(key);
   if (hit) return hit;
+  if (!(await allowed(env.SEARCH_LIMIT, clientIp(request)))) return tooMany('/sitemap.xml');
   const [stations, locations, photos] = await Promise.all([listStations(env), listActiveLocations(env), listSitemapPhotos(env)]);
   const res = new Response(sitemapXml(stations, locations, photos), {
     headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=86400' },

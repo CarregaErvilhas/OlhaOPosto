@@ -26,7 +26,7 @@ interface Stmt {
 const db = (env: PublishEnv) => env.DB as unknown as { prepare(sql: string): Stmt };
 
 export const SITE_TAG = 'OlhaOPosto|site';
-export const MAIN_BATCH = 2;
+export const MAIN_BATCH = 1;
 export const SITE_TAG_BATCH = 5;
 
 // Step 1. Returns the stations that got a main photo.

@@ -173,7 +173,7 @@ export function publicPhoto(r: PhotoRow) {
     panoramax: r.panoramax_id
       ? `${PANORAMAX_URL}/viewer?focus=map&map=19/${r.lat}/${r.lon}&pic=${encodeURIComponent(r.panoramax_id)}`
       : null,
-    report: SITE + reportPath(target),
+    report: SITE + reportPath(r.id),
   };
 }
 

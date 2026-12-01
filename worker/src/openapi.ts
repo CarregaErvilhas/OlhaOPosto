@@ -147,7 +147,7 @@ export function openApiSpec() {
           tags: ['Photos'],
           operationId: 'listMainPhotos',
           summary: 'Every published main photo',
-          description: 'For sites that copy the thumbnails with the credit (the NAP dashboard reads it daily). For the whole gallery use `/photos.json`.',
+          description: 'For sites that copy the thumbnails with the credit (the NAP dashboard reads it periodically). For the whole gallery use `/photos.json`.',
           responses: { 200: json(ref('MainPhotos'), 'Main photos.') },
         },
       },

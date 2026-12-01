@@ -194,6 +194,17 @@ test('imageBytes: base64, data URL, https with a cap', async () => {
   assert.equal(await imageBytes('https://example.org/a.jpg', big, 100), 'too_large');
   const missing = async () => new Response('x', { status: 404 });
   assert.equal(await imageBytes('https://example.org/a.jpg', missing, 100), 'fetch_failed');
+  // SSRF guards: redirects, internal/own domains, IP literals, non-JPEG content-type.
+  assert.equal(await imageBytes('https://127.0.0.1/a.jpg', never, 100), 'bad_url');
+  assert.equal(await imageBytes('https://[::1]/a.jpg', never, 100), 'bad_url');
+  assert.equal(await imageBytes('https://169.254.169.254/latest', never, 100), 'bad_url');
+  assert.equal(await imageBytes('https://panoramax.ocarroeletrico.com/a.jpg', never, 100), 'bad_url');
+  assert.equal(await imageBytes('https://localhost/a.jpg', never, 100), 'bad_url');
+  assert.equal(await imageBytes('https://user:pass@example.org/a.jpg', never, 100), 'bad_url');
+  const redir = async () => new Response(null, { status: 302, headers: { location: 'https://127.0.0.1/a.jpg' } });
+  assert.equal(await imageBytes('https://example.org/a.jpg', redir, 100), 'bad_url');
+  const htmlRes = async () => new Response('<html>', { headers: { 'content-type': 'text/html' } });
+  assert.equal(await imageBytes('https://example.org/a.jpg', htmlRes, 100), 'bad_url');
 });
 
 test('wantsWrite: only calls to write tools, also in a batch', () => {

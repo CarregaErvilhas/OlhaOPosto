@@ -18,7 +18,7 @@ Resposta: `{ "q": "...", "results": [ { "id", "name", "operator": { "id", "name"
 
 ### `GET /stations?lat=&lon=&radius=`
 
-Pesquisa por proximidade. `radius` em metros (1 a 50000, inteiro).
+Pesquisa por proximidade. `radius` em metros (1 a 5000, inteiro).
 
 ```bash
 curl 'https://olhaoposto.ocarroeletrico.com/api/v1/stations?lat=38.7879&lon=-9.2268&radius=1000'
@@ -219,14 +219,14 @@ Quem tem sessão cria *tokens* na conta (`/conta`, `/en/account`): um nome, os �
 
 | Âmbito | Dá acesso a | Quem o pode ter |
 | --- | --- | --- |
-| `photos:write` | `POST /photos`, `POST /stations`, `DELETE /photos/{id}` | Todas as contas |
+| `photos:write` | `POST /photos`, `PATCH /photos/{id}`, `DELETE /photos/{id}` | Todas as contas (`PATCH` só moderadores/admins) |
 | `selections:write` | `PUT /selections/{target}` | `moderator`, `admin` |
 
 O *token* age como a conta, com o papel e os limites dela, lidos em cada pedido. Erros: `401 sign_in_required` (*token* desconhecido, expirado ou revogado), `403 missing_scope`. Sem *token*, a sessão só vale a partir do próprio site (`403 cross_site`).
 
 ### `POST /photos`
 
-Envio de uma foto (multipart). Campos: `full`, `main`, `thumb` (JPEGs dos três tamanhos: lado maior até 2048, 1024 e 400 px, a mesma imagem, já desfocados e sem nenhum metadado), `meta` (JSON com `station`, `target`, `kind`, `taken_at`, `exif_lat`, `exif_lon`, `license: true`, `no_people: true`; `kind` é `photo` por omissão, ou `plate` para a chapa de um carregador, com `target` = o id do posto) e, só com a sessão do site, `turnstile`.
+Envio de uma foto (multipart). Campos: `full`, `main`, `thumb` (JPEGs dos três tamanhos: lado maior até 2048, 1024 e 400 px, a mesma imagem, já desfocados e sem nenhum metadado), `meta` (JSON com `station`, `target`, `kind`, `location`, `part`, `taken_at`, `exif_lat`, `exif_lon`, `license: true`, `no_people: true`; `kind` é `photo` por omissão, ou `plate` para a chapa de um carregador, com `target` = o id do posto; `location` + `part` (`overview`, `entrance`, `signs`) para fotos de local) e, só com a sessão do site, `turnstile`.
 
 ```bash
 curl -X POST 'https://olhaoposto.ocarroeletrico.com/api/v1/photos' \
@@ -248,9 +248,13 @@ curl -X DELETE 'https://olhaoposto.ocarroeletrico.com/api/v1/photos/3f2b8d3e-…
 
 Responde `200 { "removed": true }`. Um moderador a retirar a foto de outra pessoa pode mandar um corpo JSON `{ "reason": "privacy", "note": "…" }` (`reason`: `wrong_station`, `privacy`, `quality`, `duplicate`, `advertising` ou `other`, por omissão `other`; `note` até 200 caracteres): o autor vê-os em «os meus envios» e a decisão fica no histórico. Erros: `403 forbidden` (foto pública de outra pessoa), `404 not_found` (não existe, já foi retirada, ou não é tua e não é pública), `400 bad_reason`, `502 panoramax` (o Panoramax não respondeu; não se perdeu nada, repete).
 
+### `PATCH /photos/{id}`
+
+Mover uma foto para outra categoria (`posto`, `tomada`, `chapa`, `local`), alvo ou parte (`overview`, `entrance`, `signs`) dentro do mesmo posto ou local. Só para `moderator` ou `admin` (âmbito `photos:write`). Corpo JSON: `{ "category", "target", "part" }`.
+
 ### `PUT /selections/{target}`
 
-Escolher a foto principal de um posto ou tomada. Corpo JSON: `{ "photo": "<id>" }`. A conta tem de ser `moderator` ou `admin`, e a foto tem de estar `published` e pertencer ao mesmo alvo.
+Escolher a foto principal de um posto, tomada ou local ativo (`HUB-…`, `EST-…`). Corpo JSON: `{ "photo": "<id>" }`. A conta tem de ser `moderator` ou `admin`, e a foto tem de estar `published` e pertencer ao mesmo alvo (num local, apenas uma vista geral `overview`).
 
 ```bash
 curl -X PUT 'https://olhaoposto.ocarroeletrico.com/api/v1/selections/EZC-AMD-00051' \

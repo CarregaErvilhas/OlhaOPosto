@@ -14,7 +14,7 @@ O link nunca muda. Muda só a foto para onde aponta.
 - Login com o OpenStreetMap e envio de fotos, com desfocagem de caras no browser.
 - Fila de moderação; a aprovação publica a foto principal no link estático.
 - API `/api/v1` (leitura aberta, escrita com sessão ou *token*) e servidor MCP em `/mcp`.
-- Pontos, ranking, pedidos de remoção e fotos externas do OSM na galeria.
+- Pontos, ranking, locais (hubs e áreas de carregamento), comentários, pedidos de remoção e fotos externas do OSM na galeria.
 - Servidor Panoramax próprio em `panoramax.ocarroeletrico.com`, ainda fora da federação.
 
 O detalhe está em [`Docs/arquitetura.md`](Docs/arquitetura.md); o que falta, em [`Docs/plan.md`](Docs/plan.md).
@@ -50,7 +50,7 @@ O que já existe está em [`Docs/arquitetura.md`](Docs/arquitetura.md); o que fa
 | `zerops.yml`, `zerops-import.yaml` | Configuração dos serviços `pano` (Panoramax) e `db` no Zerops |
 | `brand/` | Submódulo com o que é comum aos sites do grupo: textos da página do grupo, mascotes e `install.js` |
 | `worker/` | Worker do olh'o'posto (TypeScript + D1): páginas, API, login, página de envio, migrações e import dos postos (de hora a hora) |
-| `panoramax/` | Versão do Panoramax, ponto de entrada do gunicorn, scripts de preparação da BD e da conta de serviço, e scripts de envio de teste |
+| `panoramax/` | Versão do Panoramax, ponto de entrada do gunicorn, `map_override.py`, `author_override.py`, `liveness.py`, `templates/viewer.html`, `tests/`, scripts de preparação da BD e da conta de serviço |
 | `Design/` | Mockups das páginas e do fluxo olh'o'posto ↔ Panoramax |
 
 ## Contribuir

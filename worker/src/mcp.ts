@@ -146,20 +146,49 @@ const photoInput = (px: number, bytes: string) => z.string().min(8)
 const toFilter = (a: { operator?: string; municipality?: string; has_photo?: boolean }): StationFilters =>
   ({ opc: a.operator, municipality: a.municipality?.trim() || undefined, hasPhoto: a.has_photo });
 
+const OWN_DOMAIN = 'ocarroeletrico.com';
+
+function isBlockedImageUrl(url: URL): boolean {
+  if (url.protocol !== 'https:' || url.username || url.password) return true;
+  if (url.port && url.port !== '443') return true;
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  if (!host || !host.includes('.') || host.includes(':') || host.startsWith('[')) return true;
+  if (/^\d+(?:\.\d+){0,3}$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return true;
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.arpa')) return true;
+  if (host === OWN_DOMAIN || host.endsWith(`.${OWN_DOMAIN}`)) return true;
+  return false;
+}
+
 // Image bytes from base64 or an https URL, capped before they are all read.
 export async function imageBytes(input: string, fetcher: Fetch, max: number): Promise<Uint8Array | string> {
   const s = input.trim();
   if (/^https:\/\//i.test(s)) {
     let url: URL;
     try { url = new URL(s); } catch { return 'bad_url'; }
+    if (isBlockedImageUrl(url)) return 'bad_url';
     let res: Response;
     try {
-      res = await fetcher(url.href, { headers: { 'user-agent': 'OlhaOPosto', accept: 'image/jpeg' }, redirect: 'follow' });
+      res = await fetcher(url.href, { headers: { 'user-agent': 'OlhaOPosto', accept: 'image/jpeg' }, redirect: 'manual' });
     } catch {
       return 'fetch_failed';
     }
-    if (!res.ok || !res.body) return 'fetch_failed';
-    if (Number(res.headers.get('content-length') ?? 0) > max) return 'too_large';
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
+      return 'bad_url';
+    }
+    if (!res.ok || !res.body) {
+      await res.body?.cancel().catch(() => {});
+      return 'fetch_failed';
+    }
+    const ct = res.headers.get('content-type');
+    if (ct && !/^image\/jpeg(?:\s*;|$)/i.test(ct.trim())) {
+      await res.body.cancel().catch(() => {});
+      return 'bad_url';
+    }
+    if (Number(res.headers.get('content-length') ?? 0) > max) {
+      await res.body.cancel().catch(() => {});
+      return 'too_large';
+    }
     const reader = res.body.getReader();
     const parts: Uint8Array[] = [];
     let size = 0;

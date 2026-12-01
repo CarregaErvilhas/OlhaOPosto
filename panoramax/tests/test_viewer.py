@@ -37,7 +37,7 @@ def base_url(patched_app):
 
 
 def fail(what, todo):
-    pytest.fail(f"{what}\nO que fazer: {todo}\nMais em {DOC}.", pytrace=False)
+    pytest.fail(f"{what}\nWhat to do: {todo}\nSee {DOC}.", pytrace=False)
 
 
 def test_viewer_draws_single_photo_at_zoom_10(base_url):
@@ -65,15 +65,15 @@ def test_viewer_draws_single_photo_at_zoom_10(base_url):
             state = page.evaluate("() => window.oopMapOverride || null")
             viewer = page.evaluate("() => { const v = document.getElementById('viewer'); return v ? Object.keys(v).length : null }")
             if state is None:
-                fail("O script do /viewer não correu.", "ver se o /viewer ainda é o nosso template e se há erros de JavaScript.")
+                fail("The /viewer script did not run.", "check whether /viewer still serves our template and whether there are JavaScript errors.")
             if state.get("error"):
                 fail(
-                    f"O visualizador {version} já não expõe o mapa em `viewer.map` ({state['error']}; viewer={viewer}).",
-                    "confirmar primeiro que o bundle carrega do CDN e que o componente iniciou; se sim, procurar no visualizador novo onde fica o objeto do MapLibre e mudar o script em panoramax/templates/viewer.html.",
+                    f"Viewer {version} no longer exposes the map at `viewer.map` ({state['error']}; viewer={viewer}).",
+                    "first confirm the CDN bundle loaded (and its SRI hash matches) and the component initialised; if so, find the MapLibre object in the new viewer and update panoramax/templates/viewer.html.",
                 )
             fail(
-                f"O visualizador {version} carregou mas não tem nenhuma camada `geovisio…_pictures` do tipo circle.",
-                "ver os ids das camadas no visualizador novo e mudar o filtro no script em panoramax/templates/viewer.html.",
+                f"Viewer {version} loaded but has no circle layer matching `geovisio…_pictures`.",
+                "check the layer ids in the new viewer and update the filter in panoramax/templates/viewer.html.",
             )
 
         paint = page.evaluate(
@@ -85,8 +85,8 @@ def test_viewer_draws_single_photo_at_zoom_10(base_url):
         )
         if paint["opacity"] != 1 or not isinstance(paint["radius"], list) or paint["radius"][3] != map_override.PICTURES_FROM_ZOOM:
             fail(
-                f"O estilo das fotos foi reposto pelo visualizador {version} (opacidade {paint['opacity']!r}).",
-                "ver quando o visualizador novo volta a definir o paint das camadas e reaplicar o nosso aí.",
+                f"Photo layer paint was reset by viewer {version} (opacity {paint['opacity']!r}).",
+                "check when the new viewer resets layer paint and reapply ours there.",
             )
 
         # The feature must be in the map (queryRenderedFeatures) and drawn as
@@ -130,13 +130,13 @@ def test_viewer_draws_single_photo_at_zoom_10(base_url):
         browser.close()
     if not found["features"]:
         fail(
-            f"Ao zoom {ZOOM} a foto de teste não chega ao mapa do visualizador {version} (tile 10/{PICTURE['x']}/{PICTURE['y']}).",
-            "ver se o visualizador novo filtra as fotos por zoom de outra forma (por exemplo minzoom na camada) e ajustar o script em panoramax/templates/viewer.html.",
+            f"At zoom {ZOOM}, the test photo does not reach the map of viewer {version} (tile 10/{PICTURE['x']}/{PICTURE['y']}).",
+            "check whether the new viewer filters pictures by zoom differently (e.g. layer minzoom) and update panoramax/templates/viewer.html.",
         )
     if found["visible"] < 4:
         fail(
-            f"Ao zoom {ZOOM} a foto de teste está no mapa mas não se vê ({found['visible']} píxeis da cor da camada onde ela está).",
-            "ver o raio, a opacidade e a cor da camada das fotos no visualizador novo e ajustar o PAINT em panoramax/templates/viewer.html.",
+            f"At zoom {ZOOM}, the test photo is on the map but not visible ({found['visible']} pixels of the layer colour where it sits).",
+            "check the radius, opacity and colour of the pictures layer in the new viewer and update PAINT in panoramax/templates/viewer.html.",
         )
 
 
@@ -155,12 +155,12 @@ def test_viewer_report_button_opens_our_form(base_url):
         try:
             page.wait_for_function("() => window.oopReport && (window.oopReport.hooked || window.oopReport.error)", timeout=60_000)
         except PlaywrightError:
-            fail("O script do botão de denúncia do /viewer não correu.", "ver se há erros de JavaScript no /viewer.")
+            fail("The /viewer report-button script did not run.", "check for JavaScript errors on /viewer.")
         state = page.evaluate("() => window.oopReport")
         if not state.get("hooked"):
             fail(
-                f"O visualizador {version} já não tem `_showReportForm` ({state.get('error')}).",
-                "procurar no visualizador novo o que o botão «Report» chama e substituí-lo no script em panoramax/templates/viewer.html.",
+                f"Viewer {version} no longer has `_showReportForm` ({state.get('error')}).",
+                "find what the Report button calls in the new viewer and override it in panoramax/templates/viewer.html.",
             )
         # Call it as the button does, with a picture selected and window.open caught.
         url = page.evaluate(
@@ -213,12 +213,12 @@ def test_viewer_links_to_olhaoposto_and_postos(base_url):
         try:
             page.wait_for_function("() => window.oopLinks && (window.oopLinks.hooked || window.oopLinks.error)", timeout=60_000)
         except PlaywrightError:
-            fail("O script dos links para o olh'o'posto e o postos do /viewer não correu.", "ver se há erros de JavaScript no /viewer.")
+            fail("The /viewer links script (olh'o'posto and postos) did not run.", "check for JavaScript errors on /viewer.")
         state = page.evaluate("() => window.oopLinks")
         if not state.get("hooked"):
             fail(
-                f"O visualizador {version} já não tem `viewer.legend` ou `viewer.psv` ({state.get('error')}).",
-                "procurar no visualizador novo onde fica a legenda da foto e ajustar o script dos links em panoramax/templates/viewer.html.",
+                f"Viewer {version} no longer exposes `viewer.legend` or `viewer.psv` ({state.get('error')}).",
+                "find where the picture legend lives in the new viewer and update the links script in panoramax/templates/viewer.html.",
             )
         slot = page.evaluate(
             """() => {
@@ -228,8 +228,8 @@ def test_viewer_links_to_olhaoposto_and_postos(base_url):
         )
         if slot != "editors":
             fail(
-                f"A legenda da foto do visualizador {version} já não tem o slot `editors`, onde ficam o iD, o JOSM e os nossos links.",
-                "procurar no visualizador novo onde ficam os botões iD e JOSM e ajustar o script dos links em panoramax/templates/viewer.html.",
+                f"The picture legend of viewer {version} no longer has the `editors` slot where iD, JOSM and our links go.",
+                "find where the iD and JOSM buttons live in the new viewer and update the links script in panoramax/templates/viewer.html.",
             )
 
         def links(tags):
@@ -270,12 +270,12 @@ def test_viewer_hides_camera_and_quality(base_url):
                 timeout=60_000,
             )
         except PlaywrightError:
-            fail("O script que esconde as tabs Câmara e Qualidade do /viewer não correu.", "ver se há erros de JavaScript no /viewer.")
+            fail("The /viewer script hiding Camera and Quality tabs did not run.", "check for JavaScript errors on /viewer.")
         state = page.evaluate("() => window.oopHideTabs")
         if not state.get("hooked"):
             fail(
-                f"O visualizador {version} já não tem `_onCaptureDateClick` ({state.get('error')}).",
-                "ver no visualizador novo como a data da foto abre a tab Câmara e ajustar o script das tabs em panoramax/templates/viewer.html.",
+                f"Viewer {version} no longer has `_onCaptureDateClick` ({state.get('error')}).",
+                "check how clicking the capture date opens the Camera tab in the new viewer and update panoramax/templates/viewer.html.",
             )
         # A metadata panel of its own, with a picture like ours: no EXIF, but a
         # pixel density so the viewer shows the Quality tab.
@@ -317,8 +317,8 @@ def test_viewer_hides_camera_and_quality(base_url):
     titles = [name for name, _ in tabs["tabs"]]
     if camera not in titles or quality not in titles or tabs["tagsIndex"] != 4:
         fail(
-            f"As tabs do visualizador {version} mudaram: {titles}.",
-            "ver as tabs do painel de metadados no visualizador novo (Tags tem de continuar no índice 4) e ajustar o script das tabs em panoramax/templates/viewer.html.",
+            f"Viewer {version} metadata tabs changed: {titles}.",
+            "check the metadata panel tabs in the new viewer (Tags must remain at index 4) and update panoramax/templates/viewer.html.",
         )
     assert [(name, shown) for name, shown in tabs["tabs"] if not shown] == [(camera, False), (quality, False)]
     assert [tags, True] in tabs["tabs"]

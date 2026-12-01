@@ -442,7 +442,10 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
 
 export function uploadPage(lang: Lang, p: UploadView): string {
   const t = T[lang];
-  const q = p.station ? `?posto=${encodeURIComponent(p.station)}` : '';
+  const params = new URLSearchParams();
+  if (p.station) params.set('posto', p.station);
+  if (p.socket) params.set('tomada', p.socket);
+  const q = params.size ? `?${params}` : '';
   const here = uploadPath(lang) + q;
   const parts: string[] = [`<h1>${t.title}</h1>`, `<p>${t.intro}</p>`, `<p class="hint">${t.needPhoto} <a href="${withoutPhotoPath(lang)}">${t.needPhotoLink}</a>.</p>`,
     `<p class="hint">${t.help} <a href="${helpPath(lang)}">${t.helpLink}</a>.</p>`];

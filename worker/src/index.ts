@@ -6,7 +6,7 @@ import { getLocation, locationBody, locationMessages, locationPage, locationPath
 import { ROLE_ACTION, setRole, usersHtml } from './admin.ts';
 import { decisionsHtml } from './decisions.ts';
 import { OWN_THUMB_PREFIX, ownThumbnail, uploadsHtml } from './uploads.ts';
-import { DECIDE_ACTION, STAGING_PREFIX, decide, queueHtml, stagingImage } from './moderation.ts';
+import { BULK_ACTION, DECIDE_ACTION, STAGING_PREFIX, approveMany, decide, queueHtml, stagingImage } from './moderation.ts';
 import { afterMerges } from './construction.ts';
 import { movePhoto, syncMoveTags } from './move.ts';
 import { ALIAS_ACTION, aliasPath, aliasesHtml, getStationAlias, rekey } from './aliases.ts';
@@ -517,6 +517,7 @@ export default {
     if (request.method === 'POST' && pathname === ACCOUNT_ACTION) return accountAction(request, env, HTML_HEADERS, ctx, undefined, undefined, await agentGrants(env));
     if (request.method === 'POST' && pathname === ROLE_ACTION) return setRole(request, env);
     if (request.method === 'POST' && pathname === DECIDE_ACTION) return decide(request, env);
+    if (request.method === 'POST' && pathname === BULK_ACTION) return approveMany(request, env);
     if (request.method === 'POST' && (pathname === ALIAS_ACTION || pathname === '/admin/alias' || pathname === '/admin/rekeys' || pathname === '/admin/aliases')) return rekey(request, env);
     if (request.method === 'POST' && pathname === '/api/v1/photos') return submitPhoto(request, env, ctx);
     if (request.method === 'POST' && pathname === '/report') return submitTakedown(request, env);

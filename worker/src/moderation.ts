@@ -35,6 +35,16 @@ export const decisionsPath = (lang: Lang) => (lang === 'pt' ? '/admin/decisoes' 
 export const queuePath = (lang: Lang) => (lang === 'pt' ? '/admin/fila' : '/en/admin/queue');
 // One POST for both languages; the form says which page to go back to.
 export const DECIDE_ACTION = '/admin/decidir';
+// Approve the photos ticked in the queue, each where it is (no moves).
+export const BULK_ACTION = '/admin/aprovar-varias';
+// Photos per bulk request. Each approval makes at most 3 external requests
+// (approvePhoto), and the Workers Free plan allows 50 per request: 10 is 30,
+// with room to spare. D1 and R2 calls are about 25 per approval, of 1000.
+export const BULK_LIMIT = 10;
+const PHOTO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// Why a photo of a bulk request was not approved; it stays in the queue.
+const BULK_FAILED = ['stale', 'panoramax', 'failed', 'exposed', 'skipped'] as const;
+type BulkFailed = (typeof BULK_FAILED)[number];
 // Moderator-only view of the private staging copies.
 export const STAGING_PREFIX = '/admin/staging/';
 
@@ -115,10 +125,35 @@ const T = {
       move_ambiguous_target: 'Esse código de tomada está em vários postos. Nada mudou; muda-a pela API ou pelo MCP, com o posto.',
       move_failed: 'Não foi possível mudar a categoria. Nada mudou.',
       moved_panoramax: 'A categoria mudou, mas o Panoramax não respondeu: a foto continua na fila, por aprovar.',
+      approve_failed: 'A base de dados não aceitou a aprovação. Nada mudou; tenta mais tarde.',
+      approve_exposed: 'A base de dados não aceitou a aprovação e o Panoramax não deixou voltar a esconder a foto, que pode já estar pública. Aprova-a outra vez mais tarde.',
+      bulk_none: 'Não escolheste nenhuma foto.',
+      bulk_limit: `Escolhe no máximo ${BULK_LIMIT} fotos de cada vez. Nada mudou.`,
     } as Record<string, string>,
     forbidden: 'Esta página é só para moderadores e administradores.',
     back: 'Voltar à conta',
     more: (n: number) => `Mostra-se só as ${n} mais antigas.`,
+    bulk: {
+      pick: 'Escolher para aprovar',
+      all: `Escolher as primeiras ${BULK_LIMIT}`,
+      note: `Até ${BULK_LIMIT} fotos de cada vez. Cada uma é aprovada na categoria em que está: o que mudares no cartão dela não conta.`,
+      button: 'Aprovar selecionadas ({n})',
+      title: 'Aprovar {n} fotos?',
+      text: 'Ficam públicas no Panoramax, como se aprovasses uma a uma, cada uma na categoria em que está. Não dá para desfazer daqui.',
+      cancel: 'Cancelar',
+      confirm: 'Aprovar {n}',
+      done: (n: number) => (n === 1 ? '1 foto aprovada.' : `${n} fotos aprovadas.`),
+      mains: (n: number) => (n === 1 ? '1 publicada como foto principal.' : `${n} publicadas como foto principal.`),
+      unpublished: (n: number) => `Em ${n}, a cópia para o link estático falhou; a próxima aprovação desses postos tenta outra vez.`,
+      failed: (n: number) => (n === 1 ? '1 foto não foi aprovada: o motivo está no cartão dela, ou aqui se não estiver nesta página.' : `${n} fotos não foram aprovadas: o motivo está no cartão de cada uma, ou aqui as que não estão nesta página.`),
+      why: {
+        stale: 'Não aprovada: já tinha sido decidida por outra pessoa.',
+        panoramax: 'Não aprovada: o Panoramax não respondeu. Nada mudou; tenta outra vez.',
+        failed: 'Não aprovada: a base de dados falhou. Nada mudou; tenta mais tarde.',
+        exposed: 'Não aprovada: a base de dados falhou e o Panoramax não deixou voltar a esconder a foto, que pode já estar pública. Aprova-a outra vez mais tarde.',
+        skipped: 'Não tentada: a base de dados falhou numa foto anterior do mesmo pedido. Nada mudou.',
+      } as Record<BulkFailed, string>,
+    },
   },
   en: {
     title: 'Moderation queue',
@@ -172,10 +207,35 @@ const T = {
       move_ambiguous_target: 'That socket code is on several stations. Nothing changed; move it through the API or the MCP, with the station.',
       move_failed: 'Couldn’t change the category. Nothing changed.',
       moved_panoramax: 'The category changed, but Panoramax did not answer: the photo is still in the queue, not approved.',
+      approve_failed: 'The database did not take the approval. Nothing changed; try later.',
+      approve_exposed: 'The database did not take the approval and Panoramax did not let the photo be hidden again, so it may already be public. Approve it again later.',
+      bulk_none: 'You did not pick any photo.',
+      bulk_limit: `Pick at most ${BULK_LIMIT} photos at a time. Nothing changed.`,
     } as Record<string, string>,
     forbidden: 'This page is only for moderators and admins.',
     back: 'Back to account',
     more: (n: number) => `Only the ${n} oldest are shown.`,
+    bulk: {
+      pick: 'Pick to approve',
+      all: `Pick the first ${BULK_LIMIT}`,
+      note: `Up to ${BULK_LIMIT} photos at a time. Each one is approved in the category it is in: changes on its card do not count.`,
+      button: 'Approve selected ({n})',
+      title: 'Approve {n} photos?',
+      text: 'They become public on Panoramax, as if you approved them one by one, each in the category it is in. This cannot be undone from here.',
+      cancel: 'Cancel',
+      confirm: 'Approve {n}',
+      done: (n: number) => (n === 1 ? '1 photo approved.' : `${n} photos approved.`),
+      mains: (n: number) => (n === 1 ? '1 published as the main photo.' : `${n} published as the main photo.`),
+      unpublished: (n: number) => `For ${n}, copying to the static link failed; the next approval for those stations tries again.`,
+      failed: (n: number) => (n === 1 ? '1 photo was not approved: the reason is on its card, or here if it is not on this page.' : `${n} photos were not approved: the reason is on each one’s card, or here for those not on this page.`),
+      why: {
+        stale: 'Not approved: someone else had already decided on it.',
+        panoramax: 'Not approved: Panoramax did not answer. Nothing changed; try again.',
+        failed: 'Not approved: the database failed. Nothing changed; try later.',
+        exposed: 'Not approved: the database failed and Panoramax did not let the photo be hidden again, so it may already be public. Approve it again later.',
+        skipped: 'Not tried: the database failed on an earlier photo of the same request. Nothing changed.',
+      } as Record<BulkFailed, string>,
+    },
   },
 };
 
@@ -275,8 +335,12 @@ function approveForm(lang: Lang, r: QueueRow, sockets: QueueSocket[], siblings: 
     `<button type="submit" class="button" data-approve>${t.approve}</button></form>`;
 }
 
-function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = [], siblings: QueueSibling[] = []): string {
+function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = [], siblings: QueueSibling[] = [], failed?: BulkFailed): string {
   const t = T[lang];
+  // The bulk approve's checkbox, in the bulk form by its id (a card already
+  // holds two forms). Hidden until public/moderation.js shows the bulk bar.
+  const pick = `<label class="choice bulk-pick" hidden><input type="checkbox" name="photo" value="${esc(r.id)}" form="bulk-approve"> ${t.bulk.pick}</label>`;
+  const why = failed ? `<p class="notice" role="alert">${t.bulk.why[failed]}</p>` : '';
   const building = r.station_source === 'osm' ? `<p class="notice">${t.building}</p>` : '';
   const warn = building + (r.distance_m === null
     ? `<p class="notice">${t.noGps}</p>`
@@ -292,6 +356,7 @@ function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = [], siblings: Qu
   return `<article class="queue-item" tabindex="-1">
 <a href="${img}main.jpg" target="_blank" rel="noopener"><img src="${img}thumb.jpg" alt="" loading="lazy"></a>
 <div>
+${pick}${why}
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.station_id)}" target="_blank" rel="noopener">${esc(r.station_name ?? r.station_id)}</a> <span class="muted">${esc(r.station_id)}${r.operator ? ` · ${esc(r.operator)}` : ''}</span> · <a href="${lang === 'pt' ? '/admin/fotos' : '/en/admin/photos'}?${r.st_location ? `local=${encodeURIComponent(r.st_location)}` : `posto=${encodeURIComponent(r.station_id)}`}" target="_blank" rel="noopener">${t.allPhotos}</a></p>
 <p><span class="chip">${categoryIcon(cat, CATEGORY[cat].colour)} ${CATEGORY[cat].name[lang]}${isPart(r.part) ? ` · ${PART_NAME[r.part][lang]}` : ''}</span>${r.evse_compact ? ` <strong>${t.socket}:</strong> ${esc(r.evse_compact)}` : ''}${r.location_id ? ` <strong>${t.location}:</strong> <a href="${locationPath(lang, r.location_id)}" target="_blank" rel="noopener">${esc(r.location_name ?? r.location_id)}</a>` : ''}</p>
 <p><strong>${t.sentBy}:</strong> <span lang="">${esc(r.credit ?? '—')}</span> · <strong>${t.sentAt}:</strong> ${esc(r.created_at.slice(0, 16).replace('T', ' '))}</p>
@@ -327,6 +392,26 @@ export interface QueueView {
   counts?: Partial<Record<Movable, number>>;
   sockets?: QueueSocket[];
   siblings?: QueueSibling[];
+  // The outcome of a bulk approve (?lote=), for the notice and the cards.
+  bulk?: { approved: number; mains: number; unpublished: number; failed: Map<string, BulkFailed> };
+}
+
+// The bulk bar: the form the cards' checkboxes belong to, «pick the first
+// N», the button with the count, and the confirmation. All hidden without
+// public/moderation.js, which keeps the count and opens the confirmation.
+function bulkBar(lang: Lang, filter: Movable | null): string {
+  const t = T[lang].bulk;
+  return `<form id="bulk-approve" class="bulk-bar" method="post" action="${BULK_ACTION}" hidden>` +
+    `<input type="hidden" name="lang" value="${lang}">` +
+    (filter ? `<input type="hidden" name="categoria" value="${filter}">` : '') +
+    `<label class="choice"><input type="checkbox" data-bulk-all> ${t.all}</label>` +
+    `<button type="button" class="button" data-bulk-open disabled>${fill(t.button, { n: '0' })}</button>` +
+    `<p class="hint">${t.note}</p>` +
+    `<dialog class="bulk-dlg" id="bulk-confirm" aria-labelledby="bulk-title" aria-describedby="bulk-text">` +
+    `<h1 id="bulk-title"></h1><p id="bulk-text">${t.text}</p>` +
+    `<p class="bulk-actions"><button type="button" class="button secondary" data-bulk-cancel autofocus>${t.cancel}</button>` +
+    ` <button type="submit" class="button" data-bulk-confirm></button></p>` +
+    `</dialog></form>`;
 }
 
 function filterNav(lang: Lang, filter: Movable | null, counts: Partial<Record<Movable, number>>): string {
@@ -346,6 +431,19 @@ export function queuePage(lang: Lang, rows: QueueRow[], p: QueueView): string {
   if (ok || moved) parts.push(`<p class="notice" role="status">${[moved, ok].filter(Boolean).join(' ')}</p>`);
   const err = p.error ? t.errors[p.error] : undefined;
   if (err) parts.push(`<p class="notice" role="alert">${esc(err)}</p>`);
+  if (p.bulk) {
+    const b = p.bulk;
+    const done = [t.bulk.done(b.approved), b.mains ? t.bulk.mains(b.mains) : '', b.unpublished ? t.bulk.unpublished(b.unpublished) : ''];
+    parts.push(`<p class="notice" role="status">${done.filter(Boolean).join(' ')}</p>`);
+    if (b.failed.size) {
+      // A failed photo the page does not show (past the first QUEUE_LIMIT, or
+      // decided since): its id and why, here, since it has no card.
+      const shown = new Set(rows.map((r) => r.id));
+      const rest = [...b.failed].filter(([id]) => !shown.has(id));
+      parts.push(`<div class="notice" role="alert"><p>${t.bulk.failed(b.failed.size)}</p>` +
+        (rest.length ? `<ul>${rest.map(([id, why]) => `<li><code>${esc(id)}</code>: ${t.bulk.why[why]}</li>`).join('')}</ul>` : '') + '</div>');
+    }
+  }
   parts.push(`<p>${t.intro}</p>`);
   if (p.counts) parts.push(filterNav(lang, p.filter ?? null, p.counts));
   if (rows.length === 0) parts.push(`<p>${t.empty}</p>`);
@@ -355,15 +453,17 @@ export function queuePage(lang: Lang, rows: QueueRow[], p: QueueView): string {
       names: Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].name[lang]])),
       effects: Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].effect[lang]])),
       keep: t.keep, change: t.change, socketChange: t.socketChange, partChange: t.partChange, stationChange: t.stationChange, approve: t.approve, approveAs: t.approveAs,
+      bulk: { limit: BULK_LIMIT, button: t.bulk.button, title: t.bulk.title, confirm: t.bulk.confirm },
     };
     parts.push(`<script type="application/json" id="queue-msg">${JSON.stringify(msg).replace(/</g, '\\u003c')}</script>`);
     parts.push(`<p class="hint">${t.keys}</p>`);
+    parts.push(bulkBar(lang, p.filter ?? null));
     const sockets = p.sockets ?? [];
     const siblings = p.siblings ?? [];
     parts.push(rows.map((r) => {
       const sib = r.st_location ? siblings.filter((x) => x.location_id === r.st_location) : [];
       const ids = new Set([r.station_id, ...sib.map((x) => x.id)]);
-      return card(lang, r, sockets.filter((x) => ids.has(x.station_id)), sib);
+      return card(lang, r, sockets.filter((x) => ids.has(x.station_id)), sib, p.bulk?.failed.get(r.id));
     }).join('\n'));
     if (rows.length >= QUEUE_LIMIT) parts.push(`<p class="muted">${t.more(QUEUE_LIMIT)}</p>`);
   }
@@ -457,10 +557,21 @@ export async function queueHtml(lang: Lang, request: Request, env: PhotoEnv, hea
     sockets,
     siblings,
     moved: url.searchParams.get('mudou'),
+    bulk: url.searchParams.has('lote')
+      ? {
+        approved: count(url.searchParams.get('lote')),
+        mains: count(url.searchParams.get('principais')),
+        unpublished: count(url.searchParams.get('sem_link')),
+        failed: bulkFailures(url.searchParams.get('falhou')),
+      }
+      : undefined,
     ok: url.searchParams.get('ok') ?? undefined,
     error: url.searchParams.get('erro') ?? undefined,
   }), 200, headers);
 }
+
+// A small count from the query string; anything else is 0.
+const count = (v: string | null) => (/^\d{1,2}$/.test(v ?? '') ? Number(v) : 0);
 
 // GET /admin/staging/{photo id}/{main|thumb}.jpg, moderators only.
 export async function stagingImage(request: Request, env: PhotoEnv, rest: string): Promise<Response> {
@@ -539,34 +650,157 @@ export async function decide(request: Request, env: PhotoEnv, fetcher: Fetch = f
   }
   const done = (q: string) => back(moved ? `mudou=${moved}&${q}` : q);
 
-  const base = env.PANORAMAX_URL ?? PANORAMAX_URL;
-  const headers = { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto' };
-  const set = photo.panoramax_set ? `${base}/api/upload_sets/${encodeURIComponent(photo.panoramax_set)}` : null;
-  const panoramaxDown = moved ? 'erro=moved_panoramax' : 'erro=panoramax';
+  let r: Approval;
+  try {
+    r = await approvePhoto(env, fetcher, id, user.id, now);
+  } catch (err) {
+    if (!(err instanceof ApprovalError)) throw err;
+    return done(err.exposed ? 'erro=approve_exposed' : 'erro=approve_failed');
+  }
+  if (r === 'panoramax') return done(moved ? 'erro=moved_panoramax' : 'erro=panoramax');
+  if (r === 'stale') return done('erro=stale');
+  if (r === 'publish') return done('ok=approve&erro=publish');
+  return done(r === 'main' ? 'ok=main' : 'ok=approve');
+}
 
-  if (!set) return done(panoramaxDown);
-  const r = await fetcher(set, {
+// POST /admin/aprovar-varias: the ticked photos, approved one by one with
+// approvePhoto, in the order sent. Each one stands alone: a photo that fails
+// stays pending, and the page says which and why. A D1 error stops the loop
+// (approvePhoto puts that photo's set back to owner-only; the next ones
+// would only hit the same error): those left are reported as not tried.
+export async function approveMany(request: Request, env: PhotoEnv, fetcher: Fetch = fetch, now = new Date()): Promise<Response> {
+  if (!sameOrigin(request)) return noStore('forbidden', 403);
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return noStore('bad request', 400);
+  }
+  const lang: Lang = form.get('lang') === 'en' ? 'en' : 'pt';
+  // Back to the same category, where the photos that failed still are.
+  const filter = queueFilter(String(form.get('categoria') ?? ''));
+  const back = (q: string) => redirect(`${queuePath(lang)}?${filter ? `categoria=${filter}&` : ''}${q}`, 303);
+  const user = await currentUser(request, env).catch(() => null);
+  if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(queuePath(lang))}`, 303);
+  if (!canModerate(user.role)) return noStore('forbidden', 403);
+  const raw = form.getAll('photo');
+  if (!raw.every((x): x is string => typeof x === 'string' && PHOTO_ID.test(x))) return back('erro=bad');
+  const ids = [...new Set(raw)];
+  if (ids.length === 0) return back('erro=bulk_none');
+  if (ids.length > BULK_LIMIT) return back('erro=bulk_limit');
+  if (!env.PANORAMAX_TOKEN) return back('erro=closed');
+
+  let approved = 0, mains = 0, unpublished = 0;
+  const failed: [string, BulkFailed][] = [];
+  let broken = false;
+  for (const id of ids) {
+    if (broken) {
+      failed.push([id, 'skipped']);
+      continue;
+    }
+    let r: Approval;
+    try {
+      r = await approvePhoto(env, fetcher, id, user.id, now);
+    } catch (err) {
+      failed.push([id, err instanceof ApprovalError && err.exposed ? 'exposed' : 'failed']);
+      broken = true;
+      continue;
+    }
+    if (r === 'stale' || r === 'panoramax') failed.push([id, r]);
+    else {
+      approved++;
+      if (r === 'main') mains++;
+      if (r === 'publish') unpublished++;
+    }
+  }
+  const q = new URLSearchParams({ lote: String(approved) });
+  if (mains) q.set('principais', String(mains));
+  if (unpublished) q.set('sem_link', String(unpublished));
+  if (failed.length) q.set('falhou', failed.map(([id, why]) => `${id}:${why}`).join(','));
+  return back(q.toString());
+}
+
+// The ?falhou= of a bulk approve: photo id to why, only well-formed pairs.
+export function bulkFailures(v: string | null): Map<string, BulkFailed> {
+  const out = new Map<string, BulkFailed>();
+  for (const pair of (v ?? '').split(',').slice(0, BULK_LIMIT)) {
+    const [id, why] = pair.split(':');
+    if (PHOTO_ID.test(id ?? '') && (BULK_FAILED as readonly string[]).includes(why)) out.set(id, why as BulkFailed);
+  }
+  return out;
+}
+
+// Approve one pending photo where it is: its upload set made public on
+// Panoramax, the row `published`, the author's points, and the main photo of
+// its targets when they have none. Used by the single approve (after any
+// move) and by the bulk approve, once per photo.
+//   'approve' / 'main'  approved (and published as main photo);
+//   'publish'           approved, but copying it to the static link failed;
+//   'stale'             no longer pending (someone else decided);
+//   'panoramax'         Panoramax said no: nothing changed.
+// External requests: at most 3 (the PATCH, the 2048 px copy from Panoramax
+// when it becomes a main photo, and the purge in forgetPhoto), or 2 when D1
+// refuses the write (the PATCH and the PATCH back). A D1 error throws; the
+// caller decides.
+export type Approval = 'approve' | 'main' | 'publish' | 'stale' | 'panoramax';
+// D1 failed after the set was made public. exposed: putting it back to
+// owner-only failed too, so the photo may be public while still pending.
+export class ApprovalError extends Error {
+  readonly exposed: boolean;
+  constructor(exposed: boolean, cause: unknown) {
+    super(exposed ? 'approval failed; the set may still be public' : 'approval failed; nothing changed', { cause });
+    this.exposed = exposed;
+  }
+}
+export async function approvePhoto(
+  env: PhotoEnv, fetcher: Fetch, id: string, moderatorId: string, now: Date,
+): Promise<Approval> {
+  const photo = await db(env).prepare(`SELECT panoramax_set FROM photos WHERE id = ? AND status = 'pending'`)
+    .bind(id).first<{ panoramax_set: string | null }>();
+  if (!photo) return 'stale';
+  if (!photo.panoramax_set) return 'panoramax';
+  const set = `${env.PANORAMAX_URL ?? PANORAMAX_URL}/api/upload_sets/${encodeURIComponent(photo.panoramax_set)}`;
+  const visibility = (v: 'anyone' | 'owner-only') => fetcher(set, {
     method: 'PATCH',
-    headers: { ...headers, 'content-type': 'application/json' },
-    body: JSON.stringify({ visibility: 'anyone' }),
+    headers: { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto', 'content-type': 'application/json' },
+    body: JSON.stringify({ visibility: v }),
   }).catch(() => null);
-  if (!r?.ok) return done(panoramaxDown);
+  if (!(await visibility('anyone'))?.ok) return 'panoramax';
 
-  const res = await db(env).prepare(
-    `UPDATE photos SET status = 'published', approved_by = ?, approved_at = ? WHERE id = ? AND status = 'pending'`,
-  ).bind(user.id, now.toISOString(), id).run();
-  if (res.meta.changes !== 1) return done('erro=stale');
+  let res: { meta: { changes: number } };
+  try {
+    res = await db(env).prepare(
+      `UPDATE photos SET status = 'published', approved_by = ?, approved_at = ? WHERE id = ? AND status = 'pending'`,
+    ).bind(moderatorId, now.toISOString(), id).run();
+  } catch (err) {
+    // D1 refused the write (its daily limit lets reads through): the set goes
+    // back to owner-only, as uploads leave it (src/photos.ts), so the photo
+    // is not public while the row still says pending. One more request,
+    // only for the photo that hit the error. Not when someone else decided
+    // on it meanwhile: their decision owns the set now. A failed re-read
+    // restores anyway, since D1 is then down and nobody else could decide.
+    // A second read after the restore catches an approval that committed
+    // in between, and makes its set public again: at most 3 requests here.
+    const status = () => db(env).prepare(`SELECT status FROM photos WHERE id = ?`).bind(id)
+      .first<{ status: string }>().then((r) => r?.status ?? null, () => 'pending');
+    if ((await status()) !== 'pending') return 'stale';
+    const back = await visibility('owner-only');
+    if ((await status()) === 'published') {
+      await visibility('anyone');
+      return 'stale';
+    }
+    throw new ApprovalError(!back?.ok, err);
+  }
+  if (res.meta.changes !== 1) return 'stale';
   // Points go to the author, not to the moderator (src/points.ts).
   await awardApproval(env.DB as unknown as PointsDb, id, now).catch(() => []);
   // Main photo of its socket and station when they have none (src/publish.ts).
   // The approval stands either way; a failed publish only loses the link.
   try {
-    const targets = await publishMain(env, id, user.id, fetcher, now);
-    if (targets.length) return done('ok=main');
+    return (await publishMain(env, id, moderatorId, fetcher, now)).length ? 'main' : 'approve';
   } catch {
-    return done('ok=approve&erro=publish');
+    return 'publish';
   }
-  return done('ok=approve');
 }
 
 // Reject one pending photo: its upload set deleted on Panoramax, the staging

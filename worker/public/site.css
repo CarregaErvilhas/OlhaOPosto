@@ -677,3 +677,14 @@ ul.uploads > .queue-item { list-style: none; }
 }
 .comment .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .comment .actions form { margin: 0; }
+
+/* Bulk approve in the queue (src/moderation.ts, public/moderation.js). */
+.bulk-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0; padding: 10px 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+.bulk-bar[hidden], .bulk-pick[hidden] { display: none; }
+.bulk-bar .hint { flex: 1 1 100%; }
+.bulk-pick { display: inline-flex; margin: 0 0 8px; }
+.bulk-dlg { width: min(440px, calc(100vw - 24px)); padding: 20px 22px 18px; border: 0; border-radius: 12px; background: var(--surface); color: var(--text); }
+.bulk-dlg:modal { overscroll-behavior: contain; }
+.bulk-dlg::backdrop { background: rgb(15 19 26 / .5); overflow: hidden; overscroll-behavior: contain; }
+.bulk-dlg h1 { margin: 0 0 8px; font-family: var(--display); font-size: 1.25rem; }
+.bulk-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 16px 0 0; }

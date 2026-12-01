@@ -11,7 +11,7 @@ import { CATEGORY, MOVABLE, PART_NAME } from './categories.ts';
 import { DECISIONS_PAGE_SIZE } from './decisions.ts';
 import { DISSOLVED_LIMIT } from './dissolved.ts';
 import { CHANGES_LIMIT } from './locationchanges.ts';
-import { QUEUE_LIMIT, canModerate } from './moderation.ts';
+import { BULK_LIMIT, QUEUE_LIMIT, canModerate } from './moderation.ts';
 import { BRAND, accountPath, helpPath, layout, manualPath, type Lang } from './pages.ts';
 import { PLACE_MOVE_MAX, PLACE_PHOTO_LIMIT } from './placephotos.ts';
 import { REASONS, REASON_TEXT } from './reasons.ts';
@@ -115,6 +115,14 @@ ${toc('Índice', PT_TOC)}
 </ol>
 <p>O que acontece: a foto fica pública no Panoramax, o autor ganha os pontos e, se o alvo não tinha foto principal, a foto passa a principal. A mensagem diz «Foto aprovada e publicada como foto principal: o link estático já a mostra.» As fotos de moderadores e administradores publicam-se logo, sem passar pela fila. As contas «de confiança» também, mas só com GPS a ${FAR_M} m ou menos de um posto ativo.</p>
 <p>«Esta foto já foi decidida por outra pessoa.» quer dizer que outro moderador chegou primeiro: nada a fazer.</p>
+
+<h2 id="varias">Como se aprovam várias de uma vez</h2>
+<ol>
+<li>Verifica cada foto como acima. Só as que podem ser aprovadas tal como estão: na aprovação em lote, cada foto fica na categoria em que está e o que mudares no cartão dela não conta.</li>
+<li>Marca «Escolher para aprovar» em cada uma, ou «Escolher as primeiras ${BULK_LIMIT}» na barra por cima da lista. São no máximo ${BULK_LIMIT} de cada vez.</li>
+<li>Carrega em «Aprovar selecionadas (n)» e confirma.</li>
+</ol>
+<p>Cada foto é aprovada como se carregasses no «Aprovar» dela. A mensagem diz quantas foram aprovadas e quantas passaram a principal. Uma foto que falhe (o Panoramax não respondeu, ou outro moderador decidiu primeiro) continua na fila, com o motivo no cartão (ou na mensagem, se não estiver na página); as outras ficam aprovadas. Recusar não se faz em lote: cada recusa leva o seu motivo e não se desfaz.</p>
 
 <h2 id="recusar">Como se recusa uma foto</h2>
 <ol>
@@ -329,6 +337,14 @@ ${toc('Contents', EN_TOC)}
 </ol>
 <p>What happens: the photo becomes public on Panoramax, the author gets the points and, if the target had no main photo, the photo becomes its main photo. The message says “Photo approved and published as the main photo: the static link shows it now.” Photos from moderators and admins are published at once, without the queue. So are “trusted” accounts’ photos, but only with GPS ${FAR_M} m or less from an active station.</p>
 <p>“Someone else already decided on this photo.” means another moderator got there first: nothing to do.</p>
+
+<h2 id="several">How to approve several at once</h2>
+<ol>
+<li>Check each photo as above. Only the ones that can be approved as they are: in a bulk approve, each photo stays in the category it is in, and changes on its card do not count.</li>
+<li>Tick “Pick to approve” on each one, or “Pick the first ${BULK_LIMIT}” in the bar above the list. At most ${BULK_LIMIT} at a time.</li>
+<li>Press “Approve selected (n)” and confirm.</li>
+</ol>
+<p>Each photo is approved as if you pressed its own “Approve”. The message says how many were approved and how many became the main photo. A photo that fails (Panoramax did not answer, or another moderator decided first) stays in the queue, with the reason on its card (or in the message, if it is not on the page); the others stay approved. There is no bulk reject: each rejection takes its own reason and cannot be undone.</p>
 
 <h2 id="reject">How to reject a photo</h2>
 <ol>

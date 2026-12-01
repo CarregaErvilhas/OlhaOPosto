@@ -33,6 +33,7 @@ const db = (env: { DB: unknown }) => env.DB as unknown as { prepare(sql: string)
 
 export const COMMENT_MAX = 1000;
 export const COMMENTS_PER_DAY = 10;
+export const REPORTS_PER_DAY = 20;
 export const REPORTS_TO_HIDE = 3;
 export const STATION_COMMENTS = 50;   // on the station page
 export const API_COMMENTS_MAX = 50;
@@ -264,6 +265,11 @@ export async function reportComment(request: Request, env: AuthEnv, now = new Da
     if (canModerate(user.role)) {
       await decideOne(env, id.toLowerCase(), 'hidden', user.id, now);
     } else {
+      const since = new Date(now.getTime() - 24 * 3600 * 1000).toISOString();
+      const recent = await db(env).prepare(
+        `SELECT COUNT(*) AS n FROM comment_reports WHERE user_id = ? AND reported_at > ?`,
+      ).bind(user.id, since).first<{ n: number }>();
+      if (Number(recent?.n ?? 0) >= REPORTS_PER_DAY) return redirect(backTo(lang, c.station_id, 'denuncia'));
       await db(env).prepare(
         `INSERT INTO comment_reports (comment_id, user_id, reported_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`,
       ).bind(id.toLowerCase(), user.id, now.toISOString()).run();

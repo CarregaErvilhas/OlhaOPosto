@@ -1,6 +1,6 @@
 // Merging a station under construction (source 'osm', id OSM-w123) into the
 // NAP station it became (Docs/arquitetura.md, *Postos em construção*). The same
-// statements run in the daily import (scripts/lib/construction.ts, as SQL
+// statements run in the hourly import (scripts/lib/construction.ts, as SQL
 // text) and in the Worker when a moderator merges by hand (src/aliases.ts),
 // so both do exactly the same thing.
 //

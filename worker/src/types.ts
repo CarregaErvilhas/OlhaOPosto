@@ -257,6 +257,16 @@ export type MainPhotoRow = {
   published_at: string;
 };
 
+// The name as stored: NFC, every run of whitespace one space, no control
+// or format characters (zero-width spaces, direction marks), trimmed.
+export function normalizeName(raw: string): string {
+  return raw.normalize('NFC')
+    .replace(/[\t\n\v\f\r\p{Z}]+/gu, ' ')
+    .replace(/[\p{Cc}\p{Cf}]/gu, '')
+    .replace(/ {2,}/g, ' ')
+    .trim();
+}
+
 // A name folded for comparison: without accents, case, spaces or
 // punctuation, so «João_Silva» and «joao silva» are the same name. Used to
 // stop a pseudonym from reading like someone else's name (src/credit.ts).

@@ -51,6 +51,7 @@ test('credit page: escaped, licence, links, main photo from pictures.*', async (
   assert.ok(page.includes('panoramax.ocarroeletrico.com/viewer?focus=map&amp;map=19/38.5/-9.1&amp;pic=pano-1'));
   assert.ok(page.includes('hreflang="en" href="https://olhaoposto.ocarroeletrico.com/en/p/main1"'));
   assert.ok(page.includes('rel="canonical" href="https://olhaoposto.ocarroeletrico.com/p/main1"'));
+  assert.ok(page.includes('href="/report?alvo=main1"'));
   assert.ok(creditPage('en', row).includes('href="/en/stations/S1"'));
 });
 

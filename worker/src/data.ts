@@ -46,7 +46,7 @@ export async function getStation(env: Env, id: string): Promise<{ station: Stati
         WHERE sel.station_id = ? AND sel.published_at IS NOT NULL AND p.status = 'published'
           AND ${notLocationTarget('sel')}`,
     ).bind(id),
-    // References to photos at their origin (the daily import writes them).
+    // References to photos at their origin (the hourly import writes them).
     // Few per station; the cap keeps a page and the API bounded.
     env.DB.prepare(
       `SELECT id, origin, external_src AS thumb, credit, license, source_url AS source, taken_at
@@ -110,7 +110,7 @@ export async function recentPhotoStations(env: Env): Promise<RecentStation[]> {
 }
 
 // Every published main photo of a public station or socket, for sites that
-// copy the thumbnails (the NAP dashboard does, once a day). The R2 keys are
+// copy the thumbnails (the NAP dashboard reads this every 6 hours). The R2 keys are
 // <target>.jpg, .thumb.jpg and .full.jpg on pictures.*.
 export async function listMainPhotos(env: Env): Promise<MainPhotoRow[]> {
   const { results } = await env.DB.prepare(

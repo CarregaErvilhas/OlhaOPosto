@@ -52,10 +52,10 @@ Próximos passos:
 
 ### Versões
 
-- **Panoramax 2.17.0**: a mais recente no PyPI (2026-11-23). O Panoramax não tem versões LTS; publica versões *minor* com migrações da BD. Os nomes das variáveis e comandos deste ficheiro foram confirmados no código da 2.17.0 (`geovisio/config_app.py`, `admin_cli/`), não só na documentação, que acompanha o `develop`.
+- **Panoramax 2.17.0**: a versão fixada em `panoramax/requirements.in`. O Panoramax não tem versões LTS; publica versões *minor* com migrações da BD. Os nomes das variáveis e comandos deste ficheiro foram confirmados no código da 2.17.0 (`geovisio/config_app.py`, `admin_cli/`), não só na documentação, que acompanha o `develop`.
 - **Python 3.14**: a mais recente no Zerops, que só a oferece em Ubuntu. O changelog do Panoramax anuncia suporte ao 3.14, e as dependências binárias da 2.17.0 (pyexiv2, rtree, opendal, Pillow, psycopg, pydantic, timezonefinder) têm wheels `cp314` para glibc no PyPI.
 - **Ubuntu, não Alpine**: o `pyexiv2` (o leitor de metadados EXIF/XMP de que o Panoramax depende) não tem wheels para musl, a libc do Alpine; no Alpine teria de ser compilado com o exiv2 de sistema. E o Python 3.14 do Zerops só existe em Ubuntu.
-- **PostgreSQL 18, gerido pelo Zerops** (`postgresql:single@18`): backups e autoscaling são do Zerops. Atualizações *minor* não há: um serviço `single` fica na versão *minor* com que foi criado. É a versão mais recente que o Zerops oferece. A 19 saiu a 2026-11-19 e ainda não está disponível. Passar para a 19 mais tarde obriga a recriar o serviço `db` e restaurar um dump. O PostGIS vem com o serviço.
+- **PostgreSQL 18, gerido pelo Zerops** (`postgresql:single@18`): backups e autoscaling são do Zerops. Atualizações *minor* não há: um serviço `single` fica na versão *minor* com que foi criado. É a versão mais recente que o Zerops oferece (passar para a 19 mais tarde obriga a recriar o serviço `db` e restaurar um dump). O PostGIS vem com o serviço.
 
 As imagens não estão no Zerops: vão para o bucket R2 `panoramax` (originais em `permanent/`, tamanhos em `derivatives/`, envios a meio em `tmp/`).
 

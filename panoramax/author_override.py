@@ -31,7 +31,7 @@ import geovisio.web.items as pnx_items
 
 AUTHOR_KEY = "OlhaOPosto|author"
 CALLERS = ("getCollectionItems", "_getPictureItemById", "searchItems")
-DOC = "Docs/infra.md, secção «Autor das fotos no Panoramax»"
+DOC = "Docs/infra.md, section «Autor das fotos no Panoramax»"
 
 
 class DriftError(RuntimeError):
@@ -39,7 +39,7 @@ class DriftError(RuntimeError):
 
 
 def _fail(what: str, todo: str) -> DriftError:
-    return DriftError(f"{what}\nO que fazer: {todo}\nMais em {DOC}.")
+    return DriftError(f"{what}\nWhat to do: {todo}\nSee {DOC}.")
 
 
 def _uses(func, name: str) -> bool:
@@ -70,15 +70,15 @@ def check() -> None:
     upstream = getattr(pnx_items.dbPictureToStacItem, "oop_upstream", pnx_items.dbPictureToStacItem)
     if not callable(upstream):
         raise _fail(
-            "geovisio.web.items.dbPictureToStacItem já não existe.",
-            "ver no geovisio novo que função gera o item STAC de uma foto e embrulhá-la no author_override.py.",
+            "geovisio.web.items.dbPictureToStacItem no longer exists.",
+            "check which function builds a picture's STAC item in the new geovisio and wrap it in author_override.py.",
         )
     for name in CALLERS:
         func = getattr(pnx_items, name, None)
         if not callable(func) or not _uses(func, "dbPictureToStacItem"):
             raise _fail(
-                f"geovisio.web.items.{name} já não existe ou já não chama dbPictureToStacItem.",
-                "ver como o geovisio novo gera os itens dessa rota e garantir que passam pelo embrulho.",
+                f"geovisio.web.items.{name} no longer exists or no longer calls dbPictureToStacItem.",
+                "check how the new geovisio builds items for that route and ensure they go through the wrapper.",
             )
 
 

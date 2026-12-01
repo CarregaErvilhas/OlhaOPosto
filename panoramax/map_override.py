@@ -40,7 +40,7 @@ VIEWER_PACKAGE = "@panoramax/web-viewer"
 HERE = Path(__file__).resolve().parent
 TEMPLATES = HERE / "templates"
 VIEWER_PACKAGE_JSON = HERE / "viewer" / "package.json"
-DOC = "Docs/infra.md, secção «Mapa: fotos de uma só foto»"
+DOC = "Docs/infra.md, section «Mapa: fotos de uma só foto»"
 
 
 class DriftError(RuntimeError):
@@ -48,7 +48,7 @@ class DriftError(RuntimeError):
 
 
 def _fail(what: str, todo: str) -> DriftError:
-    return DriftError(f"{what}\nO que fazer: {todo}\nMais em {DOC}.")
+    return DriftError(f"{what}\nWhat to do: {todo}\nSee {DOC}.")
 
 
 def viewer_version() -> str:
@@ -57,13 +57,13 @@ def viewer_version() -> str:
         version = deps[VIEWER_PACKAGE]
     except (OSError, ValueError, KeyError) as err:
         raise _fail(
-            f"Não consegui ler a versão do {VIEWER_PACKAGE} em panoramax/viewer/package.json ({err!r}).",
-            "repor o ficheiro com a dependência numa versão exata, por exemplo \"4.4.0\".",
+            f"Could not read the {VIEWER_PACKAGE} version from panoramax/viewer/package.json ({err!r}).",
+            'restore the file with an exact version dependency, e.g. "4.4.0".',
         ) from err
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise _fail(
-            f"A versão do {VIEWER_PACKAGE} em panoramax/viewer/package.json é {version!r}, não uma versão exata.",
-            "fixar uma versão exata (sem ^ nem ~): o /viewer carrega-a do CDN e os testes só garantem essa.",
+            f"The {VIEWER_PACKAGE} version in panoramax/viewer/package.json is {version!r}, not an exact version.",
+            "pin an exact version (no ^ or ~): /viewer loads it from the CDN and tests only verify that version.",
         )
     return version
 
@@ -79,38 +79,38 @@ def check(app: Flask) -> str:
     zoom = getattr(pnx_map, "ZOOM_PICTURES", None)
     if zoom not in (UPSTREAM_ZOOM_PICTURES, PICTURES_FROM_ZOOM):
         raise _fail(
-            f"geovisio.web.map.ZOOM_PICTURES já não existe ou mudou (é {zoom!r}, esperava {UPSTREAM_ZOOM_PICTURES}).",
-            "ver no geovisio novo a partir de que zoom os tiles levam a camada `pictures` e ajustar o map_override.py.",
+            f"geovisio.web.map.ZOOM_PICTURES is missing or changed (got {zoom!r}, expected {UPSTREAM_ZOOM_PICTURES}).",
+            "check at which zoom the new geovisio puts the `pictures` layer in tiles and update map_override.py.",
         )
     for name in ("get_style_json", "_get_query", "getStyle"):
         if not callable(getattr(pnx_map, name, None)):
             raise _fail(
-                f"geovisio.web.map.{name} já não existe.",
-                "ver como o geovisio novo gera o style.json e os tiles e ajustar o map_override.py.",
+                f"geovisio.web.map.{name} no longer exists.",
+                "check how the new geovisio generates style.json and tiles and update map_override.py.",
             )
     if not _uses(pnx_map._get_query, "ZOOM_PICTURES"):
         raise _fail(
-            "geovisio.web.map._get_query já não usa ZOOM_PICTURES para decidir quando os tiles levam as fotos.",
-            "ver no _get_query novo como se escolhe a camada `pictures` e mudar o map_override.py para a pôr a partir do zoom 7.",
+            "geovisio.web.map._get_query no longer uses ZOOM_PICTURES to decide when tiles include pictures.",
+            "check how the new _get_query selects the `pictures` layer and update map_override.py to include it from zoom 7.",
         )
     upstream_style = getattr(pnx_map.get_style_json, "oop_upstream", pnx_map.get_style_json)
     if not _uses(upstream_style, "ZOOM_PICTURES"):
         raise _fail(
-            "geovisio.web.map.get_style_json já não usa ZOOM_PICTURES para o maxzoom da fonte dos tiles.",
-            "confirmar que o style.json continua com maxzoom 15 e ajustar o embrulho em map_override.py.",
+            "geovisio.web.map.get_style_json no longer uses ZOOM_PICTURES for the tile source maxzoom.",
+            "verify that style.json still has maxzoom 15 and update the wrapper in map_override.py.",
         )
     if not _uses(pnx_map.getStyle, "get_style_json"):
         raise _fail(
-            "A rota /api/map/style.json (geovisio.web.map.getStyle) já não chama get_style_json.",
-            "embrulhar a nova função que gera o style.json, para o maxzoom voltar a 15.",
+            "The /api/map/style.json route (geovisio.web.map.getStyle) no longer calls get_style_json.",
+            "wrap the new function that generates style.json so maxzoom stays 15.",
         )
     if "viewer" not in app.view_functions:
         raise _fail(
-            "A app do Panoramax já não tem a rota `viewer` (/viewer).",
-            "ver como o geovisio novo serve o visualizador e onde pôr o nosso template.",
+            "The Panoramax app no longer has a `viewer` route (/viewer).",
+            "check how the new geovisio serves the viewer and where to hook our template.",
         )
     if not (TEMPLATES / "viewer.html").is_file():
-        raise _fail("Falta panoramax/templates/viewer.html.", "repor o template do /viewer.")
+        raise _fail("Missing panoramax/templates/viewer.html.", "restore the /viewer template.")
     return viewer_version()
 
 

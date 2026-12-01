@@ -101,8 +101,10 @@ test('pages that should not be indexed have no canonical', () => {
 test('sitemap lists both languages and escapes ids', () => {
   const xml = sitemapXml([{ id: 'A_1', lastmod: '2000-01-02T00:00:00+00:00' }]);
   assert.ok(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
-  // Home, help, privacy, terms and the group in both languages, plus the station in both.
-  assert.equal(xml.match(/<url>/g)?.length, 12);
+  // Home, help, privacy, terms, group, ranking and without-photo in both languages, plus the station in both.
+  assert.equal(xml.match(/<url>/g)?.length, 16);
+  assert.ok(xml.includes('<loc>https://olhaoposto.ocarroeletrico.com/ranking</loc></url>'));
+  assert.ok(xml.includes('<loc>https://olhaoposto.ocarroeletrico.com/en/stations/without-photo</loc></url>'));
   assert.ok(xml.includes('<loc>https://olhaoposto.ocarroeletrico.com/ajuda</loc></url>'));
   assert.ok(xml.includes('<loc>https://olhaoposto.ocarroeletrico.com/en/help</loc></url>'));
   assert.ok(!xml.includes('/admin/'));

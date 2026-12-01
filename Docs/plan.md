@@ -23,6 +23,8 @@ Cada foto enviada leva etiquetas `chave=valor` ([sintaxe](https://docs.panoramax
 osm|ref:EU:EVSE=PT*TRK*E*VNT*00005*01
 OlhaOPosto|site=TRK-VNT-00005
 OlhaOPosto|author=joao_osm
+OlhaOPosto|kind=plate
+OlhaOPosto|location=HUB-w123456
 ```
 
 **Federação.** Abre-se um pedido no repositório do catálogo federado e os operadores acrescentam o servidor ao *harvester* ([como](https://docs.panoramax.fr/how-to-contribute/hosting-instance/)). Só depois da conversa com a OSM Portugal e com a equipa do Panoramax; até lá o servidor fica privado. Duas condições da federação a levar a essa conversa: a instância só pode ter fotos ao nível da rua (*street-level*), e fotos de perto de um posto podem não caber; e só aceitam as licenças LO 2.0 ou CC BY-SA 4.0 (a nossa é CC BY-SA 4.0). O catálogo federado só recolhe os metadados, as fotos ficam no nosso servidor.
@@ -34,8 +36,6 @@ Falta uma tabela:
 | Tabela | Colunas principais | Notas |
 | --- | --- | --- |
 | `osm_edits` | `osm_element`, `key`, `value`, `photo_id`, `changeset`, `written_at` | O que o bot escreveu no OSM, para só alterar valores dele |
-
-E uma coluna para o motivo de uma recusa em `photos` (hoje fica só o estado `removed`, quem decidiu e quando).
 
 ## Publicação dos links estáticos
 
@@ -94,20 +94,6 @@ O pseudónimo já se escolhe na conta ([`arquitetura.md`](arquitetura.md), *Cré
 
 - Moderadores: só o responsável do projeto no lançamento; a lista de moderadores da comunidade vem depois. Com um só moderador, o prazo de 72 h depende de ele estar disponível; como a foto fica oculta logo, o risco é atraso, não exposição.
 - Apagar a conta a partir da própria conta (hoje é por email, como diz a política de privacidade).
-
-## Locais: hubs e estações
-
-Os postos agrupam-se em dois níveis, os dois vindos do OpenStreetMap:
-
-- **Estação:** a área `amenity=charging_station` que os mapeadores desenham à volta dos carregadores de um operador. Por exemplo, os 15 postos da Helexia no Auchan Cascais.
-- **Hub:** um lugar (centro comercial, área de serviço, parque…) com várias estações ou postos, normalmente de vários operadores. Por exemplo, o Centro Comercial Colombo.
-
-O **local** de um posto é o nível de cima que existir: o hub, ou a estação quando não há hub.
-
-O que é cada nível, os membros, o nome, como se corrige e o que quem lê o modelo pode esperar está no [`Docs/hubs.md` do Architecture](https://github.com/CarregaErvilhas/Architecture/blob/main/Docs/hubs.md), a cópia única do grupo. Só o NAP dashboard decide os locais (`stationAreas` e `hubs` no modelo da rede). O olh'o'posto não os define nem edita os nomes; esta secção é a parte dele.
-
-O import, a tabela `locations`, a página `/locais/{id}`, a API, o `get_location` as fotos do local (a principal, o link estático, a etiqueta `OlhaOPosto|location`, os pontos), os locais que se desfazem e as fotos de cada parte na página já estão feitos ([`arquitetura.md`](arquitetura.md#locais)). Do lado do olh'o'posto não falta nada.
-
 
 ## Custos
 

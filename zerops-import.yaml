@@ -11,9 +11,9 @@
 services:
   # --- Base de dados ------------------------------------------------------
   - hostname: db
-    # PostgreSQL gerido do Zerops. 18 é a mais recente que o Zerops oferece
-    # (a 19 saiu a 2026-11-19 e ainda não está lá). O PostGIS vem no
-    # pg_available_extensions e é criado pelo panoramax/bootstrap_db.py.
+    # PostgreSQL gerido do Zerops. 18 é a mais recente que o Zerops oferece.
+    # O PostGIS vem no pg_available_extensions e é criado pelo
+    # panoramax/bootstrap_db.py.
     type: postgresql:single@18
     priority: 30
     # Tetos fixos já: sem isto herda o perfil `oltp-staging` (8 vCPU / 48 GB /

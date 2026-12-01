@@ -148,8 +148,15 @@ test('parseAsked: codes, our links, pictures.* and Panoramax', () => {
   assert.deepEqual(parseAsked(`${SITE}/postos/EZC-AMD-00051`), { target: 'EZC-AMD-00051' });
   assert.deepEqual(parseAsked(`${SITE}/postos/EZC-AMD-00051#t-PTEZCEAMD000511`), { target: 'PTEZCEAMD000511' });
   assert.deepEqual(parseAsked(`${SITE}/tomadas/PT*EZC*E*AMD*00051*1`), { target: 'PTEZCEAMD000511' });
+  assert.deepEqual(parseAsked(`${SITE}/p/${PHOTO}`), { picture: PHOTO });
+  assert.deepEqual(parseAsked(`${SITE}/en/p/${PHOTO.toUpperCase()}`), { picture: PHOTO });
+  assert.deepEqual(parseAsked(`${SITE}/locais/HUB-w123`), { target: 'HUB-w123' });
+  assert.deepEqual(parseAsked(`${SITE}/en/locations/EST-w456`), { target: 'EST-w456' });
   assert.deepEqual(parseAsked(`https://panoramax.ocarroeletrico.com/viewer?focus=map&pic=${PIC.toUpperCase()}`), { picture: PIC });
   assert.deepEqual(parseAsked(`https://panoramax.ocarroeletrico.com/api/pictures/${PIC}/sd.jpg`), { picture: PIC });
+  assert.deepEqual(parseAsked(`https://panoramax.evil.example/viewer?pic=${PIC}`), {});
+  assert.deepEqual(parseAsked('https://pictures.evil.example/EZC-AMD-00051.jpg'), {});
+  assert.deepEqual(parseAsked(`https://evil.example/postos/EZC-AMD-00051`), {});
   assert.deepEqual(parseAsked('https://example.com/x'), {});
   assert.deepEqual(parseAsked('<script>'), {});
 });

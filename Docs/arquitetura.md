@@ -49,25 +49,44 @@ O `pictures.*` não tem Worker à frente de propósito: um Worker corre antes da
 
 ## Componentes
 
-```
-   Pessoas, apps, mapas, agentes
-              |
-   Worker olhaoposto (olhaoposto.*)        R2 "pictures" (pictures.*)
-   páginas, API, tokens, login OSM,        links estáticos pela CDN
-   envio, moderação,                       (fotos principais)
-   pontos e ranking, sitemap
-              |
-   D1 "pictures": stations, evses,         R2 "pictures-staging"
-   users, sessions, photos, selections,    (privado, cópias até à aprovação)
-   points, api_tokens, review_queue...
-              ^
-   GitHub Actions, de hora a hora:
-   ohmigo_chargers.json (NAP dashboard) --> D1
+```mermaid
+flowchart TB
+  CLI(["Pessoas, apps, mapas, agentes MCP"])
+  ACC["Cloudflare Access (/admin*)"]
+  OSM[("OSM OAuth (PKCE S256)")]
+  TS["Cloudflare Turnstile"]
 
-   Panoramax (panoramax.*, Zerops)
-     PostgreSQL+PostGIS, worker de imagens
-     R2 "panoramax" (originais e tamanhos)
-     conta de serviço "OlhaOPosto", sem OAuth
+  subgraph CF["Cloudflare Edge"]
+    WK(["Worker olhaoposto (olhaoposto.*)<br/>HTML PT/EN, /api/v1, /mcp (OAuth),<br/>upload, moderação, comentários, remoções,<br/>sitemap, cron 6h (7 tarefas)"])
+    KV[("KV: OAUTH_KV<br/>clientes e grants MCP")]
+    D1[("D1: pictures (EU)<br/>stations, locations, evses, users, sessions,<br/>photos, selections, photo_moves, photo_flags,<br/>comments, comment_reports, points,<br/>api_tokens, station_aliases, purge_queue")]
+    STG[("R2: pictures-staging (privado)<br/>cópias 1024 + 400 px")]
+    PIC[("R2: pictures (pictures.*)<br/>links estáticos públicos, sem Worker")]
+  end
+
+  subgraph GHA["GitHub Actions (horário :23)"]
+    IMP(["import-stations.yml<br/>lê /ohmigo/chargers.json"])
+  end
+
+  subgraph ZE["Zerops: Panoramax (panoramax.*)"]
+    PANO(["API gunicorn + picture-worker<br/>+ cron horário db refresh"])
+    PDB[("PostgreSQL 18 + PostGIS")]
+    PR2[("R2: panoramax (privado)<br/>originais e tamanhos")]
+  end
+
+  CLI --> WK
+  CLI -- /admin* --> ACC --> WK
+  CLI --> PIC
+  WK <--> OSM
+  WK --> TS
+  WK <--> KV
+  WK <--> D1
+  WK <--> STG
+  WK -- aprovação / chooseMain --> PIC
+  WK -- service account + report header --> PANO
+  PANO <--> PDB
+  PANO --> PR2
+  IMP -- Wrangler D1 API --> D1
 ```
 
 O Worker fala com o Panoramax com a conta de serviço `OlhaOPosto`: cria um *upload set* escondido por foto no envio, torna-o público ao aprovar, apaga-o ao recusar, e trata as denúncias dos pedidos de remoção ([`cloudflare.md`](cloudflare.md), secção 4).
@@ -86,7 +105,7 @@ O servidor está configurado para isto: licença CC BY-SA 4.0, envio só com tok
 
 A lista de postos válidos vem do NAP (fonte oficial): mais de 8 900 locais e 19 700 pontos.
 
-**Sincronização.** O olh'o'posto lê o `ohmigo_chargers.json` que o NAP dashboard já publica (o mesmo que o site e o ohmigo usam), de hora a hora, pelo GitHub Actions, e faz *upsert* na D1: postos novos entram como `active`, postos que desaparecem passam a `missing_from_nap` (nunca são apagados, para os links e as fotos continuarem a funcionar). O mesmo import traz os postos em construção do OpenStreetMap (abaixo). Corre de hora a hora e não faz nada quando o feed não mudou. Funcionamento e travões em [`cloudflare.md`](cloudflare.md), secção 5.
+**Sincronização.** O olh'o'posto lê `/ohmigo/chargers.json` que o NAP dashboard já publica (o mesmo que o site e o ohmigo usam), de hora a hora, pelo GitHub Actions, e faz *upsert* na D1: postos novos entram como `active`, postos que desaparecem passam a `missing_from_nap` (nunca são apagados, para os links e as fotos continuarem a funcionar). O mesmo import traz os postos em construção do OpenStreetMap (abaixo). Corre de hora a hora e não faz nada quando o feed não mudou. Funcionamento e travões em [`cloudflare.md`](cloudflare.md), secção 5.
 
 **Chave dos links.** O posto usa o `id` do local (`EZC-AMD-00051`: prefixo do operador + código), que é único e é o formato `OPC-XXXXXXXXXX` da proposta inicial. A tomada usa o código EVSE do NAP sem os `*` (`PTEZCEAMD000511`), vindo do campo `evse` de cada ponto do feed. Pontos sem código EVSE no NAP não têm link de tomada.
 
@@ -101,15 +120,20 @@ A lista de postos válidos vem do NAP (fonte oficial): mais de 8 900 locais e 19
 
 | Tabela | Colunas principais | Notas |
 | --- | --- | --- |
-| `stations` | `id` (PK, ex. `EZC-AMD-00051`), `code`, `opc`, `operator`, `name`, `address`, `municipality`, `region`, `lat`, `lon`, `source` (`nap`, `osm`), `status` (`active`, `missing_from_nap`, `missing_from_osm`, `merged`), `osm_ref`, `codes`, `updated_at` | `name` é o do NAP; sem nome no NAP, o `name` do OSM que o feed traz. `osm` = posto em construção (id `OSM-w…`/`OSM-n…`, `codes` = os códigos MOBI.E que o OSM traz, separados por espaços). `merged` não é público: o id responde `301` pelo alias |
+| `stations` | `id` (PK, ex. `EZC-AMD-00051`), `code`, `opc`, `operator`, `name`, `address`, `municipality`, `region`, `lat`, `lon`, `source` (`nap`, `osm`), `status` (`active`, `missing_from_nap`, `missing_from_osm`, `merged`), `osm_ref`, `codes`, `location_id`, `area_id`, `updated_at` | `name` é o do NAP; sem nome no NAP, o `name` do OSM que o feed traz. `osm` = posto em construção (id `OSM-w…`/`OSM-n…`, `codes` = os códigos MOBI.E que o OSM traz, separados por espaços). `merged` não é público: o id responde `301` pelo alias |
+| `locations` | `id` (PK, `HUB-…` / `EST-…`), `level` (`hub`, `station_area`), `name`, `place_type`, `osm_element`, `hub_id`, `floor`, `address`, `lat`, `lon`, `status` (`active`, `dissolved`), `updated_at` | Locais (hubs e estações) vindos do modelo da rede do NAP dashboard (*Locais*, abaixo) |
+| `location_successors` | `old_id`, `new_id` (PK) | Para onde foram os postos de um local `dissolved` |
+| `location_changes` | `imported_at`, `location_id` (PK), `change` | Registo dos últimos 30 dias de alterações de locais por import |
+| `location_aliases` | `old_id` (PK), `new_id` (FK), `created_by`, `created_at` | Locais redesenhados no OSM: o id antigo responde `301` para o novo |
 | `evses` | `station_id` (FK) + `point_id` (PK), `evse_id` (forma original com `*`), `evse_compact` (sem `*`, índice simples), `connector`, `max_kw`, `dc`, `status` | Uma linha por ponto/tomada. O `point_id` do MOBI.Data repete-se entre postos |
 | `stations_fts` | Índice FTS5 de `id`, `code`, `name`, `address`, `municipality`, `operator`, `opc`, `codes` | Para a pesquisa. Só o índice: o texto fica em `stations`, e três *triggers* mantêm-no a par, por isso o import não muda |
 | `import_state` | `key`, `value` | O `generatedAt` do último feed importado |
 | `users` | `id` (UUID nosso), `osm_uid` (único), `osm_name`, `osm_key`, `pseudonym`, `pseudonym_key` (único), `pseudonym_changed_at`, `role` (`contributor`, `trusted`, `moderator`, `admin`), `ranking_opt_out`, `promoted_by`, `promoted_at`, `license_accepted_at`, `alerts_seen_at`, `created_at`, `last_login_at` | Só do login OSM: sem email. Os `*_key` são os nomes sem acentos, maiúsculas nem pontuação, para a unicidade do pseudónimo (*Crédito*, abaixo) |
 | `sessions` | `token_hash` (PK, SHA-256 do *cookie*), `user_id` (FK), `created_at`, `expires_at` | Uma cópia da tabela não abre sessões. As expiradas saem no login seguinte |
 | `photos` | `id` (UUID), `origin`, `station_id` (FK), `evse_compact` (nulo = foto geral), `kind` (`photo` ou `plate`, a chapa de um carregador; ver *Chapas*), `location_id` e `part` (uma foto do local: o hub ou a estação, e `overview`, `entrance` ou `signs`; ver *Categorias das fotos*), `uploader_id` (FK), `panoramax_set`, `panoramax_id`, `taken_at`, `exif_lat`, `exif_lon`, `distance_m`, `license`, `credit`, `author_tag_old`, `external_ref`, `external_src`, `source_url`, `status` (`uploading`, `failed`, `pending`, `published`, `hidden`, `removed`), `approved_by`, `approved_at`, `refusal_reason`, `refusal_note`, `refused_by`, `created_at` | Uma linha por envio. O GPS do EXIF é só para a moderação, nunca publicado. `uploading` e `failed` são envios a meio ou falhados. `author_tag_old`: a etiqueta de autor que falta trocar no Panoramax depois de uma mudança de crédito. As linhas de `origin` `osm_panoramax` ou `commons` são fotos externas (*Fotos externas*, abaixo), só referências, sem `uploader_id` |
-| `selections` | `target` (PK), `station_id` (FK), `photo_id` (FK), `chosen_by`, `chosen_at`, `published_at`, `credit_pending` | Qual foto cada link estático serve. `INSERT OR IGNORE` torna a primeira aprovação atómica. `credit_pending`: as três cópias ainda têm o crédito antigo no XMP. `lost_at` marca um alvo que perdeu a principal (migração `0015`), para o distinguir de um que nunca teve |
+| `selections` | `target` (PK), `station_id` (FK), `photo_id` (FK), `chosen_by`, `chosen_at`, `published_at`, `credit_pending`, `lost_at` | Qual foto cada link estático serve. `INSERT OR IGNORE` torna a primeira aprovação atómica. `credit_pending`: as três cópias ainda têm o crédito antigo no XMP. `lost_at` marca um alvo que perdeu a principal (migração `0015`), para o distinguir de um que nunca teve |
 | `photo_moves` | `id`, `photo_id` (FK), `from_category`, `from_station`, `from_socket`, `to_category`, `to_station`, `to_socket`, `moved_by` (FK), `moved_at`, `tags_synced_at` | Uma linha por foto movida por um moderador (*Categorias das fotos*, abaixo; migração `0023`). Alimenta o histórico de decisões e o «Categoria corrigida» do autor; `tags_synced_at` nulo quer dizer que as etiquetas do Panoramax ainda não mudaram e o *cron* tenta de novo |
+| `photo_flags` | `photo_id` (PK, FK), `suggested`, `flagged_at` | Marcas «Categoria errada?» enviadas por visitantes (uma por foto; migração `0028`) |
 | `purge_queue` | `url` (PK), `queued_at`, `attempts`, `last_error` | Links estáticos cuja cópia antiga ainda está na cache do `pictures.*`: uma troca da principal cuja purga falhou (migração `0020`, que também pôs na fila, uma vez, todos os links com principal). O *cron* tenta de novo até a Cloudflare aceitar |
 | `station_aliases` | `old_id` (PK), `new_id` (FK), `created_by`, `created_at` | Re-keys do NAP: o link antigo responde `301` para o novo |
 | `points` | `id` (autoincrement), `user_id` (FK), `photo_id` (FK), `points`, `reason` (`approved`, `first_photo`, `refresh`), `month`, `created_at` | Gamificação (*Pontos e ranking*, abaixo). Uma linha por atribuição; só contam as de fotos `published` |
@@ -147,17 +171,15 @@ Os postos juntam-se em dois níveis, os dois vindos do OpenStreetMap: a **estaç
 
 Uma estação que fica dentro de um hub novo não se desfaz: continua ativa, como zona do hub, e as fotos «Local» dela ficam com ela (o posto continua com `area_id` nela). O hub novo começa sem vista geral.
 
-Ainda por fazer, no [`plan.md`](plan.md): o alias de uma área redesenhada no OSM e a lista dos locais que mudaram em cada import.
-
 ## Site e API
 
 O Worker serve as páginas dos postos em pt-PT (`/postos/{id}`) e em inglês (`/en/stations/{id}`), a procura de uma tomada pelo código EVSE (`/tomadas/{evse}`, `/en/sockets/{evse}`), os locais (`/locais/{id}`, `/en/locations/{id}`), a pesquisa de postos (`/pesquisa`, `/en/search`, também no formulário da página inicial), a API de leitura (`/api/v1/stations?q=`, `/api/v1/stations?lat=&lon=`, `/api/v1/stations/{id}`, `/api/v1/locations/{id}`, `/api/v1/evses/{evse}`, `/api/v1/photos/{id}`, `/api/v1/photos.json`, `/api/v1/main-photos`, `/api/v1/ranking`, e a descrição em OpenAPI 3.1, `/api/v1/openapi.json`), a lista dos postos sem foto (`/postos/sem-foto`, `/en/stations/without-photo`), a ajuda para quem envia fotos (`/ajuda`, `/en/help`; `src/help.ts`), a política de privacidade (`/privacidade`), as condições de utilização (`/condicoes`), o ranking (`/ranking`), o servidor MCP (`/mcp`, abaixo), o `sitemap.xml`, o `robots.txt` e o `llms.txt`. As páginas HTML levam o cabeçalho `Link: </llms.txt>; rel="describedby"; type="text/markdown"`, para os agentes encontrarem o `llms.txt`. Em todas, o `theme.js` mostra a ligação flutuante «Voltar ao topo» depois de um ecrã de *scroll* (as páginas curtas nunca a mostram), acima do aviso «Instalar app» quando este está aberto.
 
 A página inicial mostra os três postos com as fotos publicadas mais recentes (data de aprovação), cada um com até quatro miniaturas do Panoramax ligadas às páginas de crédito, os autores e a licença. Só entram fotos do olh'o'posto, sem as chapas; sem fotos, a secção não aparece.
 
-Com o login OSM há a conta (`/conta`: nome a mostrar, pontos, medalha, sair do ranking, *tokens* de API), a página de envio (`/enviar`), a fila de moderação e os painéis de administração (`/admin/…`). O manual de moderação (`/admin/manual`, `/en/admin/manual`; `src/manual.ts`) explica cada painel em receitas passo a passo; como os outros painéis, sem sessão leva ao login OSM, a quem não modera dá `403`, é `noindex` e fica fora do `sitemap.xml`, e está ligado na conta dos moderadores. A ajuda é texto fixo, sem leituras da D1, ligada no rodapé de todas as páginas e na página de envio, e entra no `sitemap.xml`. As duas mudam no mesmo PR que mudar o fluxo que descrevem. A escrita na API (`POST /api/v1/photos`, `DELETE /api/v1/photos/{id}`, `POST /api/v1/stations`, `PUT /api/v1/selections/{target}`) aceita a sessão, só a partir do próprio site, ou um *token* (`Authorization: Bearer oop_…`) com o âmbito certo. Rotas, cabeçalhos, acessibilidade e cache em [`cloudflare.md`](cloudflare.md), secção 4.
+Com o login OSM há a conta (`/conta`: nome a mostrar, pontos, medalha, sair do ranking, *tokens* de API), a página de envio (`/enviar`), a fila de moderação e os painéis de administração (`/admin/…`). O manual de moderação (`/admin/manual`, `/en/admin/manual`; `src/manual.ts`) explica cada painel em receitas passo a passo; como os outros painéis, sem sessão leva ao login OSM, a quem não modera dá `403`, é `noindex` e fica fora do `sitemap.xml`, e está ligado na conta dos moderadores. A ajuda é texto fixo, sem leituras da D1, ligada no rodapé de todas as páginas e na página de envio, e entra no `sitemap.xml`. As duas mudam no mesmo PR que mudar o fluxo que descrevem. A escrita na API (`POST /api/v1/photos`, `PATCH /api/v1/photos/{id}`, `DELETE /api/v1/photos/{id}`, `PUT /api/v1/selections/{target}`) aceita a sessão, só a partir do próprio site, ou um *token* (`Authorization: Bearer oop_…`) com o âmbito certo. Rotas, cabeçalhos, acessibilidade e cache em [`cloudflare.md`](cloudflare.md), secção 4.
 
-O sino de novidades (`src/alerts.ts`) é só para moderação e administração. Conta o que chegou desde a última vez que a pessoa o limpou (`users.alerts_seen_at`; a primeira visita marca agora) nas cinco listas da administração: fotos à espera na fila, contas novas, denúncias abertas no Panoramax, alvos que ficaram sem principal e postos fora do NAP com fotos (que saíram ou receberam fotos depois da marca). Como as páginas públicas estão em cache, o cabeçalho traz o sino vazio e escondido; o `public/alerts.js` pede `GET /conta/alertas.json` (`{ total }`, `no-store`) só se houver o *cookie* `__Host-oop_staff=1`, que a conta põe ou tira em cada visita e o logout apaga. O *cookie* não dá acesso: a resposta confirma a sessão e o papel. O sino leva à conta, que mostra cada contagem ao lado da sua lista e o botão «Limpar novidades».
+O sino de novidades (`src/alerts.ts`) é só para moderação e administração. Conta o que chegou desde a última vez que a pessoa o limpou (`users.alerts_seen_at`; a primeira visita marca agora) nas seis listas da administração: fotos à espera na fila, comentários pendentes/denunciados, contas novas, denúncias abertas no Panoramax, alvos que ficaram sem principal e postos fora do NAP com fotos (que saíram ou receberam fotos depois da marca). Como as páginas públicas estão em cache, o cabeçalho traz o sino vazio e escondido; o `public/alerts.js` pede `GET /conta/alertas.json` (`{ total }`, `no-store`) só se houver o *cookie* `__Host-oop_staff=1`, que a conta põe ou tira em cada visita e o logout apaga. O *cookie* não dá acesso: a resposta confirma a sessão e o papel. O sino leva à conta, que mostra cada contagem ao lado da sua lista e o botão «Limpar novidades».
 
 ## Fluxo de envio
 
@@ -242,7 +264,7 @@ A categoria **não é uma coluna**: vem das que já dizem onde a foto está. Um 
 
 **Na fila de moderação** (`/admin/fila`):
 
-- Um filtro por categoria (`?categoria=posto|tomada|chapa`), com quantas fotos há à espera em cada uma.
+- Um filtro por categoria (`?categoria=posto|tomada|chapa|local`), com quantas fotos há à espera em cada uma.
 - Cada foto traz a categoria escolhida pelo autor e, com «Tomada», a tomada. O moderador muda-as antes de aprovar; o quadro «O que muda» diz o efeito e o botão passa a «Mudar para X e aprovar». O `POST /admin/decidir` chama o `movePhoto` primeiro e só aprova se a mudança correr bem. Se o Panoramax falhar depois disso, a foto fica movida e na fila.
 - Atalhos (`public/moderation.js`), na foto que tem o foco: 1 Posto, 2 Tomada, 3 Chapa, 4 Local.
 - Num posto que faz parte de um local, a foto pode ir para outro posto do mesmo local: «Posto» para uma foto de posto ou de chapa, e as tomadas dos outros postos aparecem agrupadas por posto. O `movePhoto` recusa um posto de outro sítio (`other_place`).

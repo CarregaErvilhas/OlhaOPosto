@@ -28,7 +28,8 @@
 
 import { reasonForReport, type Reason as RefusalReason } from './reasons.ts';
 import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
-import { BRAND, PANORAMAX_URL, SITE, accountPath, esc, layout, privacyPath, stationPath, type Lang } from './pages.ts';
+import { BRAND, PANORAMAX_URL, PICTURES, SITE, accountPath, esc, layout, privacyPath, stationPath, type Lang } from './pages.ts';
+import { PHOTO_ID } from './photopage.ts';
 import { turnstileOk, type PhotoEnv } from './photos.ts';
 import { pictureUrls, publishMain, purgeUrls, type PublishEnv } from './publish.ts';
 import { canModerate, STAGING_PREFIX } from './moderation.ts';
@@ -218,6 +219,10 @@ const T = {
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
+const SITE_HOST = new URL(SITE).hostname;
+const PANO_HOST = new URL(PANORAMAX_URL).hostname;
+const PICTURES_HOST = new URL(PICTURES).hostname;
+
 // What the person typed, as either a static link target or a Panoramax
 // picture id (or one of our photo ids). Links from our pages, pictures.* and
 // Panoramax are understood; anything else is tried as a code.
@@ -226,17 +231,29 @@ export function parseAsked(raw: string): { target?: string; picture?: string } {
   let url: URL | null = null;
   try { if (/^https?:\/\//i.test(s)) url = new URL(s); } catch { url = null; }
   if (url) {
-    const path = decodeURIComponent(url.pathname);
-    if (url.hostname.startsWith('panoramax.')) {
+    let path: string;
+    try { path = decodeURIComponent(url.pathname); } catch { return {}; }
+    const host = url.hostname.toLowerCase();
+    if (host === PANO_HOST) {
       const pic = url.searchParams.get('pic') ?? path.match(UUID)?.[0];
       return pic && UUID.test(pic) ? { picture: pic.toLowerCase() } : {};
     }
-    if (url.hostname.startsWith('pictures.')) {
+    if (host === PICTURES_HOST) {
       const m = path.match(/^\/([^/]+?)(?:\.thumb|\.full)?\.jpg$/);
       return m && STATION_ID.test(m[1]) ? { target: m[1] } : {};
     }
+    if (host !== SITE_HOST) return {};
+    const photo = path.match(/^\/(?:en\/)?p\/([^/]+)$/);
+    if (photo && PHOTO_ID.test(photo[1])) return { picture: photo[1].toLowerCase() };
     const socket = url.hash.match(/^#t-(.+)$/);
-    if (socket && STATION_ID.test(decodeURIComponent(socket[1]))) return { target: decodeURIComponent(socket[1]) };
+    if (socket) {
+      try {
+        const dec = decodeURIComponent(socket[1]);
+        if (STATION_ID.test(dec)) return { target: dec };
+      } catch { /* ignore bad escape */ }
+    }
+    const loc = path.match(/^\/(?:locais|en\/locations)\/([^/]+)$/);
+    if (loc && STATION_ID.test(loc[1])) return { target: loc[1] };
     const st = path.match(/^\/(?:postos|en\/stations|tomadas|en\/sockets)\/([^/]+)$/);
     if (st) {
       const code = path.includes('tomadas') || path.includes('sockets') ? compactCode(st[1]) : st[1];
@@ -277,7 +294,7 @@ async function resolvePhoto(env: PhotoEnv, asked: { target?: string; picture?: s
   for (const target of targets) {
     const row = await db(env).prepare(
       `SELECT id, panoramax_id, status FROM photos
-        WHERE status = 'hidden' AND origin = 'olhaoposto' AND (evse_compact = ?1 OR station_id = ?1) LIMIT 1`,
+        WHERE status = 'hidden' AND origin = 'olhaoposto' AND (location_id = ?1 OR evse_compact = ?1 OR station_id = ?1) LIMIT 1`,
     ).bind(target).first<Found>();
     if (row) return row;
   }
@@ -319,7 +336,9 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
         method: 'PATCH', headers: { ...authed(env), ...json }, body: JSON.stringify({ visibility: 'owner-only' }),
       }).catch(() => null)
       : null;
-    if (!r?.ok) failed.push('panoramax');
+    // 404: the picture is already gone on Panoramax, so do not block clearing
+    // our selection rows forever on retries.
+    if (!r || (!r.ok && r.status !== 404)) failed.push('panoramax');
   }
 
   const { results } = await db(env).prepare(`SELECT target FROM selections WHERE photo_id = ? AND lost_at IS NULL`)
@@ -347,7 +366,7 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
   // sitemap only when this call hid it: a retry does not rebuild it again.
   purge.push(...placeUrls(await placesOfPhoto(env, photoId).catch(() => ({}))), ...(hid ? [SITEMAP] : []));
   if (!(await purgeUrls(env, purge, fetcher))) failed.push('purge');
-  else if (!failed.includes('pictures') && results.length) {
+  else if (!failed.includes('pictures') && !failed.includes('panoramax') && results.length) {
     await db(env).prepare(`UPDATE selections SET lost_at = ?, published_at = NULL WHERE photo_id = ? AND lost_at IS NULL`)
       .bind(now.toISOString(), photoId).run();
   }

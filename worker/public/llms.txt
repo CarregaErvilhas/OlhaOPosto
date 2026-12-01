@@ -2,7 +2,7 @@
 
 > Community photos of EV charging stations and sockets in Portugal, with one stable static photo link per station and per socket, keyed by the official NAP Portugal (MOBI.E) codes.
 
-Pages are in European Portuguese, with English under /en/. Station and socket data come from NAP Portugal (MOBI.E), matched to OpenStreetMap, and are refreshed daily. Photo uploads are open and moderated; stations without an approved photo return 404 on their static link.
+Pages are in European Portuguese, with English under /en/. Station and socket data come from NAP Portugal (MOBI.E), matched to OpenStreetMap, and are refreshed hourly. Photo uploads are open and moderated; stations without an approved photo return 404 on their static link.
 
 Stations under construction come from OpenStreetMap before the NAP lists them: ids like `OSM-w1551836005` (the OSM element), `lifecycle: "construction"` in the API, with the MOBI.E `codes` the OSM tags carry. They do not charge yet. They take photos (listed in `photos`), but have no sockets and no static link; when the NAP publishes the station, they merge into it, their photos move with them and the old id answers 301.
 
@@ -36,7 +36,7 @@ JSON, open CORS, no key for reads (the OpenAPI description is at `/api/v1/openap
 
 Writes need a personal access token, created by a signed-in person on their account page (`/conta` or `/en/account`), sent as `Authorization: Bearer oop_…`. A token acts as that person, with their role and limits, under the [terms of use](https://olhaoposto.ocarroeletrico.com/en/terms). Scopes: `photos:write`, `selections:write` (moderators and admins only).
 
-- `POST /api/v1/photos` (`photos:write`): multipart with three clean JPEGs, already blurred and without any metadata: `full` (longest side ≤ 2048 px), `main` (≤ 1024), `thumb` (≤ 400), all the same picture; and `meta`, JSON: `{"station": "<station id>", "target": "<station id or compact EVSE code>", "taken_at": "2026-11-20T10:15:00Z" | null, "exif_lat": number | null, "exif_lon": number | null, "license": true, "no_people": true}`. The GPS is for moderators only and is never published. 201 `{id, status}`: `pending` until a moderator approves it, `published` for moderators, admins and trusted accounts on site. Files with EXIF are refused.
+- `POST /api/v1/photos` (`photos:write`): multipart with three clean JPEGs, already blurred and without any metadata: `full` (longest side ≤ 2048 px), `main` (≤ 1024), `thumb` (≤ 400), all the same picture; and `meta`, JSON: `{"station": "<station id>", "target": "<station id or compact EVSE code>", "kind": "photo" | "plate", "location": "<location id>" | null, "part": "overview" | "entrance" | "signs" | null, "taken_at": "2026-11-20T10:15:00Z" | null, "exif_lat": number | null, "exif_lon": number | null, "license": true, "no_people": true}`. The GPS is for moderators only and is never published. 201 `{id, status}`: `pending` until a moderator approves it, `published` for moderators, admins and trusted accounts on site. Files with EXIF are refused.
 - `DELETE /api/v1/photos/{photo id}` (`photos:write`): remove a photo: yours, or any if you are a moderator (optional JSON `{"reason", "note"}`). Static copies and cache go; a lost main photo waits for a moderator to choose the next.
 - `PATCH /api/v1/photos/{photo id}` (`photos:write`, moderators and admins): move a photo to another category (`posto`, `tomada`, `chapa`, `local`) or target, JSON `{"category", "target", "part"}`, within the same station or location. `local` is a photo of the hub or station area as a whole (`part`: `overview`, `entrance` or `signs`); the overview is the location's main photo, behind `pictures.ocarroeletrico.com/<location id>.jpg`. Every photo's JSON has its `category`.
 - `PUT /api/v1/selections/{target}` (`selections:write`): JSON `{"photo": "<photo id>"}` makes that published photo the main photo of the station, socket or location (a location takes only a published overview of it, while it is active).
@@ -53,7 +53,8 @@ Remote MCP server named `OlhaOPosto` at `https://olhaoposto.ocarroeletrico.com/m
 
 - `https://pictures.ocarroeletrico.com/{station id}.jpg` (1024 px), `.thumb.jpg` (400 px), `.full.jpg` (2048 px).
 - Sockets use the EVSE code without the `*`: `https://pictures.ocarroeletrico.com/PTEZCEAMD000511.jpg`.
-- The link never changes; the photo behind it can. 404 until the station or socket has a main photo.
+- Locations (`HUB-…`, `EST-…`) use the location id: `https://pictures.ocarroeletrico.com/{location id}.jpg`.
+- The link never changes; the photo behind it can. 404 until the station, socket or location has a main photo.
 
 ## Licences
 

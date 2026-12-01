@@ -110,6 +110,7 @@ test('uploadPage: ?tomada= reaches the script, and the targets ask what the phot
   const page = uploadPage('pt', { user, enabled: true, sending: true, station: 'EZC-AMD-00051', socket: 'PTEZCEAMD000511' });
   assert.ok(page.includes('"presetSocket":"PTEZCEAMD000511"'));
   assert.ok(page.includes('O que mostra esta foto?'));
+  assert.ok(page.includes('/en/upload?posto=EZC-AMD-00051&amp;tomada=PTEZCEAMD000511'));
 });
 
 test('uploadPage: the drop zone wraps the one file input, in both languages', () => {

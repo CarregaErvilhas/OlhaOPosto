@@ -127,6 +127,8 @@ export interface NapRow {
   code: string | null;
   osm_ref: string | null;
   lifecycle?: string | null;
+  // It already redirects (station_aliases): a moderator re-keyed it.
+  aliased?: boolean;
 }
 
 function changed(a: ConstructionRow, b: CurrentRow): boolean {
@@ -187,10 +189,12 @@ export function diffConstruction(
   // A station in service on OSM that is a NAP station gone from the NAP (same
   // element or charge_point, or one of its codes): no second page. The NAP
   // station keeps its photos and says OSM still has it in service.
-  const goneByElement = index((n) => n.status === 'missing_from_nap');
+  // Not one that already redirects: its photos would land on a page nobody sees.
+  const isGone = (n: NapRow) => n.status === 'missing_from_nap' && !n.aliased;
+  const goneByElement = index(isGone);
   const goneByCode = new Map<string, NapRow[]>();
   for (const n of nap) {
-    if (n.status === 'missing_from_nap' && n.code) goneByCode.set(n.code, [...(goneByCode.get(n.code) ?? []), n]);
+    if (isGone(n) && n.code) goneByCode.set(n.code, [...(goneByCode.get(n.code) ?? []), n]);
   }
   const inService = new Set<string>();
   // Every such NAP station it may be: by element or charge_point (when the
@@ -234,6 +238,10 @@ export function diffConstruction(
   if (present.has('operating')) {
     d.napInService = [...inService].filter((id) => nap.find((n) => n.id === id)?.lifecycle !== 'operating').sort();
     d.napCleared = nap.filter((n) => n.lifecycle === 'operating' && !inService.has(n.id)).map((n) => n.id).sort();
+  } else {
+    // Back in the NAP: the flag goes, with or without a fresh OSM list.
+    const back = nap.filter((n) => n.lifecycle === 'operating' && n.status === 'active').map((n) => n.id).sort();
+    if (back.length) d.napCleared = back;
   }
   return d;
 }

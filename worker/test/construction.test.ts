@@ -189,10 +189,21 @@ test('a station in service on OSM that left the NAP gets no second page: the NAP
   assert.deepEqual(d.napCleared, ['BACK-1', 'OLD-1']);
   // Already flagged: nothing to write again.
   assert.deepEqual(diffConstruction([byElement], [], [{ ...nap[0], lifecycle: 'operating' }]).napInService, []);
-  // A feed without `operating` leaves the flags alone.
+  // A feed without `operating` leaves the flags of the missing alone; one back
+  // in the NAP loses it anyway.
   const old = diffConstruction([], [], nap, new Set(['construction']));
   assert.equal(old.napInService, undefined);
-  assert.equal(old.napCleared, undefined);
+  assert.deepEqual(old.napCleared, ['BACK-1']);
+});
+
+test('a NAP station gone from the NAP that already redirects is never a target', () => {
+  const [opened] = toConstructionRows([operating('OSM-n1', { codes: ['PTL-00007'] })]);
+  const [built] = toConstructionRows([planned('OSM-n1', { codes: ['PTL-00007'] })]);
+  const nap = [{ ...napAt('HRZ-PTL-00007', 'node/1', 'PTL-00007', 'missing_from_nap'), aliased: true }];
+  const d = diffConstruction([opened], [current(built)], nap);
+  assert.deepEqual(d.merges, []);
+  assert.deepEqual(d.napInService, []);
+  assert.deepEqual(diffConstruction([opened], [], nap).upsert.map((r) => r.id), ['OSM-n1']);
 });
 
 test('a feed without the operating array keeps the stations in service; a site that opened keeps its id', () => {

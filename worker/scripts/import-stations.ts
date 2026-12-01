@@ -86,11 +86,12 @@ d1(target, (db) => {
   );
   // NAP stations flagged as still in service on OSM (missing from the NAP).
   const flagged = new Set(db.query<{ id: string }>(`SELECT id FROM stations WHERE source = 'nap' AND lifecycle = 'operating'`).map((r) => r.id));
+  const aliased = new Set(db.query<{ old_id: string }>(`SELECT old_id FROM station_aliases`).map((r) => r.old_id));
   const gone = new Set(d.missingStations);
   const nap = new Map(current.stations.filter((s) => s.source === 'nap')
-    .map((s) => [s.id, { id: s.id, status: gone.has(s.id) ? 'missing_from_nap' : s.status, code: s.code, osm_ref: s.osm_ref, lifecycle: flagged.has(s.id) ? 'operating' : null }]));
+    .map((s) => [s.id, { id: s.id, status: gone.has(s.id) ? 'missing_from_nap' : s.status, code: s.code, osm_ref: s.osm_ref, lifecycle: flagged.has(s.id) ? 'operating' : null, aliased: aliased.has(s.id) }]));
   for (const s of rows.stations) {
-    if (!d.conflicts.includes(s.id)) nap.set(s.id, { id: s.id, status: 'active', code: s.code, osm_ref: s.osm_ref, lifecycle: flagged.has(s.id) ? 'operating' : null });
+    if (!d.conflicts.includes(s.id)) nap.set(s.id, { id: s.id, status: 'active', code: s.code, osm_ref: s.osm_ref, lifecycle: flagged.has(s.id) ? 'operating' : null, aliased: aliased.has(s.id) });
   }
   // Under construction (`planned`) and in service only on OSM (`operating`),
   // one list: a site that opens keeps its id and moves from one to the other.

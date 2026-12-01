@@ -11,6 +11,10 @@ interface Env { DB: D1Database; }
 import { canModerate } from './moderation.ts';
 import { MERGE_SQL, mergeBinds } from './merge.ts';
 import { distanceM } from './types.ts';
+import { placeMemoUrls, placeUrls } from './placecache.ts';
+import { purgeUrls, type PublishEnv } from './publish.ts';
+
+type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 
 
@@ -210,7 +214,9 @@ export const aliasHtml = aliasesHtml;
 export const rekeyHtml = aliasesHtml;
 export const missingStationsHtml = aliasesHtml;
 
-export async function rekey(request: Request, env: Env & AuthEnv, now = new Date()): Promise<Response> {
+export async function rekey(
+  request: Request, env: Env & AuthEnv & Pick<PublishEnv, 'CF_ZONE_ID' | 'CF_CACHE_PURGE_TOKEN'>, now = new Date(), fetcher: Fetch = fetch,
+): Promise<Response> {
   if (!sameOrigin(request)) return new Response('forbidden', { status: 403, headers: { 'cache-control': 'no-store' } });
   let form: FormData;
   try { form = await request.formData(); } catch { return new Response('bad request', { status: 400, headers: { 'cache-control': 'no-store' } }); }
@@ -249,6 +255,9 @@ export async function rekey(request: Request, env: Env & AuthEnv, now = new Date
   if (building) {
     // One transaction: the alias, the photos and the status move together.
     await env.DB.batch([...MERGE_SQL.map((q) => env.DB.prepare(q).bind(...mergeBinds(q, [old, nw, user.id, at]))), repoint]);
+    // The old station's cached JSON would answer 200 for minutes; the photos
+    // moved, so the new one's and the export go too (src/placecache.ts).
+    await purgeUrls(env as PublishEnv, placeUrls({ stations: [old, nw] }), fetcher).catch(() => false);
     return back('ok=merged');
   }
   try {
@@ -260,6 +269,10 @@ export async function rekey(request: Request, env: Env & AuthEnv, now = new Date
   } catch {
     return back('erro=stale');
   }
+  // Nothing moved but the alias: the two stations' cached JSON only. The ones
+  // repointed above keep their cached 301 to the old id for minutes, which
+  // then 301s here: two hops until it expires (src/placecache.ts).
+  await purgeUrls(env as PublishEnv, placeMemoUrls({ stations: [old, nw] }), fetcher).catch(() => false);
   return back('ok=1');
 }
 

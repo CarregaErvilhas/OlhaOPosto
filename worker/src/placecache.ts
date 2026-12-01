@@ -9,7 +9,7 @@
 // centre. Best effort: a failed purge is not queued, the copies expire on
 // their own after PLACE_TTL. The gallery export goes too, so the postos data
 // refresh sees the change.
-import { memoUrl } from './memo.ts';
+import { MAIN_PHOTOS_MEMO, memoUrl } from './memo.ts';
 import { SITE } from './pages.ts';
 import { purgeUrls, type PublishEnv } from './publish.ts';
 
@@ -21,6 +21,10 @@ export const locationMemoKey = (id: string) => `location/${id}`;
 
 // The export of every published photo (src/index.ts), kept a day at the edge.
 export const PHOTOS_EXPORT = `${SITE}/api/v1/photos.json`;
+// Also a day at the edge (src/index.ts), but each new copy reads tens of
+// thousands of rows: purged only when a photo leaves (src/takedown.ts), not
+// on every approval, where a day late in the sitemap costs nothing.
+export const SITEMAP = `${SITE}/sitemap.xml`;
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 interface Stmt {
@@ -52,9 +56,9 @@ export async function placesOfPhoto(env: PublishEnv, photoId: string): Promise<P
   return { stations: [r.station_id], locations: [r.location_id, r.s_location, r.s_area, r.p_hub, r.area_hub] };
 }
 
-// The URLs to purge for these places, the export included.
-export function placeUrls(...all: Places[]): string[] {
-  const out = new Set<string>([PHOTOS_EXPORT]);
+// The cached JSON of these places, without the export.
+export function placeMemoUrls(...all: Places[]): string[] {
+  const out = new Set<string>();
   for (const p of all) {
     for (const id of p.stations ?? []) if (id) out.add(memoUrl(SITE, stationMemoKey(id)));
     for (const id of p.locations ?? []) if (id) out.add(memoUrl(SITE, locationMemoKey(id)));
@@ -62,10 +66,17 @@ export function placeUrls(...all: Places[]): string[] {
   return [...out];
 }
 
-// Purges the places of a photo (and any `also`). Never throws.
+// The URLs to purge for these places, the export included.
+export const placeUrls = (...all: Places[]): string[] => [PHOTOS_EXPORT, ...placeMemoUrls(...all)];
+
+// What forgetPhoto purges: the places, and the Worker's copy of
+// /api/v1/main-photos, which an approval can change.
+export const photoUrls = (...all: Places[]): string[] => [...placeUrls(...all), memoUrl(SITE, MAIN_PHOTOS_MEMO)];
+
+// Purges the places of a photo (and any `also`), in one request. Never throws.
 export async function forgetPhoto(env: PublishEnv, photoId: string, fetcher: Fetch, also: Places = {}): Promise<void> {
   try {
-    await purgeUrls(env, placeUrls(await placesOfPhoto(env, photoId), also), fetcher);
+    await purgeUrls(env, photoUrls(await placesOfPhoto(env, photoId), also), fetcher);
   } catch {
     // The copies expire after PLACE_TTL.
   }

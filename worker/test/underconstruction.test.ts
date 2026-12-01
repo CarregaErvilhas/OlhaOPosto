@@ -138,12 +138,20 @@ test('the moderator page suggests the NAP station; merging by hand moves the pho
   // Wrong NAP coordinates, kilometres away: the code still finds it.
   w.db.sql.exec(`UPDATE stations SET lat = 39.5, lon = -8.0 WHERE id = 'MOT-ALM-00114'`);
   assert.deepEqual((await missingStationsWithPhotos(w.env as never)).map((r) => [r.id, r.suggest]), [['OSM-w1', 'MOT-ALM-00114']]);
+  const purges: string[][] = [];
+  const fetcher = async (url: string, init?: RequestInit) => {
+    if (url.includes('/purge_cache')) purges.push(JSON.parse(String(init!.body)).files);
+    return new Response('{}');
+  };
   const r = await rekey(new Request(`${SITE}/admin/rekey`, {
     method: 'POST', headers: { origin: SITE, cookie: '__Host-oop_session=t' },
     body: new URLSearchParams({ old: 'OSM-w1', new: 'MOT-ALM-00114', lang: 'pt' }),
-  }), w.env as never, NOW);
+  }), { ...w.env, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 'c' } as never, NOW, fetcher);
   assert.equal(r.status, 303);
   assert.match(r.headers.get('location') ?? '', /ok=merged/);
+  // The photos moved: both stations' cached JSON and the export go.
+  const memo = (k: string) => `${SITE}/__memo/${encodeURIComponent(k)}`;
+  assert.deepEqual(purges, [[`${SITE}/api/v1/photos.json`, memo('station/OSM-w1'), memo('station/MOT-ALM-00114')]]);
   assert.deepEqual(w.db.sql.prepare('SELECT DISTINCT station_id FROM photos').all().map((x) => x.station_id), ['MOT-ALM-00114']);
   assert.equal((w.db.sql.prepare('SELECT status FROM stations WHERE id = ?').get('OSM-w1') as { status: string }).status, 'merged');
   assert.equal((w.db.sql.prepare('SELECT created_by FROM station_aliases WHERE old_id = ?').get('OSM-w1') as { created_by: string }).created_by, 'mod');

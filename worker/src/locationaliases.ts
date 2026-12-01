@@ -12,7 +12,8 @@ import { currentUser, sameOrigin } from './auth.ts';
 import { LOCATION_ID, locationPath } from './locations.ts';
 import { esc, type Lang } from './pages.ts';
 import type { PhotoEnv } from './photos.ts';
-import { chooseMain, type PublishEnv } from './publish.ts';
+import { chooseMain, purgeUrls, type PublishEnv } from './publish.ts';
+import { placeUrls } from './placecache.ts';
 import { canModerate } from './moderation.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -138,6 +139,9 @@ export async function confirmRedrawn(request: Request, env: PublishEnv, fetcher:
   } catch {
     return back('stale');
   }
+  // The old location's cached JSON would answer 200 for minutes; the photos
+  // moved, so the new one's and the export go too (src/placecache.ts).
+  await purgeUrls(env, placeUrls({ locations: [oldId, newId] }), fetcher).catch(() => false);
   // The old main photo becomes the new location's, if it has none.
   const main = await db(env).prepare(
     `SELECT o.photo_id FROM selections o WHERE o.target = ? AND o.lost_at IS NULL

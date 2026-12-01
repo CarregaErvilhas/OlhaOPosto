@@ -5,7 +5,7 @@ import { categoryOf } from './categories.ts';
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, photoPath, socketAnchor, stationPath } from './pages.ts';
 import { locationPath } from './locations.ts';
 import { photoLink } from './photolinks.ts';
-import { underConstruction, type EvseMatch, type ExternalPhoto, type MainPhotoRow, type MainPhotos, type OwnPhoto, type PointRow, type SearchRow, type StationRow } from './types.ts';
+import { fromOsm, goneButInService, osmInService, underConstruction, type EvseMatch, type ExternalPhoto, type MainPhotoRow, type MainPhotos, type OwnPhoto, type PointRow, type SearchRow, type StationRow } from './types.ts';
 
 // GET /api/v1/stations/{id}
 export function stationBody(found: { station: StationRow; points: PointRow[]; mains: MainPhotos; externals?: ExternalPhoto[]; own?: OwnPhoto[] }) {
@@ -32,7 +32,8 @@ export function stationBody(found: { station: StationRow; points: PointRow[]; ma
     // The hub, else the station area, the station belongs to (GET /api/v1/locations/{id}).
     location: s.location_id ? { id: s.location_id, name: s.location_name ?? null, page: SITE + locationPath('pt', s.location_id) } : null,
     photo: photo(s.id),
-    ...(underConstruction(s) ? { codes: (s.codes ?? '').split(' ').filter(Boolean) } : {}),
+    ...(fromOsm(s) ? { codes: (s.codes ?? '').split(' ').filter(Boolean) } : {}),
+    ...(osmInService(s) && s.access ? { access: s.access } : {}),
     // Our other published photos, the ones that are not a main photo (a
     // station under construction has none, so all of its photos): no static
     // link, Panoramax's thumbnail and the credit page.
@@ -98,9 +99,14 @@ export const searchBody = (r: SearchRow) => ({
   ...lifecycle(r),
 });
 
-// `lifecycle: "construction"` on stations under construction (from OSM, not
-// in the NAP yet: they do not charge). Absent on NAP stations.
-const lifecycle = (s: { source?: string | null }) => (underConstruction(s) ? { lifecycle: 'construction' as const } : {});
+// On stations only OSM has: `lifecycle: "construction"` (being built, they do
+// not charge) or `"operating"` (in service, but the NAP does not publish them:
+// no price, no live status). Absent on NAP stations, which get
+// `inServiceOnOsm: true` when they left the NAP and OSM still maps them as in service.
+const lifecycle = (s: { source?: string | null; status?: string; lifecycle?: string | null }) =>
+  osmInService(s) ? { lifecycle: 'operating' as const }
+    : underConstruction(s) ? { lifecycle: 'construction' as const }
+      : goneButInService(s) ? { inServiceOnOsm: true as const } : {};
 
 // One entry of GET /api/v1/main-photos
 export function mainPhotoBody(r: MainPhotoRow) {

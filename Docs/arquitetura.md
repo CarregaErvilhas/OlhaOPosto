@@ -124,7 +124,7 @@ A lista de postos válidos vem do NAP (fonte oficial): mais de 8 900 locais e 19
 
 | Tabela | Colunas principais | Notas |
 | --- | --- | --- |
-| `stations` | `id` (PK, ex. `EZC-AMD-00051`), `code`, `opc`, `operator`, `name`, `address`, `municipality`, `region`, `lat`, `lon`, `source` (`nap`, `osm`), `status` (`active`, `missing_from_nap`, `missing_from_osm`, `merged`), `osm_ref`, `codes`, `location_id`, `area_id`, `updated_at` | `name` é o do NAP; sem nome no NAP, o `name` do OSM que o feed traz. `osm` = posto em construção (id `OSM-w…`/`OSM-n…`, `codes` = os códigos MOBI.E que o OSM traz, separados por espaços). `merged` não é público: o id responde `301` pelo alias |
+| `stations` | `id` (PK, ex. `EZC-AMD-00051`), `code`, `opc`, `operator`, `name`, `address`, `municipality`, `region`, `lat`, `lon`, `source` (`nap`, `osm`), `status` (`active`, `missing_from_nap`, `missing_from_osm`, `merged`), `osm_ref`, `codes`, `lifecycle` (`construction`, `operating`), `osm_stalls`, `access` (`yes`, `customers`), `location_id`, `area_id`, `updated_at` | `name` é o do NAP; sem nome no NAP, o `name` do OSM que o feed traz. `osm` = posto só no OSM, em construção ou ao serviço (`lifecycle`; id `OSM-w…`/`OSM-n…`, `codes` = os códigos MOBI.E que o OSM traz, separados por espaços, `osm_stalls` = os `charge_point` dele). Num posto do NAP, `lifecycle = 'operating'` só quando saiu do NAP e o OSM ainda o dá como ao serviço. `merged` não é público: o id responde `301` pelo alias |
 | `locations` | `id` (PK, `HUB-…` / `EST-…`), `level` (`hub`, `station_area`), `name`, `place_type`, `osm_element`, `hub_id`, `floor`, `address`, `lat`, `lon`, `status` (`active`, `dissolved`), `updated_at` | Locais (hubs e estações) vindos do modelo da rede do NAP dashboard (*Locais*, abaixo) |
 | `location_successors` | `old_id`, `new_id` (PK) | Para onde foram os postos de um local `dissolved` |
 | `location_changes` | `imported_at`, `location_id` (PK), `change` | Registo dos últimos 30 dias de alterações de locais por import |
@@ -158,6 +158,15 @@ Para haver fotos de um posto antes de ele abrir (as mais difíceis de arranjar d
 - **Depois da fusão** (o *cron* de 6 em 6 horas, `src/construction.ts`, porque o import só escreve na D1): se o posto do NAP não tinha principal, a primeira foto aprovada passa a principal dele, como numa aprovação; e a etiqueta `OlhaOPosto|site` troca para o id do NAP no Panoramax.
 - **Fusão manual:** a página `/admin/postos-fora-do-nap` lista também os postos em construção com fotos que saíram do OSM ou que têm um posto do NAP parecido (mesmo elemento ou um dos códigos, a qualquer distância, porque há postos com as coordenadas erradas no NAP e certas no OSM; ou a menos de 60 m), com a sugestão. A fusão automática nunca usa a distância. O moderador junta-os com as mesmas instruções da fusão automática.
 - **Nunca são apagados.** Um que sai do OSM sem entrar no NAP passa a `missing_from_osm` e fica com a página e as fotos.
+
+## Postos só no OSM
+
+Postos que o OpenStreetMap dá como abertos e ao serviço e que o NAP não publica: redes fora do MOBI.E que o NAP nunca recebeu (um Continente, um Supercharger), postos de hotéis e lojas só para clientes, e postos do MOBI.E que saíram do NAP. Funcionam como os em construção (`source = 'osm'`, id do elemento OSM, sem tomadas, sem principal nem link estático, fusão no posto do NAP), com outro texto.
+
+- **Origem:** o array `operating` do feed (o NAP dashboard aplica a regra da comunidade OSM: `amenity=charging_station` com `access=yes` ou `customers` e `motorcar=yes`; um nó sem mais nada, uma área só com um `man_made=charge_point` ao serviço lá dentro), com `lifecycle = 'operating'` e `access`. O import lê `planned` e `operating` como uma só lista: um posto em construção que abre muda de `lifecycle` e fica com o id e as fotos. Sem a chave `operating` (feed antigo) não marca nenhum destes como `missing_from_osm`.
+- **Página:** marca «Ao serviço, só no OSM» e o aviso de que não há preço nem estado ao vivo; com `access = 'customers'`, diz que é só para clientes do local. A API e o MCP trazem `lifecycle: "operating"` e `access`.
+- **Fusão:** a dos em construção, mas o elemento do posto do NAP pode ser o da área ou o de um dos `charge_point` (`osm_stalls`), porque o NAP liga quase todos os Continente a um `charge_point`. Quando bate com vários postos do NAP (o Continente publica um por carregador), não junta sozinho: vai para «Postos fora do NAP», com a sugestão. A mesma regra vale para os em construção.
+- **Saiu do NAP:** se o elemento, um `charge_point` ou um código bate com um posto do NAP `missing_from_nap`, não se cria página nova. O posto do NAP fica com as fotos e passa a `lifecycle = 'operating'` («o OpenStreetMap ainda o dá como ao serviço»; `inServiceOnOsm` na API). Volta a `NULL` quando regressa ao NAP ou sai da lista do OSM.
 
 ## Locais
 

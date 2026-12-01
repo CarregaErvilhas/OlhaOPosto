@@ -40,14 +40,21 @@ export function osmElement(id: string): string | null {
   return m ? `${m[1] === 'n' ? 'node' : 'way'}/${m[2]}` : null;
 }
 
-// May the station under construction merge on its own into this NAP station?
-// Same OSM element and the codes agree: the NAP code is one of the codes the
-// OSM tags carried, or there were none to compare.
+// The OSM elements a station from OSM answers to: its own and its
+// charge_points' (osm_stalls), which is where the NAP is often matched.
+export function osmElements(s: { osm_ref: string | null; osm_stalls?: string | null }): string[] {
+  return [...(s.osm_ref ? [s.osm_ref] : []), ...(s.osm_stalls ?? '').split(' ').filter(Boolean)];
+}
+
+// May the station from OSM merge on its own into this NAP station? The NAP
+// station is matched to its OSM element or one of its charge_points, and the
+// codes agree: the NAP code is one of the codes the OSM tags carried, or there
+// were none to compare.
 export function autoMerge(
-  construction: { osm_ref: string | null; codes: string | null },
+  construction: { osm_ref: string | null; codes: string | null; osm_stalls?: string | null },
   nap: { osm_ref: string | null; code: string | null },
 ): boolean {
-  if (!construction.osm_ref || construction.osm_ref !== nap.osm_ref) return false;
+  if (!nap.osm_ref || !osmElements(construction).includes(nap.osm_ref)) return false;
   const codes = (construction.codes ?? '').split(' ').filter(Boolean);
   return codes.length === 0 || (nap.code !== null && codes.includes(nap.code));
 }

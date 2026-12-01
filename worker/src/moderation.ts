@@ -254,6 +254,7 @@ export interface QueueRow {
   created_at: string;
   station_status?: string;
   station_source?: string;
+  station_lifecycle?: string | null;
   // «Local»: the photo's location and part; the station's own location (the
   // hub, else the station area), where a move to «Local» goes; and the name.
   location_id?: string | null;
@@ -341,7 +342,7 @@ function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = [], siblings: Qu
   // holds two forms). Hidden until public/moderation.js shows the bulk bar.
   const pick = `<label class="choice bulk-pick" hidden><input type="checkbox" name="photo" value="${esc(r.id)}" form="bulk-approve"> ${t.bulk.pick}</label>`;
   const why = failed ? `<p class="notice" role="alert">${t.bulk.why[failed]}</p>` : '';
-  const building = r.station_source === 'osm' ? `<p class="notice">${t.building}</p>` : '';
+  const building = r.station_source === 'osm' && r.station_lifecycle !== 'operating' ? `<p class="notice">${t.building}</p>` : '';
   const warn = building + (r.distance_m === null
     ? `<p class="notice">${t.noGps}</p>`
     : r.distance_m > FAR_M
@@ -519,7 +520,7 @@ export async function queueHtml(lang: Lang, request: Request, env: PhotoEnv, hea
     `SELECT p.id, p.station_id, s.name AS station_name, s.operator, p.evse_compact, p.kind, p.location_id, p.part,
             s.location_id AS st_location,
             (SELECT name FROM locations l WHERE l.id = coalesce(p.location_id, s.location_id)) AS location_name, p.credit,
-            p.taken_at, p.exif_lat, p.exif_lon, p.distance_m, p.created_at, s.status AS station_status, s.source AS station_source
+            p.taken_at, p.exif_lat, p.exif_lon, p.distance_m, p.created_at, s.status AS station_status, s.source AS station_source, s.lifecycle AS station_lifecycle
        FROM photos p JOIN stations s ON s.id = p.station_id
       WHERE p.status = 'pending'${filter ? ` AND ${categorySql('p')} = ?` : ''}
       ORDER BY p.created_at

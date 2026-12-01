@@ -26,7 +26,7 @@ export async function getStation(env: Env, id: string): Promise<{ station: Stati
   const [station, points, mains, externals, own] = await env.DB.batch([
     env.DB.prepare(
       `SELECT s.id, s.code, s.opc, s.operator, s.name, s.address, s.municipality, s.region, s.lat, s.lon,
-              s.status, s.osm_ref, s.updated_at, s.source, s.codes, s.location_id,
+              s.status, s.osm_ref, s.updated_at, s.source, s.codes, s.lifecycle, s.access, s.location_id,
               (SELECT name FROM locations WHERE id = s.location_id) AS location_name,
               lp.id AS location_photo_id, lp.credit AS location_photo_credit
          FROM stations s
@@ -95,14 +95,14 @@ export async function recentPhotoStations(env: Env): Promise<RecentStation[]> {
               row_number() OVER (PARTITION BY pics.station_id ORDER BY pics.at DESC, pics.id) AS n
          FROM pics JOIN latest ON latest.station_id = pics.station_id
      )
-     SELECT r.station_id, r.id, r.credit, r.panoramax_id, s.name, s.municipality, s.source, s.status
+     SELECT r.station_id, r.id, r.credit, r.panoramax_id, s.name, s.municipality, s.source, s.status, s.lifecycle
        FROM ranked r JOIN stations s ON s.id = r.station_id
       WHERE r.n <= ${RECENT_PHOTOS}
       ORDER BY r.last DESC, r.station_id, r.n`,
   ).all<Omit<RecentStation, 'id' | 'photos'> & RecentStation['photos'][number] & { station_id: string }>();
   const stations = new Map<string, RecentStation>();
-  for (const { station_id: id, name, municipality, source, status, ...photo } of results) {
-    const s = stations.get(id) ?? { id, name, municipality, source, status, photos: [] };
+  for (const { station_id: id, name, municipality, source, status, lifecycle, ...photo } of results) {
+    const s = stations.get(id) ?? { id, name, municipality, source, status, lifecycle, photos: [] };
     s.photos.push(photo);
     stations.set(id, s);
   }
@@ -193,7 +193,7 @@ export function filterSql(f: StationFilters): { sql: string; binds: string[] } {
 }
 
 const PUBLIC = `s.status IN ${PUBLIC_SQL}`;
-const SEARCH_COLUMNS = 's.id, s.name, s.opc, s.operator, s.address, s.municipality, s.region, s.lat, s.lon, s.status, s.source';
+const SEARCH_COLUMNS = 's.id, s.name, s.opc, s.operator, s.address, s.municipality, s.region, s.lat, s.lon, s.status, s.source, s.lifecycle';
 
 // Public stations whose code, name, address, town or operator match every
 // word typed, best match first (FTS5 bm25). Reads the index entries that match

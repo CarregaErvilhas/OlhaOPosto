@@ -85,6 +85,7 @@ Stations are identified by their official NAP id (e.g. EZC-AMD-00051) and socket
 Every photo is CC BY-SA 4.0: whenever you show or link one, show its "attribution" text next to it.
 Static photo links (pictures.ocarroeletrico.com/<id>.jpg) never change; the photo behind them may.
 Stations with lifecycle "construction" (ids like OSM-w123) are being built according to OpenStreetMap and are not in the NAP yet: never present them as places to charge. They take photos, but have no sockets and no static links until they merge into their NAP station (the old id then redirects).
+Stations with lifecycle "operating" (ids like OSM-w123 too) work according to OpenStreetMap, but the NAP does not publish them: no price or live status here, and access "customers" means only for the customers of that place (a hotel, a shop). They take photos the same way and merge into their NAP station if it ever publishes them. A NAP station with inServiceOnOsm left the NAP, but OpenStreetMap still maps it as in service.
 Reading needs no sign-in. Sending photos and choosing main photos need an account (OpenStreetMap sign-in), and follow the terms at ${SITE}/condicoes.`;
 
 const LICENCE = { license: LICENSE, licenseUrl: LICENSE_URL };
@@ -573,6 +574,6 @@ async function directHit(env: McpEnv, q: string) {
   const s = found.station.station;
   return searchBody({
     id: s.id, name: s.name, opc: s.opc, operator: s.operator, address: s.address,
-    municipality: s.municipality, region: s.region, lat: s.lat, lon: s.lon, status: s.status, source: s.source,
+    municipality: s.municipality, region: s.region, lat: s.lat, lon: s.lon, status: s.status, source: s.source, lifecycle: s.lifecycle,
   });
 }

@@ -80,6 +80,8 @@ O Worker guarda a resposta 5 minutos em cada centro de dados (a do local também
 
 **Postos em construção.** Um posto que o OpenStreetMap diz estar em obra e o NAP ainda não tem (id `OSM-w…` ou `OSM-n…`, o elemento OSM) traz também `"lifecycle": "construction"`, `"codes": ["ALM-00114", "ALM-00155"]` (os códigos MOBI.E que o OSM traz, pode ser vazio); em `photos` vêm todas as fotos publicadas, porque não tem principal. Não carrega: não o apresentes como sítio para carregar. Não tem tomadas, `photo` é sempre `null` e não há link estático. Quando o NAP o publica, junta-se ao posto do NAP: as fotos passam para lá e o id antigo responde `301`. Na pesquisa (`GET /stations?q=` e `?lat=&lon=`) também vêm com `lifecycle`; o `has_photo=false` deixa-os de fora.
 
+**Postos só no OSM.** Um posto que o OpenStreetMap dá como ao serviço e o NAP não publica vem da mesma forma, com `"lifecycle": "operating"` e `"access"` (`yes`, ou `customers`: só para clientes do local, como um hotel). Carrega, segundo o OSM, mas não há preço nem estado ao vivo. Os `codes`, quando há, são o código MOBI.E que o NAP deixou de publicar. Um posto do NAP que saiu do NAP e que o OSM ainda dá como ao serviço traz `"inServiceOnOsm": true`.
+
 ### `GET /stations/{id}/comments`
 
 Os comentários publicados de um posto, o mais recente primeiro. `limit` de 1 a 50 (por omissão 20). Escrevem-se na página do posto, não pela API.

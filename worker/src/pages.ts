@@ -4,7 +4,7 @@
 // operators): it only reaches the markup through esc(). That text is
 // Portuguese whatever the page language, and English pages mark it as such
 // (lang="pt-PT") so screen readers read it with the right voice.
-import { MAX_QUERY, underConstruction, type EvseMatch, type ExternalPhoto, type MainPhotos, type OwnPhoto, type PointRow, type RecentStation, type SearchRow, type StationRow } from './types.ts';
+import { MAX_QUERY, fromOsm, goneButInService, osmInService, type EvseMatch, type ExternalPhoto, type MainPhotos, type OwnPhoto, type PointRow, type RecentStation, type SearchRow, type StationRow } from './types.ts';
 import type { AlertCounts, AlertKind } from './alerts.ts';
 import { MEDALS, POINTS, SAME_TARGET_DAYS, type Medal, type RankingRow } from './points.ts';
 
@@ -112,6 +112,12 @@ const T = {
     buildingNotice: 'Em construção segundo o OpenStreetMap: ainda não está no NAP e pode ainda não carregar. As fotos aprovadas ficam aqui e passam para o posto do NAP quando ele aparecer. Até lá não há link estático nem tomadas.',
     buildingGoneNotice: 'Este posto saiu da lista de obras que vem do OpenStreetMap, e não se juntou a nenhum posto do NAP. Pode já ter aberto, a obra pode ter parado, ou o mapa mudou. Fica aqui com as fotos que tiver.',
     buildingCodes: 'Códigos MOBI.E no OSM:',
+    osmOnly: 'Ao serviço, só no OSM',
+    osmOnlyGone: 'Saiu do OSM',
+    osmOnlyNotice: 'Ao serviço segundo o OpenStreetMap, mas o NAP não o publica: aqui não há preço nem estado ao vivo. As fotos aprovadas ficam aqui e passam para o posto do NAP se ele aparecer. Até lá não há link estático nem tomadas.',
+    osmOnlyCustomers: 'Segundo o OpenStreetMap, é só para os clientes do local (hotel, loja, restaurante).',
+    osmOnlyGoneNotice: 'Este posto saiu do OpenStreetMap, ou deixou de estar marcado como ao serviço, e não se juntou a nenhum posto do NAP. Pode ter fechado, ou o mapa mudou. Fica aqui com as fotos que tiver.',
+    goneInServiceNotice: 'Este posto deixou de aparecer no NAP, mas o OpenStreetMap ainda o dá como ao serviço. Fica aqui com as fotos que tiver.',
     ownHeading: 'Fotos enviadas',
     moreHeading: 'Outras fotos',
     sendMore: 'Enviar outra foto',
@@ -288,6 +294,12 @@ const T = {
     buildingNotice: 'Under construction according to OpenStreetMap: not in the NAP yet, and it may not charge yet. Approved photos stay here and move to the NAP station when it shows up. Until then there is no static link and no sockets.',
     buildingGoneNotice: 'This station left the list of building sites that comes from OpenStreetMap, and did not merge into any NAP station. It may have opened, the works may have stopped, or the map changed. It stays here with any photos it has.',
     buildingCodes: 'MOBI.E codes in OSM:',
+    osmOnly: 'In service, only on OSM',
+    osmOnlyGone: 'Off OSM',
+    osmOnlyNotice: 'In service according to OpenStreetMap, but the NAP does not publish it: there is no price or live status here. Approved photos stay here and move to the NAP station if it shows up. Until then there is no static link and no sockets.',
+    osmOnlyCustomers: 'According to OpenStreetMap, it is only for the customers of the place (a hotel, a shop, a restaurant).',
+    osmOnlyGoneNotice: 'This station left OpenStreetMap, or is no longer marked as in service, and did not merge into any NAP station. It may have closed, or the map changed. It stays here with any photos it has.',
+    goneInServiceNotice: 'This station no longer appears in the NAP, but OpenStreetMap still maps it as in service. It stays here with any photos it has.',
     ownHeading: 'Photos sent',
     moreHeading: 'More photos',
     sendMore: 'Send another photo',
@@ -724,13 +736,25 @@ function ownGallery(lang: Lang, stationId: string, photos: OwnPhoto[], heading =
     </section>`;
 }
 
+// The chip and notice of a station only OSM has: being built, or in service
+// without the NAP; and whether OSM still lists it (missing_from_osm).
+type OsmText = { building: string; buildingGone: string; buildingNotice: string; buildingGoneNotice: string;
+  osmOnly: string; osmOnlyGone: string; osmOnlyNotice: string; osmOnlyGoneNotice: string };
+const osmChip = (t: OsmText, s: { source?: string | null; status: string; lifecycle?: string | null }) => osmInService(s)
+  ? (s.status === 'missing_from_osm' ? t.osmOnlyGone : t.osmOnly)
+  : (s.status === 'missing_from_osm' ? t.buildingGone : t.building);
+const osmNotice = (t: OsmText, s: { source?: string | null; status: string; lifecycle?: string | null }) => osmInService(s)
+  ? (s.status === 'missing_from_osm' ? t.osmOnlyGoneNotice : t.osmOnlyNotice)
+  : (s.status === 'missing_from_osm' ? t.buildingGoneNotice : t.buildingNotice);
+
 export function stationPage(
   lang: Lang, s: StationRow, points: PointRow[], mains: MainPhotos = {}, externals: ExternalPhoto[] = [], own: OwnPhoto[] = [],
   // The comments section, already rendered (src/comments.ts); empty for a station under construction.
   comments = '',
 ): string {
   const t = T[lang];
-  const building = underConstruction(s);
+  // A station only OSM has: no sockets, its photos as a gallery.
+  const building = fromOsm(s);
   const missing = s.status === 'missing_from_nap';
   const main = mains[s.id];
   // Rating plates have their own gallery; the rest are photos of the station or a socket.
@@ -787,13 +811,13 @@ export function stationPage(
   </div>
   <div class="chips">
     ${building
-      ? `<span class="chip warn">${s.status === 'missing_from_osm' ? t.buildingGone : t.building}</span>`
+      ? `<span class="chip warn">${osmChip(t, s)}</span>`
       : missing ? `<span class="chip warn">${t.outNap}</span>` : `<span class="chip ok">${t.inNap}</span>`}
     ${building ? '' : `<span class="chip">${t.sockets(points.length)}</span>`}
     <span class="chip${main || pics.length ? ' ok' : ''}">${main || pics.length ? t.hasPhoto : t.noPhotos}</span>
   </div>
 </div>
-${missing ? `<p class="notice">${t.missingNotice}</p>\n` : ''}${building ? `<p class="notice">${s.status === 'missing_from_osm' ? t.buildingGoneNotice : t.buildingNotice}</p>\n` : ''}${building && s.codes ? `<p>${t.buildingCodes} ${s.codes.split(' ').map((c) => `<code>${esc(c)}</code>`).join(', ')}</p>\n` : ''}<div class="columns">
+${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t.missingNotice}</p>\n` : ''}${building ? `<p class="notice">${osmNotice(t, s)}</p>\n` : ''}${osmInService(s) && s.access === 'customers' && s.status === 'active' ? `<p>${t.osmOnlyCustomers}</p>\n` : ''}${building && s.codes ? `<p>${t.buildingCodes} ${s.codes.split(' ').map((c) => `<code>${esc(c)}</code>`).join(', ')}</p>\n` : ''}<div class="columns">
   <section class="photos">
     <h2 class="sr-only">${t.photosHeading}</h2>
     ${building && pics.length ? ownGallery(lang, s.id, pics) : main
@@ -1012,8 +1036,8 @@ function recentList(lang: Lang, stations: RecentStation[]): string {
 ${stations.map((s) => {
     const line = [s.name, s.municipality].filter(Boolean).join(' · ');
     const authors = [...new Set(s.photos.map((p) => p.credit ?? BRAND))];
-    const chip = underConstruction(s)
-      ? ` <span class="chip warn">${s.status === 'missing_from_osm' ? t.buildingGone : t.building}</span>`
+    const chip = fromOsm(s)
+      ? ` <span class="chip warn">${osmChip(t, s)}</span>`
       : s.status === 'missing_from_nap' ? ` <span class="chip warn">${t.outNap}</span>` : '';
     return `<li>
   <a class="mono" href="${stationPath(lang, s.id)}">${esc(s.id)}</a>${chip}
@@ -1052,7 +1076,7 @@ function resultItem(lang: Lang, r: SearchRow): string {
   return `<li class="result">
     <a class="mono" href="${stationPath(lang, r.id)}">${esc(r.id)}</a>
     ${line ? `<div>${nap(lang, line)}</div>` : ''}
-    <div class="meta">${r.operator ? nap(lang, r.operator) : t.unknownOperator}${r.status === 'missing_from_nap' ? ` · ${t.outNap}` : ''}${underConstruction(r) ? ` · ${r.status === 'missing_from_osm' ? t.buildingGone : t.building}` : ''}</div>
+    <div class="meta">${r.operator ? nap(lang, r.operator) : t.unknownOperator}${r.status === 'missing_from_nap' ? ` · ${t.outNap}` : ''}${fromOsm(r) ? ` · ${osmChip(t, r)}` : ''}</div>
   </li>`;
 }
 

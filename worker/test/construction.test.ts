@@ -225,3 +225,36 @@ test('constructionSql: lifecycle, charge_points and the NAP flag on the real sch
   assert.throws(() => db.sql.exec(`UPDATE stations SET access = 'private' WHERE id = 'OSM-w1'`));
   assert.throws(() => db.sql.exec(`UPDATE stations SET lifecycle = 'planned' WHERE id = 'OSM-w1'`));
 });
+
+test('several NAP stations on the charge_points: no automatic merge, even when a code singles one out', () => {
+  const [a] = toConstructionRows([operating('OSM-w1', { codes: ['CNT-00001'], osm: { element: 'way/1', stalls: ['node/11', 'node/12'] } })]);
+  const nap = [napAt('CNT-1', 'node/11', 'CNT-00001'), napAt('CNT-2', 'node/12', 'CNT-00002')];
+  assert.deepEqual(diffConstruction([a], [current(a)], nap).merges, []);
+});
+
+test('the merge reads the feed over what D1 stored: a charge_point OSM dropped does not merge', () => {
+  const [stored] = toConstructionRows([operating('OSM-w1', { osm: { element: 'way/1', stalls: ['node/12'] } })]);
+  const [now] = toConstructionRows([operating('OSM-w1', { osm: { element: 'way/1', stalls: [] } })]);
+  const nap = [napAt('CNT-1', 'node/12', 'X')];
+  assert.deepEqual(diffConstruction([now], [current(stored)], nap).merges, []);
+  // Gone from the feed: what D1 stored is all there is.
+  assert.deepEqual(diffConstruction([], [current(stored)], nap).merges, [{ from: 'OSM-w1', to: 'CNT-1' }]);
+});
+
+test('a stored station that opens as a NAP station gone from the NAP merges into it', () => {
+  const [built] = toConstructionRows([planned('OSM-n1', { codes: ['PTL-00007'] })]);
+  const [opened] = toConstructionRows([operating('OSM-n1', { codes: ['PTL-00007'] })]);
+  const d = diffConstruction([opened], [current(built)], [napAt('HRZ-PTL-00007', null, 'PTL-00007', 'missing_from_nap')]);
+  assert.deepEqual(d.merges, [{ from: 'OSM-n1', to: 'HRZ-PTL-00007' }]);
+  assert.deepEqual(d.upsert, []);
+  assert.deepEqual(d.missing, []);
+  assert.deepEqual(d.napInService, ['HRZ-PTL-00007']);
+});
+
+test('the guard refuses to clear over half of ten or more in-service flags', () => {
+  const nap = Array.from({ length: 10 }, (_, i) => ({ ...napAt(`X-${i}`, null, null, 'missing_from_nap'), lifecycle: 'operating' }));
+  const d = diffConstruction([], [], nap);
+  assert.equal(d.napCleared?.length, 10);
+  assert.match(checkConstructionMissing(d, [], 10) ?? '', /refusing: 10 of 10 NAP stations/);
+  assert.equal(checkConstructionMissing(d, [], 30), null);
+});

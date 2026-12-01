@@ -106,7 +106,7 @@ d1(target, (db) => {
       `, +/~${cd.upsert.length} missing ${cd.missing.length} merges ${cd.merges.length}` +
       (cd.merges.length ? ` (${cd.merges.map((m) => `${m.from}->${m.to}`).join(', ')})` : '') +
       ` | NAP stations gone but in service on OSM: +${cd.napInService?.length ?? 0} -${cd.napCleared?.length ?? 0}`);
-  const cRefusal = checkConstructionMissing(cd, osmCurrent);
+  const cRefusal = checkConstructionMissing(cd, osmCurrent, flagged.size);
   if (cRefusal && !values['allow-mass-missing']) throw new Error(cRefusal);
 
   // External photos (references to Panoramax and Commons, never copies). Ours

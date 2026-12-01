@@ -157,22 +157,26 @@ export function diffConstruction(
   // its charge_points (most Continente NAP stations are matched to one).
   const hitsOf = (m: Map<string, NapRow[]>, c: { osm_ref: string | null; osm_stalls?: string | null }) =>
     [...new Set(osmElements(c).flatMap((e) => m.get(e) ?? []))];
-  // The NAP station this one merges into on its own, if exactly one matches:
-  // a shop whose charge_points are several NAP stations is a moderator's call
-  // (src/aliases.ts suggests one).
+  // The NAP station this one merges into on its own: exactly one matches by
+  // element, and the codes agree. A shop whose charge_points are several NAP
+  // stations is a moderator's call (src/aliases.ts suggests one), even when a
+  // code would single one out: the photos may be of any of them.
   const target = (c: { osm_ref: string | null; codes: string | null; osm_stalls?: string | null }): string | null => {
-    const hits = hitsOf(byElement, c).filter((n) => autoMerge(c, n));
-    return hits.length === 1 ? hits[0].id : null;
+    const hits = hitsOf(byElement, c);
+    return hits.length === 1 && autoMerge(c, hits[0]) ? hits[0].id : null;
   };
 
   const cur = new Map(current.filter((c) => c.source === 'osm').map((c) => [c.id, c]));
+  // What this feed says about a station, over what D1 stored: a charge_point
+  // or code OSM no longer has must not merge it.
+  const fresh = new Map((rows ?? []).map((r) => [r.id, r]));
   const merging = new Set<string>();
   // Every station from OSM in D1, also the ones the feed dropped: the NAP and
   // OSM change at their own pace, so the merge cannot wait to see both in the
   // same run.
   for (const c of cur.values()) {
     if (c.status === 'merged') continue;
-    const to = target(c);
+    const to = target(fresh.get(c.id) ?? c);
     if (to) {
       d.merges.push({ from: c.id, to });
       merging.add(c.id);
@@ -205,6 +209,13 @@ export function diffConstruction(
       continue;
     }
     if (c.status === 'merged' || merging.has(c.id)) continue;
+    // A stored one (built here, then opened) that is a NAP station gone from
+    // the NAP: one page, the NAP one, with its photos and an alias.
+    if (twin) {
+      d.merges.push({ from: c.id, to: twin.id });
+      merging.add(c.id);
+      continue;
+    }
     if (c.status !== 'active' || changed(r, c)) d.upsert.push(r);
   }
   for (const c of cur.values()) {
@@ -220,12 +231,17 @@ export function diffConstruction(
 
 // Guard against a broken `planned` or `operating` array marking every
 // station from OSM as gone: refuse over half of a real set.
-export function checkConstructionMissing(d: ConstructionDiff, current: CurrentRow[]): string | null {
+// The same for the NAP stations flagged as still in service on OSM
+// (`flagged`, how many D1 has): a cut `operating` array would clear them all.
+export function checkConstructionMissing(d: ConstructionDiff, current: CurrentRow[], flagged = 0): string | null {
   const active = current.filter((c) => c.source === 'osm' && c.status === 'active').length;
-  return active >= 10 && d.missing.length > active / 2
-    ? `refusing: ${d.missing.length} of ${active} stations from OSM would become missing_from_osm. ` +
-      'Check the feed; rerun with --allow-mass-missing if it is right.'
-    : null;
+  const cleared = d.napCleared?.length ?? 0;
+  const what = active >= 10 && d.missing.length > active / 2
+    ? `${d.missing.length} of ${active} stations from OSM would become missing_from_osm`
+    : flagged >= 10 && cleared > flagged / 2
+      ? `${cleared} of ${flagged} NAP stations would lose their in-service-on-OSM flag`
+      : null;
+  return what ? `refusing: ${what}. Check the feed; rerun with --allow-mass-missing if it is right.` : null;
 }
 
 const ROWS_PER_INSERT = 100;

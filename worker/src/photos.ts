@@ -323,12 +323,15 @@ export async function submitPhoto(
     ? Math.round(distanceM(meta.exif_lat, meta.exif_lon, target.lat, target.lon))
     : null;
   const evse = meta.target === meta.station ? null : meta.target;
-  // Trusted accounts publish directly when the station is active and the photo
-  // was taken on site. Otherwise it goes to the moderation queue.
-  const autoApprove = user.role === 'trusted'
+  // Moderators and admins publish directly: in the queue they would approve
+  // their own photo anyway, and phones often strip the GPS on sharing. Trusted
+  // accounts publish directly when the station is active and the photo was
+  // taken on site. Everything else goes to the moderation queue.
+  const staff = user.role === 'moderator' || user.role === 'admin';
+  const autoApprove = staff || (user.role === 'trusted'
     && target.status === 'active'
     && distance !== null
-    && distance <= FAR_M;
+    && distance <= FAR_M);
   // The first write. When D1 refuses it (the daily write limit of the Free
   // plan, an outage) nothing exists yet in staging or Panoramax: say so with
   // its own code instead of a bare 500, so the sender knows to retry later.

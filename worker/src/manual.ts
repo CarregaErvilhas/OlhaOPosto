@@ -113,7 +113,7 @@ ${toc('Índice', PT_TOC)}
 <li>Confirma a categoria e, se for preciso, corrige-a (<a href="#corrigir">abaixo</a>).</li>
 <li>Carrega em «Aprovar» (ou «Mudar para … e aprovar», se mudaste alguma coisa).</li>
 </ol>
-<p>O que acontece: a foto fica pública no Panoramax, o autor ganha os pontos e, se o alvo não tinha foto principal, a foto passa a principal. A mensagem diz «Foto aprovada e publicada como foto principal: o link estático já a mostra.» As tuas próprias fotos também vão para a fila: só as contas «de confiança» publicam sem moderação (e só com GPS a ${FAR_M} m ou menos de um posto ativo).</p>
+<p>O que acontece: a foto fica pública no Panoramax, o autor ganha os pontos e, se o alvo não tinha foto principal, a foto passa a principal. A mensagem diz «Foto aprovada e publicada como foto principal: o link estático já a mostra.» As fotos de moderadores e administradores publicam-se logo, sem passar pela fila. As contas «de confiança» também, mas só com GPS a ${FAR_M} m ou menos de um posto ativo.</p>
 <p>«Esta foto já foi decidida por outra pessoa.» quer dizer que outro moderador chegou primeiro: nada a fazer.</p>
 
 <h2 id="recusar">Como se recusa uma foto</h2>
@@ -256,7 +256,7 @@ ${reasons('pt')}
 <ul>
 <li><strong>contribuidor:</strong> o papel de uma conta nova; as fotos passam pela moderação.</li>
 <li><strong>de confiança:</strong> as fotos com GPS a ${FAR_M} m ou menos de um posto ativo publicam-se sem moderação.</li>
-<li><strong>moderador:</strong> tudo o que está neste manual.</li>
+<li><strong>moderador:</strong> tudo o que está neste manual; as fotos publicam-se sem moderação.</li>
 <li><strong>administrador:</strong> o mesmo, e também nomear moderadores e administradores.</li>
 </ul>
 <ol>
@@ -327,7 +327,7 @@ ${toc('Contents', EN_TOC)}
 <li>Check the category and, if needed, fix it (<a href="#fix">below</a>).</li>
 <li>Press “Approve” (or “Change to … and approve”, if you changed something).</li>
 </ol>
-<p>What happens: the photo becomes public on Panoramax, the author gets the points and, if the target had no main photo, the photo becomes its main photo. The message says “Photo approved and published as the main photo: the static link shows it now.” Your own photos go to the queue too: only “trusted” accounts publish without moderation (and only with GPS ${FAR_M} m or less from an active station).</p>
+<p>What happens: the photo becomes public on Panoramax, the author gets the points and, if the target had no main photo, the photo becomes its main photo. The message says “Photo approved and published as the main photo: the static link shows it now.” Photos from moderators and admins are published at once, without the queue. So are “trusted” accounts’ photos, but only with GPS ${FAR_M} m or less from an active station.</p>
 <p>“Someone else already decided on this photo.” means another moderator got there first: nothing to do.</p>
 
 <h2 id="reject">How to reject a photo</h2>
@@ -470,7 +470,7 @@ ${reasons('en')}
 <ul>
 <li><strong>contributor:</strong> a new account’s role; photos are moderated.</li>
 <li><strong>trusted:</strong> photos with GPS ${FAR_M} m or less from an active station are published without moderation.</li>
-<li><strong>moderator:</strong> everything in this manual.</li>
+<li><strong>moderator:</strong> everything in this manual; photos are published without moderation.</li>
 <li><strong>administrator:</strong> the same, and also appointing moderators and admins.</li>
 </ul>
 <ol>

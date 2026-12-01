@@ -384,7 +384,7 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
     description: 'Send a photo of a station or one of its sockets, as the signed-in account (needs photos:write). '
       + 'The photo must already be clean: faces and number plates blurred, every metadata block removed (EXIF, XMP, ICC), '
       + 'and given in three sizes of the same picture. It is published under CC BY-SA 4.0 with the account\'s display name '
-      + 'as the credit, after moderation (trusted accounts publish directly when taken within 300 m). '
+      + 'as the credit, after moderation (moderators and admins publish directly; trusted accounts when taken within 300 m). '
       + 'The GPS position is only for moderation and never published.',
     inputSchema: z.object({
       station: z.string().regex(STATION_ID).describe('Station id (EZC-AMD-00051).'),

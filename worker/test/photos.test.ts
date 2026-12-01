@@ -114,7 +114,7 @@ function fakes(opts: { readOnly?: boolean; count?: number; panoramax?: number; r
           return { token_id: 't1', scopes: 'photos:write', last_used_at: NOW.toISOString(), id: 'u1', name: 'Ana', role: opts.role ?? 'contributor' } as T;
         }
         if (sql.includes('FROM sessions')) return { id: 'u1', name: 'Ana', role: opts.role ?? 'contributor' } as T;
-        if (sql.includes('FROM stations')) return (args[0] === 'EZC-AMD-00051' ? { lat: 38.78791, lon: -9.226767 } : null) as T;
+        if (sql.includes('FROM stations')) return (args[0] === 'EZC-AMD-00051' ? { lat: 38.78791, lon: -9.226767, status: 'active' } : null) as T;
         if (sql.includes('FROM evses')) return (opts.socket === false ? null : { evse_id: 'PT*EZC*E*AMD*00051*1' }) as T;
         if (sql.includes('COUNT(*)')) return { n: opts.count ?? 0 } as T;
         return null;
@@ -210,6 +210,21 @@ test('submitPhoto: a good upload lands in Panoramax, staging and D1', async () =
     'POST /api/upload_sets', 'POST /api/upload_sets/set-1/files', 'POST /api/upload_sets/set-1/complete',
   ]);
   assert.equal(f.licenseSet, 1);
+});
+
+test('submitPhoto: moderators and admins publish at once, even without GPS; trusted only on site', async () => {
+  const noGps = { ...goodMeta, exif_lat: null, exif_lon: null };
+  for (const role of ['moderator', 'admin']) {
+    const f = fakes({ role });
+    const { status, body } = await run(f, upload({ meta: noGps }));
+    assert.equal(status, 201, role);
+    assert.equal(body.status, 'published', role);
+    assert.equal(f.rows.get(body.id as string)!.status, 'published', role);
+  }
+  for (const [role, meta, want] of [['trusted', goodMeta, 'published'], ['trusted', noGps, 'pending'], ['contributor', goodMeta, 'pending']] as const) {
+    const { body } = await run(fakes({ role }), upload({ meta }));
+    assert.equal(body.status, want, role);
+  }
 });
 
 test('submitPhoto: a photo of the station in general has no socket', async () => {

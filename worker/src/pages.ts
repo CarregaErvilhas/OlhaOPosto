@@ -622,7 +622,7 @@ function copyRow(id: string, base: string, label: string): string {
 }
 
 // Text to copy as it is (no size suffix: no data-base).
-function tagRow(id: string, text: string, label: string): string {
+export function tagRow(id: string, text: string, label: string): string {
   return `<div class="copy-row">
           <code id="${esc(id)}">${esc(text)}</code>
           <button type="button" class="copy" data-target="${esc(id)}" aria-label="${esc(label)}">${ICON_COPY}${ICON_CHECK}</button>

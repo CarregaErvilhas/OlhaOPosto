@@ -3,7 +3,7 @@
 // scripts/import-stations.ts. A location is read only here: the page
 // /locais/{id} (/en/locations/{id}), GET /api/v1/locations/{id} and the MCP
 // tool get_location share getLocation and locationBody.
-import { BRAND, NAP_DASHBOARD, PANORAMAX_URL, PICTURES, SITE, esc, layout, nap, photoList, photoPath, shownPicture, stationPath, uploadPath, type Lang } from './pages.ts';
+import { BRAND, NAP_DASHBOARD, PANORAMAX_URL, PICTURES, SITE, esc, layout, nap, osmEditUrl, photoList, photoPath, shownPicture, stationPath, tagRow, uploadPath, type Lang } from './pages.ts';
 import { PARTS, PART_NAME, isPart } from './categories.ts';
 import { isPublic } from './types.ts';
 
@@ -232,6 +232,11 @@ const L = {
     noOverview: 'Ainda não há uma vista geral deste local.', send: 'Enviar uma foto do local',
     find: 'Como encontrar os carregadores', missing: 'Fotos que faltam:',
     moderate: 'Moderar as fotos deste local',
+    osmAddTitle: 'Acrescentar a vista geral ao OSM',
+    osmAddIntro: 'Copia a etiqueta e cola-a na área do local, no editor. À mão: não há bots nem edições automáticas.',
+    osmTag: 'Etiqueta', copyTag: 'Copiar etiqueta', copied: 'Etiqueta copiada.',
+    copyFailed: 'Não deu para copiar. A etiqueta está selecionada: copia-a à mão.',
+    osmEditElement: 'Abrir a área no editor iD', osmEditPlace: 'Abrir o sítio no editor iD',
   },
   en: {
     hub: 'Hub', area: 'Charging station', dissolved: 'No longer a location',
@@ -252,6 +257,11 @@ const L = {
     noOverview: 'There is no overview of this location yet.', send: 'Send a photo of the location',
     find: 'How to find the chargers', missing: 'Photos still missing:',
     moderate: 'Moderate the photos of this location',
+    osmAddTitle: 'Add the overview to OSM',
+    osmAddIntro: 'Copy the tag and paste it on the location’s area in the editor. By hand: no bots and no automatic edits.',
+    osmTag: 'Tag', copyTag: 'Copy tag', copied: 'Tag copied.',
+    copyFailed: 'Could not copy. The tag is selected: copy it by hand.',
+    osmEditElement: 'Open the area in the iD editor', osmEditPlace: 'Open the place in the iD editor',
   },
 };
 
@@ -322,6 +332,19 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
   const osm = l.osm_element && OSM_ELEMENT.test(l.osm_element)
     ? `<a target="_blank" rel="noopener" href="https://www.openstreetmap.org/${esc(l.osm_element)}">${t.osmView}</a>`
     : `<a target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${l.lat}&amp;mlon=${l.lon}#map=18/${l.lat}/${l.lon}">${t.osmView}</a>`;
+  // The overview's tag for the location's own element (the area, not a
+  // station), by hand, as on a station page. Not for a dissolved location:
+  // its area is no longer one.
+  const edit = osmEditUrl({ evse_compact: null, osm_ref: l.osm_element, lat: l.lat, lon: l.lon });
+  const osmAdd = f.main?.panoramax_id && l.status === 'active'
+    ? `
+      <h3>${t.osmAddTitle}</h3>
+      <p>${t.osmAddIntro}</p>
+      <div class="label">${t.osmTag}</div>
+      ${tagRow('osm-tag', `panoramax=${f.main.panoramax_id}`, t.copyTag)}
+      <p id="copy-status" class="sr-only" role="status" data-copied="${esc(t.copied)}" data-failed="${esc(t.copyFailed)}"></p>
+      <p><a class="button" target="_blank" rel="noopener" href="${esc(edit.url)}">${edit.element ? t.osmEditElement : t.osmEditPlace}</a></p>`
+    : '';
   const first = f.stations.find((s) => s.code && s.status === 'active');
   // The overview (static link), the other photos, and a way to send one: the
   // upload page offers «Local» for any station of the location.
@@ -388,7 +411,7 @@ ${l.status === 'dissolved' ? dissolvedNotice(lang, f) : ''}<div class="columns">
     <section class="card">
       <h2>${t.osmTitle}</h2>
       ${l.osm_element ? `<p><code>${esc(l.osm_element)}</code></p>` : ''}
-      ${osm}
+      ${osm}${osmAdd}
     </section>
     ${first ? `<section class="card">
       <ul class="also" role="list"><li><a target="_blank" rel="noopener" href="${NAP_DASHBOARD}/?q=${encodeURIComponent(l.name ?? first.code ?? '')}">${t.alsoNap}</a></li></ul>

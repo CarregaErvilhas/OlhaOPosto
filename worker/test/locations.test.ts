@@ -297,6 +297,32 @@ test('a hub brings its station areas\' photos; a location page previews its over
   assert.match(await (await get(db, '/locais/HUB-w100')).text(), /og:image" content="https:\/\/olhaoposto\.ocarroeletrico\.com\/icon-512\.png"/);
 });
 
+test('the overview\'s OSM tag goes on the location\'s area, not on a station', async () => {
+  const db = world();
+  importInto(db);
+  const PHOTO = '00000000-0000-4000-8000-000000000006';
+  db.sql.exec(`UPDATE stations SET osm_ref = 'node/1' WHERE id = 'EDP-LSB-00001';
+    INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('ana', 2, 'Ana', 'contributor', 'x', 'x');
+    INSERT INTO photos (id, station_id, location_id, part, uploader_id, panoramax_set, panoramax_id, credit, status, created_at, approved_at) VALUES
+      ('${PHOTO}', 'EDP-LSB-00001', 'EST-w200', 'overview', 'ana', 's', 'pano-loc', 'Ana', 'published', 'x', '2');`);
+  // No main photo yet: no tag.
+  assert.doesNotMatch(await (await get(db, '/locais/EST-w200')).text(), /panoramax=/);
+  db.sql.exec(`INSERT INTO selections (target, station_id, photo_id, chosen_at, published_at) VALUES ('EST-w200', 'EDP-LSB-00001', '${PHOTO}', 'x', 'x');`);
+  const page = await (await get(db, '/locais/EST-w200')).text();
+  assert.match(page, /<code id="osm-tag">panoramax=pano-loc<\/code>/);
+  assert.match(page, /id="copy-status"/);
+  assert.match(page, /href="https:\/\/www\.openstreetmap\.org\/edit\?editor=id&amp;way=200">Abrir a área no editor iD/);
+  // The credit page of the same photo: the area's element, never the station's node.
+  const credit = await (await get(db, `/p/${PHOTO}`)).text();
+  assert.match(credit, /panoramax=pano-loc/);
+  assert.match(credit, /edit\?editor=id&amp;way=200/);
+  assert.doesNotMatch(credit, /node=1/);
+  // A dissolved location: no tag to add.
+  importInto(db, feed([], []));
+  assert.doesNotMatch(await (await get(db, '/locais/EST-w200')).text(), /id="osm-tag"/);
+  assert.doesNotMatch(await (await get(db, `/p/${PHOTO}`)).text(), /id="osm-tag"/);
+});
+
 test('a station says where it is; unknown and malformed ids are 404', async () => {
   const db = world();
   importInto(db);

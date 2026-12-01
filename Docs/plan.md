@@ -95,4 +95,4 @@ Orçamento: **10 €/mês** no total.
 - [ ] Conversa com a comunidade OSM Portugal (bot `OlhaOPosto_bot` e, se fizer sentido, o nome).
 - [ ] Convenção do MapComplete para várias fotos no mesmo elemento (`panoramax:1=`?).
 - [ ] Fotos externas e links estáticos: rever a opção B (em uso) contra a A (*Publicação dos links estáticos*) ou outras alternativas.
-- [ ] Os mosaicos do mapa vêm do `tile.openstreetmap.org`, cuja política de uso aceita sites pequenos com atribuição. Se o uso crescer, passar para um fornecedor próprio ou mosaicos servidos por nós.
+- [ ] Os mosaicos do mapa vêm do `tile.openstreetmap.org`, cuja política de uso aceita sites pequenos com atribuição. Se o uso crescer, passar para um fornecedor próprio ou mosaicos servidos por nós. O mesmo para a pesquisa de moradas no mapa, que usa o Nominatim público (no máximo um pedido por segundo, só ao submeter): se crescer, um proxy no Worker com Cache API ou outro geocodificador.

@@ -316,7 +316,7 @@ a.button { display: inline-flex; align-items: center; text-decoration: none; }
 .upload-page h1 { font-size: 1.875rem; margin: 0 0 8px; }
 .upload { display: flex; flex-direction: column; gap: 16px; accent-color: var(--accent); }
 .upload h3 { font-size: 1rem; margin: 16px 0 4px; }
-label[for="photo"], .station-search label { font-weight: 600; }
+label[for="photo"], .station-search label, .place-search label { font-weight: 600; }
 .upload input[type="file"] { display: block; margin: 6px 0; font: inherit; font-size: max(1rem, 1em); max-width: 100%; }
 /* Drag and drop: the zone only shows where there is a mouse to drag with. */
 .drop-hint { display: none; }
@@ -336,13 +336,13 @@ label[for="photo"], .station-search label { font-weight: 600; }
 /* Live regions stay in the page when empty, or a screen reader may miss the first message. */
 .status:empty { margin: 0; }
 .status { margin: 8px 0 0; font-size: 0.9375rem; }
-.station-search { margin-top: 16px; }
-.station-search label { display: block; margin-bottom: 6px; }
-.station-search input {
+.station-search, .place-search { margin-top: 16px; }
+.station-search label, .place-search label { display: block; margin-bottom: 6px; }
+.station-search input, .place-search input {
   flex: 1 1 14rem; min-width: 0; min-height: 48px; padding: 10px 14px; font: inherit; font-size: max(1rem, 1em);
   color: var(--text); background: var(--surface); border: 1px solid var(--control); border-radius: 10px;
 }
-.station-search .hint { margin-top: 6px; }
+.station-search .hint, .place-search .hint { margin-top: 6px; }
 .choices { display: flex; flex-direction: column; gap: 6px; }
 .choice {
   display: flex; gap: 10px; align-items: center; min-height: 48px; padding: 8px 12px; cursor: pointer;

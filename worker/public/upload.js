@@ -4,12 +4,14 @@
 // Everything that touches the photo runs on the device; the only requests
 // are station lookups on our own API, with the GPS rounded to about 100 m
 // first (the Worker logs keep the URL), and, only if the person opens it,
-// the map tiles from OpenStreetMap. When uploads are open (canSend), the
+// the map tiles from OpenStreetMap and, if they search an address on the
+// map, Nominatim. When uploads are open (canSend), the
 // prepared files go to POST /api/v1/photos, which checks them again;
 // otherwise the page stops at the prepared files.
 import { isCleanJpeg, readExif, stripMetadata } from './jpeg.js';
 import { isHeic, readHeicExif } from './heif.js';
 import { groupCodes, operatorCounts } from './codes.js';
+import { parseCoords } from './coords.js';
 import { addPhotos, opensAdded, removePhoto } from './queue.js';
 
 const MAX_BYTES = 40 * 1024 * 1024;
@@ -901,6 +903,9 @@ function init(form, M) {
   let map = null;
   let markers = null;
   let mapLookup = 0;
+  // Set by the place search, shown once in front of the next map status.
+  let placeNote = '';
+  const sayMap = (text) => { say(mapStatus, placeNote ? `${placeNote} ${text}` : text); placeNote = ''; };
 
   function loadLeaflet() {
     if (window.L) return Promise.resolve(window.L);
@@ -943,7 +948,7 @@ function init(form, M) {
     const mine = ++mapLookup;
     if (map.getZoom() < MAP_MIN_ZOOM) {
       markers.clearLayers();
-      return say(mapStatus, M.mapZoom);
+      return sayMap(M.mapZoom);
     }
     const c = map.getCenter();
     const b = map.getBounds();
@@ -954,7 +959,7 @@ function init(form, M) {
     try {
       body = await api(path);
     } catch {
-      if (mine === mapLookup) say(mapStatus, M.failed);
+      if (mine === mapLookup) sayMap(M.failed);
       return;
     }
     if (mine !== mapLookup) return;
@@ -966,8 +971,63 @@ function init(form, M) {
       m.on('click', () => preset(s.id, M.preset));
       markers.addLayer(m);
     }
-    say(mapStatus, fill(M.mapStations, { n: rows.length }));
+    sayMap(fill(M.mapStations, { n: rows.length }));
   }
+
+  // Place search: coordinates are read here; anything else goes to
+  // Nominatim, only on submit (never per keystroke), at most once a second,
+  // limited to Portugal, as its usage policy asks. The browser identifies the
+  // site with the Referer (origin only); the tiles keep the OSM attribution.
+  const placeInput = $('place-q');
+  const placeGo = $('place-go');
+  let lastPlaceAt = 0;
+  // Each search, coordinates included, supersedes the ones before it.
+  let placeGen = 0;
+  async function goToPlace() {
+    if (!map) return;
+    map.invalidateSize();
+    const q = placeInput.value.trim();
+    const gen = ++placeGen;
+    placeGo.disabled = false;
+    if (!q) return say(mapStatus, M.placeEmpty);
+    const xy = parseCoords(q);
+    if (xy) return map.setView([xy.lat, xy.lon], 17);
+    // Only numbers and symbols but not valid coordinates: never sent out.
+    if (!/\p{L}/u.test(q)) return say(mapStatus, M.placeBadCoords);
+    // Wait for 1.1 s after the last request that went out; a newer search
+    // during the wait replaces this one, so only the latest is sent.
+    const wait = lastPlaceAt + 1100 - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    if (gen !== placeGen) return;
+    lastPlaceAt = Date.now();
+    say(mapStatus, M.placeSearching);
+    placeGo.disabled = true;
+    try {
+      const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=pt' +
+        `&accept-language=${M.lang === 'pt' ? 'pt-PT' : 'en'}&q=${encodeURIComponent(q.slice(0, 200))}`;
+      const r = await fetch(url, { referrerPolicy: 'strict-origin', credentials: 'omit' });
+      if (!r.ok) throw new Error(String(r.status));
+      const [hit] = await r.json();
+      if (gen !== placeGen) return;
+      if (!hit) return say(mapStatus, M.placeNone);
+      // mapStations (on the moveend this causes) puts the place name in front.
+      placeNote = fill(M.placeFound, { name: hit.display_name });
+      const bb = hit.boundingbox?.map(Number);
+      if (bb?.length === 4 && bb.every(Number.isFinite)) {
+        map.fitBounds([[bb[0], bb[2]], [bb[1], bb[3]]], { maxZoom: 17 });
+      } else {
+        map.setView([Number(hit.lat), Number(hit.lon)], 17);
+      }
+    } catch {
+      if (gen === placeGen) say(mapStatus, M.placeFailed);
+    } finally {
+      if (gen === placeGen) placeGo.disabled = false;
+    }
+  }
+  placeGo.addEventListener('click', goToPlace);
+  placeInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); goToPlace(); }
+  });
 
   locateButton.addEventListener('click', () => {
     if (!navigator.geolocation || !map) return say(mapStatus, M.locateFailed);

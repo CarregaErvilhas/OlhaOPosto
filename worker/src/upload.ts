@@ -40,6 +40,9 @@ const T = {
     mapOpen: 'Escolher no mapa',
     mapNote: 'O mapa carrega os mosaicos do OpenStreetMap, que recebe o teu endereço IP, como qualquer site que os mostre. Só abre se tocares no botão.',
     locate: 'Ir para a minha localização',
+    placeLabel: 'Ir para um local',
+    placeHint: 'Morada, localidade ou coordenadas GPS (38.72, -9.14). A morada é procurada no Nominatim do OpenStreetMap; as coordenadas são lidas no teu dispositivo e não vão para o Nominatim.',
+    placeButton: 'Ir',
     mapLabel: 'Mapa dos postos. Toca num posto para o escolher.',
     partsLegend: 'Que parte do local?',
     targetsLegend: 'Qual é a tomada?',
@@ -90,6 +93,12 @@ const T = {
       mapStations: '{n} postos nesta zona. Toca num para o escolher.',
       locating: 'A procurar a tua localização…',
       locateFailed: 'Não foi possível saber a tua localização.',
+      placeSearching: 'A procurar o local…',
+      placeEmpty: 'Escreve uma morada, localidade ou coordenadas.',
+      placeBadCoords: 'Coordenadas inválidas. Exemplo: 38.72, -9.14 ou 38°43\'12"N 9°8\'24"W.',
+      placeNone: 'Não foi encontrado nenhum local em Portugal com esse nome.',
+      placeFailed: 'Não foi possível procurar o local. Tenta outra vez.',
+      placeFound: 'Mapa em: {name}.',
       tooBig: 'A foto tem mais de 40 MB. Escolhe outra.',
       gps: 'GPS lido da foto e arredondado a cerca de 100 m. Postos num raio de 500 m:',
       preset: 'Posto do link que abriste:',
@@ -176,6 +185,9 @@ const T = {
     mapOpen: 'Choose on the map',
     mapNote: 'The map loads its tiles from OpenStreetMap, which receives your IP address, like any site that shows them. It only opens if you tap the button.',
     locate: 'Go to my location',
+    placeLabel: 'Go to a place',
+    placeHint: 'Address, town or GPS coordinates (38.72, -9.14). Addresses are looked up on OpenStreetMap’s Nominatim; coordinates are read on your device and never sent to Nominatim.',
+    placeButton: 'Go',
     mapLabel: 'Map of the stations. Tap a station to choose it.',
     partsLegend: 'Which part of the location?',
     targetsLegend: 'Which socket?',
@@ -225,6 +237,12 @@ const T = {
       mapStations: '{n} stations in this area. Tap one to choose it.',
       locating: 'Finding your location…',
       locateFailed: 'Couldn’t get your location.',
+      placeSearching: 'Looking up the place…',
+      placeEmpty: 'Type an address, town or coordinates.',
+      placeBadCoords: 'Invalid coordinates. Example: 38.72, -9.14 or 38°43\'12"N 9°8\'24"W.',
+      placeNone: 'No place in Portugal found with that name.',
+      placeFailed: 'Couldn’t look up the place. Try again.',
+      placeFound: 'Map at: {name}.',
       tooBig: 'The photo is over 40 MB. Choose another.',
       gps: 'GPS read from the photo and rounded to about 100 m. Stations within 500 m:',
       preset: 'Station from the link you opened:',
@@ -383,6 +401,15 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
     <p class="hint">${t.mapNote}</p>
     <div id="map-box" hidden>
       <div id="map" class="map" role="region" aria-label="${esc(t.mapLabel)}"></div>
+      <div class="place-search">
+        <label for="place-q">${t.placeLabel}</label>
+        <div class="search-row">
+          <input id="place-q" type="search" autocomplete="off" autocapitalize="off" spellcheck="false"
+            enterkeyhint="go" aria-describedby="place-q-hint">
+          <button type="button" id="place-go" class="button">${t.placeButton}</button>
+        </div>
+        <p id="place-q-hint" class="hint">${t.placeHint}</p>
+      </div>
       <div class="zone-tools"><button type="button" id="locate" class="button secondary">${t.locate}</button></div>
       <p id="map-status" class="status" role="status"></p>
     </div>

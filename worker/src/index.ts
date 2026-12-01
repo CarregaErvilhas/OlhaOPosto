@@ -50,6 +50,7 @@ import { canModerate } from './moderation.ts';
 import { STATION_ADMIN_ACTION, STATION_ADMIN_ROUTE, stationAdminAction, stationAdminHtml } from './stationadmin.ts';
 import { TAKEDOWN_DECIDE, decideTakedown, reconcile, submitTakedown, takedownHtml, takedownsHtml, type TakedownEnv } from './takedown.ts';
 import { sitemapXml } from './sitemap.ts';
+import { runTasks } from './tasks.ts';
 import { isMcpPath } from './mcp.ts';
 import type { OAuthEnv } from './oauth.ts';
 
@@ -666,13 +667,17 @@ export default {
   // (src/takedown.ts); then a batch of what is left of credit changes
   // (src/credit.ts); then what merges of stations under construction left
   // (src/construction.ts); last, expired OAuth grants out of KV (src/oauth.ts).
-  // One after the other: they share the subrequest limit.
+  // One after the other: they share the subrequest limit. A failure does not
+  // stop the next task; it goes to the logs with the task's name.
   async scheduled(_event: ScheduledController, env: Env & TakedownEnv & OAuthEnv, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(reconcile(env, fetch).catch(() => {}).then(() => syncCredits(env, fetch)).catch(() => {})
-      .then(() => afterMerges(env, fetch)).catch(() => {})
-      .then(() => syncMoveTags(env, fetch)).catch(() => {})
-      .then(() => drainPurgeQueue(env, fetch)).catch(() => {})
-      .then(() => purgeDeleted(env)).catch(() => {})
-      .then(async () => { if (env.OAUTH_KV) await (await oauth()).purgeOAuth(env); }).catch(() => {}));
+    ctx.waitUntil(runTasks([
+      ['reconcile', () => reconcile(env, fetch)],
+      ['syncCredits', () => syncCredits(env, fetch)],
+      ['afterMerges', () => afterMerges(env, fetch)],
+      ['syncMoveTags', () => syncMoveTags(env, fetch)],
+      ['drainPurgeQueue', () => drainPurgeQueue(env, fetch)],
+      ['purgeDeleted', () => purgeDeleted(env)],
+      ['purgeOAuth', async () => { if (env.OAUTH_KV) await (await oauth()).purgeOAuth(env); }],
+    ]));
   },
 } satisfies ExportedHandler<Env & TakedownEnv & OAuthEnv>;

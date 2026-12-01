@@ -395,11 +395,13 @@ export async function drainPurgeQueue(env: PublishEnv, fetcher: Fetch = fetch): 
   if (!results.length) return 0;
   const urls = results.map((r) => r.url);
   const error = await purge(env, urls, fetcher);
-  for (const url of urls) {
-    await (error === null
-      ? db(env).prepare(`DELETE FROM purge_queue WHERE url = ?`).bind(url)
-      : db(env).prepare(`UPDATE purge_queue SET attempts = attempts + 1, last_error = ? WHERE url = ?`).bind(error, url)
-    ).run();
-  }
+  // One batch, not a query per URL: Workers Free allows 50 D1 queries per
+  // invocation and a batch counts as one, so a full queue no longer runs the
+  // cron out of them. Same rows written. One statement per URL, as a single
+  // UPDATE ... IN would need 101 binds, over D1's 100.
+  const D = env.DB as D1Database;
+  await D.batch(urls.map((url) => (error === null
+    ? D.prepare(`DELETE FROM purge_queue WHERE url = ?`).bind(url)
+    : D.prepare(`UPDATE purge_queue SET attempts = attempts + 1, last_error = ? WHERE url = ?`).bind(error, url))));
   return error === null ? urls.length : 0;
 }

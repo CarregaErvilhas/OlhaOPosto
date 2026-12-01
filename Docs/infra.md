@@ -1,6 +1,6 @@
 # Infra — Panoramax do olh'o'posto no Zerops
 
-**Em produção** em `https://panoramax.ocarroeletrico.com`, atrás da Cloudflare, fora da federação. Este é o sítio onde fica documentada a infraestrutura do servidor Panoramax. O resto do olh'o'posto (Worker, D1 e R2 `pictures`) é Cloudflare e está em [`cloudflare.md`](cloudflare.md). Porque é assim está em [`arquitetura.md`](arquitetura.md), secção *Porque o Panoramax*.
+**Em produção** em `https://panoramax.ocarroeletrico.com`, atrás da Cloudflare, federado na rede Panoramax (`api.panoramax.xyz`, instância `olhoposto`). Este é o sítio onde fica documentada a infraestrutura do servidor Panoramax. O resto do olh'o'posto (Worker, D1 e R2 `pictures`) é Cloudflare e está em [`cloudflare.md`](cloudflare.md). Porque é assim está em [`arquitetura.md`](arquitetura.md), secção *Porque o Panoramax*.
 
 ```
 olh'o'posto (Worker) ──HTTPS + token──► Cloudflare (proxy) ──► balanceador L7 do Zerops ──► `pano`
@@ -34,6 +34,7 @@ Ficheiros:
 | Serviços | `pano` (Panoramax 2.17.0) e `db` (PostgreSQL 18, PostGIS 3.6.4) |
 | Imagens | Bucket R2 `panoramax`, privado |
 | Domínio | `panoramax.ocarroeletrico.com`: `AAAA` com proxy da Cloudflare, certificado do Zerops, *Access Policy* só para a Cloudflare |
+| Federação | Ativa em `api.panoramax.xyz` (instância `olhoposto`); o *harvester* recolhe apenas metadados, as imagens ficam servidas por `panoramax.ocarroeletrico.com` |
 | Deploy | Webhook do GitHub: cada push para `main` faz build e deploy |
 | Contas | Conta de serviço `OlhaOPosto`, sem OAuth. O Worker envia com o token dela (`PANORAMAX_TOKEN`): cria, publica e apaga os *upload sets* e trata as denúncias |
 
@@ -70,7 +71,7 @@ Tudo em CPU `SHARED`. O segundo container do `pano` só existe durante um deploy
 
 **A RAM do `db` é fixa (mínimo = máximo).** O Zerops deriva o `shared_buffers` da RAM, e mudar o `shared_buffers` obriga a reiniciar o PostgreSQL. Com RAM entre 0,25 e 1 GB, o autoscaling oscilava entre 0,25 e 0,5 GB a cada poucos minutos, e cada passo reiniciava a BD. O pool de ligações do Panoramax fica com as ligações mortas, o `/api/configuration` dá 500 até as descartar todas (1 a 2 minutos), e um health check nessa rota fazia o `pano` falhar e o site dar 502 (por isso o `healthCheck` usa o `/healthz`, secção 3). Para mudar a RAM, mudar o mínimo e o máximo juntos, na GUI (o `zcli` não mexe no scaling), e contar com um reinício.
 
-O *Lightweight* inclui 100 GB/mês de tráfego de saída. Como as imagens do Panoramax passam pela API (secção 5), cada visualização conta. Os links estáticos `pictures.*` não passam por aqui, por isso não deve chegar ao limite.
+O *Lightweight* inclui 100 GB/mês de tráfego de saída. Como as imagens do Panoramax passam pela API (secção 5), cada visualização não servida pela cache da Cloudflare conta — incluindo visualizações no catálogo federado (`api.panoramax.xyz`), que carrega as imagens diretamente de `panoramax.ocarroeletrico.com`. Os links estáticos `pictures.*` não passam por aqui, por isso não deve chegar ao limite.
 
 ---
 
@@ -372,7 +373,7 @@ cd /var/www
 ## 10. Backups
 
 - **`db`:** backups automáticos do Zerops (5 GB incluídos no *Lightweight*). Sem a BD, as imagens no R2 ficam sem metadados e sem ligação aos postos.
-- **R2 `panoramax`:** a Cloudflare não faz backups do R2. Não conto com a federação como cópia das imagens (não confirmei o que o *harvester* guarda). Fica por resolver: ver *Questões em aberto*.
+- **R2 `panoramax`:** a Cloudflare não faz backups do R2. A federação não serve de cópia das imagens: o *harvester* só recolhe os metadados STAC e aponta os URLs das imagens para `panoramax.ocarroeletrico.com`. Fica por resolver: ver *Questões em aberto*.
 - O D1 do olh'o'posto guarda o `panoramax_id` de cada foto. Com isso e o bucket, dá para reconstruir a ligação foto → posto.
 
 ---

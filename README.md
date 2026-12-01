@@ -15,7 +15,7 @@ O link nunca muda. Muda só a foto para onde aponta.
 - Fila de moderação; a aprovação publica a foto principal no link estático.
 - API `/api/v1` (leitura aberta, escrita com sessão ou *token*) e servidor MCP em `/mcp`.
 - Pontos, ranking, locais (hubs e áreas de carregamento), comentários, pedidos de remoção e fotos externas do OSM na galeria.
-- Servidor Panoramax próprio em `panoramax.ocarroeletrico.com`, ainda fora da federação.
+- Servidor Panoramax próprio em `panoramax.ocarroeletrico.com`, federado na rede Panoramax (`api.panoramax.xyz`).
 
 O detalhe está em [`Docs/arquitetura.md`](Docs/arquitetura.md); o que falta, em [`Docs/plan.md`](Docs/plan.md).
 
@@ -25,7 +25,7 @@ O detalhe está em [`Docs/arquitetura.md`](Docs/arquitetura.md); o que falta, em
 - **Envio com login OSM.** Quem contribui escolhe o posto ou a tomada e envia a foto. No browser, a foto é redimensionada, as caras e matrículas são desfocadas e o EXIF é removido.
 - **Moderação.** As fotos passam por uma fila de revisão antes de serem públicas.
 - **Foto principal.** Quando há várias fotos de um posto ou tomada, escolhe-se a que alimenta o link estático.
-- **Panoramax.** As fotos ficam num servidor [Panoramax](https://panoramax.fr) próprio, só para postos, que pode juntar-se à federação. O OSM liga-se a elas com a etiqueta `panoramax=<uuid>`.
+- **Panoramax.** As fotos ficam num servidor [Panoramax](https://panoramax.fr) próprio, só para postos, federado na rede Panoramax (`api.panoramax.xyz`). O OSM liga-se a elas com a etiqueta `panoramax=<uuid>`.
 - **Licença aberta.** CC BY-SA 4.0, com autorização para criar dados ODbL, para poderem ser usadas no OSM.
 
 ## Arquitetura

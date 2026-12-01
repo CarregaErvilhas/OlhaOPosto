@@ -4,6 +4,9 @@
 // photo, and adds the shortcuts 1–4 for the category of the photo that has
 // the focus. Without this script
 // the forms still send the choice.
+// Also the bulk approve: shows the checkboxes and the bar, keeps the count
+// and «pick the first N» in step, never lets more than the limit be ticked
+// (the server refuses more anyway), and asks before sending.
 const msgEl = document.getElementById('queue-msg');
 if (msgEl) init(JSON.parse(msgEl.textContent));
 
@@ -32,6 +35,8 @@ function init(M) {
       : M.approve;
   }
 
+  bulk(M.bulk, fill);
+
   for (const form of document.querySelectorAll('form.approve-form')) {
     form.addEventListener('change', () => update(form));
     update(form);
@@ -52,4 +57,54 @@ function init(M) {
     input.focus();
     update(input.form);
   });
+}
+
+function bulk(B, fill) {
+  const form = document.getElementById('bulk-approve');
+  const dialog = document.getElementById('bulk-confirm');
+  if (!form || !dialog || !B) return;
+  const boxes = [...document.querySelectorAll('input[form="bulk-approve"][name="photo"]')];
+  const all = form.querySelector('[data-bulk-all]');
+  const open = form.querySelector('[data-bulk-open]');
+  const confirm = form.querySelector('[data-bulk-confirm]');
+  const room = Math.min(B.limit, boxes.length);
+
+  function sync() {
+    const n = boxes.filter((b) => b.checked).length;
+    // At the limit, the rest cannot be ticked.
+    for (const b of boxes) b.disabled = !b.checked && n >= B.limit;
+    all.checked = n > 0 && n >= room;
+    all.indeterminate = n > 0 && n < room;
+    open.disabled = n === 0;
+    open.textContent = fill(B.button, { n });
+    return n;
+  }
+
+  // Ticked: the first ones up to the limit. Cleared: none.
+  all.addEventListener('change', () => {
+    const on = all.checked;
+    let n = on ? boxes.filter((b) => b.checked).length : 0;
+    for (const b of boxes) {
+      if (!on) b.checked = false;
+      else if (!b.checked && n < B.limit) { b.checked = true; n++; }
+    }
+    sync();
+  });
+  for (const b of boxes) b.addEventListener('change', sync);
+
+  open.addEventListener('click', () => {
+    const n = sync();
+    if (n === 0) return;
+    dialog.querySelector('h1').textContent = fill(B.title, { n });
+    confirm.textContent = fill(B.confirm, { n });
+    dialog.showModal();
+  });
+  dialog.querySelector('[data-bulk-cancel]').addEventListener('click', () => dialog.close());
+  // One send: the button stays off until the page comes back.
+  form.addEventListener('submit', () => { confirm.disabled = true; });
+  // Back from the bfcache after a send: usable again.
+  window.addEventListener('pageshow', () => { confirm.disabled = false; sync(); });
+
+  for (const el of [form, ...document.querySelectorAll('.bulk-pick')]) el.hidden = false;
+  sync();
 }

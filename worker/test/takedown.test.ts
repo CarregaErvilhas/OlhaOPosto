@@ -250,6 +250,11 @@ test('takedown: a failed purge keeps the selections, and reconcile finishes the 
   assert.deepEqual(lost(w), []);
   w.pano.purgeFails = false;
   await reconcile(w.env, w.fetcher);
+  // The retry purges the copies again, but not the sitemap: that goes once,
+  // with the hide, so a retry every 6 hours does not rebuild it each time.
+  const retry = JSON.parse(w.calls.filter((c) => c.url.includes('purge_cache')).at(-1)!.body!).files as string[];
+  assert.ok(retry.includes('https://pictures.ocarroeletrico.com/EZC-AMD-00051.full.jpg'));
+  assert.ok(!retry.includes(`${SITE}/sitemap.xml`));
   assert.deepEqual(selections(w), []);
   assert.deepEqual(lost(w), ['EZC-AMD-00051', 'PTEZCEAMD000511']);
   // A lost row is not "still to clear": the next run purges nothing more.

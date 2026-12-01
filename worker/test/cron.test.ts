@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { PURGE_BATCH, drainPurgeQueue } from '../src/publish.ts';
-import { runTasks } from '../src/tasks.ts';
+import { failed, runTasks } from '../src/tasks.ts';
 import { d1 } from './d1.ts';
 
 // A full queue: Workers Free allows 50 D1 queries per invocation, and a batch
@@ -64,4 +64,12 @@ test('runTasks: a failing task is logged by name and the next ones still run', a
   assert.deepEqual(ran, ['first', 'third']);
   assert.equal(logged.length, 1);
   assert.match(logged[0], /^cron task second failed: Error: D1 said no/);
+});
+
+test('failed: a step of a task is logged by name and resolves to its fallback', async () => {
+  const logged: string[] = [];
+  const log = (...a: unknown[]) => { logged.push(a.join(' ')); };
+  const n = await Promise.reject(new Error('R2 down')).catch(failed('syncCopies', 0, log));
+  assert.equal(n, 0);
+  assert.match(logged[0], /^cron task syncCopies failed: Error: R2 down/);
 });

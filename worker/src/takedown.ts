@@ -310,7 +310,7 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
     .bind(photoId).first<{ panoramax_id: string | null }>();
   // D1 first: every read filters on `published`, so pages and the API stop
   // showing it on their next cache miss.
-  await db(env).prepare(`UPDATE photos SET status = 'hidden' WHERE id = ? AND status = 'published'`).bind(photoId).run();
+  const hid = (await db(env).prepare(`UPDATE photos SET status = 'hidden' WHERE id = ? AND status = 'published'`).bind(photoId).run()).meta.changes === 1;
 
   // Panoramax: the picture, as the report trigger does (and keep undoes).
   if (photo?.panoramax_id) {
@@ -343,8 +343,9 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
   }
   // A main photo is also in the Worker's copy of /api/v1/main-photos (src/memo.ts).
   if (results.length) purge.push(memoUrl(SITE, MAIN_PHOTOS_MEMO));
-  // And the JSON of the places that show it, and the sitemap (src/placecache.ts).
-  purge.push(...placeUrls(await placesOfPhoto(env, photoId).catch(() => ({}))), SITEMAP);
+  // And the JSON of the places that show it (src/placecache.ts), and the
+  // sitemap only when this call hid it: a retry does not rebuild it again.
+  purge.push(...placeUrls(await placesOfPhoto(env, photoId).catch(() => ({}))), ...(hid ? [SITEMAP] : []));
   if (!(await purgeUrls(env, purge, fetcher))) failed.push('purge');
   else if (!failed.includes('pictures') && results.length) {
     await db(env).prepare(`UPDATE selections SET lost_at = ?, published_at = NULL WHERE photo_id = ? AND lost_at IS NULL`)

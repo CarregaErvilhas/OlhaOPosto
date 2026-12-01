@@ -373,6 +373,7 @@ label[for="photo"], .station-search label { font-weight: 600; }
 .button.secondary:hover { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent); }
 .button.secondary[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .zone-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.zone-tools[hidden] { display: none; }
 /* The canvas is the photo that will be sent; the areas sit on top of it. */
 /* The stage shrinks to the canvas, so the areas line up with the photo even
    when a portrait photo is capped at 70% of the screen height. */

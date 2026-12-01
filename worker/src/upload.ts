@@ -2,7 +2,7 @@
 // (public/upload.js): the original and its EXIF never reach the server. This
 // file only renders the form and the messages the script needs. Until uploads
 // open (src/photos.ts), the page prepares the photo and stops there.
-import { BRAND, accountPath, esc, helpPath, layout, privacyPath, termsPath, uploadPath, withoutPhotoPath, type AccountView, type Lang } from './pages.ts';
+import { BRAND, accountPath, esc, helpPath, layout, privacyPath, termsPath, uploadPath, withoutPhotoPath, homePath, type AccountView, type Lang } from './pages.ts';
 import { CATEGORY, MOVABLE, PARTS, PART_HINT, PART_NAME, categoryIcon } from './categories.ts';
 
 // The URL the photos will get, for the "Link:" line.
@@ -61,6 +61,7 @@ const T = {
     prepare: 'Preparar a foto',
     send: 'Enviar a foto',
     next: 'Foto seguinte',
+    another: 'Enviar outra foto →',
     // Read by upload.js; {name} is replaced there.
     js: {
       reading: 'A abrir a foto…',
@@ -195,6 +196,7 @@ const T = {
     prepare: 'Prepare the photo',
     send: 'Send the photo',
     next: 'Next photo',
+    another: 'Send another photo →',
     js: {
       reading: 'Opening the photo…',
       notJpeg: 'Couldn’t open this photo. Choose a JPEG or a HEIC.',
@@ -433,6 +435,7 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
   <div id="result" class="result-photo" hidden></div>
   <p class="zone-tools"><button type="button" id="next-photo" class="button" hidden>${t.next}</button>
   <button type="button" id="skip-photo" class="button secondary" hidden>${t.js.skip}</button></p>
+  <p id="send-another" class="zone-tools" hidden><a class="button" href="${homePath(lang)}">${t.another}</a></p>
 </section>
 </form>`;
 }

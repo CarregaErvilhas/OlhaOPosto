@@ -55,7 +55,7 @@ Próximos passos:
 - **Panoramax 2.17.0**: a mais recente no PyPI (2026-11-23). O Panoramax não tem versões LTS; publica versões *minor* com migrações da BD. Os nomes das variáveis e comandos deste ficheiro foram confirmados no código da 2.17.0 (`geovisio/config_app.py`, `admin_cli/`), não só na documentação, que acompanha o `develop`.
 - **Python 3.14**: a mais recente no Zerops, que só a oferece em Ubuntu. O changelog do Panoramax anuncia suporte ao 3.14, e as dependências binárias da 2.17.0 (pyexiv2, rtree, opendal, Pillow, psycopg, pydantic, timezonefinder) têm wheels `cp314` para glibc no PyPI.
 - **Ubuntu, não Alpine**: o `pyexiv2` (o leitor de metadados EXIF/XMP de que o Panoramax depende) não tem wheels para musl, a libc do Alpine; no Alpine teria de ser compilado com o exiv2 de sistema. E o Python 3.14 do Zerops só existe em Ubuntu.
-- **PostgreSQL 18, gerido pelo Zerops** (`postgresql:single@18`): backups, autoscaling e atualizações *minor* são do Zerops. É a versão mais recente que o Zerops oferece. A 19 saiu a 2026-11-19 e ainda não está disponível. Passar para a 19 mais tarde obriga a recriar o serviço `db` e restaurar um dump. O PostGIS vem com o serviço.
+- **PostgreSQL 18, gerido pelo Zerops** (`postgresql:single@18`): backups e autoscaling são do Zerops. Atualizações *minor* não há: um serviço `single` fica na versão *minor* com que foi criado. É a versão mais recente que o Zerops oferece. A 19 saiu a 2026-11-19 e ainda não está disponível. Passar para a 19 mais tarde obriga a recriar o serviço `db` e restaurar um dump. O PostGIS vem com o serviço.
 
 As imagens não estão no Zerops: vão para o bucket R2 `panoramax` (originais em `permanent/`, tamanhos em `derivatives/`, envios a meio em `tmp/`).
 
@@ -68,8 +68,7 @@ As imagens não estão no Zerops: vão para o bucket R2 `panoramax` (originais e
 
 Tudo em CPU `SHARED`. O segundo container do `pano` só existe durante um deploy (rolling).
 
-**A RAM do `db` é fixa (mínimo = máximo).** O Zerops deriva o `shared_buffers` da RAM, e mudar o `shared_buffers` obriga a reiniciar o PostgreSQL. Com RAM entre 0,25 e 1 GB, o autoscaling oscilava entre 0,25 e 0,5 GB a cada poucos minutos, e cada passo reiniciava a BD. O pool de ligações do Panoramax fica com as ligações mortas, o `/api/configuration` dá 500 até as descartar todas (1 a 2 minutos), o `pano` falha o health check e o site dá
-502. Para mudar a RAM, mudar o mínimo e o máximo juntos, na GUI (o `zcli` não mexe no scaling), e contar com um reinício.
+**A RAM do `db` é fixa (mínimo = máximo).** O Zerops deriva o `shared_buffers` da RAM, e mudar o `shared_buffers` obriga a reiniciar o PostgreSQL. Com RAM entre 0,25 e 1 GB, o autoscaling oscilava entre 0,25 e 0,5 GB a cada poucos minutos, e cada passo reiniciava a BD. O pool de ligações do Panoramax fica com as ligações mortas, o `/api/configuration` dá 500 até as descartar todas (1 a 2 minutos), e um health check nessa rota fazia o `pano` falhar e o site dar 502 (por isso o `healthCheck` usa o `/healthz`, secção 3). Para mudar a RAM, mudar o mínimo e o máximo juntos, na GUI (o `zcli` não mexe no scaling), e contar com um reinício.
 
 O *Lightweight* inclui 100 GB/mês de tráfego de saída. Como as imagens do Panoramax passam pela API (secção 5), cada visualização conta. Os links estáticos `pictures.*` não passam por aqui, por isso não deve chegar ao limite.
 
@@ -100,7 +99,7 @@ Se o `bootstrap_db.py` ou o `db upgrade` falhar antes de fazer commit, o *readin
 - `api`: `gunicorn wsgi:app` (`panoramax/wsgi.py`, que embrulha o `geovisio:create_api()`) com 2 workers × 4 threads.
 - `worker`: `panoramax_backend picture-worker`. Gera os tamanhos, lê os metadados e corre o cron diário de estatísticas. Por isso a API tem `PICTURE_PROCESS_THREADS_LIMIT=0`: não processa fotos dentro do pedido.
 
-**Cron (`crontab`, de hora a hora, num só container):** `panoramax_backend db refresh` atualiza a grelha agregada (`pictures_grid`), que é o que o mapa mostra nos zooms 0 a 6. O Panoramax não a atualiza sozinho. Do zoom 7 para cima as fotos aparecem como pontos, por uma alteração nossa (secção seguinte).
+**Cron (`crontab`, de hora a hora, num só container, como `pano`):** `panoramax_backend db refresh` atualiza a grelha agregada (`pictures_grid`), que é o que o mapa mostra nos zooms 0 a 6. O Panoramax não a atualiza sozinho. O `crontab` não aceita `user:`, por isso o comando passa para o `pano` com `sudo --preserve-env`, já sem a variável do superuser e com `HOME=/tmp`. Do zoom 7 para cima as fotos aparecem como pontos, por uma alteração nossa (secção seguinte).
 
 ### Mapa: fotos de uma só foto
 
@@ -141,7 +140,10 @@ Como no mapa: o `apply()` confirma primeiro as suposições (o `dbPictureToStacI
 
 Os `startCommands` correm em bash (visto no primeiro deploy): o `geovisio:create_api()` sem aspas dava `syntax error near unexpected token '('`. Caracteres especiais do shell vão entre aspas simples.
 
-**Verificações:** `readinessCheck` e `healthCheck` em `/api/configuration`, sem autenticação.
+**Verificações**, as duas sem autenticação:
+
+- `readinessCheck` (só no deploy) em `/api/configuration`, que lê a BD: o container novo só recebe tráfego quando a API lhe chega.
+- `healthCheck` (*liveness*, sempre) em `/healthz`, que o `panoramax/liveness.py` responde antes do Flask, sem tocar na BD. Só diz que o gunicorn responde: com a BD em baixo a API continua a dar erros, e se os pedidos presos à espera dela ocuparem os *threads* todos, o `/healthz` também espera.
 
 ---
 

@@ -33,6 +33,8 @@ function init(form, M) {
 
   const photo = $('photo');
   const photoStatus = $('photo-status');
+  const dropZone = $('photo-drop');
+  const dropNote = $('drop-note');
   const sections = ['step-category', 'step-station', 'step-blur', 'step-send'].map($);
   const categoryList = $('category-list');
   const stationIntro = $('station-intro');
@@ -119,9 +121,46 @@ function init(form, M) {
   }
 
   photo.addEventListener('change', () => {
+    say(dropNote, '');
     queue = [...(photo.files ?? [])];
     current = -1;
     openNext();
+  });
+
+  // Dropped files go into the same input as picked ones. A drop ignores
+  // `accept`, and the browser would also decode a PNG or WebP, so filter here.
+  const hasFiles = (e) => e.dataTransfer?.types.includes('Files');
+
+  dropZone.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    dropZone.classList.add('drag-over');
+  });
+  dropZone.addEventListener('dragleave', (e) => {
+    if (!dropZone.contains(e.relatedTarget)) dropZone.classList.remove('drag-over');
+  });
+  dropZone.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dropZone.classList.remove('drag-over');
+    const files = [...e.dataTransfer.files];
+    const photos = files.filter((f) => /^image\/(jpeg|heic|heif)$/.test(f.type) || /\.(jpe?g|heic|heif)$/i.test(f.name));
+    if (!photos.length) return say(dropNote, M.dropNone);
+    const picked = new DataTransfer();
+    for (const f of photos) picked.items.add(f);
+    photo.files = picked.files;
+    photo.dispatchEvent(new Event('change', { bubbles: true }));
+    if (photos.length < files.length) say(dropNote, M.dropSkipped);
+  });
+  // A drop that misses the zone would open the file in the tab and lose the form.
+  document.addEventListener('dragover', (e) => {
+    if (!hasFiles(e) || e.defaultPrevented) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'none';
+  });
+  document.addEventListener('drop', (e) => {
+    if (hasFiles(e)) e.preventDefault();
   });
 
   function showQueue() {

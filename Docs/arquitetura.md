@@ -4,7 +4,7 @@ Este documento descreve o olh'o'posto tal como existe hoje. O que ainda falta co
 
 ## Estado
 
-- **Fase 1 (Panoramax):** o servidor está em produção em `panoramax.ocarroeletrico.com`, fora da federação, com o ensaio feito. Falta a conversa com a comunidade ([`plan.md`](plan.md), *Fases*) e a conta mensal ([`infra.md`](infra.md), secção 9).
+- **Fase 1 (Panoramax):** o servidor está em produção em `panoramax.ocarroeletrico.com`, federado na rede Panoramax (`api.panoramax.xyz`, instância `olhoposto`), com o ensaio feito. Falta a conta mensal ([`infra.md`](infra.md), secção 9).
 - **Fase 2 (o site para pessoas):** quase feita. Funcionam as páginas, a pesquisa, a API, o login OSM, o envio, a moderação, a foto principal, as chapas, as fotos externas, os postos em construção, os pontos, o crédito, os *tokens*, o MCP e os pedidos de remoção (secções abaixo). O que falta (o detetor de matrículas, entre outros) está no [`plan.md`](plan.md).
 - **Envio aberto:** Turnstile, limites de pedidos e 50 fotos por dia para contribuidores ([`cloudflare.md`](cloudflare.md), secção 4).
 - **Papéis:** mudam-se em `/admin/utilizadores`; quem pode dar qual está em [`moderadores.md`](moderadores.md).
@@ -43,7 +43,7 @@ Responsável (RGPD): O Carro Elétrico. Passar para uma associação fica como s
 | --- | --- | --- |
 | `olhaoposto.ocarroeletrico.com` | Páginas dos postos e pesquisa (pt-PT e inglês), API `/api/v1` (leitura aberta, escrita com sessão ou *token*), privacidade e condições de utilização, login OSM, conta, envio, moderação, ranking, `sitemap.xml`, `robots.txt`, `llms.txt` | Worker `olhaoposto` + D1 ([`cloudflare.md`](cloudflare.md), secção 4) |
 | `pictures.ocarroeletrico.com` | Links estáticos (`/<id>.jpg` e tamanhos): a foto principal de cada posto e tomada, ou `404` | Custom domain do bucket R2 `pictures`, servido pela CDN **sem Worker** ([`cloudflare.md`](cloudflare.md), secção 3) |
-| `panoramax.ocarroeletrico.com` | Servidor Panoramax (API, visualizador, imagens), fora da federação | Zerops, com o bucket R2 `panoramax` como armazenamento ([`infra.md`](infra.md)) |
+| `panoramax.ocarroeletrico.com` | Servidor Panoramax (API, visualizador, imagens), federado em `api.panoramax.xyz` (instância `olhoposto`) | Zerops, com o bucket R2 `panoramax` como armazenamento ([`infra.md`](infra.md)) |
 
 O `pictures.*` não tem Worker à frente de propósito: um Worker corre antes da cache, por isso cada pedido contaria para o limite dos Workers mesmo com a foto em cache. Uma Cache Rule no `pictures.*` dá um Edge TTL longo; um *cache miss* é uma leitura Classe B no R2 (10 milhões grátis por mês).
 
@@ -73,6 +73,7 @@ flowchart TB
     PDB[("PostgreSQL 18 + PostGIS")]
     PR2[("R2: panoramax (privado)<br/>originais e tamanhos")]
   end
+  FED[("Catálogo federado Panoramax<br/>api.panoramax.xyz")]
 
   CLI --> WK
   CLI -- /admin* --> ACC --> WK
@@ -86,6 +87,7 @@ flowchart TB
   WK -- service account + report header --> PANO
   PANO <--> PDB
   PANO --> PR2
+  PANO -- metadados (harvester) --> FED
   IMP -- Wrangler D1 API --> D1
 ```
 
@@ -100,6 +102,8 @@ O Worker fala com o Panoramax com a conta de serviço `OlhaOPosto`: cria um *upl
 **Sem logins no Panoramax.** O olh'o'posto envia tudo com uma única conta de serviço (`OlhaOPosto`, que não é admin); o registo no Panoramax está fechado, como no servidor do MapComplete. Os contribuidores só entram no olh'o'posto, com OSM. Isto garante que só entram fotos de postos e que a moderação é a do olh'o'posto. O visualizador, as páginas das fotos e a API de leitura do Panoramax continuam públicos. O que se perde (o envio pelo Panoramax e as apps dele, a página "as minhas fotos" do Panoramax) não faz falta ou é refeito no olh'o'posto.
 
 O servidor está configurado para isto: licença CC BY-SA 4.0, envio só com token, fotos `owner-only` até o olh'o'posto as aprovar, sem desfocagem no servidor. Configuração e resultados do ensaio em [`infra.md`](infra.md), secções 4 e 9.
+
+**Federação e etiquetas.** O servidor está federado no catálogo global do Panoramax (`api.panoramax.xyz`, instância `olhoposto`): o *harvester* recolhe periodicamente apenas os metadados STAC (coordenadas do posto, autor, data, licença, etiquetas e os URLs das imagens), enquanto os ficheiros ficam no nosso servidor (`panoramax.ocarroeletrico.com`). Assim as fotos aprovadas aparecem no mapa geral do Panoramax e são devolvidas pela pesquisa federada a partir de `panoramax=<uuid>` no OpenStreetMap. Cada foto enviada leva etiquetas `chave=valor` ([sintaxe](https://docs.panoramax.fr/tags/syntax/)): `OlhaOPosto|site`, `OlhaOPosto|author` (mostrado também como produtor no STAC pelo `author_override.py`), e, quando aplicável, `osm|ref:EU:EVSE`, `OlhaOPosto|kind=plate` e `OlhaOPosto|location`.
 
 ## Postos e tomadas
 

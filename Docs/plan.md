@@ -6,28 +6,12 @@ Este documento só tem o que ainda não existe. O que já está a funcionar (ser
 
 ## Fases
 
-1. **Panoramax.** Falta:
-- começar a conversa com a OSM Portugal e a equipa do Panoramax (proposta no fórum da comunidade OSM, categoria Portugal, e no fórum do Panoramax).
+1. **Panoramax.** Feito (em produção e federado em `api.panoramax.xyz`, [`arquitetura.md`](arquitetura.md) e [`infra.md`](infra.md)). Falta apenas fechar a conta mensal ([`infra.md`](infra.md), secção 9).
 2. **O site para pessoas.** Falta:
 - detetor de matrículas no browser (ver *Desfocagem*);
 - confirmar num iPhone que o GPS de uma foto HEIC chega à página (o seletor do iOS pode converter para JPEG e tirar o GPS) e o tempo de CPU do envio em produção;
-- entrada na federação, depois da conversa com a comunidade;
-3. **Bot e agentes.** Bot do OSM (depois da aprovação da comunidade).
+3. **Bot e agentes.** Bot do OSM (depois da conversa e aprovação da comunidade OSM Portugal).
 4. **Desfocagem no servidor**, quando houver uma GPU a um custo razoável.
-
-## Panoramax: etiquetas e federação
-
-Cada foto enviada leva etiquetas `chave=valor` ([sintaxe](https://docs.panoramax.fr/tags/syntax/)):
-
-```
-osm|ref:EU:EVSE=PT*TRK*E*VNT*00005*01
-OlhaOPosto|site=TRK-VNT-00005
-OlhaOPosto|author=joao_osm
-OlhaOPosto|kind=plate
-OlhaOPosto|location=HUB-w123456
-```
-
-**Federação.** Abre-se um pedido no repositório do catálogo federado e os operadores acrescentam o servidor ao *harvester* ([como](https://docs.panoramax.fr/how-to-contribute/hosting-instance/)). Só depois da conversa com a OSM Portugal e com a equipa do Panoramax; até lá o servidor fica privado. Duas condições da federação a levar a essa conversa: a instância só pode ter fotos ao nível da rua (*street-level*), e fotos de perto de um posto podem não caber; e só aceitam as licenças LO 2.0 ou CC BY-SA 4.0 (a nossa é CC BY-SA 4.0). O catálogo federado só recolhe os metadados, as fotos ficam no nosso servidor.
 
 ## Modelo de dados (D1)
 
@@ -108,7 +92,7 @@ Orçamento: **10 €/mês** no total.
 - [ ] Lista de moderadores da comunidade.
 - [ ] Como correr a desfocagem no servidor com GPU de forma barata, em escala.
 - [ ] Modelo de deteção de matrículas para o browser, com pesos de licença permissiva.
-- [ ] Resposta da OSM Portugal e da equipa do Panoramax (federação, nome, bot).
+- [ ] Conversa com a comunidade OSM Portugal (bot `OlhaOPosto_bot` e, se fizer sentido, o nome).
 - [ ] Convenção do MapComplete para várias fotos no mesmo elemento (`panoramax:1=`?).
 - [ ] Fotos externas e links estáticos: rever a opção B (em uso) contra a A (*Publicação dos links estáticos*) ou outras alternativas.
 - [ ] Os mosaicos do mapa vêm do `tile.openstreetmap.org`, cuja política de uso aceita sites pequenos com atribuição. Se o uso crescer, passar para um fornecedor próprio ou mosaicos servidos por nós.

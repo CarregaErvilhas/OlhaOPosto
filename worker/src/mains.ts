@@ -219,8 +219,11 @@ export async function missingTargets(env: PhotoEnv, now = new Date()): Promise<(
     `SELECT x.target, x.station_id, s.name AS station_name, p.id, p.credit, p.approved_at,
             COALESCE(NULLIF(p.location_id, ''), NULLIF(p.evse_compact, ''), p.station_id) = x.target AS manual
        FROM selections x JOIN photos p ON p.id = x.photo_id AND p.status = 'published'
-       LEFT JOIN stations s ON s.id = x.station_id
-      WHERE x.published_at IS NULL AND x.lost_at IS NULL AND x.chosen_at < ?`,
+        AND p.origin = 'olhaoposto' AND p.kind = 'photo'
+       JOIN stations s ON s.id = p.station_id AND s.source = 'nap'
+       LEFT JOIN locations l ON l.id = p.location_id
+      WHERE x.published_at IS NULL AND x.lost_at IS NULL AND x.chosen_at < ?
+        AND (COALESCE(p.location_id, '') = '' OR (p.part = 'overview' AND l.status = 'active'))`,
   ).bind(abandoned).all<typeof results[number]>();
   const by = new Map<string, LostTarget & { first: string }>();
   for (const r of [...results, ...claims]) {
@@ -409,6 +412,8 @@ export async function fillMissing(request: Request, env: PublishEnv, fetcher: Fe
   const asked = Number(form.get('skip') ?? 0);
   const start = Number.isInteger(asked) && asked > 0 && asked < missing.length ? asked : 0;
   let filled = 0;
+  // Targets this click leaves in the list: a copy that failed, or a photo
+  // publishMain turned down without an error.
   let failed = 0;
   let attempts = 0;
   for (const m of missing.slice(start)) {
@@ -416,6 +421,7 @@ export async function fillMissing(request: Request, env: PublishEnv, fetcher: Fe
     attempts++;
     try {
       if ((await publishMain(env, m.first, user.id, fetcher, now)).length) filled++;
+      else failed++;
     } catch (err) {
       failed++;
       console.error(`fill main photo of ${m.target} failed: ${err instanceof Error ? err.message : String(err)}`);

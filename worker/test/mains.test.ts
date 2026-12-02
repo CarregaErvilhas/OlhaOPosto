@@ -386,3 +386,19 @@ test('panoramaxReady: stops at the time budget, whatever the tries left', async 
     Object.assign(PANO_WAIT, was);
   }
 });
+
+test('fillMissing: abandoned claims of a dissolved location are not listed and never hold back the fill', async () => {
+  const w = await neverHad();
+  w.db.sql.exec(`UPDATE photos SET status = 'removed' WHERE id = '${SOCK}'`);
+  for (let i = 0; i < 16; i++) {
+    const n = String(100 + i);
+    w.db.sql.exec(`
+      INSERT INTO locations (id, level, lat, lon, status, updated_at) VALUES ('EST-w${n}', 'estacao', 38.5, -9.25, 'dissolved', 'x');
+      INSERT INTO photos (id, station_id, location_id, part, panoramax_set, panoramax_id, credit, uploader_id, status, approved_at, created_at)
+        VALUES ('00000000-0000-0000-0000-000000000${n}', 'EZC-AMD-00051', 'EST-w${n}', 'overview', 's', 'p${n}', 'Eva', 'ana', 'published', '2026-10-01T10:00:00.000Z', 'x');
+      INSERT INTO selections (target, station_id, photo_id, chosen_at) VALUES ('EST-w${n}', 'EZC-AMD-00051', '00000000-0000-0000-0000-000000000${n}', '2026-10-01T10:00:00.000Z');`);
+  }
+  assert.deepEqual((await missingTargets(w.env, NOW)).map((m) => m.target), ['EZC-AMD-00051']);
+  assert.equal((await fill(w)).headers.get('location'), '/admin/sem-principal?principal=filled-1#nunca');
+  assert.equal(row(w, 'EZC-AMD-00051').photo_id, GEN);
+});

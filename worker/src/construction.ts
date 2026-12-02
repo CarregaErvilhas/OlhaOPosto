@@ -16,6 +16,7 @@
 import { PANORAMAX_URL } from './photos.ts';
 import { publishMain, type PublishEnv } from './publish.ts';
 import { failed } from './tasks.ts';
+import { SITE_TAG } from './galleries.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 interface Stmt {
@@ -25,7 +26,7 @@ interface Stmt {
 }
 const db = (env: PublishEnv) => env.DB as unknown as { prepare(sql: string): Stmt };
 
-export const SITE_TAG = 'OlhaOPosto|site';
+export { SITE_TAG };
 export const MAIN_BATCH = 1;
 export const SITE_TAG_BATCH = 5;
 

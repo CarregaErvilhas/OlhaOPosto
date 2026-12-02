@@ -10,9 +10,10 @@
 // pictures.ocarroeletrico.com without a Worker:
 //   <target>.jpg        1024 px, from pictures-staging
 //   <target>.thumb.jpg   400 px, from pictures-staging
-//   <target>.full.jpg   2048 px, from Panoramax (the only copy of that size)
+//   <target>.full.jpg   2048 px, from pictures-staging (or Panoramax, for a
+//                       photo sent before the galleries: src/galleries.ts)
 // Each copy gets an XMP packet with the author and the licence (and nothing
-// else: the 2048 px copy loses the EXIF Panoramax wrote into it): R2 cannot
+// else: a 2048 px copy from Panoramax loses the EXIF written there): R2 cannot
 // send headers of its own, and CC BY-SA needs the credit to travel with the
 // file. No GPS, no other metadata.
 //
@@ -22,8 +23,8 @@
 // cron retries (drainPurgeQueue).
 
 import { mainTargets } from './categories.ts';
-import { isCleanJpeg, stripMetadata } from '../public/jpeg.js';
-import { PANORAMAX_URL, type PhotoEnv } from './photos.ts';
+import type { PhotoEnv } from './photos.ts';
+import { fullBytes } from './galleries.ts';
 import { PICTURES, SITE, photoPath } from './pages.ts';
 import { STATION_ID } from './types.ts';
 import { awardRefresh, type PointsDb } from './points.ts';
@@ -187,17 +188,11 @@ async function publishMainNow(
         if (!obj) throw new Error(`staging ${size.staged} missing`);
         bytes[size.suffix] = new Uint8Array(await obj.arrayBuffer());
       } else {
-        if (!p.panoramax_id) throw new Error('no panoramax id');
-        const base = env.PANORAMAX_URL ?? PANORAMAX_URL;
-        const r = await fetcher(`${base}/api/pictures/${encodeURIComponent(p.panoramax_id)}/hd.jpg`, {
-          headers: { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto' },
-        });
-        if (!r.ok) throw new Error(`panoramax hd ${r.status}`);
-        // Panoramax writes its own EXIF into hd.jpg (the station's position,
-        // the capture time): strip it, like the browser did for our copies.
-        const clean = stripMetadata(new Uint8Array(await r.arrayBuffer()));
-        if (!clean || !isCleanJpeg(clean)) throw new Error('panoramax hd not clean');
-        bytes[size.suffix] = clean;
+        // The private copy; a photo sent before the galleries has it only on
+        // Panoramax, without the EXIF Panoramax writes (src/galleries.ts).
+        const full = await fullBytes(env, fetcher, p);
+        if (!full) throw new Error('2048 px file missing');
+        bytes[size.suffix] = full;
       }
     }
     const packet = xmpPacket({ author: p.credit ?? 'olh\'o\'posto', photoId: p.id });
@@ -287,15 +282,11 @@ export async function chooseMain(
         if (!obj) throw new Error(`staging ${size.staged} missing`);
         bytes[size.suffix] = new Uint8Array(await obj.arrayBuffer());
       } else {
-        if (!p.panoramax_id) throw new Error('no panoramax id');
-        const base = env.PANORAMAX_URL ?? PANORAMAX_URL;
-        const r = await fetcher(`${base}/api/pictures/${encodeURIComponent(p.panoramax_id)}/hd.jpg`, {
-          headers: { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto' },
-        });
-        if (!r.ok) throw new Error(`panoramax hd ${r.status}`);
-        const clean = stripMetadata(new Uint8Array(await r.arrayBuffer()));
-        if (!clean || !isCleanJpeg(clean)) throw new Error('panoramax hd not clean');
-        bytes[size.suffix] = clean;
+        // The private copy; a photo sent before the galleries has it only on
+        // Panoramax, without the EXIF Panoramax writes (src/galleries.ts).
+        const full = await fullBytes(env, fetcher, p);
+        if (!full) throw new Error('2048 px file missing');
+        bytes[size.suffix] = full;
       }
     }
     const packet = xmpPacket({ author: p.credit ?? 'olh\'o\'posto', photoId: p.id });

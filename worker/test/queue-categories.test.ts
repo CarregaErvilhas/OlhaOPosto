@@ -10,18 +10,18 @@ import { decide, queueHtml, queuePage, type QueueRow } from '../src/moderation.t
 import type { PhotoEnv } from '../src/photos.ts';
 import { uploadPage } from '../src/upload.ts';
 import { d1 } from './d1.ts';
+import { callList, fakePanoramax } from './pano.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
 const NOW = new Date('2026-11-29T12:00:00Z');
 const PHOTO = '11111111-2222-3333-4444-555555555555';
 const PLATE = '22222222-3333-4444-5555-666666666666';
-const PIC = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 const S = 'EZC-AMD-00051';
 const SOCKET1 = 'PTEZCEAMD000511';
 const SOCKET2 = 'PTEZCEAMD000512';
 
 // One station with two sockets; a pending photo of the first socket and a
-// pending rating plate.
+// pending rating plate, both still only in pictures-staging.
 async function world(opts: { panoDown?: boolean } = {}) {
   const db = d1();
   db.sql.exec(`
@@ -34,19 +34,21 @@ async function world(opts: { panoDown?: boolean } = {}) {
       ('mod', 1, 'Mo', 'moderator', 'x', 'x'), ('ana', 2, 'Ana', 'contributor', 'x', 'x');
     INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES ('${await tokenHash('t')}', 'mod', 'x', '2999-01-01');
     INSERT INTO photos (id, station_id, evse_compact, kind, uploader_id, panoramax_set, panoramax_id, credit, status, created_at) VALUES
-      ('${PHOTO}', '${S}', '${SOCKET1}', 'photo', 'ana', 'set-1', '${PIC}', 'Ana', 'pending', '2026-11-29T10:00:00Z'),
-      ('${PLATE}', '${S}', NULL, 'plate', 'ana', 'set-2', NULL, 'Ana', 'pending', '2026-11-29T10:05:00Z');
+      ('${PHOTO}', '${S}', '${SOCKET1}', 'photo', 'ana', NULL, NULL, 'Ana', 'pending', '2026-11-29T10:00:00Z'),
+      ('${PLATE}', '${S}', NULL, 'plate', 'ana', NULL, NULL, 'Ana', 'pending', '2026-11-29T10:05:00Z');
   `);
-  const calls: { url: string; method: string }[] = [];
-  const fetcher = async (url: string, init?: RequestInit) => {
-    calls.push({ url, method: init?.method ?? 'GET' });
-    if (opts.panoDown && url.includes('/api/upload_sets/')) return new Response('down', { status: 503 });
-    return Response.json({});
-  };
-  const env = { DB: db, PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test' } as unknown as PhotoEnv;
+  const pano = fakePanoramax();
+  if (opts.panoDown) pano.fail = () => 503;
+  const calls = pano.calls;
+  const fetcher = pano.fetch;
+  const full = new Map([[`${PHOTO}/full.jpg`, new Uint8Array([1])], [`${PLATE}/full.jpg`, new Uint8Array([2])]]);
+  const env = {
+    DB: db, PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test',
+    STAGING: { async get(k: string) { const b = full.get(k); return b ? { arrayBuffer: async () => b.buffer } : null; } },
+  } as unknown as PhotoEnv;
   const photo = (id = PHOTO) => ({ ...db.sql.prepare('SELECT station_id, evse_compact, kind, status FROM photos WHERE id = ?').get(id) });
   const moves = () => db.sql.prepare('SELECT from_category, to_category, to_socket FROM photo_moves').all().map((r) => ({ ...r }));
-  return { db, env, calls, fetcher, photo, moves };
+  return { db, env, calls, fetcher, pano, photo, moves };
 }
 
 const post = (fields: Record<string, string>) =>
@@ -92,9 +94,14 @@ test('approve as another category: moved first, then approved', async () => {
   assert.match(where(r), /\?mudou=chapa&ok=approve$/);
   assert.deepEqual(w.photo(), { station_id: S, evse_compact: null, kind: 'plate', status: 'published' });
   assert.deepEqual(w.moves(), [{ from_category: 'tomada', to_category: 'chapa', to_socket: null }]);
-  // Panoramax: the tags of the move, then the upload set made public.
-  assert.deepEqual(w.calls.filter((c) => c.method === 'PATCH').map((c) => c.url),
-    [`https://pano.test/api/pictures/${PIC}`, 'https://pano.test/api/upload_sets/set-1']);
+  // Panoramax: nothing to tag while pending; the approval sends it into the
+  // station's gallery, already as a plate.
+  assert.deepEqual(callList(w.pano), ['POST /api/upload_sets', 'POST /api/upload_sets/set-1/files', 'POST /api/upload_sets/set-1/complete']);
+  const pic = w.pano.pictures.get('pic-2')!;
+  assert.equal(pic.name, `3-${PHOTO}.jpg`);
+  assert.deepEqual(pic.semantics, [
+    { key: 'OlhaOPosto|site', value: S }, { key: 'OlhaOPosto|author', value: 'Ana' }, { key: 'OlhaOPosto|kind', value: 'plate' },
+  ]);
 });
 
 test('approve with another socket of the same station', async () => {
@@ -120,7 +127,7 @@ test('a move that fails approves nothing', async () => {
   assert.match(where(r), /erro=move_bad_target/);
   assert.deepEqual(w.photo(), { station_id: S, evse_compact: SOCKET1, kind: 'photo', status: 'pending' });
   assert.deepEqual(w.moves(), []);
-  assert.ok(!w.calls.some((c) => c.url.includes('/api/upload_sets/')));
+  assert.deepEqual(w.calls, []);
 });
 
 test('moved, then Panoramax down: still in the queue, and the page says so', async () => {

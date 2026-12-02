@@ -135,6 +135,13 @@ export async function confirmRedrawn(request: Request, env: PublishEnv, fetcher:
     await D.batch([
       D.prepare('INSERT INTO location_aliases (old_id, new_id, created_by, created_at) VALUES (?, ?, ?, ?)').bind(oldId, newId, user.id, at),
       D.prepare('UPDATE photos SET location_id = ? WHERE location_id = ?').bind(newId, oldId),
+      // The location's gallery on Panoramax (src/galleries.ts) goes with its
+      // photos when the new location has none; otherwise the cron moves each
+      // photo into the new one's (src/relocate.ts).
+      D.prepare(
+        `UPDATE galleries SET ref = ?1 WHERE kind = 'location' AND ref = ?2
+           AND NOT EXISTS (SELECT 1 FROM galleries g WHERE g.kind = 'location' AND g.ref = ?1)`,
+      ).bind(newId, oldId),
     ]);
   } catch {
     return back('stale');

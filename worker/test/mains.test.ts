@@ -323,8 +323,55 @@ test('fillMissing: a target that fails does not stop the ones after it', async (
   const res = await fillMissing(new Request(`${SITE}/admin/principal/preencher`, {
     method: 'POST', headers: { origin: SITE, cookie: '__Host-oop_session=t' }, body: new URLSearchParams({ lang: 'pt' }),
   }), w.env, fetcher, NOW);
-  assert.equal(res.headers.get('location'), '/admin/sem-principal?principal=filled-1#nunca');
+  // The failure is skipped on the next click.
+  assert.equal(res.headers.get('location'), '/admin/sem-principal?principal=filled-1&pular=1#nunca');
   assert.equal(row(w, 'PTEZCEAMD000511').photo_id, SOCK);
+});
+
+test('fillMissing: past 15 persistent failures, the next clicks reach the target after them', async () => {
+  const w = await neverHad();
+  w.db.sql.exec(`UPDATE photos SET status = 'removed' WHERE id IN ('${GEN}', '${SOCK}')`);
+  // 16 stations whose photo never copies, approved before one that does.
+  for (let i = 0; i < 16; i++) {
+    const n = String(100 + i);
+    w.db.sql.exec(`
+      INSERT INTO stations (id, code, opc, operator, name, lat, lon, status, updated_at)
+        VALUES ('EZC-AMD-00${n}', 'AMD-00${n}', 'EZC3', 'EZ', 'P${n}', 38.5, -9.25, 'active', 'x');
+      INSERT INTO photos (id, station_id, panoramax_set, panoramax_id, credit, uploader_id, status, approved_at, created_at)
+        VALUES ('00000000-0000-0000-0000-000000000${n}', 'EZC-AMD-00${n}', 's', 'bad-${n}', 'Eva', 'ana', 'published', '2026-11-20T10:${n.slice(1)}:00.000Z', 'x');`);
+  }
+  w.db.sql.exec(`
+    INSERT INTO stations (id, code, opc, operator, name, lat, lon, status, updated_at)
+      VALUES ('EZC-AMD-00200', 'AMD-00200', 'EZC3', 'EZ', 'Good', 38.5, -9.25, 'active', 'x');
+    INSERT INTO photos (id, station_id, panoramax_set, panoramax_id, credit, uploader_id, status, approved_at, created_at)
+      VALUES ('00000000-0000-0000-0000-000000000200', 'EZC-AMD-00200', 's', 'good', 'Eva', 'ana', 'published', '2026-11-21T10:00:00.000Z', 'x');`);
+  const staging = (w.env.STAGING as unknown as { get(k: string): Promise<unknown> });
+  const stagingGet = staging.get.bind(staging);
+  staging.get = async (k: string) => (k.startsWith('00000000-0000-0000-0000-000000000200/') ? { arrayBuffer: async () => jpeg(1024, 768).buffer } : stagingGet(k));
+  const fetcher = async (url: string) => (url.includes('/bad-') ? new Response('no', { status: 500 }) : w.fetcher(url));
+  const click = async (skip?: string) => (await fillMissing(new Request(`${SITE}/admin/principal/preencher`, {
+    method: 'POST', headers: { origin: SITE, cookie: '__Host-oop_session=t' },
+    body: new URLSearchParams({ lang: 'pt', ...(skip ? { skip } : {}) }),
+  }), w.env, fetcher, NOW)).headers.get('location')!;
+  const first = await click();
+  assert.equal(first, '/admin/sem-principal?principal=fill&pular=15#nunca');
+  // The page carries the cursor into the next click's form.
+  assert.match(lostPage('pt', [], { error: 'fill' }, await missingTargets(w.env, NOW), 15), /name="skip" value="15"/);
+  assert.equal(await click('15'), '/admin/sem-principal?principal=filled-1&pular=16#nunca');
+  assert.equal(row(w, 'EZC-AMD-00200').published_at, NOW.toISOString());
+  // Past the end it starts over.
+  assert.equal(await click('16'), '/admin/sem-principal?principal=fill&pular=15#nunca');
+});
+
+test('an abandoned claim stays listed after its photo leaves the 7-day window', async () => {
+  const w = await neverHad();
+  w.db.sql.exec(`
+    UPDATE photos SET approved_at = '2026-10-01T10:00:00.000Z' WHERE id = '${SOCK}';
+    UPDATE photos SET status = 'removed' WHERE id = '${GEN}';
+    INSERT INTO selections (target, station_id, photo_id, chosen_at) VALUES ('PTEZCEAMD000511', 'EZC-AMD-00051', '${SOCK}', '2026-10-01T10:00:00.000Z');`);
+  assert.deepEqual((await missingTargets(w.env, NOW)).map((m) => [m.target, m.first]), [['PTEZCEAMD000511', SOCK]]);
+  assert.equal((await fill(w)).headers.get('location'), '/admin/sem-principal?principal=filled-1#nunca');
+  assert.equal(row(w, 'PTEZCEAMD000511').published_at, NOW.toISOString());
 });
 
 test('panoramaxReady: stops at the time budget, whatever the tries left', async () => {

@@ -188,8 +188,10 @@ export async function panoramaxReady(env: PublishEnv, pictureId: string, fetcher
   const until = Date.now() + PANO_WAIT.budgetMs;
   for (let i = 0; i < PANO_WAIT.tries && Date.now() < until; i++) {
     if (i) await new Promise((r) => setTimeout(r, PANO_WAIT.everyMs));
+    // Each request stops at the budget too, body included.
     const r = await fetcher(`${base}/api/search?ids=${encodeURIComponent(pictureId)}`, {
       headers: { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto' },
+      signal: AbortSignal.timeout(Math.max(1, until - Date.now())),
     }).catch(() => null);
     if (!r?.ok) continue;
     const body = await r.json().catch(() => null) as { features?: { properties?: Record<string, unknown> }[] } | null;

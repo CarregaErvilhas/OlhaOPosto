@@ -212,14 +212,25 @@ export async function missingTargets(env: PhotoEnv, now = new Date()): Promise<(
         AND (x.published_at IS NOT NULL OR x.lost_at IS NOT NULL OR x.chosen_at >= ?))
       ORDER BY approved_at, id`,
   ).bind(since, abandoned).all<Omit<Candidate, 'manual'> & { target: string; station_id: string; station_name: string | null; manual: number }>();
+  // Abandoned claims are listed however old their photo is (the
+  // selections_unpublished index): past the window above they would
+  // otherwise drop out with no main photo and no way back from here.
+  const { results: claims } = await db(env).prepare(
+    `SELECT x.target, x.station_id, s.name AS station_name, p.id, p.credit, p.approved_at,
+            COALESCE(NULLIF(p.location_id, ''), NULLIF(p.evse_compact, ''), p.station_id) = x.target AS manual
+       FROM selections x JOIN photos p ON p.id = x.photo_id AND p.status = 'published'
+       LEFT JOIN stations s ON s.id = x.station_id
+      WHERE x.published_at IS NULL AND x.lost_at IS NULL AND x.chosen_at < ?`,
+  ).bind(abandoned).all<typeof results[number]>();
   const by = new Map<string, LostTarget & { first: string }>();
-  for (const r of results) {
+  for (const r of [...results, ...claims]) {
     const t = by.get(r.target);
     const photo = { id: r.id, credit: r.credit, approved_at: r.approved_at, manual: r.manual === 1 };
-    if (t) t.photos.unshift(photo);
+    if (t) { if (!t.photos.some((p) => p.id === r.id)) t.photos.unshift(photo); }
     else by.set(r.target, { target: r.target, station_id: r.station_id, station_name: r.station_name, lost_at: r.approved_at ?? '', first: r.id, photos: [photo] });
   }
-  return [...by.values()].map((t) => ({ ...t, photos: t.photos.slice(0, PHOTOS_PER_TARGET) }));
+  return [...by.values()].sort((a, b) => a.lost_at.localeCompare(b.lost_at) || a.target.localeCompare(b.target))
+    .map((t) => ({ ...t, photos: t.photos.slice(0, PHOTOS_PER_TARGET) }));
 }
 
 function lostItem(lang: Lang, l: LostTarget, back: string, sinceLabel?: string): string {
@@ -283,14 +294,15 @@ export function lostSection(
 
 // The targets that never had a main photo, with the bulk fill; nothing when
 // there are none.
-export function missingSection(lang: Lang, items: LostTarget[]): string {
+export function missingSection(lang: Lang, items: LostTarget[], skip = 0): string {
   if (!items.length) return '';
   const t = T[lang];
   const n = Math.min(items.length, FILL_BATCH);
+  const from = skip > 0 && skip < items.length ? `<input type="hidden" name="skip" value="${skip}">` : '';
   return [
     `<h2 id="nunca">${t.missingTitle} (${items.length})</h2>`,
     `<p>${t.missingIntro}</p>`,
-    `<form method="post" action="${FILL_ACTION}"><input type="hidden" name="lang" value="${lang}"><button type="submit" class="button">${t.fill(n)}</button></form>`,
+    `<form method="post" action="${FILL_ACTION}"><input type="hidden" name="lang" value="${lang}">${from}<button type="submit" class="button">${t.fill(n)}</button></form>`,
     items.slice(0, LOST_LIMIT).map((i) => lostItem(lang, i, 'lost', t.waiting)).join('\n'),
     items.length > LOST_LIMIT ? `<p class="muted">${t.more(LOST_LIMIT)}</p>` : '',
   ].filter(Boolean).join('\n');
@@ -303,7 +315,7 @@ export async function lostSectionFor(lang: Lang, env: PhotoEnv, request: Request
   return lostSection(lang, items, { back, heading: true, ...(q === 'ok' ? { ok: q } : { error: q }) });
 }
 
-export function lostPage(lang: Lang, items: LostTarget[], p: { ok?: string; error?: string; filled?: number }, missing: LostTarget[] = []): string {
+export function lostPage(lang: Lang, items: LostTarget[], p: { ok?: string; error?: string; filled?: number }, missing: LostTarget[] = [], skip = 0): string {
   const t = T[lang];
   const filled = p.filled ? `<p class="notice" role="status">${t.filled(p.filled)}</p>` : '';
   return layout({
@@ -317,7 +329,7 @@ export function lostPage(lang: Lang, items: LostTarget[], p: { ok?: string; erro
       `<p>${t.intro}</p>`,
       filled,
       lostSection(lang, items, { back: 'lost', ...p }),
-      missingSection(lang, missing),
+      missingSection(lang, missing, skip),
       `<p><a href="${accountPath(lang)}">${t.back}</a></p>`,
     ].join('\n'),
   });
@@ -347,7 +359,8 @@ export async function lostHtml(lang: Lang, request: Request, env: PhotoEnv, head
   const q = new URL(request.url).searchParams.get('principal') ?? undefined;
   const filled = /^filled-(\d+)$/.exec(q ?? '');
   const p = q === 'ok' ? { ok: q } : filled ? { filled: Number(filled[1]) } : { error: q };
-  return page(lang, lostPage(lang, items, p, missing), 200, headers);
+  const skip = Number(new URL(request.url).searchParams.get('pular') ?? 0) || 0;
+  return page(lang, lostPage(lang, items, p, missing, skip), 200, headers);
 }
 
 // POST /admin/principal: promote one published photo to main of a target
@@ -390,17 +403,25 @@ export async function fillMissing(request: Request, env: PublishEnv, fetcher: Fe
   if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(lostPath(lang))}`, 303);
   if (!canModerate(user.role)) return noStore('forbidden', 403);
   const missing = await missingTargets(env, now);
+  // `skip`: the targets that failed on the previous clicks stay at the head
+  // of the list; the next click starts after them (the page carries the
+  // count), and starts over once past the end.
+  const asked = Number(form.get('skip') ?? 0);
+  const start = Number.isInteger(asked) && asked > 0 && asked < missing.length ? asked : 0;
   let filled = 0;
+  let failed = 0;
   let attempts = 0;
-  for (const m of missing) {
+  for (const m of missing.slice(start)) {
     if (filled >= FILL_BATCH || attempts >= FILL_ATTEMPTS) break;
     attempts++;
     try {
       if ((await publishMain(env, m.first, user.id, fetcher, now)).length) filled++;
     } catch (err) {
+      failed++;
       console.error(`fill main photo of ${m.target} failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   const q = filled || !missing.length ? `filled-${filled}` : 'fill';
-  return redirect(`${lostPath(lang)}?principal=${q}#nunca`, 303);
+  const next = start + failed;
+  return redirect(`${lostPath(lang)}?principal=${q}${next ? `&pular=${next}` : ''}#nunca`, 303);
 }

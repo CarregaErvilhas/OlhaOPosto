@@ -16,6 +16,13 @@ enough: a leaked token must take the whole account's tokens with it. This
 also removes the 'default token' that Panoramax's generate_default_token_trg
 trigger adds to every new account. The JWTs carry no expiry.
 
+With --current, prints the JWT of the account's one token instead, without
+rotating it: the JWT is only that token's id signed with the server's secret,
+so it is the same one the Worker already has (for worker/scripts/galleries.ts,
+which needs it on another computer):
+
+    /opt/venv/bin/python panoramax/service_account.py --current
+
 To revoke without minting a new token:
 
     DELETE FROM tokens WHERE account_id = (SELECT id FROM accounts WHERE name = 'OlhaOPosto');
@@ -34,9 +41,26 @@ from geovisio.utils import db
 from geovisio.web.tokens import _generate_jwt_token
 
 
+def current(name: str) -> int:
+    app = create_app()
+    with app.app_context(), db.conn(current_app) as conn:
+        rows = conn.execute(
+            "SELECT t.id FROM tokens t JOIN accounts a ON a.id = t.account_id WHERE a.name = %s", [name]
+        ).fetchall()
+    if len(rows) != 1:
+        print(f"service_account: {name!r} has {len(rows)} tokens, not 1; run without --current to rotate", file=sys.stderr)
+        return 1
+    with app.app_context():
+        print(_generate_jwt_token(rows[0][0]))
+    return 0
+
+
 def main() -> int:
-    name = sys.argv[1] if len(sys.argv) > 1 else "OlhaOPosto"
-    description = sys.argv[2] if len(sys.argv) > 2 else "OlhaOPosto Worker"
+    args = [a for a in sys.argv[1:] if a != "--current"]
+    name = args[0] if args else "OlhaOPosto"
+    description = args[1] if len(args) > 1 else "OlhaOPosto Worker"
+    if "--current" in sys.argv[1:]:
+        return current(name)
 
     app = create_app()
     with app.app_context(), db.conn(current_app) as conn, conn.transaction():

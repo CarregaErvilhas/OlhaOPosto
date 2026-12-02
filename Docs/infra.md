@@ -327,14 +327,14 @@ zcli push -P <project-id> --service-id <id-do-pano> --setup pano
 Antes das galerias (`arquitetura.md`, *Galerias no Panoramax*), cada foto tinha um *upload set* só dela. O Worker já põe nas galerias as fotos que aprova; as publicadas antes disso mudam com o `worker/scripts/galleries.ts`, corrido à mão uma vez, depois do deploy do Worker com a migração `0031`. Mantém o id de cada foto no Panoramax, porque as etiquetas `panoramax=` já postas no OSM apontam para ele.
 
 1. Fazer um backup da `db` (secção 10): o script apaga e volta a enviar cada foto.
-2. O token da `OlhaOPosto`: não se lê do Worker, por isso emite-se um novo com o `service_account.py` (secção 4, *Contas*), que roda o do Worker. Pôr o novo no Worker logo a seguir (`npm run remote -- secret put PANORAMAX_TOKEN`) e, no mesmo terminal, numa variável que não fique no histórico: `read -rs PANORAMAX_TOKEN && export PANORAMAX_TOKEN`.
-3. Em `worker/`, com o wrangler com sessão iniciada na conta (`npx wrangler login`):
+2. O token da `OlhaOPosto`, que não se lê do Worker: no container `pano`, `cd /var/www && /opt/venv/bin/python panoramax/service_account.py --current` volta a gerar o mesmo JWT que o Worker já tem (é o id do token assinado com o `FLASK_SECRET_KEY`), sem o rodar. Se disser que a conta não tem exatamente um token, correr sem `--current` (roda o token, secção 4) e pôr o novo também no Worker (`npm run remote -- secret put PANORAMAX_TOKEN`).
+3. No computador, numa variável que não fique no histórico: `read -rs PANORAMAX_TOKEN && export PANORAMAX_TOKEN` (colar o JWT e Enter). Em `worker/`, com o wrangler com sessão iniciada na conta (`npx wrangler login`):
    ```bash
    npm run galleries -- --remote --dry-run     # quantas fotos e galerias, e as que ficam de fora
    npm run galleries -- --remote --limit 5     # cinco, para ver no /viewer se ficaram como devem
    npm run galleries -- --remote               # o resto, 20 de cada vez
    ```
-   No fim, correr outra vez: tem de dizer `0 photos to move`.
+   No fim, correr outra vez: tem de dizer `0 photos to move`. Depois, `unset PANORAMAX_TOKEN`.
 
 Para cada lote, o script cria as galerias que faltam (e escreve-as logo na D1), guarda o ficheiro de 2048 px de cada foto em `worker/.galleries-backup/` (ignorado pelo git), apaga as fotos antigas, espera que o *worker* do Panoramax apague os ficheiros delas (`/api/jobs/stats` sem tarefas `delete`; uma foto reenviada com o mesmo id antes disso perdia os ficheiros para esse job), volta a enviá-las com o mesmo id para a galeria, escreve as linhas na D1 e apaga os *upload sets* antigos, já vazios. Entre o apagar e o reenviar, as fotos desse lote faltam no Panoramax durante alguns segundos (as cópias do `pictures.*` não mudam).
 

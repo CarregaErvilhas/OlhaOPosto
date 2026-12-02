@@ -37,6 +37,9 @@ const db = (env: GalleryEnv) => env.DB as unknown as { prepare(sql: string): Stm
 // About 5 external requests each: the old picture (its sequence, the delete),
 // the file and its completion, and the new gallery when it has none yet.
 export const RELOCATE_BATCH = 2;
+// The batch is picked from this many, so photos with an open report (left
+// where they are) never hold back the ones after them. D1 reads only.
+const RELOCATE_WINDOW = 100;
 
 type Misplaced = GalleryPhoto & { panoramax_set: string; panoramax_id: string | null };
 
@@ -60,14 +63,15 @@ export async function misplacedPhotos(env: GalleryEnv, limit: number): Promise<M
 // Returns how many photos are now in their gallery.
 export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fetch = fetch, now = new Date()): Promise<number> {
   if (!env.PANORAMAX_TOKEN || !env.STAGING) return 0;
-  const todo = await misplacedPhotos(env, RELOCATE_BATCH);
-  if (!todo.length) return 0;
+  const misplaced = await misplacedPhotos(env, RELOCATE_WINDOW);
+  if (!misplaced.length) return 0;
   const reports = await openReports(env, fetcher);
   if (!reports) return 0;
   const reported = new Set(reports.map((r) => r.picture_id?.toLowerCase()).filter(Boolean));
+  const todo = misplaced.filter((p) => !(p.panoramax_id && reported.has(p.panoramax_id.toLowerCase())))
+    .slice(0, RELOCATE_BATCH);
   let moved = 0;
   for (const p of todo) {
-    if (p.panoramax_id && reported.has(p.panoramax_id.toLowerCase())) continue;
     try {
       // The file first: once the old picture is gone, this is the only copy.
       if (!(await fullBytes(env, fetcher, p))) continue;

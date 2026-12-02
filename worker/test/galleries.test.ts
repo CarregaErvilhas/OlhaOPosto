@@ -220,3 +220,18 @@ test('migration: waits for Panoramax\'s delete jobs before sending the same ids 
   const stuck = async () => Response.json({ jobs_groups: [{ task: 'delete', nb_jobs: 1 }] });
   await assert.rejects(waitForDeletes({ DB: null }, stuck, { timeoutMs: 0, sleep: async () => {} }), /delete jobs/);
 });
+
+test('relocatePhotos: older reported photos do not hold back the ones after them', async () => {
+  const w = world();
+  await movePhoto(w.env, MOD, P, { category: 'local' }, w.pano.fetch, NOW);
+  // Two photos approved before it, also in the wrong gallery, both reported.
+  w.db.sql.exec(`
+    INSERT INTO photos (id, station_id, location_id, part, uploader_id, credit, status, created_at, approved_at, panoramax_set, panoramax_id) VALUES
+      ('r1', 'EZC-AMD-00051', 'HUB-w1', 'overview', 'ana', 'Ana', 'published', '2026-10-01T10:00:00Z', '2026-10-01T11:00:00Z', 'set-g1', 'pic-r1'),
+      ('r2', 'EZC-AMD-00051', 'HUB-w1', 'overview', 'ana', 'Ana', 'published', '2026-10-01T10:00:00Z', '2026-10-01T12:00:00Z', 'set-g1', 'pic-r2');`);
+  w.pano.reports = [{ picture_id: 'pic-r1', status: 'open', issue: 'other' }, { picture_id: 'PIC-R2', status: 'open', issue: 'other' }];
+  assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 1);
+  assert.notEqual(w.row().panoramax_id, 'pic-old');
+  const left = w.db.sql.prepare(`SELECT panoramax_id FROM photos WHERE id IN ('r1', 'r2') ORDER BY id`).all().map((r) => r.panoramax_id);
+  assert.deepEqual(left, ['pic-r1', 'pic-r2']);
+});

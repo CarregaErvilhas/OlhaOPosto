@@ -3,9 +3,9 @@ import { test } from 'node:test';
 
 import { tokenHash } from '../src/auth.ts';
 import worker from '../src/index.ts';
-import { lostPage, lostTargets, promoteMain } from '../src/mains.ts';
+import { fillMissing, lostPage, lostTargets, missingTargets, promoteMain } from '../src/mains.ts';
 import { queuePage } from '../src/moderation.ts';
-import { publishMain, type PublishEnv } from '../src/publish.ts';
+import { PANO_WAIT, panoramaxReady, publishMain, type PublishEnv } from '../src/publish.ts';
 import { d1 } from './d1.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
@@ -187,4 +187,85 @@ test('the queue and the removal panel show the list only when there is one', asy
   w.db.sql.exec(`DELETE FROM selections WHERE lost_at IS NOT NULL`);
   assert.ok(!(await (await get(w, '/admin/fila')).text()).includes('id="sem-principal"'));
   assert.ok(!queuePage('pt', [], {}).includes('sem-principal'));
+});
+
+// Targets that never had a main photo: the lost rows of the world go, and two
+// photos approved this week are left without any selection row.
+async function neverHad() {
+  const w = await world();
+  w.db.sql.exec(`
+    DELETE FROM selections WHERE lost_at IS NOT NULL;
+    UPDATE photos SET approved_at = '2026-11-24T10:00:00.000Z' WHERE id = '${GEN}';
+    UPDATE photos SET approved_at = '2026-11-25T10:00:00.000Z' WHERE id = '${SOCK}';
+  `);
+  return w;
+}
+const fill = (w: World, headers: Record<string, string> = {}) =>
+  fillMissing(new Request(`${SITE}/admin/principal/preencher`, {
+    method: 'POST',
+    headers: { origin: SITE, cookie: '__Host-oop_session=t', ...headers },
+    body: new URLSearchParams({ lang: 'pt' }),
+  }), w.env, w.fetcher, NOW);
+
+test('missingTargets: published photos of the week whose target has no selection row, oldest first', async () => {
+  const w = await neverHad();
+  const missing = await missingTargets(w.env, NOW);
+  assert.deepEqual(missing.map((m) => [m.target, m.first]), [['EZC-AMD-00051', GEN], ['PTEZCEAMD000511', SOCK]]);
+  // A week later they are out of the window; a lost row is never "missing".
+  assert.deepEqual(await missingTargets(w.env, new Date('2026-12-10T00:00:00Z')), []);
+  assert.deepEqual((await missingTargets((await world()).env, NOW)).map((m) => m.target), []);
+});
+
+test('fillMissing: each missing target takes its first approved photo, staff only', async () => {
+  const w = await neverHad();
+  const anon = await fill(w, { cookie: '' });
+  assert.equal(anon.status, 303);
+  assert.match(anon.headers.get('location')!, /^\/auth\/osm\/login/);
+  assert.equal((await fill(w, { origin: 'https://evil.test' })).status, 403);
+  const res = await fill(w);
+  assert.equal(res.headers.get('location'), '/admin/sem-principal?principal=filled-2#nunca');
+  assert.equal(row(w, 'EZC-AMD-00051').photo_id, GEN);
+  assert.equal(row(w, 'PTEZCEAMD000511').photo_id, SOCK);
+  assert.deepEqual(await missingTargets(w.env, NOW), []);
+});
+
+test('promoteMain: a target that never had a main photo can be chosen by hand too', async () => {
+  const w = await neverHad();
+  const res = await promote(w, { target: 'PTEZCEAMD000511', photo: SOCK });
+  assert.equal(res.headers.get('location'), '/admin/sem-principal?principal=ok#sem-principal');
+  assert.equal(row(w, 'PTEZCEAMD000511').photo_id, SOCK);
+  // Now it has one: a second choice is stale.
+  const again = await promote(w, { target: 'PTEZCEAMD000511', photo: SOCK });
+  assert.equal(again.headers.get('location'), '/admin/sem-principal?principal=stale#sem-principal');
+});
+
+test('the page lists the targets that never had a main photo, with the bulk button', async () => {
+  const html = lostPage('pt', [], {}, await missingTargets((await neverHad()).env, NOW));
+  assert.match(html, /Nunca tiveram foto principal \(2\)/);
+  assert.match(html, /action="\/admin\/principal\/preencher"/);
+  assert.match(html, /À espera desde/);
+  assert.doesNotMatch(lostPage('pt', [], {}), /Nunca tiveram/);
+});
+
+test('panoramaxReady: polls the picture until Panoramax says it is ready, then gives up', async () => {
+  const was = { ...PANO_WAIT };
+  Object.assign(PANO_WAIT, { tries: 4, everyMs: 0 });
+  try {
+    const env = { PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test' } as unknown as PublishEnv;
+    let n = 0;
+    const later = async (url: string) => {
+      assert.equal(url, 'https://pano.test/api/search?ids=pic-9');
+      n++;
+      const status = n < 3 ? 'waiting-for-process' : 'ready';
+      return new Response(JSON.stringify({ features: [{ properties: { 'geovisio:status': status } }] }));
+    };
+    assert.equal(await panoramaxReady(env, 'pic-9', later), true);
+    assert.equal(n, 3);
+    n = 0;
+    const never = async () => { n++; return new Response('{"features":[]}'); };
+    assert.equal(await panoramaxReady(env, 'pic-9', never), false);
+    assert.equal(n, 4);
+  } finally {
+    Object.assign(PANO_WAIT, was);
+  }
 });

@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { checkImage, parseMeta, sameShape, submitPhoto, uploadsOpen, type PhotoEnv } from '../src/photos.ts';
+import { PANO_WAIT } from '../src/publish.ts';
+
+// The direct publish polls Panoramax after the response: no real waits here.
+PANO_WAIT.everyMs = 0;
 
 // A minimal clean JPEG of a given size: SOI, JFIF, DQT, SOF0, scan, EOI.
 function jpeg(width: number, height: number, extra: number[] = []): Uint8Array {
@@ -159,6 +163,7 @@ function fakeFetch(f: Fakes, status = 200) {
     if (url.endsWith('/api/upload_sets') && init?.method === 'POST') return json({ id: 'set-1' });
     if (url.endsWith('/files')) return status === 200 ? json({ picture_id: 'pic-1' }) : json({ message: 'no' }, status);
     if (url.endsWith('/complete')) return json({ completed: true });
+    if (url.includes('/api/search?ids=')) return json({ features: [{ properties: { 'geovisio:status': 'ready' } }] });
     return json({});
   };
 }
@@ -220,6 +225,8 @@ test('submitPhoto: moderators and admins publish at once, even without GPS; trus
     assert.equal(status, 201, role);
     assert.equal(body.status, 'published', role);
     assert.equal(f.rows.get(body.id as string)!.status, 'published', role);
+    // The main photo waits for Panoramax, after the response (src/publish.ts).
+    assert.ok(f.calls.some((c) => c.url === 'https://pano.test/api/search?ids=pic-1'), role);
   }
   for (const [role, meta, want] of [['trusted', goodMeta, 'published'], ['trusted', noGps, 'pending'], ['contributor', goodMeta, 'pending']] as const) {
     const { body } = await run(fakes({ role }), upload({ meta }));

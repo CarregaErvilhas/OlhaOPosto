@@ -200,6 +200,7 @@ ${reasons('pt')}
 <li>Escolhe uma e carrega em «Tornar principal».</li>
 </ol>
 <p>Sem outras fotos, o alvo fica sem principal até chegar e ser aprovada uma nova, que passa a principal sozinha.</p>
+<p>Na mesma página, «Nunca tiveram foto principal» lista os alvos com fotos publicadas nos últimos 7 dias mas sem principal: numa publicação direta, a cópia para o link estático espera que o Panoramax acabe de processar a foto, e se não ficar pronta a tempo o alvo aparece aqui. «Preencher» faz o que a aprovação teria feito, 10 alvos de cada vez: a primeira foto aprovada de cada um passa a principal. Também podes escolher outra à mão, com «Tornar principal».</p>
 
 <h2 id="desfeitos">Como se tratam as fotos de um local desfeito</h2>
 <p>Quando o modelo da rede deixa de juntar um local, ele fica «desfeito». As fotos ${cat('pt', 'local')} dele aparecem no fim da fila, em «Fotos de locais desfeitos» (até ${DISSOLVED_LIMIT}), também as que estão por aprovar.</p>

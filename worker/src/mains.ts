@@ -15,12 +15,17 @@
 //
 // The list shows on its own page and at the foot of the moderation queue and
 // of the removal panel, the two places where a main photo leaves.
+//
+// The same page lists the targets that never got a main photo although they
+// have a published photo (missingTargets): a direct publish whose copy to the
+// static link failed (src/publish.ts, publishMainWhenReady). Those are filled
+// in bulk, the first approved photo of each target, as an approval would have.
 
 import { LOCATION_ID, locationPath } from './locations.ts';
 import { currentUser, page, sameOrigin } from './auth.ts';
 import { BRAND, accountPath, esc, layout, socketPath, stationPath, type Lang } from './pages.ts';
 import type { PhotoEnv } from './photos.ts';
-import { chooseMain, type PublishEnv } from './publish.ts';
+import { chooseMain, publishMain, type PublishEnv } from './publish.ts';
 import { canModerate, queuePath, STAGING_PREFIX } from './moderation.ts';
 import { STATION_ID } from './types.ts';
 
@@ -35,6 +40,7 @@ const db = (env: PhotoEnv) => env.DB as unknown as { prepare(sql: string): Stmt 
 
 export const lostPath = (lang: Lang) => (lang === 'pt' ? '/admin/sem-principal' : '/en/admin/no-main');
 export const PROMOTE_ACTION = '/admin/principal';
+export const FILL_ACTION = '/admin/principal/preencher';
 // Where the promote form may send the moderator back to (never a free URL).
 const BACK: Record<string, (lang: Lang) => string> = {
   // Arrows, not the functions themselves: moderation.ts imports this file,
@@ -44,6 +50,10 @@ const BACK: Record<string, (lang: Lang) => string> = {
   takedowns: (lang) => (lang === 'pt' ? '/admin/remocoes' : '/en/admin/takedowns'),
 };
 const LOST_LIMIT = 50;
+// Missing targets: only photos approved in the last days (the photos_approved_at
+// index), and a few per bulk request, for the subrequest limit of a Worker.
+const MISSING_DAYS = 7;
+const FILL_BATCH = 10;
 const PHOTOS_PER_TARGET = 12;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -62,9 +72,15 @@ const T = {
     promote: 'Tornar principal',
     more: (n: number) => `Mostrados os ${n} mais antigos.`,
     done: 'Foto principal escolhida. O link estático já mostra a nova foto.',
+    missingTitle: 'Nunca tiveram foto principal',
+    missingIntro: 'Alvos com fotos publicadas nos últimos 7 dias mas sem foto principal: a cópia para o link estático falhou na publicação direta. O botão faz o que a aprovação teria feito: a primeira foto aprovada de cada alvo passa a principal.',
+    waiting: 'À espera desde',
+    fill: (n: number) => `Preencher os ${n} mais antigos`,
+    filled: (n: number) => `${n} alvos preenchidos.`,
     errors: {
       bad: 'Pedido inválido: escolhe uma foto.',
       stale: 'Este alvo já tem foto principal.',
+      fill: 'Nenhum alvo foi preenchido: a cópia falhou. Tenta outra vez mais tarde.',
       photo: 'Essa foto já não está publicada ou não é deste alvo.',
       publish: 'A cópia para o link estático falhou. Nada mudou; tenta outra vez.',
     } as Record<string, string>,
@@ -85,9 +101,15 @@ const T = {
     promote: 'Make main',
     more: (n: number) => `Showing the ${n} oldest.`,
     done: 'Main photo chosen. The static link shows the new photo already.',
+    missingTitle: 'Never had a main photo',
+    missingIntro: 'Targets with photos published in the last 7 days but no main photo: the copy to the static link failed on a direct publish. The button does what the approval would have done: the first approved photo of each target becomes main.',
+    waiting: 'Waiting since',
+    fill: (n: number) => `Fill the ${n} oldest`,
+    filled: (n: number) => `${n} targets filled.`,
     errors: {
       bad: 'Invalid request: pick a photo.',
       stale: 'This target has a main photo already.',
+      fill: 'No target was filled: the copy failed. Try again later.',
       photo: 'That photo is no longer published or is not of this target.',
       publish: 'Copying it to the static link failed. Nothing changed; try again.',
     } as Record<string, string>,
@@ -149,7 +171,35 @@ export async function lostTargets(env: PhotoEnv): Promise<LostTarget[]> {
   }));
 }
 
-function lostItem(lang: Lang, l: LostTarget, back: string): string {
+// Targets that never had a main photo although a photo of theirs is
+// published: no selections row at all (a lost one has its row, above). The
+// target of each photo is the one mainTargets gives first, the one chooseMain
+// accepts it for (a socket photo is never offered for its station). Oldest
+// approval first; `lost_at` holds it, «waiting since». Each target's photos
+// come newest first, like the lost ones; the bulk fill takes the oldest.
+const MISSING_TARGET = `COALESCE(NULLIF(p.location_id, ''), NULLIF(p.evse_compact, ''), p.station_id)`;
+export async function missingTargets(env: PhotoEnv, now = new Date()): Promise<(LostTarget & { first: string })[]> {
+  const since = new Date(now.getTime() - MISSING_DAYS * 86_400_000).toISOString();
+  const { results } = await db(env).prepare(
+    `SELECT ${MISSING_TARGET} AS target, p.station_id, s.name AS station_name, p.id, p.credit, p.approved_at
+       FROM photos p JOIN stations s ON s.id = p.station_id AND s.source = 'nap'
+       LEFT JOIN locations l ON l.id = p.location_id
+      WHERE p.approved_at > ? AND p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'
+        AND (COALESCE(p.location_id, '') = '' OR (p.part = 'overview' AND l.status = 'active'))
+        AND NOT EXISTS (SELECT 1 FROM selections x WHERE x.target = ${MISSING_TARGET})
+      ORDER BY p.approved_at, p.id`,
+  ).bind(since).all<Candidate & { target: string; station_id: string; station_name: string | null }>();
+  const by = new Map<string, LostTarget & { first: string }>();
+  for (const r of results) {
+    const t = by.get(r.target);
+    const photo = { id: r.id, credit: r.credit, approved_at: r.approved_at };
+    if (t) t.photos.unshift(photo);
+    else by.set(r.target, { target: r.target, station_id: r.station_id, station_name: r.station_name, lost_at: r.approved_at ?? '', first: r.id, photos: [photo] });
+  }
+  return [...by.values()].map((t) => ({ ...t, photos: t.photos.slice(0, PHOTOS_PER_TARGET) }));
+}
+
+function lostItem(lang: Lang, l: LostTarget, back: string, sinceLabel?: string): string {
   const t = T[lang];
   const socket = l.target !== l.station_id;
   const what = LOCATION_ID.test(l.target)
@@ -157,7 +207,7 @@ function lostItem(lang: Lang, l: LostTarget, back: string): string {
     : socket
     ? `<p><strong>${t.socket}:</strong> <a href="${socketPath(lang, l.target)}" target="_blank" rel="noopener">${esc(l.target)}</a> · <strong>${t.station}:</strong> <a href="${stationPath(lang, l.station_id)}" target="_blank" rel="noopener">${esc(l.station_name ?? l.station_id)}</a></p>`
     : `<p><strong>${t.station}:</strong> <a href="${stationPath(lang, l.station_id)}" target="_blank" rel="noopener">${esc(l.station_name ?? l.station_id)}</a> <span class="muted">${esc(l.station_id)}</span></p>`;
-  const since = `<p><strong>${t.since}:</strong> ${esc(l.lost_at.slice(0, 16).replace('T', ' '))} UTC</p>`;
+  const since = `<p><strong>${sinceLabel ?? t.since}:</strong> ${esc(l.lost_at.slice(0, 16).replace('T', ' '))} UTC</p>`;
   if (!l.photos.length) return `<article class="lost-item">\n${what}\n${since}\n<p class="muted">${t.none}</p>\n</article>`;
   const choices = l.photos.map((p) => {
     const img = `${STAGING_PREFIX}${encodeURIComponent(p.id)}/`;
@@ -206,6 +256,21 @@ export function lostSection(
   return parts.join('\n');
 }
 
+// The targets that never had a main photo, with the bulk fill; nothing when
+// there are none.
+export function missingSection(lang: Lang, items: LostTarget[]): string {
+  if (!items.length) return '';
+  const t = T[lang];
+  const n = Math.min(items.length, FILL_BATCH);
+  return [
+    `<h2 id="nunca">${t.missingTitle} (${items.length})</h2>`,
+    `<p>${t.missingIntro}</p>`,
+    `<form method="post" action="${FILL_ACTION}"><input type="hidden" name="lang" value="${lang}"><button type="submit" class="button">${t.fill(n)}</button></form>`,
+    items.slice(0, LOST_LIMIT).map((i) => lostItem(lang, i, 'lost', t.waiting)).join('\n'),
+    items.length > LOST_LIMIT ? `<p class="muted">${t.more(LOST_LIMIT)}</p>` : '',
+  ].filter(Boolean).join('\n');
+}
+
 // The section for the queue and the removal panel, from the request's query.
 export async function lostSectionFor(lang: Lang, env: PhotoEnv, request: Request, back: string): Promise<string> {
   const items = await lostTargets(env).catch(() => []);
@@ -213,8 +278,9 @@ export async function lostSectionFor(lang: Lang, env: PhotoEnv, request: Request
   return lostSection(lang, items, { back, heading: true, ...(q === 'ok' ? { ok: q } : { error: q }) });
 }
 
-export function lostPage(lang: Lang, items: LostTarget[], p: { ok?: string; error?: string }): string {
+export function lostPage(lang: Lang, items: LostTarget[], p: { ok?: string; error?: string; filled?: number }, missing: LostTarget[] = []): string {
   const t = T[lang];
+  const filled = p.filled ? `<p class="notice" role="status">${t.filled(p.filled)}</p>` : '';
   return layout({
     lang,
     title: `${t.title} · ${BRAND}`,
@@ -224,7 +290,9 @@ export function lostPage(lang: Lang, items: LostTarget[], p: { ok?: string; erro
     body: [
       `<h1>${t.title}</h1>`,
       `<p>${t.intro}</p>`,
+      filled,
       lostSection(lang, items, { back: 'lost', ...p }),
+      missingSection(lang, missing),
       `<p><a href="${accountPath(lang)}">${t.back}</a></p>`,
     ].join('\n'),
   });
@@ -250,9 +318,11 @@ export async function lostHtml(lang: Lang, request: Request, env: PhotoEnv, head
   const user = await currentUser(request, env).catch(() => null);
   if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(lostPath(lang))}`);
   if (!canModerate(user.role)) return page(lang, forbiddenPage(lang), 403, headers);
-  const items = await lostTargets(env);
+  const [items, missing] = await Promise.all([lostTargets(env), missingTargets(env)]);
   const q = new URL(request.url).searchParams.get('principal') ?? undefined;
-  return page(lang, lostPage(lang, items, q === 'ok' ? { ok: q } : { error: q }), 200, headers);
+  const filled = /^filled-(\d+)$/.exec(q ?? '');
+  const p = q === 'ok' ? { ok: q } : filled ? { filled: Number(filled[1]) } : { error: q };
+  return page(lang, lostPage(lang, items, p, missing), 200, headers);
 }
 
 // POST /admin/principal: promote one published photo to main of a target
@@ -271,15 +341,41 @@ export async function promoteMain(request: Request, env: PublishEnv, fetcher: Fe
   const target = form.get('target');
   const photo = form.get('photo');
   if (typeof target !== 'string' || !STATION_ID.test(target) || typeof photo !== 'string' || !UUID.test(photo)) return back('bad');
-  // Only a target that lost its main photo: a second moderator on the same
-  // target, or one that was filled meanwhile, is told so instead of replacing it.
-  const lost = await db(env).prepare(`SELECT 1 AS x FROM selections WHERE target = ? AND lost_at IS NOT NULL`)
+  // Only a target without a live main photo (lost, or never had one): a
+  // second moderator on the same target, or one that was filled meanwhile, is
+  // told so instead of replacing it.
+  const live = await db(env).prepare(`SELECT 1 AS x FROM selections WHERE target = ? AND lost_at IS NULL`)
     .bind(target).first<{ x: number }>();
-  if (!lost) return back('stale');
+  if (live) return back('stale');
   try {
     const done = await chooseMain(env, target, photo.toLowerCase(), user.id, fetcher, now);
     return back(done.targets.length ? 'ok' : 'photo');
   } catch {
     return back('publish');
   }
+}
+
+// POST /admin/principal/preencher: the oldest missing targets each take their
+// first approved photo, through publishMain, as the approval would have done
+// (a socket photo also fills its station, if that has none). Moderators and
+// admins only.
+export async function fillMissing(request: Request, env: PublishEnv, fetcher: Fetch = fetch, now = new Date()): Promise<Response> {
+  if (!sameOrigin(request)) return noStore('forbidden', 403);
+  let form: FormData;
+  try { form = await request.formData(); } catch { return noStore('bad request', 400); }
+  const lang: Lang = form.get('lang') === 'en' ? 'en' : 'pt';
+  const user = await currentUser(request, env).catch(() => null);
+  if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(lostPath(lang))}`, 303);
+  if (!canModerate(user.role)) return noStore('forbidden', 403);
+  const missing = await missingTargets(env, now);
+  let filled = 0;
+  for (const m of missing.slice(0, FILL_BATCH)) {
+    try {
+      if ((await publishMain(env, m.first, user.id, fetcher, now)).length) filled++;
+    } catch (err) {
+      console.error(`fill main photo of ${m.target} failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  const q = filled || !missing.length ? `filled-${filled}` : 'fill';
+  return redirect(`${lostPath(lang)}?principal=${q}#nunca`, 303);
 }

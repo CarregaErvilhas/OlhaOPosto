@@ -150,6 +150,44 @@ async function claim(env: PublishEnv, p: Approved, userId: string, now: string):
 // approval of that target can try again, and the error goes up.
 // Every approval comes through here, also of a photo that becomes no main
 // photo: either way the places that show it forget their cached JSON.
+// A direct publish (src/photos.ts) runs right after the upload, while
+// Panoramax is still processing the picture: its hd.jpg, the source of the
+// .full copy, is not there yet (about 4 s, rarely over 10 s). This polls the
+// picture's status until it is ready, within the 30 s a Worker keeps running
+// after its response. `everyMs` is for the tests.
+export const PANO_WAIT = { tries: 16, everyMs: 1500 };
+
+export async function panoramaxReady(env: PublishEnv, pictureId: string, fetcher: Fetch): Promise<boolean> {
+  const base = env.PANORAMAX_URL ?? PANORAMAX_URL;
+  for (let i = 0; i < PANO_WAIT.tries; i++) {
+    if (i) await new Promise((r) => setTimeout(r, PANO_WAIT.everyMs));
+    const r = await fetcher(`${base}/api/search?ids=${encodeURIComponent(pictureId)}`, {
+      headers: { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto' },
+    }).catch(() => null);
+    if (!r?.ok) continue;
+    const body = await r.json().catch(() => null) as { features?: { properties?: Record<string, unknown> }[] } | null;
+    if (body?.features?.[0]?.properties?.['geovisio:status'] === 'ready') return true;
+  }
+  return false;
+}
+
+// publishMain for a photo that was published on upload: waits for Panoramax
+// first. Runs in waitUntil, so a failure is only logged; the target then
+// shows on the «Sem principal» page (src/mains.ts) for a moderator to fill.
+export async function publishMainWhenReady(
+  env: PublishEnv, photoId: string, pictureId: string, userId: string, fetcher: Fetch = fetch, now = new Date(),
+): Promise<void> {
+  try {
+    if (!await panoramaxReady(env, pictureId, fetcher)) {
+      console.error(`main photo: Panoramax picture not ready in time for ${photoId}`);
+      return;
+    }
+    await publishMain(env, photoId, userId, fetcher, now);
+  } catch (err) {
+    console.error(`main photo: publishing ${photoId} failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 export async function publishMain(
   env: PublishEnv, photoId: string, userId: string, fetcher: Fetch = fetch, now = new Date(),
 ): Promise<string[]> {

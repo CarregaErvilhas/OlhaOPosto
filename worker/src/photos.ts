@@ -416,14 +416,11 @@ export async function submitPhoto(
         .bind(createdAt, user.id),
     ]);
     if (published) {
-      // Publish the static links (src/publish.ts).
-      try {
-        const { publishMain } = await import('./publish.ts');
-        await publishMain(env, id, user.id, fetcher, now);
-      } catch {
-        // The photo stays published; the link may be missing. A later
-        // approval of the same target retries (publishMain is idempotent).
-      }
+      // Publish the static links (src/publish.ts) after the response: the
+      // 2048 px copy comes from Panoramax, which needs a few seconds to
+      // process the picture. Called at once, it always failed.
+      const { publishMainWhenReady } = await import('./publish.ts');
+      ctx.waitUntil(publishMainWhenReady(env, id, pictureId, user.id, fetcher, now));
       await awardApproval(env.DB as unknown as PointsDb, id, now).catch(() => []);
     }
   } catch (err) {

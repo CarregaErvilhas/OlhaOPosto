@@ -7,4 +7,4 @@ permissions:
   contents: read
 jobs:
   dco:
-    uses: CarregaErvilhas/OCarroEletrico/.github/workflows/dco-check.yml@74ff022edf1f7bbaea86123d0ae6d8b3ef13cc54 # main
+    uses: CarregaErvilhas/OCarroEletrico/.github/workflows/dco-check.yml@6a7baafa7d21b699c0227df0de3a1f8cb9a80923 # main

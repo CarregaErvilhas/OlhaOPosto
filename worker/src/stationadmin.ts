@@ -14,9 +14,10 @@
 // to moderators (GET /api/v1/me).
 
 import { notLocationTarget } from './categories.ts';
-import { currentUser, page, sameOrigin, type AuthEnv } from './auth.ts';
+import { currentUser, page, sameOrigin, type AuthEnv, type SessionUser } from './auth.ts';
 import { canModerate, STAGING_PREFIX } from './moderation.ts';
-import { BRAND, PANORAMAX_URL, accountPath, esc, layout, photoPath, stationAdminPath, stationPath, type Lang } from './pages.ts';
+import { movePhoto as movePhotoCore } from './move.ts';
+import { BRAND, accountPath, esc, layout, photoPath, stationAdminPath, stationPath, type Lang } from './pages.ts';
 import { deletePhoto } from './photoapi.ts';
 import { chooseMain } from './publish.ts';
 import { reasonOptions } from './reasons.ts';
@@ -74,7 +75,8 @@ const T = {
       reason: 'Escolhe um motivo para remover.',
       remove: 'Não foi possível remover a foto no Panoramax. Tenta outra vez.',
       moved: 'Foto mudada; as etiquetas no Panoramax também.',
-      move: 'Não foi possível mudar as etiquetas no Panoramax: nada mudou. Tenta outra vez.',
+      moved_tags: 'Foto mudada; as etiquetas no Panoramax ficaram pendentes para o cron repetir.',
+      move: 'Não foi possível mudar a foto. Tenta outra vez.',
       ismain: 'É a principal: torna outra principal primeiro.',
     } as Record<string, string>,
   },
@@ -116,7 +118,8 @@ const T = {
       reason: 'Choose a reason to remove it.',
       remove: 'Removing the photo on Panoramax failed. Try again.',
       moved: 'Photo moved; its tags on Panoramax too.',
-      move: 'Changing the tags on Panoramax failed: nothing changed. Try again.',
+      moved_tags: 'Photo moved; Panoramax tags queued for the cron to retry.',
+      move: 'Could not move the photo. Try again.',
       ismain: 'It is the main photo: make another one main first.',
     } as Record<string, string>,
   },
@@ -251,7 +254,7 @@ ${notes}${photos.length
 </section>`;
   });
   const msg = result && t.results[result]
-    ? `<p class="${result === 'promoted' || result === 'removed' || result === 'moved' ? 'ok' : 'notice'}" role="status">${t.results[result]}</p>`
+    ? `<p class="${result === 'promoted' || result === 'removed' || result === 'moved' || result === 'moved_tags' ? 'ok' : 'notice'}" role="status">${t.results[result]}</p>`
     : '';
   return layout({
     lang,
@@ -334,7 +337,7 @@ export async function stationAdminAction(
     }
   }
   if (action === 'move') {
-    const r = await movePhoto(env, station, id, form.get('to'), fetcher);
+    const r = await movePhoto(env, user, station, id, form.get('to'), fetcher, now);
     return back(r);
   }
   if (action === 'remove') {
@@ -348,48 +351,28 @@ export async function stationAdminAction(
 }
 
 // Move a photo to another target of the same station: the station in
-// general, a socket, or the rating plates. Panoramax first (the EVSE and kind
-// tags), then D1, so a failure there changes nothing. Never the main photo.
+// general, a socket, or the rating plates (via src/move.ts, which writes
+// photo_moves and lets the cron retry Panoramax if it is down). Never the main photo.
 export async function movePhoto(
-  env: TakedownEnv & AuthEnv, station: string, id: string, to: unknown, fetcher: Fetch = fetch,
-): Promise<'moved' | 'bad' | 'photo' | 'ismain' | 'move'> {
+  env: TakedownEnv & AuthEnv, user: SessionUser, station: string, id: string, to: unknown, fetcher: Fetch = fetch, now = new Date(),
+): Promise<'moved' | 'moved_tags' | 'bad' | 'photo' | 'ismain' | 'move'> {
   if (typeof to !== 'string' || !to) return 'bad';
   const D = env.DB as unknown as D1Database;
-  const p = await D.prepare(
-    `SELECT id, evse_compact, kind, panoramax_id FROM photos WHERE id = ? AND station_id = ? AND origin = 'olhaoposto' AND status IN ('pending', 'published', 'hidden')`,
-  ).bind(id, station).first<{ id: string; evse_compact: string | null; kind: string; panoramax_id: string | null }>();
-  if (!p) return 'photo';
   const main = await D.prepare(`SELECT 1 AS x FROM selections WHERE photo_id = ? AND lost_at IS NULL`).bind(id).first();
   if (main) return 'ismain';
-  const kind = to === PLATE_DEST ? 'plate' : 'photo';
-  let evse: string | null = null;
-  let evseId: string | null = null;
-  if (kind === 'photo' && to !== station) {
-    const row = await D.prepare(`SELECT evse_compact, evse_id FROM evses WHERE station_id = ? AND evse_compact = ?`).bind(station, to)
-      .first<{ evse_compact: string; evse_id: string | null }>();
+  if (to !== PLATE_DEST && to !== station) {
+    const row = await D.prepare(`SELECT 1 AS x FROM evses WHERE station_id = ? AND evse_compact = ?`).bind(station, to).first();
     if (!row) return 'bad';
-    evse = row.evse_compact;
-    evseId = row.evse_id;
   }
-  if (evse === p.evse_compact && kind === p.kind) return 'moved';
-  const oldEvseId = p.evse_compact
-    ? (await D.prepare(`SELECT evse_id FROM evses WHERE station_id = ? AND evse_compact = ?`).bind(station, p.evse_compact).first<{ evse_id: string | null }>())?.evse_id ?? null
-    : null;
-  if (p.panoramax_id) {
-    if (!env.PANORAMAX_TOKEN) return 'move';
-    const semantics = [
-      ...(oldEvseId && oldEvseId !== evseId ? [{ action: 'delete', key: 'osm|ref:EU:EVSE', value: oldEvseId }] : []),
-      ...(evseId && evseId !== oldEvseId ? [{ action: 'add', key: 'osm|ref:EU:EVSE', value: evseId }] : []),
-      ...(p.kind === 'plate' && kind !== 'plate' ? [{ action: 'delete', key: 'OlhaOPosto|kind', value: 'plate' }] : []),
-      ...(kind === 'plate' && p.kind !== 'plate' ? [{ action: 'add', key: 'OlhaOPosto|kind', value: 'plate' }] : []),
-    ];
-    const r = await fetcher(`${env.PANORAMAX_URL ?? PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}`, {
-      method: 'PATCH',
-      headers: { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto', 'content-type': 'application/json' },
-      body: JSON.stringify({ semantics }),
-    }).catch(() => null);
-    if (!r || !r.ok) return 'move';
-  }
-  await D.prepare(`UPDATE photos SET evse_compact = ?, kind = ? WHERE id = ?`).bind(evse, kind, id).run();
-  return 'moved';
+  const input = to === PLATE_DEST
+    ? { category: 'chapa', target: station }
+    : to === station
+      ? { category: 'posto', target: station }
+      : { category: 'tomada', target: to };
+  const r = await movePhotoCore(env, user, id, input, fetcher, now);
+  if ('ok' in r) return r.tagsPending ? 'moved_tags' : 'moved';
+  if (r.error === 'unchanged') return 'moved';
+  if (r.error === 'not_found') return 'photo';
+  if (r.error === 'bad_target' || r.error === 'bad_category' || r.error === 'other_place' || r.error === 'ambiguous_target') return 'bad';
+  return 'move';
 }

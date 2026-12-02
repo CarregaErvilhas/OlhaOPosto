@@ -146,6 +146,21 @@ test('stripMetadata drops EXIF, XMP, IPTC, MPF and comments, keeps the image', (
   assert.deepEqual(stripMetadata(clean), clean);
 });
 
+test('stripMetadata and isCleanJpeg reject forged APP0/APP14 and 0xF0-0xFD extension markers', () => {
+  const base = concat(SOI, JFIF, DQT, SCAN);
+  for (const badSeg of [
+    seg(0xe0, ascii('JFXX\0\x10')),
+    seg(0xe0, ascii('EVIL\0')),
+    seg(0xee, ascii('Fake14\0')),
+    seg(0xf0, ascii('extension-payload')),
+    seg(0xfd, ascii('extension-end')),
+  ]) {
+    const dirty = concat(SOI, JFIF, badSeg, DQT, SCAN);
+    assert.equal(isCleanJpeg(dirty), false);
+    assert.deepEqual(stripMetadata(dirty), base);
+  }
+});
+
 test('isCleanJpeg looks past the first scan: trailing data and segments between scans', () => {
   const clean = concat(SOI, JFIF, DQT, SCAN);
   assert.equal(isCleanJpeg(clean), true);

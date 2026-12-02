@@ -57,7 +57,7 @@ export const canModerate = (role: string) => role === 'moderator' || role === 'a
 export { FAR_M };
 export const QUEUE_LIMIT = 50;
 // movePhoto errors the queue explains; the rest show as move_failed.
-const MOVE_SHOWN = new Set(['unavailable', 'bad_target', 'other_place', 'ambiguous_target', 'panoramax']);
+const MOVE_SHOWN = new Set(['unavailable', 'bad_target', 'other_place', 'ambiguous_target', 'panoramax', 'stale']);
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -124,6 +124,7 @@ const T = {
       reason: 'Escolhe o motivo da recusa.',
       publish: 'Mas a cópia para o link estático falhou; a próxima aprovação deste posto tenta outra vez.',
       move_unavailable: 'A base de dados não aceita escritas neste momento (o limite diário). Nada mudou; tenta mais tarde.',
+      move_stale: 'Esta foto foi decidida entretanto. A mudança não se fez.',
       move_panoramax: 'O Panoramax não respondeu, e esta foto muda de galeria: antes tem de se ver se lá ficou uma cópia de uma aprovação que falhou. Nada mudou; tenta mais tarde.',
       move_bad_target: 'Esse alvo já não existe (a tomada saiu do NAP, ou o local desfez-se). Nada mudou.',
       move_other_place: 'Esse alvo é de outro sítio. Nada mudou.',
@@ -209,6 +210,7 @@ const T = {
       reason: 'Choose the reason for refusing.',
       publish: 'But copying it to the static link failed; the next approval for this station tries again.',
       move_unavailable: 'The database is not taking writes right now (the daily limit). Nothing changed; try later.',
+      move_stale: 'This photo was decided meanwhile. The move was not made.',
       move_panoramax: 'Panoramax did not answer, and this photo changes gallery: first it must be checked for a copy left there by an approval that failed. Nothing changed; try later.',
       move_bad_target: 'That target no longer exists (the socket left the NAP, or the location was dissolved). Nothing changed.',
       move_other_place: 'That target is somewhere else. Nothing changed.',
@@ -852,13 +854,16 @@ export async function approvePhoto(
 // picture only if it still names the old one. Anyone else who changed it
 // meanwhile (a move, a removal) owns it, and the new picture goes. Best effort:
 // a failure leaves the row as it was, for the moderators to see.
-async function putBack(env: PhotoEnv, fetcher: Fetch, photo: Parameters<typeof sendToGallery>[2], oldId: string, now: Date): Promise<void> {
+export async function putBack(env: PhotoEnv, fetcher: Fetch, photo: Parameters<typeof sendToGallery>[2], oldId: string, now: Date): Promise<void> {
   try {
     const sent = await sendToGallery(env, fetcher, photo, now);
     const res = await db(env).prepare(
       `UPDATE photos SET panoramax_set = ?, panoramax_id = ? WHERE id = ? AND status = 'published' AND panoramax_id = ?`,
     ).bind(sent.upload_set, sent.picture_id, photo.id, oldId).run();
-    if (res.meta.changes !== 1) await deletePicture(env, fetcher, sent.picture_id);
+    // Not when the picture was already there: then it is this photo's (the
+    // file is unique among live photos), and another putBack may have just
+    // written it on the row.
+    if (res.meta.changes !== 1 && !sent.existing) await deletePicture(env, fetcher, sent.picture_id);
   } catch {
     // Nothing more to do here.
   }

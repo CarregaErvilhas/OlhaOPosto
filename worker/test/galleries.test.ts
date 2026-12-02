@@ -302,3 +302,22 @@ test('relocatePhotos: a full page of reports may leave some out, so nothing move
   w.pano.reports.pop();
   assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 1);
 });
+
+test('a move whose leftover an approval published meanwhile stops, and puts the picture back under that row', async () => {
+  const w = world();
+  w.db.sql.exec(`UPDATE photos SET status = 'pending', panoramax_set = NULL, panoramax_id = NULL`);
+  // The approval publishes the leftover while the move deletes it.
+  w.pano.fail = (method, path) => {
+    if (method === 'DELETE' && path.endsWith('/pic-old')) {
+      w.db.sql.exec(`UPDATE photos SET status = 'published', panoramax_set = 'set-g1', panoramax_id = 'pic-old'`);
+    }
+    return null;
+  };
+  const r = await movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, w.pano.fetch, NOW);
+  assert.deepEqual(r, { error: 'stale', status: 409 });
+  const row = w.row();
+  assert.equal(row.station_id, 'EZC-AMD-00051');
+  assert.equal(row.status, 'published');
+  assert.notEqual(row.panoramax_id, 'pic-old');
+  assert.ok(w.pano.pictures.has(row.panoramax_id as string));
+});

@@ -373,11 +373,19 @@ async function pictureInGallery(env: GalleryEnv, fetcher: Fetch, setId: string, 
 export async function leftoverGone(
   env: GalleryEnv, fetcher: Fetch, p: { id: string; station_id: string; location_id?: string | null },
 ): Promise<boolean> {
+  return (await takeOutLeftover(env, fetcher, p)) !== undefined;
+}
+
+// The same, saying which picture went: null when there was none, undefined
+// when Panoramax could not say or did not delete it.
+export async function takeOutLeftover(
+  env: GalleryEnv, fetcher: Fetch, p: { id: string; station_id: string; location_id?: string | null },
+): Promise<string | null | undefined> {
   const gallery = await findGallery(env, galleryOf(p));
-  if (!gallery) return true;
+  if (!gallery) return null;
   const left = await pictureInGallery(env, fetcher, gallery.upload_set, p.id).catch(() => undefined);
-  if (left === undefined) return false;
-  return left === null || deletePicture(env, fetcher, left);
+  if (left === undefined || left === null) return left;
+  return (await deletePicture(env, fetcher, left)) ? left : undefined;
 }
 
 // A photo's place on Panoramax, gone: the picture alone from a gallery, the

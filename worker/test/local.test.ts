@@ -59,6 +59,9 @@ function world() {
   const fetcher = async (url: string, init?: RequestInit) => {
     if (url.endsWith('/hd.jpg')) return new Response(jpeg(2048, 1536));
     if (init?.method === 'PATCH') patches.push(JSON.parse(String(init.body)));
+    // An approval sends the photo into a new gallery (src/galleries.ts).
+    if (init?.method === 'POST' && url.endsWith('/api/upload_sets')) return Response.json({ id: 'gal-1' });
+    if (init?.method === 'POST' && url.endsWith('/files')) return Response.json({ picture_id: 'pic-9' });
     return Response.json({});
   };
   const staged = (k: string) => (k.endsWith('main.jpg') ? jpeg(1024, 768) : jpeg(400, 300));

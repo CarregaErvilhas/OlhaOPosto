@@ -6,6 +6,8 @@ worker/node_modules/
 worker/.wrangler/
 worker/.wrangler.remote.json
 worker/.dev.vars*
+# The 2048 px files scripts/galleries.ts keeps while it moves them
+worker/.galleries-backup/
 worker/public/vendor/
 # Copied from the brand/ submodule (worker/scripts/brand.ts)
 worker/public/grupo/

@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { checkImage, parseMeta, sameShape, submitPhoto, uploadsOpen, type PhotoEnv } from '../src/photos.ts';
+import { tokenHash } from '../src/auth.ts';
+import { d1 } from './d1.ts';
+import { callList, fakePanoramax, type FakePanoramax } from './pano.ts';
 
 // A minimal clean JPEG of a given size: SOI, JFIF, DQT, SOF0, scan, EOI.
 function jpeg(width: number, height: number, extra: number[] = []): Uint8Array {
@@ -84,84 +87,76 @@ test('sameShape: the three sizes must be one picture', () => {
   assert.ok(!sameShape({ width: 2048, height: 1536 }, { width: 400, height: 400 }));
 });
 
-// --- submitPhoto, with fake D1, R2 and Panoramax ---
+// --- submitPhoto, on the real SQL, with fake R2 and Panoramax ---
 
 interface Fakes {
   env: PhotoEnv;
-  rows: Map<string, Record<string, unknown>>;
+  db: ReturnType<typeof d1>;
+  // The photos this test sent (not the ones seeded for the daily limit).
+  rows: () => Map<string, Record<string, unknown>>;
   r2: Map<string, Uint8Array>;
-  calls: { url: string; method: string }[];
+  pano: FakePanoramax;
   waits: Promise<unknown>[];
-  licenseSet: number;
+  licenseSet: () => boolean;
   // What siteverify answers, and what it was asked.
   turnstile: Record<string, unknown>;
   verified: { response: unknown; remoteip: unknown; secret: unknown }[];
 }
 
-function fakes(opts: { readOnly?: boolean; count?: number; panoramax?: number; role?: string; socket?: boolean; turnstile?: Record<string, unknown> } = {}): Fakes {
-  const rows = new Map<string, Record<string, unknown>>();
+async function fakes(opts: { readOnly?: boolean; count?: number; role?: string; socket?: boolean; turnstile?: Record<string, unknown> } = {}): Promise<Fakes> {
+  const db = d1();
+  db.sql.exec(`
+    INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('u1', 1, 'Ana', '${opts.role ?? 'contributor'}', 'x', 'x');
+    INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES ('${await tokenHash('abc')}', 'u1', 'x', '2999-01-01');
+    INSERT INTO api_tokens (id, user_id, token_hash, prefix, name, scopes, created_at, expires_at)
+      VALUES ('t1', 'u1', '${await tokenHash('oop_abc')}', 'oop_abc', 't', 'photos:write', 'x', '2999-01-01');
+    INSERT INTO stations (id, code, opc, operator, name, lat, lon, status, updated_at)
+      VALUES ('EZC-AMD-00051', 'AMD-00051', 'EZC3', 'EZ', 'Posto', 38.78791, -9.226767, 'active', 'x');
+    ${opts.socket === false ? '' : `INSERT INTO evses (station_id, point_id, evse_id, evse_compact, dc, updated_at)
+      VALUES ('EZC-AMD-00051', 'AMD-1', 'PT*EZC*E*AMD*00051*1', 'PTEZCEAMD000511', 0, 'x');`}`);
+  for (let i = 0; i < (opts.count ?? 0); i++) {
+    db.sql.exec(`INSERT INTO photos (id, station_id, uploader_id, status, created_at) VALUES ('seed-${i}', 'EZC-AMD-00051', 'u1', 'pending', '${NOW.toISOString()}')`);
+  }
   const r2 = new Map<string, Uint8Array>();
+  const pano = fakePanoramax();
   const f: Fakes = {
-    env: {} as PhotoEnv, rows, r2, calls: [], waits: [], licenseSet: 0, verified: [],
+    env: {} as PhotoEnv, db, r2, pano, waits: [], verified: [],
     turnstile: opts.turnstile ?? { success: true, hostname: 'olhaoposto.ocarroeletrico.com', action: 'upload' },
+    rows: () => new Map((db.sql.prepare(`SELECT * FROM photos WHERE id NOT LIKE 'seed-%'`).all() as Record<string, unknown>[]).map((r) => [r.id as string, { ...r }])),
+    licenseSet: () => (db.sql.prepare(`SELECT license_accepted_at AS a FROM users WHERE id = 'u1'`).get() as { a: string | null }).a !== null,
   };
-  const stmt = (sql: string) => {
-    let args: unknown[] = [];
-    const s = {
-      bind(...a: unknown[]) { args = a; return s; },
-      async first<T>(): Promise<T | null> {
-        if (sql.includes('FROM api_tokens')) {
-          return { token_id: 't1', scopes: 'photos:write', last_used_at: NOW.toISOString(), id: 'u1', name: 'Ana', role: opts.role ?? 'contributor' } as T;
-        }
-        if (sql.includes('FROM sessions')) return { id: 'u1', name: 'Ana', role: opts.role ?? 'contributor' } as T;
-        if (sql.includes('FROM stations')) return (args[0] === 'EZC-AMD-00051' ? { lat: 38.78791, lon: -9.226767, status: 'active' } : null) as T;
-        if (sql.includes('FROM evses')) return (opts.socket === false ? null : { evse_id: 'PT*EZC*E*AMD*00051*1' }) as T;
-        if (sql.includes('COUNT(*)')) return { n: opts.count ?? 0 } as T;
-        return null;
-      },
-      async run() {
-        if (opts.readOnly) throw new Error('D1_ERROR: writes are blocked');
-        if (sql.startsWith('INSERT INTO photos')) {
-          rows.set(args[0] as string, { station_id: args[1], evse_compact: args[2], kind: args[3], location_id: args[4], part: args[5], distance_m: args[10], credit: args[11], status: 'uploading' });
-        } else if (sql.includes(`SET status = ?`)) {
-          Object.assign(rows.get(args[5] as string)!, { status: args[0], panoramax_set: args[1], panoramax_id: args[2] });
-        } else if (sql.includes(`SET status = 'failed'`)) {
-          rows.get(args[0] as string)!.status = 'failed';
-        } else if (sql.includes('license_accepted_at')) {
-          f.licenseSet++;
-        }
-        return {};
-      },
-    };
-    return s;
+  pano.other = (url, init) => {
+    if (url !== 'https://challenges.cloudflare.com/turnstile/v0/siteverify') return null;
+    const b = init?.body as FormData;
+    f.verified.push({ response: b.get('response'), remoteip: b.get('remoteip'), secret: b.get('secret') });
+    return new Response(JSON.stringify(f.turnstile));
   };
+  // D1 refusing writes (its daily limit): reads go through.
+  const DB = opts.readOnly
+    ? {
+      ...db,
+      prepare(sql: string) {
+        const s = db.prepare(sql);
+        return Object.assign(s, { async run() { throw new Error('D1_ERROR: writes are blocked'); } });
+      },
+      async batch() { throw new Error('D1_ERROR: writes are blocked'); },
+    }
+    : db;
   f.env = {
-    DB: { prepare: stmt, batch: async (ss: { run(): Promise<unknown> }[]) => { for (const s of ss) await s.run(); } },
+    DB,
     OSM_CLIENT_ID: 'id', OSM_CLIENT_SECRET: 'secret', PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test',
     TURNSTILE_SITEKEY: 'site-key', TURNSTILE_SECRET: 'ts-secret',
+    PICTURES: { async put() {}, async delete() {} },
     STAGING: {
+      async get(k: string) { const b = r2.get(k); return b ? { arrayBuffer: async () => b.buffer } : null; },
       async put(k: string, v: Uint8Array) { r2.set(k, v); },
       async delete(keys: string | string[]) { for (const k of [keys].flat()) r2.delete(k); },
     },
   } as unknown as PhotoEnv;
   return f;
 }
-
-function fakeFetch(f: Fakes, status = 200) {
-  return async (url: string, init?: RequestInit) => {
-    const json = (body: unknown, s = 200) => new Response(JSON.stringify(body), { status: s });
-    if (url === 'https://challenges.cloudflare.com/turnstile/v0/siteverify') {
-      const b = init?.body as FormData;
-      f.verified.push({ response: b.get('response'), remoteip: b.get('remoteip'), secret: b.get('secret') });
-      return json(f.turnstile);
-    }
-    f.calls.push({ url, method: init?.method ?? 'GET' });
-    if (url.endsWith('/api/upload_sets') && init?.method === 'POST') return json({ id: 'set-1' });
-    if (url.endsWith('/files')) return status === 200 ? json({ picture_id: 'pic-1' }) : json({ message: 'no' }, status);
-    if (url.endsWith('/complete')) return json({ completed: true });
-    return json({});
-  };
-}
+// Panoramax calls only (not Turnstile).
+const panoCalls = (f: Fakes) => callList(f.pano);
 
 function upload(opts: { meta?: Record<string, unknown>; origin?: string; full?: Uint8Array; turnstile?: string | null; token?: string } = {}) {
   const body = new FormData();
@@ -178,101 +173,125 @@ function upload(opts: { meta?: Record<string, unknown>; origin?: string; full?: 
   });
 }
 
-const run = async (f: Fakes, req: Request, status = 200) => {
-  const res = await submitPhoto(req, f.env, { waitUntil: (p) => f.waits.push(p) }, fakeFetch(f, status), NOW);
+const run = async (f: Fakes, req: Request) => {
+  const res = await submitPhoto(req, f.env, { waitUntil: (p) => f.waits.push(p) }, f.pano.fetch, NOW);
   await Promise.all(f.waits);
   return { status: res.status, body: await res.json() as Record<string, unknown> };
 };
 
 test('submitPhoto: closed until sign-in, the token and the bucket all exist', async () => {
-  const f = fakes();
+  const f = await fakes();
   assert.equal(uploadsOpen(f.env), true);
   for (const key of ['PANORAMAX_TOKEN', 'STAGING', 'OSM_CLIENT_SECRET', 'TURNSTILE_SITEKEY', 'TURNSTILE_SECRET'] as const) {
-    const g = fakes();
+    const g = await fakes();
     delete (g.env as unknown as Record<string, unknown>)[key];
     assert.deepEqual(await run(g, upload()), { status: 503, body: { error: 'uploads_closed' } });
   }
 });
 
-test('submitPhoto: a good upload lands in Panoramax, staging and D1', async () => {
-  const f = fakes();
+test('submitPhoto: a good upload waits in staging and D1, and Panoramax gets nothing yet', async () => {
+  const f = await fakes();
   const { status, body } = await run(f, upload());
   assert.equal(status, 201);
-  const row = f.rows.get(body.id as string)!;
+  assert.equal(body.status, 'pending');
+  const row = f.rows().get(body.id as string)!;
   assert.equal(row.status, 'pending');
-  assert.equal(row.panoramax_set, 'set-1');
-  assert.equal(row.panoramax_id, 'pic-1');
+  assert.equal(row.panoramax_set, null);
+  assert.equal(row.panoramax_id, null);
   assert.equal(row.evse_compact, 'PTEZCEAMD000511');
   assert.equal(row.credit, 'Ana');
+  assert.match(row.full_sha256 as string, /^[0-9a-f]{64}$/);
   assert.ok((row.distance_m as number) < 30);
-  assert.deepEqual([...f.r2.keys()].sort(), [`${body.id}/main.jpg`, `${body.id}/thumb.jpg`]);
-  assert.deepEqual(f.calls.map((c) => `${c.method} ${c.url.replace('https://pano.test', '')}`), [
-    'POST /api/upload_sets', 'POST /api/upload_sets/set-1/files', 'POST /api/upload_sets/set-1/complete',
-  ]);
-  assert.equal(f.licenseSet, 1);
+  assert.deepEqual([...f.r2.keys()].sort(), [`${body.id}/full.jpg`, `${body.id}/main.jpg`, `${body.id}/thumb.jpg`]);
+  assert.deepEqual(panoCalls(f), []);
+  assert.ok(f.licenseSet());
 });
 
-test('submitPhoto: moderators and admins publish at once, even without GPS; trusted only on site', async () => {
+test('submitPhoto: the same file twice is refused at once', async () => {
+  const f = await fakes();
+  assert.equal((await run(f, upload())).status, 201);
+  assert.deepEqual(await run(f, upload()), { status: 409, body: { error: 'duplicate' } });
+  assert.equal(f.rows().size, 1);
+  // Once that photo is refused or removed, the file can come again.
+  f.db.sql.exec(`UPDATE photos SET status = 'removed'`);
+  assert.equal((await run(f, upload())).status, 201);
+  // Two at the same moment: both pass the check, the unique index stops the
+  // second.
+  f.db.sql.exec(`UPDATE photos SET status = 'removed'`);
+  const db = f.db as unknown as { prepare: (sql: string) => unknown };
+  const prepare = db.prepare.bind(db);
+  db.prepare = (sql: string) => {
+    if (sql.includes('SELECT 1 AS x FROM photos WHERE full_sha256')) return { bind: () => ({ first: async () => null }) };
+    return prepare(sql);
+  };
+  assert.equal((await run(f, upload())).status, 201);
+  assert.deepEqual(await run(f, upload()), { status: 409, body: { error: 'duplicate' } });
+});
+
+test('submitPhoto: moderators and admins publish at once, into the gallery, even without GPS; trusted only on site', async () => {
   const noGps = { ...goodMeta, exif_lat: null, exif_lon: null };
   for (const role of ['moderator', 'admin']) {
-    const f = fakes({ role });
+    const f = await fakes({ role });
     const { status, body } = await run(f, upload({ meta: noGps }));
     assert.equal(status, 201, role);
     assert.equal(body.status, 'published', role);
-    assert.equal(f.rows.get(body.id as string)!.status, 'published', role);
+    const row = f.rows().get(body.id as string)!;
+    assert.equal(row.status, 'published', role);
+    assert.equal(row.approved_by, 'u1', role);
+    assert.deepEqual(panoCalls(f), ['POST /api/upload_sets', 'POST /api/upload_sets/set-1/files', 'POST /api/upload_sets/set-1/complete'], role);
+    assert.equal(row.panoramax_set, 'set-1', role);
+    assert.equal(row.panoramax_id, 'pic-2', role);
   }
   for (const [role, meta, want] of [['trusted', goodMeta, 'published'], ['trusted', noGps, 'pending'], ['contributor', goodMeta, 'pending']] as const) {
-    const { body } = await run(fakes({ role }), upload({ meta }));
+    const { body } = await run(await fakes({ role }), upload({ meta }));
     assert.equal(body.status, want, role);
   }
 });
 
-test('submitPhoto: a direct publish stays pending when Panoramax refuses to make the set public', async () => {
-  const f = fakes({ role: 'admin' });
-  const base = fakeFetch(f);
-  const fetcher = async (url: string, init?: RequestInit) =>
-    init?.method === 'PATCH' ? new Response('{}', { status: 500 }) : base(url, init);
-  const res = await submitPhoto(upload(), f.env, { waitUntil: (p) => f.waits.push(p) }, fetcher, NOW);
-  const body = await res.json() as Record<string, unknown>;
-  assert.equal(res.status, 201);
+test('submitPhoto: a direct publish stays pending when Panoramax refuses', async () => {
+  const f = await fakes({ role: 'admin' });
+  f.pano.fail = () => 500;
+  const { status, body } = await run(f, upload());
+  assert.equal(status, 201);
   assert.equal(body.status, 'pending');
-  assert.equal(f.rows.get(body.id as string)!.status, 'pending');
+  assert.equal(f.rows().get(body.id as string)!.status, 'pending');
+  assert.equal(f.r2.size, 3);
 });
 
 test('submitPhoto: a photo of the station in general has no socket', async () => {
-  const f = fakes();
+  const f = await fakes();
   const { status, body } = await run(f, upload({ meta: { ...goodMeta, target: 'EZC-AMD-00051' } }));
   assert.equal(status, 201);
-  assert.equal(f.rows.get(body.id as string)!.evse_compact, null);
+  assert.equal(f.rows().get(body.id as string)!.evse_compact, null);
 });
 
 test('submitPhoto: refuses other sites, bad photos, unknown targets and the daily limit', async () => {
-  assert.equal((await run(fakes(), upload({ origin: 'https://evil.example' }))).status, 403);
-  assert.deepEqual((await run(fakes(), upload({ full: jpeg(2048, 1536, EXIF) }))).body, { error: 'bad_photo' });
-  assert.deepEqual((await run(fakes(), upload({ full: jpeg(1536, 2048) }))).body, { error: 'bad_photo' });
-  assert.deepEqual((await run(fakes(), upload({ meta: { ...goodMeta, station: 'NOPE-1' } }))).body, { error: 'bad_target' });
-  assert.deepEqual((await run(fakes({ socket: false }), upload())).body, { error: 'bad_target' });
-  assert.deepEqual((await run(fakes({ count: 50 }), upload())).body, { error: 'daily_limit' });
-  assert.equal((await run(fakes({ count: 50, role: 'trusted' }), upload())).status, 201);
+  assert.equal((await run(await fakes(), upload({ origin: 'https://evil.example' }))).status, 403);
+  assert.deepEqual((await run(await fakes(), upload({ full: jpeg(2048, 1536, EXIF) }))).body, { error: 'bad_photo' });
+  assert.deepEqual((await run(await fakes(), upload({ full: jpeg(1536, 2048) }))).body, { error: 'bad_photo' });
+  assert.deepEqual((await run(await fakes(), upload({ meta: { ...goodMeta, station: 'NOPE-1' } }))).body, { error: 'bad_target' });
+  assert.deepEqual((await run(await fakes({ socket: false }), upload())).body, { error: 'bad_target' });
+  assert.deepEqual((await run(await fakes({ count: 50 }), upload())).body, { error: 'daily_limit' });
+  assert.equal((await run(await fakes({ count: 50, role: 'trusted' }), upload())).status, 201);
   // None of these reached Panoramax or wrote a row.
-  const f = fakes({ count: 50 });
+  const f = await fakes({ count: 50 });
   await run(f, upload());
-  assert.equal(f.calls.length, 0);
-  assert.equal(f.rows.size, 0);
+  assert.deepEqual(panoCalls(f), []);
+  assert.equal(f.rows().size, 0);
 });
 
 test('submitPhoto: too many uploads in a minute from one account', async () => {
-  const f = fakes();
+  const f = await fakes();
   const keys: string[] = [];
   (f.env as unknown as Record<string, unknown>).UPLOAD_LIMIT = { async limit({ key }: { key: string }) { keys.push(key); return { success: false }; } };
   assert.deepEqual(await run(f, upload()), { status: 429, body: { error: 'too_fast' } });
   assert.deepEqual(keys, ['u1']);
   assert.equal(f.verified.length, 0);
-  assert.equal(f.rows.size, 0);
+  assert.equal(f.rows().size, 0);
 });
 
 test('submitPhoto: Turnstile is checked before anything is written', async () => {
-  const f = fakes();
+  const f = await fakes();
   await run(f, upload());
   assert.deepEqual(f.verified, [{ response: 'ts-token', remoteip: '192.0.2.1', secret: 'ts-secret' }]);
   const cases: [Record<string, unknown> | undefined, string | null | undefined][] = [
@@ -283,43 +302,40 @@ test('submitPhoto: Turnstile is checked before anything is written', async () =>
     [{ success: true, hostname: 'olhaoposto.ocarroeletrico.com', action: 'login' }, undefined],
   ];
   for (const [answer, token] of cases) {
-    const g = fakes(answer ? { turnstile: answer } : {});
+    const g = await fakes(answer ? { turnstile: answer } : {});
     assert.deepEqual(await run(g, upload({ turnstile: token })), { status: 403, body: { error: 'turnstile' } });
-    assert.equal(g.calls.length, 0);
-    assert.equal(g.rows.size, 0);
+    assert.deepEqual(panoCalls(g), []);
+    assert.equal(g.rows().size, 0);
   }
 });
 
 test('submitPhoto: D1 refusing writes answers 503 before anything is sent', async () => {
-  const f = fakes({ readOnly: true });
+  const f = await fakes({ readOnly: true });
   const { status, body } = await run(f, upload());
   assert.equal(status, 503);
   assert.deepEqual(body, { error: 'unavailable' });
   assert.equal(f.r2.size, 0);
-  assert.equal(f.rows.size, 0);
-  assert.equal(f.calls.filter((c) => new URL(c.url).host === 'pano.test').length, 0);
+  assert.equal(f.rows().size, 0);
+  assert.deepEqual(panoCalls(f), []);
 });
 
-test('submitPhoto: a Panoramax failure leaves only a failed row', async () => {
-  for (const [code, error] of [[409, 'duplicate'], [500, 'upload_failed']] as const) {
-    const f = fakes();
-    const { status, body } = await run(f, upload(), code);
-    assert.equal(status, code === 409 ? 409 : 502);
-    assert.deepEqual(body, { error });
-    assert.equal(f.r2.size, 0);
-    assert.deepEqual([...f.rows.values()].map((r) => r.status), ['failed']);
-    // The half-made upload set is deleted.
-    assert.equal(f.calls.at(-1)?.method, 'DELETE');
-    assert.equal(f.licenseSet, 0);
-  }
+test('submitPhoto: a storage failure leaves only a failed row', async () => {
+  const f = await fakes();
+  (f.env.STAGING as unknown as { put: unknown }).put = async () => { throw new Error('R2 down'); };
+  const { status, body } = await run(f, upload());
+  assert.equal(status, 502);
+  assert.deepEqual(body, { error: 'upload_failed' });
+  assert.equal(f.r2.size, 0);
+  assert.deepEqual([...f.rows().values()].map((r) => r.status), ['failed']);
+  assert.ok(!f.licenseSet());
 });
 
 test('submitPhoto: an API token uploads without Turnstile or an origin, with the same checks', async () => {
-  const f = fakes();
+  const f = await fakes();
   const { status, body } = await run(f, upload({ token: 'oop_abc', turnstile: null }));
   assert.equal(status, 201);
   assert.equal(f.verified.length, 0);
-  assert.equal(f.rows.get(body.id as string)!.status, 'pending');
-  assert.deepEqual((await run(fakes(), upload({ token: 'oop_abc', turnstile: null, full: jpeg(2048, 1536, EXIF) }))).body, { error: 'bad_photo' });
-  assert.deepEqual((await run(fakes(), upload({ token: 'not-ours', turnstile: null }))).body, { error: 'sign_in_required' });
+  assert.equal(f.rows().get(body.id as string)!.status, 'pending');
+  assert.deepEqual((await run(await fakes(), upload({ token: 'oop_abc', turnstile: null, full: jpeg(2048, 1536, EXIF) }))).body, { error: 'bad_photo' });
+  assert.deepEqual((await run(await fakes(), upload({ token: 'not-ours', turnstile: null }))).body, { error: 'sign_in_required' });
 });

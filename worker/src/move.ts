@@ -17,18 +17,20 @@
 //      none, as an approval would (src/publish.ts).
 //   4. Panoramax gets the new tags (OlhaOPosto|site, OlhaOPosto|kind,
 //      OlhaOPosto|location, osm|ref:EU:EVSE); what fails, the cron repeats
-//      (syncMoveTags).
+//      (syncMoveTags). A published photo that changes gallery (another
+//      station, or between «Local» and its station) is sent into the new
+//      one by the cron (src/relocate.ts); a pending one goes there when
+//      approved.
 // Points stay with the photo: the ranking adds up published photos, and the
 // "first photo" and "30 days" rules read where the photo is now.
 //
 // Only within one place: the same station, or another station of the same
-// location (a hub or station area, src/locations.ts). Panoramax keeps the
-// position it got from the first station, and a photo of somewhere else is
-// still a refusal (wrong_station). A photo moved to «Local» stays on its
+// location (a hub or station area, src/locations.ts). A photo of somewhere
+// else is still a refusal (wrong_station). A photo moved to «Local» stays on its
 // station and takes that station's location (its hub or its station area).
 import { canModerate } from './moderation.ts';
 import { categoryOf, columnsFor, isMovable, isPart, mainTargets, type Category, type Movable, type Part } from './categories.ts';
-import { LOCATION_TAG } from './photos.ts';
+import { EVSE_TAG, KIND_TAG, LOCATION_TAG } from './galleries.ts';
 import { SITE_TAG } from './construction.ts';
 import { PANORAMAX_URL } from './photos.ts';
 import { pictureUrls, publishMain, purgeUrls, queuePurge, type PublishEnv } from './publish.ts';
@@ -51,8 +53,7 @@ const db = (env: PublishEnv) => env.DB as unknown as Db;
 interface Buckets { delete(keys: string[]): Promise<void> }
 
 const MOVABLE_STATUS = ['pending', 'published', 'hidden'];
-export const KIND_TAG = 'OlhaOPosto|kind';
-export const EVSE_TAG = 'osm|ref:EU:EVSE';
+export { EVSE_TAG, KIND_TAG };
 export const MOVE_TAG_BATCH = 5;
 
 export type MoveError =
@@ -272,8 +273,15 @@ export async function syncMoveTags(env: PublishEnv, fetcher: Fetch = fetch, phot
     }).catch(() => null);
     // 404: the picture is gone, nothing left to tag.
     if (r && (r.ok || r.status === 404)) {
-      await d.prepare('UPDATE photo_moves SET tags_synced_at = ? WHERE id = ?').bind(new Date().toISOString(), m.id).run();
-      done++;
+      // Only while the photo still has the picture tagged: one the relocation
+      // replaced meanwhile (src/relocate.ts) needs these tags on the new one.
+      const res = await d.prepare(
+        `UPDATE photo_moves SET tags_synced_at = ? WHERE id = ?
+           AND EXISTS (SELECT 1 FROM photos WHERE id = photo_moves.photo_id AND panoramax_id = ?)`,
+      ).bind(new Date().toISOString(), m.id, m.panoramax_id).run();
+      if (res.meta.changes === 1) done++;
+      // A later move of this photo waits for this one, on the next run.
+      else blocked.add(m.photo_id);
     } else {
       blocked.add(m.photo_id);
     }

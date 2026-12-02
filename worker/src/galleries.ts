@@ -1,0 +1,430 @@
+// Galleries on Panoramax (Docs/arquitetura.md, *Galerias no Panoramax*).
+//
+// Panoramax is made for street sequences: its viewer steps from one picture
+// to the next of the same sequence with arrows. Every photo of a station, and
+// every photo of a location (a hub or a station area), goes into one upload
+// set of its own, so it becomes one sequence: the main photo, the sockets and
+// the rating plates of a station side by side, at the same point, and the
+// viewer goes from one to the other.
+//
+// - A photo reaches Panoramax only once approved (approvePhoto in
+//   src/moderation.ts), into the gallery of where it is: a «Local» photo into
+//   its location's, any other into its station's. Until then all three sizes
+//   wait in pictures-staging, so a picture inside a public sequence never has
+//   to be hidden before anyone decided on it.
+// - Adding a file to a set that was completed opens it again; completing it
+//   once more dispatches it, and Panoramax reuses the sequence it made the
+//   first time (panoramax/tests/test_galleries.py checks both).
+// - A gallery's position is fixed when it is made (placeGallery): the
+//   station's or the location's, moved a few metres when another gallery is
+//   already there, so a location never shares a point with one of its
+//   stations, nor two stations with each other.
+// - Files are named <rank>-<photo id>.jpg and the set is sorted by file name,
+//   so the viewer shows the station photos first, then the sockets, then the
+//   plates (and in a location: overview, entrance, signs).
+import { isCleanJpeg, stripMetadata } from '../public/jpeg.js';
+import { PARTS, categoryOf, type Placement } from './categories.ts';
+import { PANORAMAX_URL } from './pages.ts';
+import { distanceM } from './types.ts';
+
+type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+interface Stmt {
+  bind(...values: unknown[]): Stmt;
+  first<T>(): Promise<T | null>;
+  all<T>(): Promise<{ results: T[] }>;
+  run(): Promise<{ meta: { changes: number } }>;
+}
+interface Db { prepare(sql: string): Stmt }
+export interface GalleryEnv {
+  DB: unknown;
+  PANORAMAX_TOKEN?: string;
+  PANORAMAX_URL?: string;
+  STAGING?: unknown;
+}
+interface Staging {
+  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
+  put(key: string, value: Uint8Array, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
+}
+const db = (env: GalleryEnv) => env.DB as unknown as Db;
+
+export const SITE_TAG = 'OlhaOPosto|site';
+export const AUTHOR_TAG = 'OlhaOPosto|author';
+export const KIND_TAG = 'OlhaOPosto|kind';
+export const LOCATION_TAG = 'OlhaOPosto|location';
+export const EVSE_TAG = 'osm|ref:EU:EVSE';
+
+// The private copy of the 2048 px file, next to main.jpg and thumb.jpg.
+export const fullKey = (photoId: string) => `${photoId}/full.jpg`;
+export const stagedKeys = (photoId: string) => [`${photoId}/main.jpg`, `${photoId}/thumb.jpg`, fullKey(photoId)];
+
+export class PanoramaxError extends Error {
+  readonly status: number;
+  constructor(status: number, what = 'panoramax') {
+    super(`${what} ${status}`);
+    this.status = status;
+  }
+}
+
+// --- Panoramax ---------------------------------------------------------------
+
+const base = (env: GalleryEnv) => env.PANORAMAX_URL ?? PANORAMAX_URL;
+const auth = (env: GalleryEnv) => ({ authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto' });
+
+async function call(env: GalleryEnv, fetcher: Fetch, path: string, init: RequestInit = {}): Promise<Response> {
+  const r = await fetcher(base(env) + path, { ...init, headers: { ...auth(env), ...(init.headers ?? {}) } })
+    .catch(() => null);
+  if (!r) throw new PanoramaxError(0);
+  return r;
+}
+async function json(env: GalleryEnv, fetcher: Fetch, path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
+  const r = await call(env, fetcher, path, init);
+  if (!r.ok) throw new PanoramaxError(r.status);
+  return await r.json().catch(() => ({})) as Record<string, unknown>;
+}
+const set = (id: string) => `/api/upload_sets/${encodeURIComponent(id)}`;
+
+// A new gallery: public from the start (its pictures are all approved), one
+// sequence whatever the distance or time between pictures, none of them
+// dropped as a duplicate of another at the same point, sorted by file name.
+export async function createGallerySet(env: GalleryEnv, fetcher: Fetch, title: string): Promise<string> {
+  const body = await json(env, fetcher, '/api/upload_sets', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title, no_split: true, no_deduplication: true, sort_method: 'filename-asc', visibility: 'anyone' }),
+  });
+  const id = String(body.id ?? '');
+  if (!id) throw new PanoramaxError(502);
+  return id;
+}
+
+export interface PictureFile {
+  bytes: Uint8Array;
+  fileName: string;
+  lat: number;
+  lon: number;
+  takenAt: string;
+  semantics: { key: string; value: string }[];
+  // Keep this id (the migration of the old one-photo sets,
+  // scripts/galleries.ts); a new one otherwise.
+  pictureId?: string;
+}
+
+// One file into a set, then the set completed, which dispatches it: the
+// picture joins the set's sequence a few seconds later. Returns its id;
+// `existing` when the same file was already in this set (an approval tried
+// again after a failure halfway), whose picture is then the one returned. A
+// PanoramaxError 409 is the same file elsewhere on Panoramax.
+export async function addPicture(
+  env: GalleryEnv, fetcher: Fetch, setId: string, p: PictureFile,
+): Promise<{ id: string; existing: boolean }> {
+  const form = new FormData();
+  // Panoramax only takes .jpg file names.
+  form.append('file', new Blob([p.bytes], { type: 'image/jpeg' }), p.fileName);
+  form.append('override_latitude', String(p.lat));
+  form.append('override_longitude', String(p.lon));
+  form.append('override_capture_time', p.takenAt);
+  form.append('isBlurred', 'true');
+  if (p.pictureId) form.append('picture_id', p.pictureId);
+  form.append('semantics', new Blob([JSON.stringify(p.semantics)], { type: 'application/json' }));
+  const r = await call(env, fetcher, `${set(setId)}/files`, { method: 'POST', body: form });
+  const body = await r.json().catch(() => ({})) as { picture_id?: unknown; existing_item?: { id?: unknown } };
+  let out: { id: string; existing: boolean };
+  if (r.ok) out = { id: String(body.picture_id ?? ''), existing: false };
+  else if (r.status === 409 && body.existing_item?.id) out = { id: String(body.existing_item.id), existing: true };
+  else throw new PanoramaxError(r.status);
+  if (!out.id) throw new PanoramaxError(502);
+  await json(env, fetcher, `${set(setId)}/complete`, { method: 'POST' });
+  return out;
+}
+
+// true when the set is gone (a 404 counts).
+export async function deleteSet(env: GalleryEnv, fetcher: Fetch, setId: string): Promise<boolean> {
+  const r = await call(env, fetcher, set(setId), { method: 'DELETE' }).catch(() => null);
+  return Boolean(r && (r.ok || r.status === 404));
+}
+
+// The id Panoramax's item routes take where a picture is not in a sequence
+// yet (just uploaded, not dispatched): they read only the picture id
+// (panoramax/tests/test_galleries.py).
+const NO_SEQUENCE = '00000000-0000-0000-0000-000000000000';
+
+// One picture deleted, leaving the rest of its gallery. true when it is gone
+// (a 404 counts). Two requests: the item, for its sequence, then the delete.
+export async function deletePicture(env: GalleryEnv, fetcher: Fetch, pictureId: string): Promise<boolean> {
+  const pic = encodeURIComponent(pictureId);
+  const item = await call(env, fetcher, `/api/pictures/${pic}`).catch(() => null);
+  const seq = item?.ok ? String((await item.json().catch(() => ({})) as { collection?: unknown }).collection ?? '') : '';
+  const r = await call(env, fetcher, `/api/collections/${encodeURIComponent(seq || NO_SEQUENCE)}/items/${pic}`, { method: 'DELETE' })
+    .catch(() => null);
+  return Boolean(r && (r.ok || r.status === 404));
+}
+
+// Only the service account sees it: what a removal request does to a picture
+// (src/takedown.ts, hideCopies). true when done, or the picture is gone.
+export async function hidePicture(env: GalleryEnv, fetcher: Fetch, pictureId: string): Promise<boolean> {
+  const r = await call(env, fetcher, `/api/pictures/${encodeURIComponent(pictureId)}`, {
+    method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ visibility: 'owner-only' }),
+  }).catch(() => null);
+  return Boolean(r && (r.ok || r.status === 404));
+}
+
+// true only when Panoramax says the picture is not there (a 404).
+export async function pictureGone(env: GalleryEnv, fetcher: Fetch, pictureId: string): Promise<boolean> {
+  const r = await call(env, fetcher, `/api/pictures/${encodeURIComponent(pictureId)}`).catch(() => null);
+  return r?.status === 404;
+}
+
+// The 2048 px file as Panoramax serves it, without the EXIF it writes into it
+// (the station's position, the capture time).
+export async function hdBytes(env: GalleryEnv, fetcher: Fetch, pictureId: string): Promise<Uint8Array> {
+  const r = await call(env, fetcher, `/api/pictures/${encodeURIComponent(pictureId)}/hd.jpg`);
+  if (!r.ok) throw new PanoramaxError(r.status, 'panoramax hd');
+  const clean = stripMetadata(new Uint8Array(await r.arrayBuffer()));
+  if (!clean || !isCleanJpeg(clean)) throw new Error('panoramax hd not clean');
+  return clean;
+}
+
+// The 2048 px file of a photo: the private copy, else (a photo sent before the
+// galleries, which went to Panoramax on upload) Panoramax's, kept in
+// pictures-staging from then on. Null when neither exists.
+// durable: null unless the copy is in staging, so a caller about to delete
+// the picture never holds the only copy in memory.
+export async function fullBytes(
+  env: GalleryEnv, fetcher: Fetch, p: { id: string; panoramax_id: string | null }, durable = false,
+): Promise<Uint8Array | null> {
+  const staging = env.STAGING as Staging | undefined;
+  const obj = await staging?.get(fullKey(p.id));
+  if (obj) return new Uint8Array(await obj.arrayBuffer());
+  if (!p.panoramax_id) return null;
+  const bytes = await hdBytes(env, fetcher, p.panoramax_id);
+  try {
+    if (!staging) throw new Error('no staging');
+    await staging.put(fullKey(p.id), bytes, { httpMetadata: { contentType: 'image/jpeg' } });
+  } catch {
+    // Panoramax still has it: the next call fetches it again.
+    if (durable) return null;
+  }
+  return bytes;
+}
+
+// --- Where a gallery goes ----------------------------------------------------
+
+export type GalleryKind = 'station' | 'location';
+export interface GalleryKey { kind: GalleryKind; ref: string }
+export interface Gallery { upload_set: string; lat: number; lon: number }
+
+export const galleryOf = (p: { station_id: string; location_id?: string | null }): GalleryKey =>
+  p.location_id ? { kind: 'location', ref: p.location_id } : { kind: 'station', ref: p.station_id };
+
+// Closer than this, two galleries are one point on the map at any zoom.
+export const GALLERY_GAP_M = 2;
+// How far a gallery moves, per ring, when its point is taken.
+export const GALLERY_STEP_M = 3;
+const RINGS = 4;
+const round7 = (x: number) => Math.round(x * 1e7) / 1e7;
+
+// The point of a new gallery: its own, or the first free one around it, ring
+// by ring (3, 6, 9, 12 m), north first and clockwise. Deterministic: the same
+// neighbours give the same point.
+export function placeGallery(at: { lat: number; lon: number }, others: { lat: number; lon: number }[]): { lat: number; lon: number } {
+  const free = (p: { lat: number; lon: number }) => others.every((o) => distanceM(p.lat, p.lon, o.lat, o.lon) >= GALLERY_GAP_M);
+  if (free(at)) return at;
+  const mLat = 1 / 111_320;
+  const mLon = mLat / Math.max(Math.cos((at.lat * Math.PI) / 180), 1e-6);
+  let last = at;
+  for (let ring = 1; ring <= RINGS; ring++) {
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4;
+      const d = ring * GALLERY_STEP_M;
+      last = { lat: round7(at.lat + d * Math.cos(a) * mLat), lon: round7(at.lon + d * Math.sin(a) * mLon) };
+      if (free(last)) return last;
+    }
+  }
+  return last;
+}
+
+// About 15 m around a point, for the galleries that may be in the way.
+const NEAR_DEG = 15 / 111_320;
+
+export async function findGallery(env: GalleryEnv, key: GalleryKey): Promise<Gallery | null> {
+  return db(env).prepare('SELECT upload_set, lat, lon FROM galleries WHERE kind = ? AND ref = ?')
+    .bind(key.kind, key.ref).first<Gallery>();
+}
+
+// The gallery of a station or a location, made on its first photo. Two
+// approvals racing both make a set; the first row written wins, and the other
+// set (still empty) is deleted.
+export async function ensureGallery(env: GalleryEnv, fetcher: Fetch, key: GalleryKey, now = new Date()): Promise<Gallery> {
+  const found = await findGallery(env, key);
+  if (found) return found;
+  const origin = await db(env).prepare(`SELECT lat, lon FROM ${key.kind === 'station' ? 'stations' : 'locations'} WHERE id = ?`)
+    .bind(key.ref).first<{ lat: number | null; lon: number | null }>();
+  if (origin?.lat == null || origin.lon == null) throw new Error(`no position for ${key.kind} ${key.ref}`);
+  const cos = Math.max(Math.cos((origin.lat * Math.PI) / 180), 1e-6);
+  const { results: near } = await db(env).prepare(
+    'SELECT lat, lon FROM galleries WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?',
+  ).bind(origin.lat - NEAR_DEG, origin.lat + NEAR_DEG, origin.lon - NEAR_DEG / cos, origin.lon + NEAR_DEG / cos)
+    .all<{ lat: number; lon: number }>();
+  const at = placeGallery({ lat: origin.lat, lon: origin.lon }, near);
+  const setId = await createGallerySet(env, fetcher, `OlhaOPosto ${key.ref}`);
+  let won = false;
+  try {
+    won = (await db(env).prepare(
+      `INSERT INTO galleries (kind, ref, upload_set, lat, lon, created_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (kind, ref) DO NOTHING`,
+    ).bind(key.kind, key.ref, setId, at.lat, at.lon, now.toISOString()).run()).meta.changes === 1;
+  } catch (err) {
+    await deleteSet(env, fetcher, setId);
+    throw err;
+  }
+  if (won) return { upload_set: setId, ...at };
+  await deleteSet(env, fetcher, setId);
+  const other = await findGallery(env, key);
+  if (!other) throw new Error(`gallery ${key.kind} ${key.ref} vanished`);
+  return other;
+}
+
+// --- One photo ---------------------------------------------------------------
+
+export interface GalleryPhoto extends Placement {
+  id: string;
+  station_id: string;
+  credit: string | null;
+  taken_at: string | null;
+  created_at: string;
+}
+
+// The file name sorts the gallery: station photos, sockets, plates; and in a
+// location, overview, entrance, signs.
+export function fileName(p: GalleryPhoto): string {
+  const c = categoryOf(p);
+  const rank = c === 'local' ? 1 + Math.max(0, (PARTS as readonly string[]).indexOf(p.part ?? 'overview'))
+    : c === 'posto' ? 1 : c === 'tomada' ? 2 : 3;
+  return `${rank}-${p.id}.jpg`;
+}
+
+// The tags a photo carries on Panoramax, from where it is now. The EVSE tag
+// carries the code as the NAP publishes it (PT*EDP*E*LSB*90050*01).
+export function semanticsOf(p: GalleryPhoto, evseId: string | null): { key: string; value: string }[] {
+  return [
+    ...(evseId ? [{ key: EVSE_TAG, value: evseId }] : []),
+    { key: SITE_TAG, value: p.station_id },
+    ...(p.credit ? [{ key: AUTHOR_TAG, value: p.credit }] : []),
+    ...(p.kind === 'plate' ? [{ key: KIND_TAG, value: 'plate' }] : []),
+    ...(p.location_id ? [{ key: LOCATION_TAG, value: p.location_id }] : []),
+  ];
+}
+export async function semanticsFor(env: GalleryEnv, p: GalleryPhoto): Promise<{ key: string; value: string }[]> {
+  const evse = p.evse_compact
+    ? (await db(env).prepare('SELECT evse_id FROM evses WHERE station_id = ? AND evse_compact = ? LIMIT 1')
+      .bind(p.station_id, p.evse_compact).first<{ evse_id: string | null }>())?.evse_id ?? null
+    : null;
+  return semanticsOf(p, evse);
+}
+
+// Panoramax wants a time zone. EXIF often has none; then it is the phone's
+// local time, which in Portugal is at most an hour off UTC. Without a date,
+// when it was sent.
+export function captureTime(takenAt: string | null, fallback: string): string {
+  if (!takenAt) return fallback;
+  return takenAt.length === 19 ? `${takenAt}Z` : takenAt;
+}
+
+// Sends one photo into its gallery (made if needed) and returns where it is.
+// The caller writes photos.panoramax_set and panoramax_id, and deletes the
+// picture again if it cannot. Requests: the gallery (first photo only), the
+// file and the completion; one more for a photo whose 2048 px file is only on
+// Panoramax (fullBytes).
+export async function sendToGallery(
+  env: GalleryEnv, fetcher: Fetch, p: GalleryPhoto & { panoramax_id: string | null }, now = new Date(),
+  opts: { pictureId?: string; bytes?: Uint8Array } = {},
+): Promise<{ upload_set: string; picture_id: string; existing: boolean }> {
+  const bytes = opts.bytes ?? await fullBytes(env, fetcher, p);
+  if (!bytes) throw new PanoramaxError(404, 'no 2048 px file');
+  const gallery = await ensureGallery(env, fetcher, galleryOf(p), now);
+  const { id, existing } = await addPicture(env, fetcher, gallery.upload_set, {
+    bytes,
+    fileName: fileName(p),
+    lat: gallery.lat,
+    lon: gallery.lon,
+    takenAt: captureTime(p.taken_at, p.created_at),
+    semantics: await semanticsFor(env, p),
+    pictureId: opts.pictureId,
+  });
+  return { upload_set: gallery.upload_set, picture_id: id, existing };
+}
+
+// Is this upload set one of the galleries? A photo sent before the galleries
+// has a one-photo set of its own (deleted with the photo, which the gallery
+// never is).
+export async function isGallerySet(env: GalleryEnv, setId: string | null): Promise<boolean> {
+  if (!setId) return false;
+  return (await db(env).prepare('SELECT 1 AS x FROM galleries WHERE upload_set = ?').bind(setId).first()) !== null;
+}
+
+// The picture a gallery holds for this photo, by the end of its file name
+// (`-<photo id>.jpg`, whatever its category was then): an approval that
+// failed halfway can leave one the row does not know about. Null when there
+// is none; throws when Panoramax cannot say.
+async function pictureInGallery(env: GalleryEnv, fetcher: Fetch, setId: string, photoId: string): Promise<string | null> {
+  const body = await json(env, fetcher, `${set(setId)}/files`) as { files?: { file_name?: string; picture_id?: string | null }[] };
+  // An answer without the list is not "no picture": the caller must not
+  // take it as nothing left.
+  if (!Array.isArray(body.files)) throw new PanoramaxError(502, 'panoramax files list');
+  return body.files.find((f) => f.file_name?.endsWith(`-${photoId}.jpg`) && f.picture_id)?.picture_id ?? null;
+}
+
+// Pictures of this photo that an approval which failed halfway left in a
+// gallery, deleted: in the gallery of where it is now and of every place a
+// moderator moved it from (photo_moves), since a move does not touch
+// Panoramax. former: only the galleries it was moved from (an approval does
+// this before it sends the file, or Panoramax would refuse the same file in
+// a second gallery). gone: the ids deleted are added to it. true when none
+// is left; false when Panoramax could not say or did not delete one. No
+// request for a photo never moved to another gallery, with former.
+export async function leftoversGone(
+  env: GalleryEnv, fetcher: Fetch, p: { id: string; station_id: string; location_id?: string | null },
+  opts: { former?: boolean; gone?: string[] } = {},
+): Promise<boolean> {
+  const { results: moves } = await db(env).prepare(
+    'SELECT from_station AS station_id, from_location AS location_id FROM photo_moves WHERE photo_id = ?',
+  ).bind(p.id).all<{ station_id: string; location_id: string | null }>();
+  const keys = new Map<string, GalleryKey>();
+  const here = galleryOf(p);
+  for (const k of [here, ...moves.map(galleryOf)]) keys.set(`${k.kind}:${k.ref}`, k);
+  if (opts.former) keys.delete(`${here.kind}:${here.ref}`);
+  let ok = true;
+  for (const key of keys.values()) {
+    const gallery = await findGallery(env, key);
+    if (!gallery) continue;
+    const left = await pictureInGallery(env, fetcher, gallery.upload_set, p.id).catch(() => undefined);
+    if (left === undefined) ok = false;
+    else if (left) {
+      if (await deletePicture(env, fetcher, left)) opts.gone?.push(left);
+      else ok = false;
+    }
+  }
+  return ok;
+}
+
+// A photo's place on Panoramax, gone: the picture alone from a gallery, the
+// whole one-photo set of a photo sent before the galleries. A pending photo
+// is not on Panoramax, unless an approval failed halfway: then its gallery is
+// looked up (leftoversGone). true when nothing is left.
+export async function removeFromPanoramax(
+  env: GalleryEnv, fetcher: Fetch,
+  p: GalleryPhoto & { status: string; panoramax_set: string | null; panoramax_id: string | null },
+  gone?: string[],
+): Promise<boolean> {
+  if (p.panoramax_set && !(await isGallerySet(env, p.panoramax_set))) {
+    // A photo sent before the galleries: its own set. Its picture too, by
+    // id: the migration may have sent it into a gallery, hidden, without
+    // writing the row (worker/scripts/galleries.ts), and the set's delete
+    // does not reach it there. A 404 counts as gone.
+    if (!(await deleteSet(env, fetcher, p.panoramax_set))) return false;
+    return !p.panoramax_id || deletePicture(env, fetcher, p.panoramax_id);
+  }
+  if (p.panoramax_id) return deletePicture(env, fetcher, p.panoramax_id);
+  if (p.status !== 'pending') return true;
+  return leftoversGone(env, fetcher, p, { gone });
+}

@@ -36,7 +36,7 @@ Ficheiros:
 | Domínio | `panoramax.ocarroeletrico.com`: `AAAA` com proxy da Cloudflare, certificado do Zerops, *Access Policy* só para a Cloudflare |
 | Federação | Ativa em `api.panoramax.xyz` (instância `olhoposto`); o *harvester* recolhe apenas metadados, as imagens ficam servidas por `panoramax.ocarroeletrico.com` |
 | Deploy | Webhook do GitHub: cada push para `main` faz build e deploy |
-| Contas | Conta de serviço `OlhaOPosto`, sem OAuth. O Worker envia com o token dela (`PANORAMAX_TOKEN`): cria, publica e apaga os *upload sets* e trata as denúncias |
+| Contas | Conta de serviço `OlhaOPosto`, sem OAuth. O Worker envia com o token dela (`PANORAMAX_TOKEN`): cria as galerias (um *upload set* público por posto e por local), junta-lhes as fotos aprovadas, apaga fotos e trata as denúncias |
 
 Próximos passos:
 
@@ -104,7 +104,7 @@ Se o `bootstrap_db.py` ou o `db upgrade` falhar antes de fazer commit, o *readin
 
 ### Mapa: fotos de uma só foto
 
-**O problema.** O Panoramax foi feito para sequências de rua: do zoom 7 ao 14 desenha cada sequência como uma linha, e as fotos como pontos só a partir do 15 (o visualizador deixa-as com raio 0 até ~16,5). Cada envio do olh'o'posto é uma sequência de uma foto, que não tem linha. Sem alteração, o mapa não mostrava nada entre o zoom 7 e o ~16,5.
+**O problema.** O Panoramax foi feito para sequências de rua: do zoom 7 ao 14 desenha cada sequência como uma linha, e as fotos como pontos só a partir do 15 (o visualizador deixa-as com raio 0 até ~16,5). Cada sequência do olh'o'posto é a galeria de um posto ou de um local, com as fotos todas no mesmo ponto (`arquitetura.md`, *Galerias no Panoramax*), por isso não tem linha. Sem alteração, o mapa não mostrava nada entre o zoom 7 e o ~16,5.
 
 **O que mudámos** (`panoramax/map_override.py`, chamado pelo `wsgi.py`):
 
@@ -135,7 +135,7 @@ Correr os testes à mão: `pip install -r requirements.txt -r requirements-test.
 
 **O problema.** O geovisio dá como produtor de cada foto a conta que a enviou (`providers` e `geovisio:producer` no STAC), e o visualizador mostra-o como «Author». Todas as fotos do olh'o'posto entram pela conta de serviço, por isso todas apareciam como sendo da `OlhaOPosto`, e não de quem as tirou. A CC BY-SA pede o crédito ao autor.
 
-**O que mudámos** (`panoramax/author_override.py`, chamado pelo `wsgi.py`): o item STAC de uma foto com a etiqueta `OlhaOPosto|author` passa a ter esse nome como único produtor, em `providers` e em `geovisio:producer`. Lê-se a cada pedido, por isso vale para as fotos já enviadas e segue as mudanças de crédito, que o Worker escreve nessa etiqueta (`arquitetura.md`, *Crédito*). Não se usa o EXIF `Artist`, que o geovisio também lista como produtor: fica gravado no envio e um pseudónimo posterior deixaria lá o nome antigo. Fotos sem a etiqueta ficam como no Panoramax. As sequências (`/api/collections`) continuam com a conta: cada uma tem uma só foto.
+**O que mudámos** (`panoramax/author_override.py`, chamado pelo `wsgi.py`): o item STAC de uma foto com a etiqueta `OlhaOPosto|author` passa a ter esse nome como único produtor, em `providers` e em `geovisio:producer`. Lê-se a cada pedido, por isso vale para as fotos já enviadas e segue as mudanças de crédito, que o Worker escreve nessa etiqueta (`arquitetura.md`, *Crédito*). Não se usa o EXIF `Artist`, que o geovisio também lista como produtor: fica gravado no envio e um pseudónimo posterior deixaria lá o nome antigo. Fotos sem a etiqueta ficam como no Panoramax. As sequências (`/api/collections`) continuam com a conta: cada uma é a galeria de um sítio, com fotos de vários autores.
 
 Como no mapa: o `apply()` confirma primeiro as suposições (o `dbPictureToStacItem` e as três rotas que o chamam: os itens de uma coleção, uma foto e a pesquisa); se não baterem, o `pano` arranca com o Panoramax sem alterações e o registo diz `author_override not applied`. O teste de drift (`tests/test_author_override.py`) corre no mesmo job e falha também se o geovisio deixar de pôr a conta como produtor, caso em que o módulo pode já não fazer falta.
 
@@ -164,7 +164,7 @@ Variáveis no `zerops.yml` (não secretas) e no Zerops (secretas). As do Panoram
 | `API_PICTURES_LICENSE_SPDX_ID` / `_URL` | `CC-BY-SA-4.0` | Licença do servidor ([`licenca.md`](licenca.md)) |
 | `API_REGISTRATION_IS_OPEN` | `false` | Ninguém cria conta |
 | `API_FORCE_AUTH_ON_UPLOAD` | `true` | Só com token se envia |
-| `API_DEFAULT_PICTURE_VISIBILITY` | `owner-only` | A foto só fica pública quando o olh'o'posto a aprova |
+| `API_DEFAULT_PICTURE_VISIBILITY` | `owner-only` | Só fica público o que o olh'o'posto torna público: as galerias são criadas públicas, e uma foto só chega lá depois de aprovada |
 | `PICTURE_PROCESS_THREADS_LIMIT` | `0` | O processamento é do `worker` |
 | `PICTURE_PROCESS_DERIVATES_STRATEGY` | `PREPROCESS` | Gera os tamanhos logo ao receber (são poucas fotos e evita latência na primeira visualização) |
 | `INFRA_NB_PROXIES` | Não definida | A confiança nos proxies é do `panoramax/wsgi.py` (secção 7, «Proxies») |
@@ -236,7 +236,7 @@ s3://<access-key-id>:<secret-access-key>@panoramax/data?endpoint_url=https://<ac
 1. Bucket R2 `panoramax`, **privado** (sem domínio público nem `r2.dev`).
 2. Token R2 com **Object Read & Write só nesse bucket**. Dá o *Access Key ID* e o *Secret Access Key*.
 
-**Porque as imagens passam pela API, e não por um domínio público do bucket.** O Panoramax aceita `API_PERMANENT_PICTURES_PUBLIC_URL` e `API_DERIVATES_PICTURES_PUBLIC_URL` para servir as imagens diretamente de um bucket público. Mas as fotos `owner-only` (por aprovar) ficariam acessíveis a quem adivinhasse o caminho. Enquanto a moderação depender da visibilidade do Panoramax, as imagens passam pela API. Os links estáticos de uso geral são os do `pictures.*`, que não passam por aqui.
+**Porque as imagens passam pela API, e não por um domínio público do bucket.** O Panoramax aceita `API_PERMANENT_PICTURES_PUBLIC_URL` e `API_DERIVATES_PICTURES_PUBLIC_URL` para servir as imagens diretamente de um bucket público. Mas as fotos `owner-only` (as ocultadas por um pedido de remoção, e as por aprovar enviadas antes das galerias) ficariam acessíveis a quem adivinhasse o caminho. Enquanto as remoções dependerem da visibilidade do Panoramax, as imagens passam pela API. Os links estáticos de uso geral são os do `pictures.*`, que não passam por aqui.
 
 **Sem disco local:** o `tmp/` também fica no R2. Durante um rolling deploy há dois containers, e um envio recebido num pode ser processado pelo *worker* do outro. Num disco local, o ficheiro não estaria lá.
 
@@ -319,8 +319,28 @@ zcli push -P <project-id> --service-id <id-do-pano> --setup pano
 ### Atualizar o Panoramax
 
 1. Ler o [changelog](https://gitlab.com/panoramax/server/api/-/blob/develop/CHANGELOG.md) entre as versões, à procura de migrações e variáveis novas ou retiradas (o `config_app.py` recusa arrancar com algumas antigas).
-2. Mudar `geovisio==` no `requirements.in`. O Dependabot abre o PR (ecossistema `pip`, pasta `/panoramax`). O job `panoramax` do PR testa as nossas alterações ao mapa e ao autor (secção 3, «Mapa: fotos de uma só foto» e «Autor das fotos no Panoramax»). Depois de mudar o `requirements.in`, regenerar o lock (`requirements.txt`, secção 3) e fazer commit dos dois.
+2. Mudar `geovisio==` no `requirements.in`. O Dependabot abre o PR (ecossistema `pip`, pasta `/panoramax`). O job `panoramax` do PR testa as nossas alterações ao mapa e ao autor (secção 3, «Mapa: fotos de uma só foto» e «Autor das fotos no Panoramax») e o que as galerias esperam do Panoramax (`tests/test_galleries.py`; `arquitetura.md`, *Galerias no Panoramax*). Depois de mudar o `requirements.in`, regenerar o lock (`requirements.txt`, secção 3) e fazer commit dos dois.
 3. Se a versão nova trouxer migrações: fazer um backup da `db` antes, e fazer o deploy com `deploy.temporaryShutdown: true` (alguns segundos sem serviço em vez de um container antigo a falar com um schema novo). O rolling deploy não reverte uma migração com commit (secção 3); voltar atrás é restaurar o backup.
+
+### Galerias: mudar as fotos antigas
+
+Antes das galerias (`arquitetura.md`, *Galerias no Panoramax*), cada foto tinha um *upload set* só dela. O Worker já põe nas galerias as fotos que aprova; as publicadas antes disso mudam com o `worker/scripts/galleries.ts`, corrido à mão uma vez, depois do deploy do Worker com a migração `0031`. Mantém o id de cada foto no Panoramax, porque as etiquetas `panoramax=` já postas no OSM apontam para ele.
+
+1. Fazer um backup da `db` (secção 10): o script apaga e volta a enviar cada foto.
+2. O token da `OlhaOPosto`, que não se lê do Worker: no container `pano`, `cd /var/www && /opt/venv/bin/python panoramax/service_account.py --current` volta a gerar o mesmo JWT que o Worker já tem (é o id do token assinado com o `FLASK_SECRET_KEY`), sem o rodar. Se disser que a conta não tem exatamente um token, correr sem `--current` (roda o token, secção 4) e pôr o novo também no Worker (`npm run remote -- secret put PANORAMAX_TOKEN`).
+3. No computador, numa variável que não fique no histórico: `read -rs PANORAMAX_TOKEN && export PANORAMAX_TOKEN` (colar o JWT e Enter). Em `worker/`, com o wrangler com sessão iniciada na conta (`npx wrangler login`):
+   ```bash
+   npm run galleries -- --remote --dry-run     # quantas fotos e galerias, e as que ficam de fora
+   npm run galleries -- --remote --limit 5     # cinco, para ver no /viewer se ficaram como devem
+   npm run galleries -- --remote               # o resto, 20 de cada vez
+   ```
+   No fim, correr outra vez: tem de dizer `0 photos to move`. Depois, `unset PANORAMAX_TOKEN`.
+
+Para cada lote, o script cria as galerias que faltam (e escreve-as logo na D1), guarda o ficheiro de 2048 px de cada foto em `worker/.galleries-backup/` (ignorado pelo git), apaga as fotos antigas, espera que o *worker* do Panoramax apague os ficheiros delas (`/api/jobs/stats` sem tarefas `delete`; uma foto reenviada com o mesmo id antes disso perdia os ficheiros para esse job), volta a enviá-las com o mesmo id para a galeria, escreve as linhas na D1 e apaga os *upload sets* antigos, já vazios. Entre o apagar e o reenviar, as fotos desse lote faltam no Panoramax durante alguns segundos (as cópias do `pictures.*` não mudam).
+
+Se parar a meio, voltar a correr: uma foto que ficou apagada sem ser reenviada continua na D1 com o *upload set* antigo e é reenviada a partir da cópia em `worker/.galleries-backup/`, que só sai depois de a D1 saber que a foto está na galeria (e é escrita com outro nome e só depois renomeada, por isso nunca fica a meio). Se a espera pelos jobs passar dos 2 minutos, o script para e diz para tentar mais tarde. As fotos ocultas (pedidos de remoção por decidir) ficam no seu *upload set*: correr o script outra vez depois de os moderadores decidirem. Uma foto ocultada ou removida durante a corrida volta a ser ocultada ou apagada na galeria logo a seguir ao reenvio. Se outra aprovação criar a mesma galeria entretanto, fica a dela e o *upload set* do script é apagado.
+
+**Depois das galerias, não voltar a um Worker de antes delas.** Esse Worker apaga o *upload set* inteiro de uma foto ao removê-la, e numa galeria isso leva as fotos todas do sítio. Para desfazer, um PR novo, nunca um *rollback* do deploy.
 
 ---
 

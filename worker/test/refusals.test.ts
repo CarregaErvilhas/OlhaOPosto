@@ -8,6 +8,7 @@ import type { PhotoEnv } from '../src/photos.ts';
 import { cleanNote, reasonForReport } from '../src/reasons.ts';
 import { ownThumbnail, stateOf, uploadsHtml, UPLOADS_PAGE_SIZE } from '../src/uploads.ts';
 import { d1 } from './d1.ts';
+import { fakePanoramax } from './pano.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
 const NOW = new Date('2026-11-25T10:00:00Z');
@@ -25,11 +26,13 @@ async function setup() {
   put.run(P1, 'ana', '2026-11-20T10:00:00Z');
   put.run(P2, 'bea', '2026-11-21T10:00:00Z');
   db.sql.exec(`UPDATE photos SET panoramax_set = 'set-' || id`);
-  const staged = new Set([`${P1}/thumb.jpg`]);
+  const staged = new Set([`${P1}/thumb.jpg`, `${P2}/full.jpg`]);
   const env = {
     DB: db, OSM_CLIENT_ID: 'id', OSM_CLIENT_SECRET: 's', PANORAMAX_TOKEN: 't', PANORAMAX_URL: 'https://pano.test',
     STAGING: {
-      async get(k: string) { return staged.has(k) ? { body: new Blob(['jpeg']).stream(), httpEtag: '"e"' } : null; },
+      async get(k: string) {
+        return staged.has(k) ? { body: new Blob(['jpeg']).stream(), httpEtag: '"e"', arrayBuffer: async () => new Uint8Array([1]).buffer } : null;
+      },
       async delete(keys: string[]) { for (const k of keys) staged.delete(k); },
     },
   } as unknown as PhotoEnv;
@@ -137,7 +140,7 @@ test('own thumbnail: only the author’s, only while the photo exists', async ()
 test('decisions history: moderators only, with who, when and reason', async () => {
   const { db, env } = await setup();
   await decide(post({ photo: P1, action: 'reject', reason: 'quality' }), env, ok, NOW);
-  await decide(post({ photo: P2, action: 'approve' }), env, ok, new Date('2026-11-25T11:00:00Z'));
+  await decide(post({ photo: P2, action: 'approve' }), env, fakePanoramax().fetch, new Date('2026-11-25T11:00:00Z'));
   const res = await decisionsHtml('pt', req('/admin/decisoes', 'mod-s'), env, {});
   const html = await res.text();
   assert.equal(res.status, 200);

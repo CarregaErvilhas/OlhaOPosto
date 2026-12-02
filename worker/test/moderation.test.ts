@@ -186,7 +186,11 @@ test('reject: staging copies deleted, row removed, Panoramax untouched', async (
   // A photo sent before the galleries: its own hidden set is deleted (a 404 is fine).
   const old = await real({ legacy: true });
   await decide(post({ photo: ID, action: 'reject', reason: 'quality' }), old.env, old.pano.fetch, NOW);
-  assert.deepEqual(callList(old.pano), ['DELETE /api/upload_sets/old-set']);
+  // Its picture by id too, in case the migration left it in a gallery (a 404 here).
+  assert.deepEqual(callList(old.pano), [
+    'DELETE /api/upload_sets/old-set', 'GET /api/pictures/old-pic',
+    'DELETE /api/collections/00000000-0000-0000-0000-000000000000/items/old-pic',
+  ]);
   assert.equal(old.row().status, 'removed');
   // A station with a gallery: the gallery is checked for a picture of this
   // photo left by an approval that failed halfway, and it goes.

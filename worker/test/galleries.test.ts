@@ -402,3 +402,15 @@ test('syncMoveTags: a move tagged on a picture relocation replaced meanwhile sta
   const m = w.db.sql.prepare('SELECT tags_synced_at FROM photo_moves').get() as { tags_synced_at: string | null };
   assert.equal(m.tags_synced_at, null);
 });
+
+test('removing a photo sent before the galleries also deletes its picture where the migration left it, hidden', async () => {
+  const w = world();
+  // The migration sent it into the gallery under its old id, then stopped
+  // before writing the row: the row still names its own set.
+  w.db.sql.exec(`UPDATE photos SET status = 'hidden', panoramax_set = 'own-set'`);
+  w.pano.sets.set('own-set', { title: 'own', visibility: 'anyone', files: [], completed: 1, deleted: false });
+  w.pano.pictures.get('pic-old')!.visibility = 'owner-only';
+  const row = w.db.sql.prepare('SELECT * FROM photos').get() as unknown as Parameters<typeof removeFromPanoramax>[2];
+  assert.equal(await removeFromPanoramax(w.env, w.pano.fetch, row), true);
+  assert.ok(!w.pano.pictures.has('pic-old'));
+});

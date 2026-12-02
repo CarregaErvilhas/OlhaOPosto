@@ -416,7 +416,14 @@ export async function removeFromPanoramax(
   p: GalleryPhoto & { status: string; panoramax_set: string | null; panoramax_id: string | null },
   gone?: string[],
 ): Promise<boolean> {
-  if (p.panoramax_set && !(await isGallerySet(env, p.panoramax_set))) return deleteSet(env, fetcher, p.panoramax_set);
+  if (p.panoramax_set && !(await isGallerySet(env, p.panoramax_set))) {
+    // A photo sent before the galleries: its own set. Its picture too, by
+    // id: the migration may have sent it into a gallery, hidden, without
+    // writing the row (worker/scripts/galleries.ts), and the set's delete
+    // does not reach it there. A 404 counts as gone.
+    if (!(await deleteSet(env, fetcher, p.panoramax_set))) return false;
+    return !p.panoramax_id || deletePicture(env, fetcher, p.panoramax_id);
+  }
   if (p.panoramax_id) return deletePicture(env, fetcher, p.panoramax_id);
   if (p.status !== 'pending') return true;
   return leftoversGone(env, fetcher, p, { gone });

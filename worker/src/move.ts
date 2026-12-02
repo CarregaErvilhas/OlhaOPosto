@@ -273,7 +273,12 @@ export async function syncMoveTags(env: PublishEnv, fetcher: Fetch = fetch, phot
     }).catch(() => null);
     // 404: the picture is gone, nothing left to tag.
     if (r && (r.ok || r.status === 404)) {
-      await d.prepare('UPDATE photo_moves SET tags_synced_at = ? WHERE id = ?').bind(new Date().toISOString(), m.id).run();
+      // Only while the photo still has the picture tagged: one the relocation
+      // replaced meanwhile (src/relocate.ts) needs these tags on the new one.
+      await d.prepare(
+        `UPDATE photo_moves SET tags_synced_at = ? WHERE id = ?
+           AND EXISTS (SELECT 1 FROM photos WHERE id = photo_moves.photo_id AND panoramax_id = ?)`,
+      ).bind(new Date().toISOString(), m.id, m.panoramax_id).run();
       done++;
     } else {
       blocked.add(m.photo_id);

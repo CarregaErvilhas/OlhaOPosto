@@ -7,7 +7,7 @@ import {
   GALLERY_GAP_M, GALLERY_STEP_M, ensureGallery, fileName, placeGallery, removeFromPanoramax, type GalleryEnv, type GalleryPhoto,
 } from '../src/galleries.ts';
 import { MERGE_SQL, mergeBinds } from '../src/merge.ts';
-import { movePhoto } from '../src/move.ts';
+import { movePhoto, syncMoveTags } from '../src/move.ts';
 import { approvePhoto } from '../src/moderation.ts';
 import { relocatePhotos } from '../src/relocate.ts';
 import type { PublishEnv } from '../src/publish.ts';
@@ -384,4 +384,21 @@ test('an approval whose photo moves while it uploads does not publish there, and
   // Approved again where it is now: into that station's gallery.
   assert.ok(['approve', 'main', 'publish'].includes(await approvePhoto(w.env as never, w.pano.fetch, P, 'mod', NOW)));
   assert.equal(w.row().status, 'published');
+});
+
+test('syncMoveTags: a move tagged on a picture relocation replaced meanwhile stays pending', async () => {
+  const w = world();
+  w.db.sql.exec(`INSERT INTO photo_moves (photo_id, from_category, from_station, to_category, to_station, moved_by, moved_at)
+                 VALUES ('${P}', 'posto', 'EZC-AMD-00051', 'chapa', 'EZC-AMD-00051', 'mod', 'x')`);
+  // The PATCH to the old picture answers 404 after relocation wrote the new one.
+  const slow = async (url: string, init?: RequestInit) => {
+    if (init?.method === 'PATCH' && url.endsWith('/pic-old')) {
+      w.db.sql.exec(`UPDATE photos SET panoramax_id = 'pic-new'`);
+      return new Response('{}', { status: 404 });
+    }
+    return w.pano.fetch(url, init);
+  };
+  await syncMoveTags(w.env, slow);
+  const m = w.db.sql.prepare('SELECT tags_synced_at FROM photo_moves').get() as { tags_synced_at: string | null };
+  assert.equal(m.tags_synced_at, null);
 });

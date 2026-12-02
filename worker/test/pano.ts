@@ -39,11 +39,12 @@ export function fakePanoramax(base = 'https://pano.test'): FakePanoramax {
     hd: () => null,
     async fetch(url: string, init?: RequestInit) {
       const method = init?.method ?? 'GET';
-      if (!url.startsWith(base)) {
+      const u = new URL(url);
+      if (u.origin !== new URL(base).origin) {
         p.calls.push({ method, path: url, body: typeof init?.body === 'string' ? init.body : undefined });
         return p.other(url, init) ?? new Response('{}');
       }
-      const path = url.slice(base.length).split('?')[0];
+      const path = u.pathname;
       p.calls.push({ method, path, body: typeof init?.body === 'string' ? init.body : undefined });
       const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
       const failed = p.fail(method, path);

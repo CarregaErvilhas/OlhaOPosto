@@ -802,10 +802,12 @@ export async function approvePhoto(
 
   let res: { meta: { changes: number } };
   try {
+    // Only where the picture was sent for: a photo moved meanwhile belongs
+    // to another gallery now, and the approval there clears this one.
     res = await db(env).prepare(
       `UPDATE photos SET status = 'published', approved_by = ?, approved_at = ?, panoramax_set = ?, panoramax_id = ?
-        WHERE id = ? AND status = 'pending'`,
-    ).bind(moderatorId, now.toISOString(), sent.upload_set, sent.picture_id, id).run();
+        WHERE id = ? AND status = 'pending' AND station_id = ? AND location_id IS ?`,
+    ).bind(moderatorId, now.toISOString(), sent.upload_set, sent.picture_id, id, photo.station_id, photo.location_id ?? null).run();
   } catch (err) {
     // D1 refused the write (its daily limit lets reads through): the picture
     // comes out of the gallery again, so the photo is not public while the
@@ -824,9 +826,13 @@ export async function approvePhoto(
     if (st !== 'pending') return 'stale';
     throw new ApprovalError(!gone, err);
   }
-  // Someone else decided meanwhile: a rejection's photo leaves the gallery.
+  // Someone else decided meanwhile, or the photo moved: the picture leaves
+  // the gallery, unless the row now names it (another approval found this
+  // same picture and published it).
   if (res.meta.changes !== 1) {
-    if ((await status()) !== 'published') await takeOut();
+    const row = await db(env).prepare('SELECT panoramax_id FROM photos WHERE id = ?').bind(id)
+      .first<{ panoramax_id: string | null }>().catch(() => null);
+    if (row?.panoramax_id !== sent.picture_id) await takeOut();
     return 'stale';
   }
   // A picture found in the gallery may be one a failed approval of this same

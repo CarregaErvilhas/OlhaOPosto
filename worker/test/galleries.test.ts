@@ -362,3 +362,26 @@ test('relocatePhotos: a move whose tags went to the old picture during the uploa
   const later = w.db.sql.prepare(`SELECT tags_synced_at FROM photo_moves WHERE to_category = 'chapa'`).get() as { tags_synced_at: string | null };
   assert.equal(later.tags_synced_at, null);
 });
+
+test('an approval whose photo moves while it uploads does not publish there, and takes its picture out', async () => {
+  const w = world();
+  w.db.sql.exec(`UPDATE photos SET status = 'pending', panoramax_set = NULL, panoramax_id = NULL`);
+  w.pano.pictures.delete('pic-old');
+  const send = w.pano.fetch;
+  let moved = false;
+  const moving = async (url: string, init?: RequestInit) => {
+    if (!moved && url.endsWith('/complete')) {
+      moved = true;
+      await movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, send, NOW);
+    }
+    return send(url, init);
+  };
+  assert.equal(await approvePhoto(w.env as never, moving, P, 'mod', NOW), 'stale');
+  const row = w.row();
+  assert.equal(row.status, 'pending');
+  assert.equal(row.station_id, 'EZC-AMD-00052');
+  assert.equal(w.pano.pictures.size, 0);
+  // Approved again where it is now: into that station's gallery.
+  assert.ok(['approve', 'main', 'publish'].includes(await approvePhoto(w.env as never, w.pano.fetch, P, 'mod', NOW)));
+  assert.equal(w.row().status, 'published');
+});

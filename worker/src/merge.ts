@@ -20,6 +20,11 @@ export const MERGE_SQL: readonly string[] = [
                          THEN COALESCE(site_tag_old, station_id) ELSE site_tag_old END,
      station_id = ?2
    WHERE station_id = ?1`,
+  // Their gallery on Panoramax (src/galleries.ts) goes with them when the NAP
+  // station has none; otherwise the cron moves each photo into the NAP
+  // station's gallery (src/relocate.ts).
+  `UPDATE galleries SET ref = ?2 WHERE kind = 'station' AND ref = ?1
+     AND NOT EXISTS (SELECT 1 FROM galleries g WHERE g.kind = 'station' AND g.ref = ?2)`,
   // Comments follow (src/comments.ts). New ones only go on NAP stations, but
   // a re-key by hand (src/aliases.ts) moves a NAP station too.
   `UPDATE comments SET station_id = ?2 WHERE station_id = ?1`,

@@ -113,7 +113,7 @@ ${toc('Índice', PT_TOC)}
 <li>Confirma a categoria e, se for preciso, corrige-a (<a href="#corrigir">abaixo</a>).</li>
 <li>Carrega em «Aprovar» (ou «Mudar para … e aprovar», se mudaste alguma coisa).</li>
 </ol>
-<p>O que acontece: a foto fica pública no Panoramax, o autor ganha os pontos e, se o alvo não tinha foto principal, a foto passa a principal. A mensagem diz «Foto aprovada e publicada como foto principal: o link estático já a mostra.» As fotos de moderadores e administradores publicam-se logo, sem passar pela fila. As contas «de confiança» também, mas só com GPS a ${FAR_M} m ou menos de um posto ativo.</p>
+<p>O que acontece: a foto entra, pública, na galeria do posto no Panoramax (na do local, se for uma foto do local), o autor ganha os pontos e, se o alvo não tinha foto principal, a foto passa a principal. A mensagem diz «Foto aprovada e publicada como foto principal: o link estático já a mostra.» As fotos de moderadores e administradores publicam-se logo, sem passar pela fila. As contas «de confiança» também, mas só com GPS a ${FAR_M} m ou menos de um posto ativo.</p>
 <p>«Esta foto já foi decidida por outra pessoa.» quer dizer que outro moderador chegou primeiro: nada a fazer.</p>
 
 <h2 id="varias">Como se aprovam várias de uma vez</h2>
@@ -122,7 +122,7 @@ ${toc('Índice', PT_TOC)}
 <li>Marca «Escolher para aprovar» em cada uma, ou «Escolher as primeiras ${BULK_LIMIT}» na barra por cima da lista. São no máximo ${BULK_LIMIT} de cada vez.</li>
 <li>Carrega em «Aprovar selecionadas (n)» e confirma.</li>
 </ol>
-<p>Cada foto é aprovada como se carregasses no «Aprovar» dela. A mensagem diz quantas foram aprovadas e quantas passaram a principal. Uma foto que falhe (o Panoramax não respondeu, ou outro moderador decidiu primeiro) continua na fila, com o motivo no cartão (ou na mensagem, se não estiver na página); as outras ficam aprovadas. Recusar não se faz em lote: cada recusa leva o seu motivo e não se desfaz.</p>
+<p>Cada foto é aprovada como se carregasses no «Aprovar» dela. A mensagem diz quantas foram aprovadas e quantas passaram a principal. Uma foto que falhe (o Panoramax não respondeu ou já tem o mesmo ficheiro noutra foto, ou outro moderador decidiu primeiro) continua na fila, com o motivo no cartão (ou na mensagem, se não estiver na página); as outras ficam aprovadas. Recusar não se faz em lote: cada recusa leva o seu motivo e não se desfaz.</p>
 
 <h2 id="recusar">Como se recusa uma foto</h2>
 <ol>
@@ -133,7 +133,7 @@ ${reasons('pt')}
 <li>Se quiseres, escreve uma «Nota para o autor (opcional)», até 200 caracteres. O autor vê-a em «Os meus envios».</li>
 <li>Carrega em «Recusar».</li>
 </ol>
-<p><strong>Atenção:</strong> recusar apaga a foto do Panoramax e do armazenamento privado. Não se desfaz. Uma foto do sítio certo mas na categoria, tomada ou posto errados <strong>não se recusa</strong>: corrige-se e aprova-se.</p>
+<p><strong>Atenção:</strong> recusar apaga a foto do armazenamento privado (ao Panoramax ela só chega quando aprovada). Não se desfaz. Uma foto do sítio certo mas na categoria, tomada ou posto errados <strong>não se recusa</strong>: corrige-se e aprova-se.</p>
 
 <h2 id="corrigir">Como se corrige uma foto à espera</h2>
 <p>No cartão da foto, antes de aprovar:</p>
@@ -163,7 +163,7 @@ ${reasons('pt')}
 <li>Em «Mover as escolhidas», escolhe «Para» (a categoria) e, conforme a categoria, «Posto», «Tomada» ou «Parte».</li>
 <li>Carrega em «Mover». A mensagem diz quantas mudaram e quantas não (já estavam assim, ou o alvo é de outro sítio).</li>
 </ol>
-<p><strong>Atenção:</strong> mover uma foto principal para outro alvo tira-lhe o link estático. O alvo antigo fica em «Sem foto principal» até escolheres a seguinte. Se a foto passa para um alvo sem principal, passa a principal dele.</p>
+<p><strong>Atenção:</strong> mover uma foto principal para outro alvo tira-lhe o link estático. O alvo antigo fica em «Sem foto principal» até escolheres a seguinte. Se a foto passa para um alvo sem principal, passa a principal dele. Uma foto que muda de posto, ou entre «Local» e o posto, passa também para a galeria do novo sítio no Panoramax, até 6 horas depois.</p>
 
 <h2 id="posto">Como se modera um posto</h2>
 <ol>
@@ -337,7 +337,7 @@ ${toc('Contents', EN_TOC)}
 <li>Check the category and, if needed, fix it (<a href="#fix">below</a>).</li>
 <li>Press “Approve” (or “Change to … and approve”, if you changed something).</li>
 </ol>
-<p>What happens: the photo becomes public on Panoramax, the author gets the points and, if the target had no main photo, the photo becomes its main photo. The message says “Photo approved and published as the main photo: the static link shows it now.” Photos from moderators and admins are published at once, without the queue. So are “trusted” accounts’ photos, but only with GPS ${FAR_M} m or less from an active station.</p>
+<p>What happens: the photo goes, public, into the station’s gallery on Panoramax (the location’s, for a photo of the location), the author gets the points and, if the target had no main photo, the photo becomes its main photo. The message says “Photo approved and published as the main photo: the static link shows it now.” Photos from moderators and admins are published at once, without the queue. So are “trusted” accounts’ photos, but only with GPS ${FAR_M} m or less from an active station.</p>
 <p>“Someone else already decided on this photo.” means another moderator got there first: nothing to do.</p>
 
 <h2 id="several">How to approve several at once</h2>
@@ -346,7 +346,7 @@ ${toc('Contents', EN_TOC)}
 <li>Tick “Pick to approve” on each one, or “Pick the first ${BULK_LIMIT}” in the bar above the list. At most ${BULK_LIMIT} at a time.</li>
 <li>Press “Approve selected (n)” and confirm.</li>
 </ol>
-<p>Each photo is approved as if you pressed its own “Approve”. The message says how many were approved and how many became the main photo. A photo that fails (Panoramax did not answer, or another moderator decided first) stays in the queue, with the reason on its card (or in the message, if it is not on the page); the others stay approved. There is no bulk reject: each rejection takes its own reason and cannot be undone.</p>
+<p>Each photo is approved as if you pressed its own “Approve”. The message says how many were approved and how many became the main photo. A photo that fails (Panoramax did not answer or already has the same file in another photo, or another moderator decided first) stays in the queue, with the reason on its card (or in the message, if it is not on the page); the others stay approved. There is no bulk reject: each rejection takes its own reason and cannot be undone.</p>
 
 <h2 id="reject">How to reject a photo</h2>
 <ol>
@@ -357,7 +357,7 @@ ${reasons('en')}
 <li>If you like, write a “Note for the author (optional)”, up to 200 characters. The author sees it in “My uploads”.</li>
 <li>Press “Reject”.</li>
 </ol>
-<p><strong>Careful:</strong> rejecting deletes the photo from Panoramax and from the private storage. It cannot be undone. A photo of the right place but in the wrong category, socket or station is <strong>not rejected</strong>: fix it and approve it.</p>
+<p><strong>Careful:</strong> rejecting deletes the photo from the private storage (it only reaches Panoramax once approved). It cannot be undone. A photo of the right place but in the wrong category, socket or station is <strong>not rejected</strong>: fix it and approve it.</p>
 
 <h2 id="fix">How to fix a waiting photo</h2>
 <p>On the photo’s card, before approving:</p>
@@ -387,7 +387,7 @@ ${reasons('en')}
 <li>Under “Move the chosen ones”, pick “To” (the category) and, depending on it, “Station”, “Socket” or “Part”.</li>
 <li>Press “Move”. The message says how many moved and how many did not (already so, or the target is elsewhere).</li>
 </ol>
-<p><strong>Careful:</strong> moving a main photo to another target takes its static link away. The old target goes to “Without a main photo” until you choose the next one. If the photo moves to a target without a main photo, it becomes that target’s main photo.</p>
+<p><strong>Careful:</strong> moving a main photo to another target takes its static link away. The old target goes to “Without a main photo” until you choose the next one. If the photo moves to a target without a main photo, it becomes that target’s main photo. A photo that changes station, or moves between “Location” and the station, also moves into the new place’s gallery on Panoramax, within 6 hours.</p>
 
 <h2 id="station">How to moderate one station</h2>
 <ol>

@@ -3,10 +3,11 @@
 // The browser has already blurred the photo, removed its metadata and made
 // three sizes (public/upload.js). The Worker never trusts that: it checks the
 // session, the origin, the daily limit, the target, that every file is a
-// clean JPEG of the right size, and only then stores the photo. The 2048 px
-// master goes to our Panoramax server, hidden (owner-only) until a moderator
-// approves it; the 1024 and 400 px copies wait in the private bucket
-// pictures-staging. The D1 row is written first, so a failure halfway is
+// clean JPEG of the right size and not one already sent, and only then stores
+// the photo. All three sizes wait in the private bucket pictures-staging
+// until a moderator approves the photo, which sends the 2048 px one into the
+// gallery of its station or location on our Panoramax server
+// (src/galleries.ts). The D1 row is written first, so a failure halfway is
 // always traceable and cleaned up.
 //
 // Closed (503) until sign-in is on, the Panoramax token exists and the
@@ -18,7 +19,7 @@ import { PANORAMAX_URL, type Lang } from './pages.ts';
 import { distanceM, FAR_M, PUBLIC_SQL, STATION_ID } from './types.ts';
 import { TURNSTILE_ACTION, presetSocket, presetStation, uploadPage } from './upload.ts';
 import { allowed, type RateEnv } from './ratelimit.ts';
-import { awardApproval, type PointsDb } from './points.ts';
+import { stagedKeys } from './galleries.ts';
 import { isPart, type Part } from './categories.ts';
 import { LOCATION_ID } from './locations.ts';
 
@@ -121,7 +122,7 @@ export interface PhotoMeta {
 
 // The Panoramax tag of a location photo, next to OlhaOPosto|site (which the
 // viewer's links and the merges of stations under construction read).
-export const LOCATION_TAG = 'OlhaOPosto|location';
+export { LOCATION_TAG } from './galleries.ts';
 
 const TAKEN_AT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})([+-]\d{2}:\d{2}|Z)?$/;
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -213,50 +214,6 @@ async function findTarget(env: PhotoEnv, meta: PhotoMeta): Promise<StationTarget
   return socket ? { ...station, evse_id: socket.evse_id } : null;
 }
 
-class PanoramaxError extends Error {
-  readonly status: number;
-  constructor(status: number) {
-    super(`panoramax ${status}`);
-    this.status = status;
-  }
-}
-
-// The upload set API, as in panoramax/trial_upload.sh (Docs/infra.md, section 9).
-async function sendToPanoramax(
-  env: PhotoEnv, fetcher: Fetch, id: string, bytes: Uint8Array,
-  p: { lat: number; lon: number; takenAt: string; semantics: { key: string; value: string }[] },
-  onSet: (setId: string) => void,
-): Promise<string> {
-  const base = env.PANORAMAX_URL ?? PANORAMAX_URL;
-  const auth = { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto' };
-  const call = async (path: string, init: RequestInit) => {
-    const r = await fetcher(base + path, { ...init, headers: { ...auth, ...(init.headers ?? {}) } });
-    if (!r.ok) throw new PanoramaxError(r.status);
-    return r.json() as Promise<Record<string, unknown>>;
-  };
-  const set = await call('/api/upload_sets', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ title: `OlhaOPosto ${id}`, estimated_nb_files: 1, no_split: true, visibility: 'owner-only' }),
-  });
-  const setId = String(set.id ?? '');
-  if (!setId) throw new PanoramaxError(502);
-  onSet(setId);
-  const form = new FormData();
-  // Panoramax only takes .jpg file names.
-  form.append('file', new Blob([bytes], { type: 'image/jpeg' }), `${id}.jpg`);
-  form.append('override_latitude', String(p.lat));
-  form.append('override_longitude', String(p.lon));
-  form.append('override_capture_time', p.takenAt);
-  form.append('isBlurred', 'true');
-  form.append('semantics', new Blob([JSON.stringify(p.semantics)], { type: 'application/json' }));
-  const file = await call(`/api/upload_sets/${encodeURIComponent(setId)}/files`, { method: 'POST', body: form });
-  const pictureId = String(file.picture_id ?? '');
-  if (!pictureId) throw new PanoramaxError(502);
-  await call(`/api/upload_sets/${encodeURIComponent(setId)}/complete`, { method: 'POST' });
-  return pictureId;
-}
-
 async function readCappedBody(request: Request, max: number): Promise<Uint8Array | null> {
   if (!request.body) return new Uint8Array(0);
   const reader = request.body.getReader();
@@ -340,6 +297,14 @@ export async function submitPhoto(
 
   const target = await findTarget(env, meta);
   if (!target) return reply(400, { error: 'bad_target' });
+  // The same file sent twice (a double tap, a retried request). Panoramax
+  // would refuse it on approval anyway; this says so now.
+  const sha = await sha256(files.full);
+  const twin = await env.DB.prepare(
+    // The status list is the unique index's (migration 0031).
+    `SELECT 1 AS x FROM photos WHERE full_sha256 = ? AND status IN ('uploading', 'pending', 'published', 'hidden') LIMIT 1`,
+  ).bind(sha).first();
+  if (twin) return reply(409, { error: 'duplicate' });
 
   const dayStart = `${now.toISOString().slice(0, 10)}T00:00:00.000Z`;
   const count = await env.DB.prepare(
@@ -368,84 +333,64 @@ export async function submitPhoto(
   try {
     await env.DB.prepare(
       `INSERT INTO photos (id, station_id, evse_compact, kind, location_id, part, uploader_id, taken_at, exif_lat, exif_lon, distance_m,
-         credit, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?)`,
+         credit, status, created_at, full_sha256)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?)`,
     ).bind(id, meta.station, evse, meta.kind, meta.location, meta.part, user.id, meta.taken_at, meta.exif_lat, meta.exif_lon,
-      distance, user.name, createdAt).run();
-  } catch {
+      distance, user.name, createdAt, sha).run();
+  } catch (err) {
+    // The same file got in a moment ago (photos_full_sha256 is unique).
+    if (/UNIQUE constraint failed: photos\.full_sha256/.test(String(err))) return reply(409, { error: 'duplicate' });
     return reply(503, { error: 'unavailable' });
   }
 
-  const staged = [`${id}/main.jpg`, `${id}/thumb.jpg`];
-  let setId: string | null = null;
+  const staged = stagedKeys(id);
   let published = false;
   try {
     const jpeg = { httpMetadata: { contentType: 'image/jpeg' } };
     await env.STAGING!.put(staged[0], files.main, jpeg);
     await env.STAGING!.put(staged[1], files.thumb, jpeg);
-    const semantics = [
-      ...(target.evse_id ? [{ key: 'osm|ref:EU:EVSE', value: target.evse_id }] : []),
-      { key: 'OlhaOPosto|site', value: meta.station },
-      { key: 'OlhaOPosto|author', value: user.name },
-      ...(meta.kind === 'plate' ? [{ key: 'OlhaOPosto|kind', value: 'plate' }] : []),
-      ...(meta.location ? [{ key: LOCATION_TAG, value: meta.location }] : []),
-    ];
-    // Panoramax gets the station's position, never the photographer's.
-    const pictureId = await sendToPanoramax(env, fetcher, id, files.full, {
-      lat: target.lat, lon: target.lon, takenAt: captureTime(meta.taken_at, now), semantics,
-    }, (s) => { setId = s; });
-    // Make the set public first, like a moderator approving it
-    // (src/moderation.ts): the row only turns `published` once Panoramax says
-    // the set is public. When it refuses, the photo stays `pending` and the
-    // queue approves it later, which retries the same PATCH.
-    if (autoApprove) {
-      const base = env.PANORAMAX_URL ?? PANORAMAX_URL;
-      const r = setId
-        ? await fetcher(`${base}/api/upload_sets/${encodeURIComponent(setId)}`, {
-          method: 'PATCH',
-          headers: { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto', 'content-type': 'application/json' },
-          body: JSON.stringify({ visibility: 'anyone' }),
-        }).catch(() => null)
-        : null;
-      published = Boolean(r?.ok);
-    }
+    await env.STAGING!.put(staged[2], files.full, jpeg);
     await env.DB.batch([
-      env.DB.prepare(`UPDATE photos SET status = ?, panoramax_set = ?, panoramax_id = ?, approved_by = ?, approved_at = ? WHERE id = ?`)
-        .bind(published ? 'published' : 'pending', setId, pictureId, published ? user.id : null, published ? createdAt : null, id),
+      env.DB.prepare(`UPDATE photos SET status = 'pending' WHERE id = ? AND status = 'uploading'`).bind(id),
       env.DB.prepare('UPDATE users SET license_accepted_at = COALESCE(license_accepted_at, ?) WHERE id = ?')
         .bind(createdAt, user.id),
     ]);
-    if (published) {
-      // Publish the static links (src/publish.ts) after the response: the
-      // 2048 px copy comes from Panoramax, which needs a few seconds to
-      // process the picture. Called at once, it always failed.
-      const { publishMainWhenReady } = await import('./publish.ts');
-      ctx.waitUntil(publishMainWhenReady(env, id, pictureId, user.id, fetcher, now));
-      await awardApproval(env.DB as unknown as PointsDb, id, now).catch(() => []);
-    }
-  } catch (err) {
+  } catch {
     // Leave nothing behind but the failed row.
-    ctx.waitUntil(cleanUp(env, fetcher, staged, setId, id));
-    if (err instanceof PanoramaxError && err.status === 409) return reply(409, { error: 'duplicate' });
+    ctx.waitUntil(cleanUp(env, staged, id));
     return reply(502, { error: 'upload_failed' });
+  }
+  // Published at once: approved as a moderator would, by the sender
+  // (src/moderation.ts), into the gallery of its station or location. When
+  // that fails, the photo stays pending and the queue approves it later.
+  if (autoApprove) {
+    try {
+      const { approvePhoto } = await import('./moderation.ts');
+      const r = await approvePhoto(env, fetcher, id, user.id, now);
+      published = r === 'approve' || r === 'main' || r === 'publish';
+    } catch {
+      // A D1 refusal halfway (ApprovalError): still pending.
+    }
+  }
+  if (published) {
+    // Publish the static links after the response (src/publish.ts): a photo
+    // sent before the galleries has its 2048 px copy on Panoramax, which needs
+    // a few seconds to process the picture. Points go to the author in
+    // approvePhoto (src/moderation.ts), not here.
+    const row = await env.DB.prepare('SELECT panoramax_id FROM photos WHERE id = ?').bind(id)
+      .first<{ panoramax_id: string | null }>().catch(() => null);
+    if (row?.panoramax_id) {
+      const { publishMainWhenReady } = await import('./publish.ts');
+      ctx.waitUntil(publishMainWhenReady(env, id, row.panoramax_id, user.id, fetcher, now));
+    }
   }
   return reply(201, { id, status: published ? 'published' : 'pending' });
 }
 
-// Panoramax wants a time zone. EXIF often has none; then it is the phone's
-// local time, which in Portugal is at most an hour off UTC.
-function captureTime(takenAt: string | null, now: Date): string {
-  if (!takenAt) return now.toISOString();
-  return takenAt.length === 19 ? `${takenAt}Z` : takenAt;
-}
+const sha256 = async (bytes: Uint8Array) =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
-async function cleanUp(env: PhotoEnv, fetcher: Fetch, staged: string[], setId: string | null, id: string) {
+async function cleanUp(env: PhotoEnv, staged: string[], id: string) {
   await env.STAGING!.delete(staged).catch(() => {});
-  if (setId) {
-    await fetcher(`${env.PANORAMAX_URL ?? PANORAMAX_URL}/api/upload_sets/${encodeURIComponent(setId)}`, {
-      method: 'DELETE',
-      headers: { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto' },
-    }).catch(() => {});
-  }
   await env.DB.prepare(`UPDATE photos SET status = 'failed' WHERE id = ?`).bind(id).run().catch(() => {});
 }

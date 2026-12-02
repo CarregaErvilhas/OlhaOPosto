@@ -41,6 +41,7 @@ import {
   GALLERIES_SQL, LEGACY_SQL, insertGallery, photoInGallery, plan, waitForDeletes, type GalleryRow, type LegacyRow,
 } from './lib/galleries.ts';
 import { WORKER_DIR, d1Async, type D1Session, type Target } from './lib/wrangler.ts';
+import { isCleanJpeg } from '../public/jpeg.js';
 
 const { values } = parseArgs({
   options: {
@@ -134,13 +135,20 @@ await d1Async(target, async (db) => {
       }
       const file = join(values.backup!, `${m.photo.id}.jpg`);
       try {
-        // Written under another name and renamed once whole: a file with the
-        // final name is always a complete copy (hdBytes checked it).
-        if (!existsSync(file)) {
+        // Written under another name and renamed once whole (hdBytes checked
+        // it). A copy already on disk is checked again before the picture is
+        // deleted: a broken one is fetched anew, or the photo waits.
+        const fetchCopy = async () => {
           writeFileSync(`${file}.part`, await hdBytes(env, fetch, m.photo.panoramax_id));
           renameSync(`${file}.part`, file);
+        };
+        if (!existsSync(file)) await fetchCopy();
+        let bytes = new Uint8Array(readFileSync(file));
+        if (!isCleanJpeg(bytes)) {
+          await fetchCopy();
+          bytes = new Uint8Array(readFileSync(file));
         }
-        ready.push({ m, bytes: new Uint8Array(readFileSync(file)), file });
+        ready.push({ m, bytes, file });
       } catch (err) {
         failed.push(`${m.photo.id}: no 2048 px file (${String(err)})`);
       }

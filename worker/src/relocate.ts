@@ -102,10 +102,13 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
         await hideCopies(env, p.id, fetcher, now);
         continue;
       }
-      if (p.last_move != null) {
-        await db(env).prepare('UPDATE photo_moves SET tags_synced_at = ? WHERE photo_id = ? AND tags_synced_at IS NULL AND id <= ?')
-          .bind(now.toISOString(), p.id, p.last_move).run();
-      }
+      // Moves up to the one it read are in the new picture's tags. One made
+      // since may have been tagged on the old picture, gone by then: it goes
+      // back to pending, for syncMoveTags to tag the new one.
+      await db(env).prepare(
+        `UPDATE photo_moves SET tags_synced_at = CASE WHEN id <= ?3 THEN COALESCE(tags_synced_at, ?1) ELSE NULL END
+          WHERE photo_id = ?2`,
+      ).bind(now.toISOString(), p.id, p.last_move ?? 0).run();
       moved++;
     } catch {
       // The next run tries again: the row still names the old picture, and

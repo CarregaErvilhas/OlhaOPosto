@@ -28,7 +28,8 @@
 // Hidden photos (a removal request) are left in their own set: moving one
 // would make it public for a few seconds. Run the script again after the
 // moderators decide. A photo hidden or removed while the script runs is
-// hidden or deleted again in its gallery right after step 4.
+// hidden or deleted again in its gallery right after step 4, before its row
+// is written.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -184,22 +185,41 @@ await d1Async(target, async (db) => {
         failed.push(`${m.photo.id}: not sent again (${String(err)}); its file is in ${file}`);
       }
     }
-    write(db, done);
-    // The copies on disk go only once D1 knows where the photos are.
-    for (const f of written) rmSync(f, { force: true });
-    // A photo hidden (a removal request) since the script read it went into a
-    // public gallery all the same: hidden there again, as the Worker would.
-    const sentIds = gone.map((r) => r.m.photo.id);
-    if (sentIds.length) {
-      const changed = db.query<{ status: string; panoramax_id: string }>(
-        `SELECT status, panoramax_id FROM photos WHERE status <> 'published' AND id IN (${sentIds.map((x) => `'${x.replace(/'/g, "''")}'`).join(', ')})`,
-      );
+    // A photo hidden (a removal request) or removed since the script read it
+    // went into a public gallery all the same: taken out of view again, as
+    // the Worker would, before anything else is written. If D1 cannot say,
+    // every picture just sent is hidden: a published one is sent again, in
+    // view, by the next run (its row still names its old set).
+    const sent = gone.map((r) => r.m.photo);
+    let unknown = false;
+    if (sent.length) {
+      let changed: { status: string; panoramax_id: string }[];
+      try {
+        changed = db.query<{ status: string; panoramax_id: string }>(
+          `SELECT status, panoramax_id FROM photos WHERE status <> 'published' AND id IN (${sent.map((x) => `'${x.id.replace(/'/g, "''")}'`).join(', ')})`,
+        );
+      } catch (err) {
+        changed = sent.map((x) => ({ status: 'hidden', panoramax_id: x.panoramax_id }));
+        unknown = true;
+        failed.push(`D1 could not say which photos were hidden meanwhile (${String(err)}); all of this chunk's are hidden, run the script again`);
+      }
       // A removed one goes; a hidden one stays, for the moderators, hidden.
       for (const h of changed) {
         const ok = h.status === 'hidden' ? await hidePicture(env, fetch, h.panoramax_id) : await deletePicture(env, fetch, h.panoramax_id);
         if (!ok) failed.push(`${h.panoramax_id}: ${h.status} in D1, and Panoramax did not take it out of view; do it by hand`);
       }
     }
+    // Rows written only when the statuses were read: otherwise the next run
+    // finds these photos in their old sets and sends them again, the
+    // published ones in view (their backups stay for it).
+    if (unknown) {
+      moved -= done.length;
+      process.exitCode = 1;
+      break;
+    }
+    write(db, done);
+    // The copies on disk go only once D1 knows where the photos are.
+    for (const f of written) rmSync(f, { force: true });
     for (const s of oldSets) await deleteSet(env, fetch, s);
     console.log(`${Math.min(i + chunkSize, p.moves.length)}/${p.moves.length}: ${moved} moved`);
   }

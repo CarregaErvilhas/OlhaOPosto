@@ -343,3 +343,22 @@ test('relocatePhotos: a copy that cannot be put in staging leaves the old pictur
   assert.ok(w.pano.pictures.has('pic-old'));
   assert.equal(w.row().panoramax_id, 'pic-old');
 });
+
+test('relocatePhotos: a move whose tags went to the old picture during the upload is tagged again on the new one', async () => {
+  const w = world();
+  await movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, w.pano.fetch, NOW);
+  const send = w.pano.fetch;
+  let moved = false;
+  const moving = async (url: string, init?: RequestInit) => {
+    if (!moved && url.endsWith('/complete')) {
+      moved = true;
+      // The moderator moves it again: its tags go at once to the old
+      // picture, already deleted (404, which counts as done).
+      await movePhoto(w.env, MOD, P, { category: 'chapa' }, send, NOW);
+    }
+    return send(url, init);
+  };
+  assert.equal(await relocatePhotos(w.env, moving, NOW), 1);
+  const later = w.db.sql.prepare(`SELECT tags_synced_at FROM photo_moves WHERE to_category = 'chapa'`).get() as { tags_synced_at: string | null };
+  assert.equal(later.tags_synced_at, null);
+});

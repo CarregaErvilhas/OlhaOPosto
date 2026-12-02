@@ -14,6 +14,7 @@ import ast
 import inspect
 import textwrap
 
+import geovisio.config_app as pnx_config
 import geovisio.utils.pictures as pnx_pictures
 import geovisio.utils.upload_set as pnx_upload_set
 import geovisio.web.items as pnx_items
@@ -71,6 +72,21 @@ def test_the_same_file_in_the_same_set_names_its_picture():
     assert '"existing_item"' in source(pnx_web_upload_set.addFilesToUploadSet), (
         "O 409 de um ficheiro repetido no mesmo upload set já não diz qual é a foto (existing_item). "
         f"O addPicture do worker/src/galleries.ts conta com isso. Mais em {DOC}."
+    )
+
+
+def test_the_same_file_in_another_set_is_refused():
+    # A pending photo moved to another gallery after a failed approval left
+    # its picture behind: the approval there clears the old gallery first,
+    # because the same file in a second set is refused (worker/src/moderation.ts).
+    assert pnx_config.DefaultConfig.API_ACCEPT_DUPLICATE is False, (
+        "O Panoramax passou a aceitar o mesmo ficheiro em dois upload sets por omissão: uma foto movida "
+        f"pode ficar com duas cópias públicas. Ver o leftoversGone do worker/src/galleries.ts. Mais em {DOC}."
+    )
+    s = source(pnx_web_upload_set.addFilesToUploadSet)
+    assert 'API_ACCEPT_DUPLICATE"] is False' in s and "file_duplicate" in s, (
+        "O envio de um ficheiro já enviado noutro upload set deixou de dar 409. O approvePhoto trata esse 409 "
+        f"como 'duplicate'; ver se ainda é assim. Mais em {DOC}."
     )
 
 

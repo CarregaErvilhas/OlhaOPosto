@@ -159,6 +159,21 @@ export async function deletePicture(env: GalleryEnv, fetcher: Fetch, pictureId: 
   return Boolean(r && (r.ok || r.status === 404));
 }
 
+// Only the service account sees it: what a removal request does to a picture
+// (src/takedown.ts, hideCopies). true when done, or the picture is gone.
+export async function hidePicture(env: GalleryEnv, fetcher: Fetch, pictureId: string): Promise<boolean> {
+  const r = await call(env, fetcher, `/api/pictures/${encodeURIComponent(pictureId)}`, {
+    method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ visibility: 'owner-only' }),
+  }).catch(() => null);
+  return Boolean(r && (r.ok || r.status === 404));
+}
+
+// true only when Panoramax says the picture is not there (a 404).
+export async function pictureGone(env: GalleryEnv, fetcher: Fetch, pictureId: string): Promise<boolean> {
+  const r = await call(env, fetcher, `/api/pictures/${encodeURIComponent(pictureId)}`).catch(() => null);
+  return r?.status === 404;
+}
+
 // The 2048 px file as Panoramax serves it, without the EXIF it writes into it
 // (the station's position, the capture time).
 export async function hdBytes(env: GalleryEnv, fetcher: Fetch, pictureId: string): Promise<Uint8Array> {
@@ -318,9 +333,9 @@ export function captureTime(takenAt: string | null, fallback: string): string {
 // Panoramax (fullBytes).
 export async function sendToGallery(
   env: GalleryEnv, fetcher: Fetch, p: GalleryPhoto & { panoramax_id: string | null }, now = new Date(),
-  opts: { pictureId?: string } = {},
+  opts: { pictureId?: string; bytes?: Uint8Array } = {},
 ): Promise<{ upload_set: string; picture_id: string; existing: boolean }> {
-  const bytes = await fullBytes(env, fetcher, p);
+  const bytes = opts.bytes ?? await fullBytes(env, fetcher, p);
   if (!bytes) throw new PanoramaxError(404, 'no 2048 px file');
   const gallery = await ensureGallery(env, fetcher, galleryOf(p), now);
   const { id, existing } = await addPicture(env, fetcher, gallery.upload_set, {

@@ -308,10 +308,12 @@ const json = { 'content-type': 'application/json' };
 
 // Open reports on the service account's pictures (and any it filed). Null
 // when Panoramax cannot be read: the caller must not take that as "none".
+// At most this many, newest first: a list this long may be cut short.
+export const REPORTS_LIMIT = 100;
 export async function openReports(env: PublishEnv, fetcher: Fetch): Promise<Report[] | null> {
   if (!env.PANORAMAX_TOKEN) return null;
   const filter = encodeURIComponent(`status IN ('open', 'open_autofix', 'waiting')`);
-  const r = await fetcher(`${panoBase(env)}/api/users/me/reports?limit=100&filter=${filter}`, { headers: authed(env) }).catch(() => null);
+  const r = await fetcher(`${panoBase(env)}/api/users/me/reports?limit=${REPORTS_LIMIT}&filter=${filter}`, { headers: authed(env) }).catch(() => null);
   if (!r?.ok) return null;
   const body = await r.json().catch(() => null) as { reports?: Report[] } | null;
   return Array.isArray(body?.reports) ? body.reports : null;

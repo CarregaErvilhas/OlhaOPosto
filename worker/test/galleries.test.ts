@@ -292,3 +292,13 @@ test('a pending photo leaving its gallery takes with it a picture a failed appro
   assert.equal(await removeFromPanoramax(x.env, x.pano.fetch, { ...row, status: 'pending' }), true);
   assert.ok(!x.pano.pictures.has('pic-old'));
 });
+
+test('relocatePhotos: a full page of reports may leave some out, so nothing moves', async () => {
+  const w = world();
+  await movePhoto(w.env, MOD, P, { category: 'local' }, w.pano.fetch, NOW);
+  w.pano.reports = Array.from({ length: 100 }, (_, i) => ({ picture_id: `other-${i}`, status: 'open', issue: 'other' }));
+  assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 0);
+  assert.equal(w.row().panoramax_id, 'pic-old');
+  w.pano.reports.pop();
+  assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 1);
+});

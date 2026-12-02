@@ -22,7 +22,7 @@ import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
 import { BRAND, accountPath, esc, layout, stationPath, type Lang } from './pages.ts';
 import type { PhotoEnv } from './photos.ts';
 import {
-  PanoramaxError, deletePicture, deleteSet, removeFromPanoramax, sendToGallery, stagedKeys, type GalleryPhoto,
+  PanoramaxError, deletePicture, deleteSet, pictureGone, removeFromPanoramax, sendToGallery, stagedKeys, type GalleryPhoto,
 } from './galleries.ts';
 import { FAR_M } from './types.ts';
 import { publishMain } from './publish.ts';
@@ -826,6 +826,13 @@ export async function approvePhoto(
   if (res.meta.changes !== 1) {
     if ((await status()) !== 'published') await takeOut();
     return 'stale';
+  }
+  // A picture found in the gallery may be one a failed approval of this same
+  // photo was taking out meanwhile: if it went before this write, it goes in
+  // again. (If it goes after, that approval sees this row published and puts
+  // it back itself.)
+  if (sent.existing && await pictureGone(env, fetcher, sent.picture_id)) {
+    await putBack(env, fetcher, photo, sent.picture_id, now);
   }
   // A photo sent before the galleries: its own hidden set is now empty.
   if (photo.panoramax_set && photo.panoramax_set !== sent.upload_set) await deleteSet(env, fetcher, photo.panoramax_set);

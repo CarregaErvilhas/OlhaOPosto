@@ -296,3 +296,20 @@ test('approve: D1 refusing the write takes the picture out, and puts it back whe
   assert.ok(x.pano.pictures.has(row.panoramax_id!));
   assert.deepEqual([...x.pano.pictures.keys()], [row.panoramax_id]);
 });
+
+test('approve: a picture found in the gallery that a failed approval deletes before this write goes in again', async () => {
+  const w = await real();
+  w.db.sql.exec(`INSERT INTO galleries (kind, ref, upload_set, lat, lon, created_at) VALUES ('station', 'EZC-AMD-00051', 'set-9', 38.5, -9.25, 'x')`);
+  w.pano.sets.set('set-9', { title: 't', visibility: 'anyone', files: ['left'], completed: 1, deleted: false });
+  w.pano.pictures.set('left', { id: 'left', set: 'set-9', name: `2-${ID}.jpg`, lat: 0, lon: 0, takenAt: '', semantics: [], visibility: null, bytes: Array.from(J(2048, 1536)).join(',') });
+  // The other approval deletes it right after this one found it.
+  w.pano.fail = (method, path) => {
+    if (method === 'POST' && path.endsWith('/complete')) w.pano.pictures.delete('left');
+    return null;
+  };
+  await decide(post({ photo: ID, action: 'approve', lang: 'pt' }), w.env, w.pano.fetch, NOW);
+  const row = w.row();
+  assert.equal(row.status, 'published');
+  assert.notEqual(row.panoramax_id, 'left');
+  assert.ok(w.pano.pictures.has(row.panoramax_id!));
+});

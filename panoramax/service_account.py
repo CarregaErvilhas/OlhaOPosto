@@ -44,9 +44,16 @@ from geovisio.web.tokens import _generate_jwt_token
 def current(name: str) -> int:
     app = create_app()
     with app.app_context(), db.conn(current_app) as conn:
-        rows = conn.execute(
-            "SELECT t.id FROM tokens t JOIN accounts a ON a.id = t.account_id WHERE a.name = %s", [name]
-        ).fetchall()
+        accounts = conn.execute("SELECT id, role, is_default FROM accounts WHERE name = %s", [name]).fetchall()
+        if len(accounts) != 1:
+            print(f"service_account: {len(accounts)} accounts named {name!r}, not 1", file=sys.stderr)
+            return 1
+        account_id, role, is_default = accounts[0]
+        # The same refusal as the rotation: never the default or an admin's.
+        if is_default or role != "user":
+            print(f"service_account: {name!r} is the default or an admin account, refusing", file=sys.stderr)
+            return 1
+        rows = conn.execute("SELECT id FROM tokens WHERE account_id = %s", [account_id]).fetchall()
     if len(rows) != 1:
         print(f"service_account: {name!r} has {len(rows)} tokens, not 1; run without --current to rotate", file=sys.stderr)
         return 1

@@ -32,6 +32,9 @@ CREATE INDEX galleries_position ON galleries (lat, lon);
 -- The SHA-256 of the 2048 px file, so the same file sent twice is refused at
 -- once (Panoramax refused it when photos reached it on upload; now they reach
 -- it only on approval). NULL on photos sent before this column, and on
--- external ones; the index skips those.
+-- external ones; the index skips those. Unique among the photos still alive,
+-- the same list src/photos.ts checks, so two uploads of one file at the same
+-- moment cannot both get in; a failed or removed one frees the file.
 ALTER TABLE photos ADD COLUMN full_sha256 TEXT;
-CREATE INDEX photos_full_sha256 ON photos (full_sha256) WHERE full_sha256 IS NOT NULL;
+CREATE UNIQUE INDEX photos_full_sha256 ON photos (full_sha256)
+  WHERE full_sha256 IS NOT NULL AND status IN ('uploading', 'pending', 'published', 'hidden');

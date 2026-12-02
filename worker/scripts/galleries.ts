@@ -14,8 +14,8 @@
 //   1. The galleries the chunk needs are made, written to D1 at once and read
 //      back: an approval that made one meanwhile wins, and our set goes.
 //   2. Each 2048 px file is read from Panoramax and kept in --backup (one
-//      file per photo, removed once the photo is in its gallery): from step 3
-//      on it is the only copy.
+//      file per photo, written whole or not at all, removed once D1 knows the
+//      photo is in its gallery): from step 3 on it is the only copy.
 //   3. The old pictures are deleted, and the script waits until Panoramax's
 //      background jobs have deleted their files (waitForDeletes): a picture
 //      sent again with the same id any sooner would lose its files to them.
@@ -27,14 +27,15 @@
 //
 // Hidden photos (a removal request) are left in their own set: moving one
 // would make it public for a few seconds. Run the script again after the
-// moderators decide.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// moderators decide. A photo hidden or removed while the script runs is
+// hidden or deleted again in its gallery right after step 4.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import {
-  addPicture, captureTime, createGallerySet, deletePicture, deleteSet, fileName, hdBytes, semanticsOf, type GalleryEnv,
+  addPicture, captureTime, createGallerySet, deletePicture, deleteSet, fileName, hdBytes, hidePicture, semanticsOf, type GalleryEnv,
 } from '../src/galleries.ts';
 import {
   GALLERIES_SQL, LEGACY_SQL, insertGallery, photoInGallery, plan, waitForDeletes, type GalleryRow, type LegacyRow,
@@ -133,7 +134,12 @@ await d1Async(target, async (db) => {
       }
       const file = join(values.backup!, `${m.photo.id}.jpg`);
       try {
-        if (!existsSync(file)) writeFileSync(file, await hdBytes(env, fetch, m.photo.panoramax_id));
+        // Written under another name and renamed once whole: a file with the
+        // final name is always a complete copy (hdBytes checked it).
+        if (!existsSync(file)) {
+          writeFileSync(`${file}.part`, await hdBytes(env, fetch, m.photo.panoramax_id));
+          renameSync(`${file}.part`, file);
+        }
         ready.push({ m, bytes: new Uint8Array(readFileSync(file)), file });
       } catch (err) {
         failed.push(`${m.photo.id}: no 2048 px file (${String(err)})`);
@@ -150,6 +156,7 @@ await d1Async(target, async (db) => {
 
     // 4. Into the galleries, with the same ids.
     const done: string[] = [];
+    const written: string[] = [];
     const oldSets = new Set<string>();
     for (const { m, bytes, file } of gone) {
       const g = sets.get(`${m.key.kind}:${m.key.ref}`)!;
@@ -163,13 +170,28 @@ await d1Async(target, async (db) => {
         if (id !== m.photo.panoramax_id) throw new Error(`Panoramax gave it id ${id}`);
         done.push(photoInGallery(m.photo.id, id, g.upload_set));
         oldSets.add(m.photo.panoramax_set);
-        rmSync(file, { force: true });
+        written.push(file);
         moved++;
       } catch (err) {
         failed.push(`${m.photo.id}: not sent again (${String(err)}); its file is in ${file}`);
       }
     }
     write(db, done);
+    // The copies on disk go only once D1 knows where the photos are.
+    for (const f of written) rmSync(f, { force: true });
+    // A photo hidden (a removal request) since the script read it went into a
+    // public gallery all the same: hidden there again, as the Worker would.
+    const sentIds = gone.map((r) => r.m.photo.id);
+    if (sentIds.length) {
+      const changed = db.query<{ status: string; panoramax_id: string }>(
+        `SELECT status, panoramax_id FROM photos WHERE status <> 'published' AND id IN (${sentIds.map((x) => `'${x.replace(/'/g, "''")}'`).join(', ')})`,
+      );
+      // A removed one goes; a hidden one stays, for the moderators, hidden.
+      for (const h of changed) {
+        const ok = h.status === 'hidden' ? await hidePicture(env, fetch, h.panoramax_id) : await deletePicture(env, fetch, h.panoramax_id);
+        if (!ok) failed.push(`${h.panoramax_id}: ${h.status} in D1, and Panoramax did not take it out of view; do it by hand`);
+      }
+    }
     for (const s of oldSets) await deleteSet(env, fetch, s);
     console.log(`${Math.min(i + chunkSize, p.moves.length)}/${p.moves.length}: ${moved} moved`);
   }

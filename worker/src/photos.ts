@@ -301,6 +301,7 @@ export async function submitPhoto(
   // would refuse it on approval anyway; this says so now.
   const sha = await sha256(files.full);
   const twin = await env.DB.prepare(
+    // The status list is the unique index's (migration 0031).
     `SELECT 1 AS x FROM photos WHERE full_sha256 = ? AND status IN ('uploading', 'pending', 'published', 'hidden') LIMIT 1`,
   ).bind(sha).first();
   if (twin) return reply(409, { error: 'duplicate' });
@@ -336,7 +337,9 @@ export async function submitPhoto(
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?)`,
     ).bind(id, meta.station, evse, meta.kind, meta.location, meta.part, user.id, meta.taken_at, meta.exif_lat, meta.exif_lon,
       distance, user.name, createdAt, sha).run();
-  } catch {
+  } catch (err) {
+    // The same file got in a moment ago (photos_full_sha256 is unique).
+    if (/UNIQUE constraint failed: photos\.full_sha256/.test(String(err))) return reply(409, { error: 'duplicate' });
     return reply(503, { error: 'unavailable' });
   }
 

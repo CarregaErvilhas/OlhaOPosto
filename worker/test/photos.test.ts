@@ -215,6 +215,17 @@ test('submitPhoto: the same file twice is refused at once', async () => {
   // Once that photo is refused or removed, the file can come again.
   f.db.sql.exec(`UPDATE photos SET status = 'removed'`);
   assert.equal((await run(f, upload())).status, 201);
+  // Two at the same moment: both pass the check, the unique index stops the
+  // second.
+  f.db.sql.exec(`UPDATE photos SET status = 'removed'`);
+  const db = f.db as unknown as { prepare: (sql: string) => unknown };
+  const prepare = db.prepare.bind(db);
+  db.prepare = (sql: string) => {
+    if (sql.includes('SELECT 1 AS x FROM photos WHERE full_sha256')) return { bind: () => ({ first: async () => null }) };
+    return prepare(sql);
+  };
+  assert.equal((await run(f, upload())).status, 201);
+  assert.deepEqual(await run(f, upload()), { status: 409, body: { error: 'duplicate' } });
 });
 
 test('submitPhoto: moderators and admins publish at once, into the gallery, even without GPS; trusted only on site', async () => {

@@ -24,7 +24,7 @@
 import {
   deletePicture, fullBytes, sendToGallery, type GalleryEnv, type GalleryPhoto,
 } from './galleries.ts';
-import { hideCopies, openReports } from './takedown.ts';
+import { REPORTS_LIMIT, hideCopies, openReports } from './takedown.ts';
 import type { TakedownEnv } from './takedown.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -38,10 +38,6 @@ const db = (env: GalleryEnv) => env.DB as unknown as { prepare(sql: string): Stm
 // About 5 external requests each: the old picture (its sequence, the delete),
 // the file and its completion, and the new gallery when it has none yet.
 export const RELOCATE_BATCH = 2;
-// The batch is picked from this many, so photos with an open report (left
-// where they are) never hold back the ones after them. D1 reads only.
-const RELOCATE_WINDOW = 100;
-
 // last_move: the photo's latest move when it was read, so a move made while
 // it is sent again stays for syncMoveTags (src/move.ts).
 type Misplaced = GalleryPhoto & { panoramax_set: string; panoramax_id: string | null; last_move: number | null };
@@ -49,7 +45,9 @@ type Misplaced = GalleryPhoto & { panoramax_set: string; panoramax_id: string | 
 // The photos to move. Starts from the published photos (the cron runs this
 // four times a day: a few thousand rows read, of the 5 million a day of D1
 // Free) and reads each gallery by its key.
-export async function misplacedPhotos(env: GalleryEnv, limit: number): Promise<Misplaced[]> {
+// reported: picture ids with an open report, left where they are (and out of
+// the limit, so they never hold back the photos after them).
+export async function misplacedPhotos(env: GalleryEnv, limit: number, reported: string[] = []): Promise<Misplaced[]> {
   const { results } = await db(env).prepare(
     `SELECT p.id, p.station_id, p.evse_compact, p.kind, p.location_id, p.part, p.credit, p.taken_at, p.created_at,
             p.panoramax_set, p.panoramax_id, (SELECT MAX(m.id) FROM photo_moves m WHERE m.photo_id = p.id) AS last_move
@@ -58,28 +56,32 @@ export async function misplacedPhotos(env: GalleryEnv, limit: number): Promise<M
        LEFT JOIN galleries g ON g.kind = CASE WHEN p.location_id IS NULL THEN 'station' ELSE 'location' END
                             AND g.ref = COALESCE(p.location_id, p.station_id)
       WHERE p.status = 'published' AND p.origin = 'olhaoposto' AND g.upload_set IS NOT o.upload_set
-      ORDER BY p.approved_at, p.id LIMIT ?`,
-  ).bind(limit).all<Misplaced>();
+        AND (p.panoramax_id IS NULL OR lower(p.panoramax_id) NOT IN (SELECT value FROM json_each(?2)))
+      ORDER BY p.approved_at, p.id LIMIT ?1`,
+  ).bind(limit, JSON.stringify(reported)).all<Misplaced>();
   return results;
 }
 
 // Returns how many photos are now in their gallery.
 export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fetch = fetch, now = new Date()): Promise<number> {
   if (!env.PANORAMAX_TOKEN || !env.STAGING) return 0;
-  const misplaced = await misplacedPhotos(env, RELOCATE_WINDOW);
-  if (!misplaced.length) return 0;
+  // Panoramax is asked for its reports only when there is work.
+  if (!(await misplacedPhotos(env, 1)).length) return 0;
   const reports = await openReports(env, fetcher);
-  if (!reports) return 0;
-  const reported = new Set(reports.map((r) => r.picture_id?.toLowerCase()).filter(Boolean));
-  const todo = misplaced.filter((p) => !(p.panoramax_id && reported.has(p.panoramax_id.toLowerCase())))
-    .slice(0, RELOCATE_BATCH);
+  // A full page may leave out the oldest reports: nothing moves until it is
+  // shorter.
+  if (!reports || reports.length >= REPORTS_LIMIT) return 0;
+  const reported = reports.map((r) => r.picture_id?.toLowerCase()).filter((x): x is string => Boolean(x));
+  const todo = await misplacedPhotos(env, RELOCATE_BATCH, reported);
   let moved = 0;
   for (const p of todo) {
     try {
-      // The file first: once the old picture is gone, this is the only copy.
-      if (!(await fullBytes(env, fetcher, p))) continue;
+      // The file first: once the old picture is gone, this is the only copy
+      // (kept here too, in case it could not be put in staging).
+      const bytes = await fullBytes(env, fetcher, p);
+      if (!bytes) continue;
       if (p.panoramax_id && !(await deletePicture(env, fetcher, p.panoramax_id))) continue;
-      const sent = await sendToGallery(env, fetcher, p, now);
+      const sent = await sendToGallery(env, fetcher, p, now, { bytes });
       // The new picture carries the tags of where the photo was when it was
       // read: nothing is left for the tag swaps of moves, merges and credits
       // made before then. One made since keeps its swap, from those tags.

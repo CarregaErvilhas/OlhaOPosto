@@ -240,7 +240,7 @@ const REMOVABLE = ['pending', 'published', 'hidden'];
 // The author removes their own photo; a moderator or admin any. The same
 // path as a removal request (removePhoto in src/takedown.ts): the static
 // copies and the cache go, a lost main photo shows up in «Sem foto
-// principal», the upload set leaves Panoramax. A moderator may give a reason
+// principal», the picture leaves its gallery on Panoramax. A moderator may give a reason
 // (a fixed code) and a note; the author's own removal needs none. 404 for a
 // photo that is not theirs and not public, like an id that does not exist.
 export async function deletePhoto(

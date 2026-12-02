@@ -13,6 +13,7 @@
 // until none are left. Each step is safe to repeat.
 import { isCleanJpeg, stripMetadata } from '../public/jpeg.js';
 import { CACHE_CONTROL, SIZES, pictureUrls, purgeUrls, withXmp, xmpPacket, type PublishEnv } from './publish.ts';
+import { AUTHOR_TAG } from './galleries.ts';
 import { PANORAMAX_URL } from './pages.ts';
 import { nameKey, normalizeName } from './types.ts';
 export { normalizeName };
@@ -47,7 +48,7 @@ const db = (env: PublishEnv) => env.DB as unknown as CreditDb;
 export const MIN_LEN = 2;
 export const MAX_LEN = 40;
 export const CHANGE_EVERY_MS = 24 * 3600 * 1000;
-export const AUTHOR_TAG = 'OlhaOPosto|author';
+export { AUTHOR_TAG };
 
 // Names nobody gets as a pseudonym: they would read as the site or its team.
 const RESERVED = new Set(['olhaoposto', 'olhoposto', 'admin', 'administrador', 'administrator', 'moderador', 'moderator',

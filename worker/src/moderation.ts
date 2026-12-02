@@ -1,12 +1,13 @@
 // The moderation queue: moderators and admins see the pending photos and
 // approve or reject them (Docs/plan.md, *Fluxo de upload*, step 7).
 //
-// Approve: the photo's upload set becomes public on Panoramax (the picture's
-// own visibility is not enough, the stricter of set and picture wins), then
-// the row turns `published`. The 1024 and 400 px copies stay in
-// pictures-staging until the main-photo step publishes one to `pictures`.
-// Reject: the upload set is deleted on Panoramax, the staging copies are
-// deleted, and the row turns `removed` (the privacy policy promises both).
+// Approve: the 2048 px file goes from pictures-staging into the gallery of
+// the photo's station or location on Panoramax (src/galleries.ts), public
+// from then on, and the row turns `published`. The three sizes stay in
+// pictures-staging: the main-photo step copies them to `pictures`.
+// Reject: the staging copies are deleted and the row turns `removed` (the
+// privacy policy promises it). A pending photo is never on Panoramax, except
+// one sent before the galleries, whose own hidden upload set is deleted too.
 //
 // Before approving, the moderator can change the category or the socket
 // (src/categories.ts): the approve form carries them, and a change goes
@@ -19,7 +20,10 @@
 
 import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
 import { BRAND, accountPath, esc, layout, stationPath, type Lang } from './pages.ts';
-import { PANORAMAX_URL, type PhotoEnv } from './photos.ts';
+import type { PhotoEnv } from './photos.ts';
+import {
+  PanoramaxError, deletePicture, deleteSet, removeFromPanoramax, sendToGallery, stagedKeys, type GalleryPhoto,
+} from './galleries.ts';
 import { FAR_M } from './types.ts';
 import { publishMain } from './publish.ts';
 import { awardApproval, type PointsDb } from './points.ts';
@@ -37,13 +41,13 @@ export const queuePath = (lang: Lang) => (lang === 'pt' ? '/admin/fila' : '/en/a
 export const DECIDE_ACTION = '/admin/decidir';
 // Approve the photos ticked in the queue, each where it is (no moves).
 export const BULK_ACTION = '/admin/aprovar-varias';
-// Photos per bulk request. Each approval makes at most 3 external requests
-// (approvePhoto), and the Workers Free plan allows 50 per request: 10 is 30,
-// with room to spare. D1 and R2 calls are about 25 per approval, of 1000.
-export const BULK_LIMIT = 10;
+// Photos per bulk request. Each approval makes at most 6 external requests
+// (approvePhoto), and the Workers Free plan allows 50 per request: 8 is 48.
+// Most make 3. D1 and R2 calls are about 30 per approval, of 1000.
+export const BULK_LIMIT = 8;
 const PHOTO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // Why a photo of a bulk request was not approved; it stays in the queue.
-const BULK_FAILED = ['stale', 'panoramax', 'failed', 'exposed', 'skipped'] as const;
+const BULK_FAILED = ['stale', 'panoramax', 'duplicate', 'failed', 'exposed', 'skipped'] as const;
 type BulkFailed = (typeof BULK_FAILED)[number];
 // Moderator-only view of the private staging copies.
 export const STAGING_PREFIX = '/admin/staging/';
@@ -75,7 +79,7 @@ const staging = (env: PhotoEnv) =>
 const T = {
   pt: {
     title: 'Fila de moderação',
-    intro: `Fotos à espera de decisão, da mais antiga para a mais recente. Aprovar torna a foto pública no Panoramax; recusar apaga-a do Panoramax e do armazenamento privado. Fotos a mais de ${FAR_M} m do posto ou sem GPS podem ser de outro posto: confirma antes de aprovar.`,
+    intro: `Fotos à espera de decisão, da mais antiga para a mais recente. Aprovar põe a foto, pública, na galeria do posto ou do local no Panoramax; recusar apaga-a do armazenamento privado. Fotos a mais de ${FAR_M} m do posto ou sem GPS podem ser de outro posto: confirma antes de aprovar.`,
     empty: 'Não há fotos à espera.',
     building: 'Posto em construção: numa obra há trabalhadores e carrinhas com o nome da empresa. Vê as caras e os letreiros com atenção antes de aprovar.',
     station: 'Posto',
@@ -126,7 +130,8 @@ const T = {
       move_failed: 'Não foi possível mudar a categoria. Nada mudou.',
       moved_panoramax: 'A categoria mudou, mas o Panoramax não respondeu: a foto continua na fila, por aprovar.',
       approve_failed: 'A base de dados não aceitou a aprovação. Nada mudou; tenta mais tarde.',
-      approve_exposed: 'A base de dados não aceitou a aprovação e o Panoramax não deixou voltar a esconder a foto, que pode já estar pública. Aprova-a outra vez mais tarde.',
+      approve_exposed: 'A base de dados não aceitou a aprovação e o Panoramax não deixou tirar a foto da galeria, que pode já estar pública. Aprova-a outra vez mais tarde.',
+      duplicate: 'O Panoramax já tem este ficheiro, noutra foto. Recusa-a como duplicada.',
       bulk_none: 'Não escolheste nenhuma foto.',
       bulk_limit: `Escolhe no máximo ${BULK_LIMIT} fotos de cada vez. Nada mudou.`,
     } as Record<string, string>,
@@ -139,7 +144,7 @@ const T = {
       note: `Até ${BULK_LIMIT} fotos de cada vez. Cada uma é aprovada na categoria em que está: o que mudares no cartão dela não conta.`,
       button: 'Aprovar selecionadas ({n})',
       title: 'Aprovar {n} fotos?',
-      text: 'Ficam públicas no Panoramax, como se aprovasses uma a uma, cada uma na categoria em que está. Não dá para desfazer daqui.',
+      text: 'Ficam públicas nas galerias do Panoramax, como se aprovasses uma a uma, cada uma na categoria em que está. Não dá para desfazer daqui.',
       cancel: 'Cancelar',
       confirm: 'Aprovar {n}',
       done: (n: number) => (n === 1 ? '1 foto aprovada.' : `${n} fotos aprovadas.`),
@@ -150,14 +155,15 @@ const T = {
         stale: 'Não aprovada: já tinha sido decidida por outra pessoa.',
         panoramax: 'Não aprovada: o Panoramax não respondeu. Nada mudou; tenta outra vez.',
         failed: 'Não aprovada: a base de dados falhou. Nada mudou; tenta mais tarde.',
-        exposed: 'Não aprovada: a base de dados falhou e o Panoramax não deixou voltar a esconder a foto, que pode já estar pública. Aprova-a outra vez mais tarde.',
+        duplicate: 'Não aprovada: o Panoramax já tem este ficheiro, noutra foto. Recusa-a como duplicada.',
+        exposed: 'Não aprovada: a base de dados falhou e o Panoramax não deixou tirar a foto da galeria, que pode já estar pública. Aprova-a outra vez mais tarde.',
         skipped: 'Não tentada: a base de dados falhou numa foto anterior do mesmo pedido. Nada mudou.',
       } as Record<BulkFailed, string>,
     },
   },
   en: {
     title: 'Moderation queue',
-    intro: `Photos waiting for a decision, oldest first. Approving makes the photo public on Panoramax; rejecting deletes it from Panoramax and from the private storage. Photos more than ${FAR_M} m from the station, or without GPS, may be of another station: check before approving.`,
+    intro: `Photos waiting for a decision, oldest first. Approving puts the photo, public, in the gallery of its station or location on Panoramax; rejecting deletes it from the private storage. Photos more than ${FAR_M} m from the station, or without GPS, may be of another station: check before approving.`,
     empty: 'No photos waiting.',
     building: 'Station under construction: building sites have workers, and vans with the company name. Check faces and lettering carefully before approving.',
     station: 'Station',
@@ -208,7 +214,8 @@ const T = {
       move_failed: 'Couldn’t change the category. Nothing changed.',
       moved_panoramax: 'The category changed, but Panoramax did not answer: the photo is still in the queue, not approved.',
       approve_failed: 'The database did not take the approval. Nothing changed; try later.',
-      approve_exposed: 'The database did not take the approval and Panoramax did not let the photo be hidden again, so it may already be public. Approve it again later.',
+      approve_exposed: 'The database did not take the approval and Panoramax did not let the photo out of the gallery, so it may already be public. Approve it again later.',
+      duplicate: 'Panoramax already has this file, in another photo. Reject it as a duplicate.',
       bulk_none: 'You did not pick any photo.',
       bulk_limit: `Pick at most ${BULK_LIMIT} photos at a time. Nothing changed.`,
     } as Record<string, string>,
@@ -221,7 +228,7 @@ const T = {
       note: `Up to ${BULK_LIMIT} photos at a time. Each one is approved in the category it is in: changes on its card do not count.`,
       button: 'Approve selected ({n})',
       title: 'Approve {n} photos?',
-      text: 'They become public on Panoramax, as if you approved them one by one, each in the category it is in. This cannot be undone from here.',
+      text: 'They become public in the Panoramax galleries, as if you approved them one by one, each in the category it is in. This cannot be undone from here.',
       cancel: 'Cancel',
       confirm: 'Approve {n}',
       done: (n: number) => (n === 1 ? '1 photo approved.' : `${n} photos approved.`),
@@ -232,7 +239,8 @@ const T = {
         stale: 'Not approved: someone else had already decided on it.',
         panoramax: 'Not approved: Panoramax did not answer. Nothing changed; try again.',
         failed: 'Not approved: the database failed. Nothing changed; try later.',
-        exposed: 'Not approved: the database failed and Panoramax did not let the photo be hidden again, so it may already be public. Approve it again later.',
+        duplicate: 'Not approved: Panoramax already has this file, in another photo. Reject it as a duplicate.',
+        exposed: 'Not approved: the database failed and Panoramax did not let the photo out of the gallery, so it may already be public. Approve it again later.',
         skipped: 'Not tried: the database failed on an earlier photo of the same request. Nothing changed.',
       } as Record<BulkFailed, string>,
     },
@@ -659,6 +667,7 @@ export async function decide(request: Request, env: PhotoEnv, fetcher: Fetch = f
     return done(err.exposed ? 'erro=approve_exposed' : 'erro=approve_failed');
   }
   if (r === 'panoramax') return done(moved ? 'erro=moved_panoramax' : 'erro=panoramax');
+  if (r === 'duplicate') return done('erro=duplicate');
   if (r === 'stale') return done('erro=stale');
   if (r === 'publish') return done('ok=approve&erro=publish');
   return done(r === 'main' ? 'ok=main' : 'ok=approve');
@@ -707,7 +716,7 @@ export async function approveMany(request: Request, env: PhotoEnv, fetcher: Fetc
       broken = true;
       continue;
     }
-    if (r === 'stale' || r === 'panoramax') failed.push([id, r]);
+    if (r === 'stale' || r === 'panoramax' || r === 'duplicate') failed.push([id, r]);
     else {
       approved++;
       if (r === 'main') mains++;
@@ -731,68 +740,85 @@ export function bulkFailures(v: string | null): Map<string, BulkFailed> {
   return out;
 }
 
-// Approve one pending photo where it is: its upload set made public on
-// Panoramax, the row `published`, the author's points, and the main photo of
-// its targets when they have none. Used by the single approve (after any
-// move) and by the bulk approve, once per photo.
+// Approve one pending photo where it is: into the gallery of its station or
+// location on Panoramax (src/galleries.ts), the row `published` with where it
+// went, the author's points, and the main photo of its targets when they
+// have none. Used by the single approve (after any move), the bulk approve,
+// and the direct publish of staff and trusted uploads (src/photos.ts).
 //   'approve' / 'main'  approved (and published as main photo);
 //   'publish'           approved, but copying it to the static link failed;
 //   'stale'             no longer pending (someone else decided);
-//   'panoramax'         Panoramax said no: nothing changed.
-// External requests: at most 3 (the PATCH, the 2048 px copy from Panoramax
-// when it becomes a main photo, and the purge in forgetPhoto), or 2 when D1
-// refuses the write (the PATCH and the PATCH back). A D1 error throws; the
-// caller decides.
-export type Approval = 'approve' | 'main' | 'publish' | 'stale' | 'panoramax';
-// D1 failed after the set was made public. exposed: putting it back to
-// owner-only failed too, so the photo may be public while still pending.
+//   'panoramax'         Panoramax said no: nothing changed;
+//   'duplicate'         Panoramax has the same file in another photo.
+// External requests: the gallery (its first photo only), the file and its
+// completion, the purge in forgetPhoto; for a photo sent before the
+// galleries, also its 2048 px file from Panoramax and its old set deleted: 6
+// at most. A D1 refusal costs 2 more (the picture taken out again, for its
+// sequence and the delete). A D1 error throws; the caller decides.
+export type Approval = 'approve' | 'main' | 'publish' | 'stale' | 'panoramax' | 'duplicate';
+// D1 failed after the photo went into its gallery. exposed: taking it out
+// again failed too, so the photo may be public while still pending (approving
+// it again finds it in the gallery and only writes the row).
 export class ApprovalError extends Error {
   readonly exposed: boolean;
   constructor(exposed: boolean, cause: unknown) {
-    super(exposed ? 'approval failed; the set may still be public' : 'approval failed; nothing changed', { cause });
+    super(exposed ? 'approval failed; the photo may still be public' : 'approval failed; nothing changed', { cause });
     this.exposed = exposed;
   }
 }
 export async function approvePhoto(
   env: PhotoEnv, fetcher: Fetch, id: string, moderatorId: string, now: Date,
 ): Promise<Approval> {
-  const photo = await db(env).prepare(`SELECT panoramax_set FROM photos WHERE id = ? AND status = 'pending'`)
-    .bind(id).first<{ panoramax_set: string | null }>();
+  const photo = await db(env).prepare(
+    `SELECT id, station_id, evse_compact, kind, location_id, part, credit, taken_at, created_at, panoramax_set, panoramax_id
+       FROM photos WHERE id = ? AND status = 'pending'`,
+  ).bind(id).first<GalleryPhoto & { panoramax_set: string | null; panoramax_id: string | null }>();
   if (!photo) return 'stale';
-  if (!photo.panoramax_set) return 'panoramax';
-  const set = `${env.PANORAMAX_URL ?? PANORAMAX_URL}/api/upload_sets/${encodeURIComponent(photo.panoramax_set)}`;
-  const visibility = (v: 'anyone' | 'owner-only') => fetcher(set, {
-    method: 'PATCH',
-    headers: { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto', 'content-type': 'application/json' },
-    body: JSON.stringify({ visibility: v }),
-  }).catch(() => null);
-  if (!(await visibility('anyone'))?.ok) return 'panoramax';
+  let sent: Awaited<ReturnType<typeof sendToGallery>>;
+  try {
+    sent = await sendToGallery(env, fetcher, photo, now);
+  } catch (err) {
+    if (err instanceof PanoramaxError && err.status === 409) return 'duplicate';
+    return 'panoramax';
+  }
+  // The same file was already in the gallery: this photo's own picture from
+  // an approval that failed halfway, or (the same file sent twice before
+  // uploads checked it) another photo's, which stays as it is.
+  if (sent.existing) {
+    const other = await db(env).prepare('SELECT 1 AS x FROM photos WHERE panoramax_id = ? AND id <> ?')
+      .bind(sent.picture_id, id).first();
+    if (other) return 'duplicate';
+  }
+  const takeOut = () => deletePicture(env, fetcher, sent.picture_id);
+  // A failed re-read counts as pending: D1 is then down, and nobody else
+  // could decide.
+  const status = () => db(env).prepare('SELECT status FROM photos WHERE id = ?').bind(id)
+    .first<{ status: string }>().then((r) => r?.status ?? null, () => 'pending');
 
   let res: { meta: { changes: number } };
   try {
     res = await db(env).prepare(
-      `UPDATE photos SET status = 'published', approved_by = ?, approved_at = ? WHERE id = ? AND status = 'pending'`,
-    ).bind(moderatorId, now.toISOString(), id).run();
+      `UPDATE photos SET status = 'published', approved_by = ?, approved_at = ?, panoramax_set = ?, panoramax_id = ?
+        WHERE id = ? AND status = 'pending'`,
+    ).bind(moderatorId, now.toISOString(), sent.upload_set, sent.picture_id, id).run();
   } catch (err) {
-    // D1 refused the write (its daily limit lets reads through): the set goes
-    // back to owner-only, as uploads leave it (src/photos.ts), so the photo
-    // is not public while the row still says pending. One more request,
-    // only for the photo that hit the error. Not when someone else decided
-    // on it meanwhile: their decision owns the set now. A failed re-read
-    // restores anyway, since D1 is then down and nobody else could decide.
-    // A second read after the restore catches an approval that committed
-    // in between, and makes its set public again: at most 3 requests here.
-    const status = () => db(env).prepare(`SELECT status FROM photos WHERE id = ?`).bind(id)
-      .first<{ status: string }>().then((r) => r?.status ?? null, () => 'pending');
-    if ((await status()) !== 'pending') return 'stale';
-    const back = await visibility('owner-only');
-    if ((await status()) === 'published') {
-      await visibility('anyone');
-      return 'stale';
-    }
-    throw new ApprovalError(!back?.ok, err);
+    // D1 refused the write (its daily limit lets reads through): the picture
+    // comes out of the gallery again, so the photo is not public while the
+    // row still says pending. Not when another approval won meanwhile: it
+    // found this same picture in the gallery and published it.
+    const st = await status();
+    if (st === 'published') return 'stale';
+    const gone = await takeOut();
+    if (st !== 'pending') return 'stale';
+    throw new ApprovalError(!gone, err);
   }
-  if (res.meta.changes !== 1) return 'stale';
+  // Someone else decided meanwhile: a rejection's photo leaves the gallery.
+  if (res.meta.changes !== 1) {
+    if ((await status()) !== 'published') await takeOut();
+    return 'stale';
+  }
+  // A photo sent before the galleries: its own hidden set is now empty.
+  if (photo.panoramax_set && photo.panoramax_set !== sent.upload_set) await deleteSet(env, fetcher, photo.panoramax_set);
   // Points go to the author, not to the moderator (src/points.ts).
   await awardApproval(env.DB as unknown as PointsDb, id, now).catch(() => []);
   // Main photo of its socket and station when they have none (src/publish.ts).
@@ -804,27 +830,23 @@ export async function approvePhoto(
   }
 }
 
-// Reject one pending photo: its upload set deleted on Panoramax, the staging
-// copies deleted, the row `removed`. true, or the error code for the page.
+// Reject one pending photo: the staging copies deleted, the row `removed`
+// (and, for a photo sent before the galleries, its own hidden upload set
+// deleted on Panoramax). true, or the error code for the page.
 async function rejectPhoto(
   env: PhotoEnv, fetcher: Fetch, id: string, moderatorId: string, now: Date, reason: Reason, note: string | null,
 ): Promise<true | 'stale' | 'panoramax'> {
-  const photo = await db(env).prepare(`SELECT panoramax_set FROM photos WHERE id = ? AND status = 'pending'`)
-    .bind(id).first<{ panoramax_set: string | null }>();
+  const photo = await db(env).prepare(
+    `SELECT id, station_id, evse_compact, kind, location_id, part, credit, taken_at, created_at, status, panoramax_set, panoramax_id
+       FROM photos WHERE id = ? AND status = 'pending'`,
+  ).bind(id).first<GalleryPhoto & { status: string; panoramax_set: string | null; panoramax_id: string | null }>();
   if (!photo) return 'stale';
-  if (photo.panoramax_set) {
-    const base = env.PANORAMAX_URL ?? PANORAMAX_URL;
-    // 404: already gone on Panoramax, which is what we want anyway.
-    const r = await fetcher(`${base}/api/upload_sets/${encodeURIComponent(photo.panoramax_set)}`, {
-      method: 'DELETE', headers: { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto' },
-    }).catch(() => null);
-    if (!r || (!r.ok && r.status !== 404)) return 'panoramax';
-  }
+  if (!(await removeFromPanoramax(env, fetcher, photo))) return 'panoramax';
   const res = await db(env).prepare(
     `UPDATE photos SET status = 'removed', approved_by = ?, approved_at = ?, refused_by = ?, refusal_reason = ?, refusal_note = ?
       WHERE id = ? AND status = 'pending'`,
   ).bind(moderatorId, now.toISOString(), moderatorId, reason, note, id).run();
   if (res.meta.changes !== 1) return 'stale';
-  if (env.STAGING) await staging(env).delete([`${id}/main.jpg`, `${id}/thumb.jpg`]).catch(() => {});
+  if (env.STAGING) await staging(env).delete(stagedKeys(id)).catch(() => {});
   return true;
 }

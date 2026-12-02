@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { decide, queuePage, stagingImage, type QueueRow } from '../src/moderation.ts';
+import { decide, putBack, queuePage, stagingImage, type QueueRow } from '../src/moderation.ts';
 import type { PhotoEnv } from '../src/photos.ts';
 import { tokenHash } from '../src/auth.ts';
 import { d1 } from './d1.ts';
@@ -312,4 +312,24 @@ test('approve: a picture found in the gallery that a failed approval deletes bef
   assert.equal(row.status, 'published');
   assert.notEqual(row.panoramax_id, 'left');
   assert.ok(w.pano.pictures.has(row.panoramax_id!));
+});
+
+test('putBack: when another putBack wrote the same picture on the row first, it stays', async () => {
+  const w = await real();
+  w.db.sql.exec(`INSERT INTO galleries (kind, ref, upload_set, lat, lon, created_at) VALUES ('station', 'EZC-AMD-00051', 'set-9', 38.5, -9.25, 'x')`);
+  w.pano.sets.set('set-9', { title: 't', visibility: 'anyone', files: [], completed: 1, deleted: false });
+  w.db.sql.exec(`UPDATE photos SET status = 'published', panoramax_set = 'set-9', panoramax_id = 'gone'`);
+  // The other putBack reuses this upload and writes it on the row first.
+  w.pano.fail = (method, path) => {
+    if (method === 'POST' && path.endsWith('/complete')) {
+      const id = [...w.pano.pictures.keys()][0];
+      w.db.sql.exec(`UPDATE photos SET panoramax_id = '${id}'`);
+    }
+    return null;
+  };
+  const photo = { ...(w.db.sql.prepare('SELECT * FROM photos').get() as object) } as Parameters<typeof putBack>[2];
+  await putBack(w.env, w.pano.fetch, photo, 'gone', NOW);
+  const id = w.row().panoramax_id!;
+  assert.notEqual(id, 'gone');
+  assert.ok(w.pano.pictures.has(id));
 });

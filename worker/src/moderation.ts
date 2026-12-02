@@ -854,16 +854,21 @@ export async function approvePhoto(
 // picture only if it still names the old one. Anyone else who changed it
 // meanwhile (a move, a removal) owns it, and the new picture goes. Best effort:
 // a failure leaves the row as it was, for the moderators to see.
-async function putBack(env: PhotoEnv, fetcher: Fetch, photo: Parameters<typeof sendToGallery>[2], oldId: string, now: Date): Promise<void> {
+export async function putBack(env: PhotoEnv, fetcher: Fetch, photo: Parameters<typeof sendToGallery>[2], oldId: string, now: Date): Promise<void> {
   try {
     const sent = await sendToGallery(env, fetcher, photo, now);
     const res = await db(env).prepare(
       `UPDATE photos SET panoramax_set = ?, panoramax_id = ? WHERE id = ? AND status = 'published' AND panoramax_id = ?`,
     ).bind(sent.upload_set, sent.picture_id, photo.id, oldId).run();
-    // Not when the picture was already there: then it is this photo's (the
-    // file is unique among live photos), and another putBack may have just
-    // written it on the row.
-    if (res.meta.changes !== 1 && !sent.existing) await deletePicture(env, fetcher, sent.picture_id);
+    // Nothing changed: another putBack may have written this very picture on
+    // the row (one gallery holds a file once, so two putBacks of the same
+    // photo get the same picture). It goes only when the row is now in
+    // another gallery, where this picture can never be its.
+    if (res.meta.changes !== 1) {
+      const row = await db(env).prepare('SELECT panoramax_set FROM photos WHERE id = ?').bind(photo.id)
+        .first<{ panoramax_set: string | null }>();
+      if (row && row.panoramax_set !== sent.upload_set) await deletePicture(env, fetcher, sent.picture_id);
+    }
   } catch {
     // Nothing more to do here.
   }

@@ -18,12 +18,13 @@
 // its picture would delete the report (src/takedown.ts).
 //
 // A photo hidden while it moves (a removal request in those seconds) stays
-// hidden: its row keeps the old ids and the new picture is deleted. Small
+// hidden: its row keeps the old ids and the new picture is deleted, or, when
+// Panoramax will not delete it, the row takes the new picture, hidden. Small
 // batches: the cron shares the 50 external requests of the Free plan.
 import {
   deletePicture, fullBytes, sendToGallery, type GalleryEnv, type GalleryPhoto,
 } from './galleries.ts';
-import { openReports } from './takedown.ts';
+import { hideCopies, openReports } from './takedown.ts';
 import type { TakedownEnv } from './takedown.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -84,7 +85,14 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
           WHERE id = ? AND status = 'published'`,
       ).bind(sent.upload_set, sent.picture_id, p.id).run();
       if (res.meta.changes !== 1) {
-        await deletePicture(env, fetcher, sent.picture_id);
+        if (await deletePicture(env, fetcher, sent.picture_id)) continue;
+        // Panoramax kept the new picture, and the old one is gone: the row
+        // names the new one, so a removal deletes it and a «Keep» shows it,
+        // and a hidden photo's is hidden like its old one was.
+        await db(env).prepare(
+          `UPDATE photos SET panoramax_set = ?, panoramax_id = ? WHERE id = ? AND panoramax_id IS ?`,
+        ).bind(sent.upload_set, sent.picture_id, p.id, p.panoramax_id).run();
+        await hideCopies(env, p.id, fetcher, now);
         continue;
       }
       await db(env).prepare('UPDATE photo_moves SET tags_synced_at = ? WHERE photo_id = ? AND tags_synced_at IS NULL')

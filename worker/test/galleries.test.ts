@@ -235,3 +235,17 @@ test('relocatePhotos: older reported photos do not hold back the ones after them
   const left = w.db.sql.prepare(`SELECT panoramax_id FROM photos WHERE id IN ('r1', 'r2') ORDER BY id`).all().map((r) => r.panoramax_id);
   assert.deepEqual(left, ['pic-r1', 'pic-r2']);
 });
+
+test('relocatePhotos: a photo hidden while it moves, whose new picture Panoramax keeps, gets that picture hidden', async () => {
+  const w = world();
+  await movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, w.pano.fetch, NOW);
+  const send = w.pano.fetch;
+  const hiding = async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/complete')) w.db.sql.exec(`UPDATE photos SET status = 'hidden'`);
+    return send(url, init);
+  };
+  w.pano.fail = (method, path) => (method === 'DELETE' && path.endsWith('/pic-2') ? 500 : null);
+  assert.equal(await relocatePhotos(w.env, hiding, NOW), 0);
+  assert.deepEqual(w.row(), { station_id: 'EZC-AMD-00052', location_id: null, status: 'hidden', panoramax_set: 'set-1', panoramax_id: 'pic-2' });
+  assert.equal(w.pano.pictures.get('pic-2')!.visibility, 'owner-only');
+});

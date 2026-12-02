@@ -256,3 +256,43 @@ test('queuePage: escapes, warns on no GPS and far photos', () => {
   assert.equal(html.match(/action="\/admin\/decidir"/g)?.length, 6);
   assert.ok(queuePage('en', [], {}).includes('No photos waiting.'));
 });
+
+test('approve: D1 refusing the write takes the picture out, and puts it back when another approval published it meanwhile', async () => {
+  const refuse = (w: Awaited<ReturnType<typeof real>>) => {
+    let refused = false;
+    const db = w.env.DB as unknown as { prepare: (sql: string) => unknown };
+    const prepare = db.prepare.bind(db);
+    db.prepare = (sql: string) => {
+      if (!refused && sql.includes("SET status = 'published'")) {
+        refused = true;
+        return { bind: () => ({ run: async () => { throw new Error('D1 daily limit'); } }) };
+      }
+      return prepare(sql);
+    };
+  };
+  // Alone: the picture leaves the gallery and the photo stays pending.
+  const w = await real();
+  refuse(w);
+  const res = await decide(post({ photo: ID, action: 'approve', lang: 'pt' }), w.env, w.pano.fetch, NOW);
+  assert.equal(res.headers.get('location'), '/admin/fila?erro=approve_failed');
+  assert.equal(w.row().status, 'pending');
+  assert.equal(w.pano.pictures.size, 0);
+  // Another approval publishes the same picture between the status read
+  // and the delete: the photo goes into the gallery again, under its row.
+  const x = await real();
+  refuse(x);
+  x.pano.fail = (method, path) => {
+    const m = path.match(/^\/api\/collections\/[^/]+\/items\/([^/]+)$/);
+    if (method === 'DELETE' && m && x.row().status === 'pending') {
+      x.db.sql.prepare(`UPDATE photos SET status = 'published', approved_by = 'mod', panoramax_set = 'set-1', panoramax_id = ? WHERE id = ?`)
+        .run(m[1], ID);
+    }
+    return null;
+  };
+  await decide(post({ photo: ID, action: 'approve', lang: 'pt' }), x.env, x.pano.fetch, NOW);
+  const row = x.row();
+  assert.equal(row.status, 'published');
+  assert.notEqual(row.panoramax_id, 'pic-2');
+  assert.ok(x.pano.pictures.has(row.panoramax_id!));
+  assert.deepEqual([...x.pano.pictures.keys()], [row.panoramax_id]);
+});

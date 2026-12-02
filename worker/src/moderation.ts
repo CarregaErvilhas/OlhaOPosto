@@ -754,7 +754,8 @@ export function bulkFailures(v: string | null): Map<string, BulkFailed> {
 // completion, the purge in forgetPhoto; for a photo sent before the
 // galleries, also its 2048 px file from Panoramax and its old set deleted: 6
 // at most. A D1 refusal costs 2 more (the picture taken out again, for its
-// sequence and the delete). A D1 error throws; the caller decides.
+// sequence and the delete), and 4 more in the rare case another approval
+// published it in the meantime (putBack). A D1 error throws; the caller decides.
 export type Approval = 'approve' | 'main' | 'publish' | 'stale' | 'panoramax' | 'duplicate';
 // D1 failed after the photo went into its gallery. exposed: taking it out
 // again failed too, so the photo may be public while still pending (approving
@@ -809,6 +810,13 @@ export async function approvePhoto(
     const st = await status();
     if (st === 'published') return 'stale';
     const gone = await takeOut();
+    // Another approval may have published this same picture between the
+    // read and the delete: then its row points at a picture that is gone,
+    // and the photo goes into the gallery again under that row.
+    if (gone && (await status()) === 'published') {
+      await putBack(env, fetcher, photo, sent.picture_id, now);
+      return 'stale';
+    }
     if (st !== 'pending') return 'stale';
     throw new ApprovalError(!gone, err);
   }
@@ -827,6 +835,23 @@ export async function approvePhoto(
     return (await publishMain(env, id, moderatorId, fetcher, now)).length ? 'main' : 'approve';
   } catch {
     return 'publish';
+  }
+}
+
+// A published row whose picture an approval that failed took out of the
+// gallery (approvePhoto): the photo goes in again, and the row gets the new
+// picture only if it still names the old one. Anyone else who changed it
+// meanwhile (a move, a removal) owns it, and the new picture goes. Best effort:
+// a failure leaves the row as it was, for the moderators to see.
+async function putBack(env: PhotoEnv, fetcher: Fetch, photo: Parameters<typeof sendToGallery>[2], oldId: string, now: Date): Promise<void> {
+  try {
+    const sent = await sendToGallery(env, fetcher, photo, now);
+    const res = await db(env).prepare(
+      `UPDATE photos SET panoramax_set = ?, panoramax_id = ? WHERE id = ? AND status = 'published' AND panoramax_id = ?`,
+    ).bind(sent.upload_set, sent.picture_id, photo.id, oldId).run();
+    if (res.meta.changes !== 1) await deletePicture(env, fetcher, sent.picture_id);
+  } catch {
+    // Nothing more to do here.
   }
 }
 

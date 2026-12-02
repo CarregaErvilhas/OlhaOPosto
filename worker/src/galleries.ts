@@ -364,7 +364,10 @@ export async function isGallerySet(env: GalleryEnv, setId: string | null): Promi
 // is none; throws when Panoramax cannot say.
 async function pictureInGallery(env: GalleryEnv, fetcher: Fetch, setId: string, photoId: string): Promise<string | null> {
   const body = await json(env, fetcher, `${set(setId)}/files`) as { files?: { file_name?: string; picture_id?: string | null }[] };
-  return (body.files ?? []).find((f) => f.file_name?.endsWith(`-${photoId}.jpg`) && f.picture_id)?.picture_id ?? null;
+  // An answer without the list is not "no picture": the caller must not
+  // take it as nothing left.
+  if (!Array.isArray(body.files)) throw new PanoramaxError(502, 'panoramax files list');
+  return body.files.find((f) => f.file_name?.endsWith(`-${photoId}.jpg`) && f.picture_id)?.picture_id ?? null;
 }
 
 // Pictures of this photo that an approval which failed halfway left in a

@@ -296,6 +296,16 @@ test('a picture a failed approval left stays findable after the pending photo mo
   y.pano.fail = (method, path) => (method === 'GET' && path.endsWith('/files') ? 500 : null);
   const yrow = y.db.sql.prepare('SELECT * FROM photos').get() as unknown as Parameters<typeof removeFromPanoramax>[2];
   assert.equal(await removeFromPanoramax(y.env, y.pano.fetch, { ...yrow, status: 'pending' }), false);
+  // An answer without the list (or not JSON at all) is no answer either.
+  for (const body of ['{}', 'not json']) {
+    const z = pending();
+    const real = z.pano.fetch;
+    const odd = async (url: string, init?: RequestInit) =>
+      (url.endsWith('/files') && (init?.method ?? 'GET') === 'GET' ? new Response(body) : real(url, init));
+    const zrow = z.db.sql.prepare('SELECT * FROM photos').get() as unknown as Parameters<typeof removeFromPanoramax>[2];
+    assert.equal(await removeFromPanoramax(z.env, odd, { ...zrow, status: 'pending' }), false, body);
+    assert.ok(z.pano.pictures.has('pic-old'), body);
+  }
 });
 
 test('relocatePhotos: a full page of reports may leave some out, so nothing moves', async () => {

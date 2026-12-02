@@ -886,19 +886,27 @@ async function rejectPhoto(
   ).bind(id).first<GalleryPhoto & { status: string; panoramax_set: string | null; panoramax_id: string | null }>();
   if (!photo) return 'stale';
   const gone: string[] = [];
-  if (!(await removeFromPanoramax(env, fetcher, photo, gone))) return 'panoramax';
+  // An approval in flight may publish the photo with a picture this
+  // rejection took for a leftover and deleted: it goes back in, under that
+  // row. Checked whether the rejection then goes on or stops.
+  const restore = async () => {
+    if (!gone.length) return;
+    const row = await db(env).prepare('SELECT status, panoramax_id FROM photos WHERE id = ?').bind(id)
+      .first<{ status: string; panoramax_id: string | null }>();
+    if (row?.status === 'published' && row.panoramax_id && gone.includes(row.panoramax_id)) {
+      await putBack(env, fetcher, { ...photo, panoramax_id: null }, row.panoramax_id, now);
+    }
+  };
+  if (!(await removeFromPanoramax(env, fetcher, photo, gone))) {
+    await restore();
+    return 'panoramax';
+  }
   const res = await db(env).prepare(
     `UPDATE photos SET status = 'removed', approved_by = ?, approved_at = ?, refused_by = ?, refusal_reason = ?, refusal_note = ?
       WHERE id = ? AND status = 'pending'`,
   ).bind(moderatorId, now.toISOString(), moderatorId, reason, note, id).run();
   if (res.meta.changes !== 1) {
-    // An approval in flight published the photo meanwhile, with the picture
-    // this rejection took for a leftover: it goes back in, under that row.
-    const now2 = await db(env).prepare('SELECT status, panoramax_id FROM photos WHERE id = ?').bind(id)
-      .first<{ status: string; panoramax_id: string | null }>();
-    if (now2?.status === 'published' && now2.panoramax_id && gone.includes(now2.panoramax_id)) {
-      await putBack(env, fetcher, { ...photo, panoramax_id: null }, now2.panoramax_id, now);
-    }
+    await restore();
     return 'stale';
   }
   if (env.STAGING) await staging(env).delete(stagedKeys(id)).catch(() => {});

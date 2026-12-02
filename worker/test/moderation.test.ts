@@ -353,3 +353,27 @@ test('reject: a picture it took for a leftover that an approval in flight then p
   assert.notEqual(row.panoramax_id, 'fresh');
   assert.ok(w.pano.pictures.has(row.panoramax_id!));
 });
+
+test('reject: stopped by a gallery Panoramax cannot read, it still puts back a picture an approval published meanwhile', async () => {
+  const w = await real();
+  w.db.sql.exec(`
+    INSERT INTO galleries (kind, ref, upload_set, lat, lon, created_at) VALUES
+      ('station', 'EZC-AMD-00051', 'set-9', 38.5, -9.25, 'x'), ('location', 'HUB-w1', 'set-L', 38.5, -9.25, 'x');
+    INSERT INTO photo_moves (photo_id, from_category, from_station, from_location, to_category, to_station, moved_by, moved_at)
+      VALUES ('${ID}', 'local', 'EZC-AMD-00051', 'HUB-w1', 'tomada', 'EZC-AMD-00051', 'mod', 'x');`);
+  w.pano.sets.set('set-9', { title: 't', visibility: 'anyone', files: ['fresh'], completed: 1, deleted: false });
+  w.pano.sets.set('set-L', { title: 'l', visibility: 'anyone', files: [], completed: 1, deleted: false });
+  w.pano.pictures.set('fresh', { id: 'fresh', set: 'set-9', name: `2-${ID}.jpg`, lat: 0, lon: 0, takenAt: '', semantics: [], visibility: null, bytes: 'f' });
+  w.pano.fail = (method, path) => {
+    if (method === 'DELETE' && path.endsWith('/fresh')) {
+      w.db.sql.exec(`UPDATE photos SET status = 'published', panoramax_set = 'set-9', panoramax_id = 'fresh'`);
+    }
+    return method === 'GET' && path === '/api/upload_sets/set-L/files' ? 500 : null;
+  };
+  const res = await decide(post({ photo: ID, action: 'reject', reason: 'quality', lang: 'pt' }), w.env, w.pano.fetch, NOW);
+  assert.equal(res.headers.get('location'), '/admin/fila?erro=panoramax');
+  const row = w.row();
+  assert.equal(row.status, 'published');
+  assert.notEqual(row.panoramax_id, 'fresh');
+  assert.ok(w.pano.pictures.has(row.panoramax_id!));
+});

@@ -775,6 +775,10 @@ export async function approvePhoto(
        FROM photos WHERE id = ? AND status = 'pending'`,
   ).bind(id).first<GalleryPhoto & { panoramax_set: string | null; panoramax_id: string | null }>();
   if (!photo) return 'stale';
+  // A pending photo moved by a moderator may have left a picture of a failed
+  // approval in a gallery it was in before (a move does not touch
+  // Panoramax): it goes first, or Panoramax would refuse the same file here.
+  if (!photo.panoramax_id && !(await leftoversGone(env, fetcher, photo, { former: true }).catch(() => false))) return 'panoramax';
   let sent: Awaited<ReturnType<typeof sendToGallery>>;
   try {
     sent = await sendToGallery(env, fetcher, photo, now);
@@ -832,10 +836,6 @@ export async function approvePhoto(
   if (sent.existing && await pictureGone(env, fetcher, sent.picture_id)) {
     await putBack(env, fetcher, photo, sent.picture_id, now);
   }
-  // A pending photo moved by a moderator may have left a picture of a failed
-  // approval in a gallery it was in before (a move does not touch
-  // Panoramax): it goes now, never the one just published. Best effort.
-  await leftoversGone(env, fetcher, photo, sent.picture_id).catch(() => false);
   // A photo sent before the galleries: its own hidden set is now empty.
   if (photo.panoramax_set && photo.panoramax_set !== sent.upload_set) await deleteSet(env, fetcher, photo.panoramax_set);
   // Points go to the author, not to the moderator (src/points.ts).
@@ -885,12 +885,22 @@ async function rejectPhoto(
        FROM photos WHERE id = ? AND status = 'pending'`,
   ).bind(id).first<GalleryPhoto & { status: string; panoramax_set: string | null; panoramax_id: string | null }>();
   if (!photo) return 'stale';
-  if (!(await removeFromPanoramax(env, fetcher, photo))) return 'panoramax';
+  const gone: string[] = [];
+  if (!(await removeFromPanoramax(env, fetcher, photo, gone))) return 'panoramax';
   const res = await db(env).prepare(
     `UPDATE photos SET status = 'removed', approved_by = ?, approved_at = ?, refused_by = ?, refusal_reason = ?, refusal_note = ?
       WHERE id = ? AND status = 'pending'`,
   ).bind(moderatorId, now.toISOString(), moderatorId, reason, note, id).run();
-  if (res.meta.changes !== 1) return 'stale';
+  if (res.meta.changes !== 1) {
+    // An approval in flight published the photo meanwhile, with the picture
+    // this rejection took for a leftover: it goes back in, under that row.
+    const now2 = await db(env).prepare('SELECT status, panoramax_id FROM photos WHERE id = ?').bind(id)
+      .first<{ status: string; panoramax_id: string | null }>();
+    if (now2?.status === 'published' && now2.panoramax_id && gone.includes(now2.panoramax_id)) {
+      await putBack(env, fetcher, { ...photo, panoramax_id: null }, now2.panoramax_id, now);
+    }
+    return 'stale';
+  }
   if (env.STAGING) await staging(env).delete(stagedKeys(id)).catch(() => {});
   return true;
 }

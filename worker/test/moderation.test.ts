@@ -333,3 +333,23 @@ test('putBack: when another putBack wrote the same picture on the row first, it 
   assert.notEqual(id, 'gone');
   assert.ok(w.pano.pictures.has(id));
 });
+
+test('reject: a picture it took for a leftover that an approval in flight then published goes back in', async () => {
+  const w = await real();
+  w.db.sql.exec(`INSERT INTO galleries (kind, ref, upload_set, lat, lon, created_at) VALUES ('station', 'EZC-AMD-00051', 'set-9', 38.5, -9.25, 'x')`);
+  w.pano.sets.set('set-9', { title: 't', visibility: 'anyone', files: ['fresh'], completed: 1, deleted: false });
+  w.pano.pictures.set('fresh', { id: 'fresh', set: 'set-9', name: `2-${ID}.jpg`, lat: 0, lon: 0, takenAt: '', semantics: [], visibility: null, bytes: 'f' });
+  // The approval that uploaded it publishes right after the rejection deletes it.
+  w.pano.fail = (method, path) => {
+    if (method === 'DELETE' && path.endsWith('/fresh')) {
+      w.db.sql.exec(`UPDATE photos SET status = 'published', panoramax_set = 'set-9', panoramax_id = 'fresh'`);
+    }
+    return null;
+  };
+  const res = await decide(post({ photo: ID, action: 'reject', reason: 'quality', lang: 'pt' }), w.env, w.pano.fetch, NOW);
+  assert.equal(res.headers.get('location'), '/admin/fila?erro=stale');
+  const row = w.row();
+  assert.equal(row.status, 'published');
+  assert.notEqual(row.panoramax_id, 'fresh');
+  assert.ok(w.pano.pictures.has(row.panoramax_id!));
+});

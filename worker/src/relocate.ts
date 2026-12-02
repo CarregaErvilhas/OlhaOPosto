@@ -76,9 +76,9 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
   let moved = 0;
   for (const p of todo) {
     try {
-      // The file first: once the old picture is gone, this is the only copy
-      // (kept here too, in case it could not be put in staging).
-      const bytes = await fullBytes(env, fetcher, p);
+      // The file first, in staging: once the old picture is gone, that is the
+      // only copy (a photo whose copy cannot be stored there waits).
+      const bytes = await fullBytes(env, fetcher, p, true);
       if (!bytes) continue;
       if (p.panoramax_id && !(await deletePicture(env, fetcher, p.panoramax_id))) continue;
       const sent = await sendToGallery(env, fetcher, p, now, { bytes });

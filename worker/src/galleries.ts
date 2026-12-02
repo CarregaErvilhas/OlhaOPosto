@@ -187,8 +187,10 @@ export async function hdBytes(env: GalleryEnv, fetcher: Fetch, pictureId: string
 // The 2048 px file of a photo: the private copy, else (a photo sent before the
 // galleries, which went to Panoramax on upload) Panoramax's, kept in
 // pictures-staging from then on. Null when neither exists.
+// durable: null unless the copy is in staging, so a caller about to delete
+// the picture never holds the only copy in memory.
 export async function fullBytes(
-  env: GalleryEnv, fetcher: Fetch, p: { id: string; panoramax_id: string | null },
+  env: GalleryEnv, fetcher: Fetch, p: { id: string; panoramax_id: string | null }, durable = false,
 ): Promise<Uint8Array | null> {
   const staging = env.STAGING as Staging | undefined;
   const obj = await staging?.get(fullKey(p.id));
@@ -196,9 +198,11 @@ export async function fullBytes(
   if (!p.panoramax_id) return null;
   const bytes = await hdBytes(env, fetcher, p.panoramax_id);
   try {
-    await staging?.put(fullKey(p.id), bytes, { httpMetadata: { contentType: 'image/jpeg' } });
+    if (!staging) throw new Error('no staging');
+    await staging.put(fullKey(p.id), bytes, { httpMetadata: { contentType: 'image/jpeg' } });
   } catch {
     // Panoramax still has it: the next call fetches it again.
+    if (durable) return null;
   }
   return bytes;
 }
@@ -373,13 +377,14 @@ async function pictureInGallery(env: GalleryEnv, fetcher: Fetch, setId: string, 
 // Pictures of this photo that an approval which failed halfway left in a
 // gallery, deleted: in the gallery of where it is now and of every place a
 // moderator moved it from (photo_moves), since a move does not touch
-// Panoramax. keep: the picture the row names, never deleted; with it, only
-// the galleries it was moved from are looked at (in its own, the same file
-// is found on upload). true when none is left; false when Panoramax could
-// not say or did not delete one. No request for a photo never moved to
-// another gallery, when keep is given.
+// Panoramax. former: only the galleries it was moved from (an approval does
+// this before it sends the file, or Panoramax would refuse the same file in
+// a second gallery). gone: the ids deleted are added to it. true when none
+// is left; false when Panoramax could not say or did not delete one. No
+// request for a photo never moved to another gallery, with former.
 export async function leftoversGone(
-  env: GalleryEnv, fetcher: Fetch, p: { id: string; station_id: string; location_id?: string | null }, keep: string | null,
+  env: GalleryEnv, fetcher: Fetch, p: { id: string; station_id: string; location_id?: string | null },
+  opts: { former?: boolean; gone?: string[] } = {},
 ): Promise<boolean> {
   const { results: moves } = await db(env).prepare(
     'SELECT from_station AS station_id, from_location AS location_id FROM photo_moves WHERE photo_id = ?',
@@ -387,14 +392,17 @@ export async function leftoversGone(
   const keys = new Map<string, GalleryKey>();
   const here = galleryOf(p);
   for (const k of [here, ...moves.map(galleryOf)]) keys.set(`${k.kind}:${k.ref}`, k);
-  if (keep) keys.delete(`${here.kind}:${here.ref}`);
+  if (opts.former) keys.delete(`${here.kind}:${here.ref}`);
   let ok = true;
   for (const key of keys.values()) {
     const gallery = await findGallery(env, key);
     if (!gallery) continue;
     const left = await pictureInGallery(env, fetcher, gallery.upload_set, p.id).catch(() => undefined);
     if (left === undefined) ok = false;
-    else if (left && left !== keep && !(await deletePicture(env, fetcher, left))) ok = false;
+    else if (left) {
+      if (await deletePicture(env, fetcher, left)) opts.gone?.push(left);
+      else ok = false;
+    }
   }
   return ok;
 }
@@ -406,9 +414,10 @@ export async function leftoversGone(
 export async function removeFromPanoramax(
   env: GalleryEnv, fetcher: Fetch,
   p: GalleryPhoto & { status: string; panoramax_set: string | null; panoramax_id: string | null },
+  gone?: string[],
 ): Promise<boolean> {
   if (p.panoramax_set && !(await isGallerySet(env, p.panoramax_set))) return deleteSet(env, fetcher, p.panoramax_set);
   if (p.panoramax_id) return deletePicture(env, fetcher, p.panoramax_id);
   if (p.status !== 'pending') return true;
-  return leftoversGone(env, fetcher, p, null);
+  return leftoversGone(env, fetcher, p, { gone });
 }

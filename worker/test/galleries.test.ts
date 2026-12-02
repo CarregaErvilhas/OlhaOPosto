@@ -321,6 +321,8 @@ test('relocatePhotos: a full page of reports may leave some out, so nothing move
 test('approving a pending photo that was moved clears what a failed approval left in its old gallery', async () => {
   const w = world();
   w.db.sql.exec(`UPDATE photos SET status = 'pending', panoramax_set = NULL, panoramax_id = NULL`);
+  // The very file of the photo: Panoramax would refuse it in a second gallery.
+  w.pano.pictures.get('pic-old')!.bytes = '9,9';
   await movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, w.pano.fetch, NOW);
   const res = await approvePhoto(w.env as never, w.pano.fetch, P, 'mod', NOW);
   assert.ok(['approve', 'main', 'publish'].includes(res));
@@ -329,4 +331,15 @@ test('approving a pending photo that was moved clears what a failed approval lef
   assert.notEqual(row.panoramax_id, 'pic-old');
   assert.ok(w.pano.pictures.has(row.panoramax_id as string));
   assert.ok(!w.pano.pictures.has('pic-old'));
+});
+
+test('relocatePhotos: a copy that cannot be put in staging leaves the old picture alone', async () => {
+  const w = world();
+  await movePhoto(w.env, MOD, P, { category: 'local' }, w.pano.fetch, NOW);
+  w.staging.clear();
+  (w.env.STAGING as { put: unknown }).put = async () => { throw new Error('R2 down'); };
+  w.pano.hd = () => new Uint8Array([0xff, 0xd8, 0xff, 0xdb, 0, 3, 1, 0xff, 0xda, 0, 2, 0xff, 0xd9]);
+  assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 0);
+  assert.ok(w.pano.pictures.has('pic-old'));
+  assert.equal(w.row().panoramax_id, 'pic-old');
 });

@@ -398,9 +398,15 @@ test('syncMoveTags: a move tagged on a picture relocation replaced meanwhile sta
     }
     return w.pano.fetch(url, init);
   };
-  await syncMoveTags(w.env, slow);
+  assert.equal(await syncMoveTags(w.env, slow), 0);
   const m = w.db.sql.prepare('SELECT tags_synced_at FROM photo_moves').get() as { tags_synced_at: string | null };
   assert.equal(m.tags_synced_at, null);
+  // The next run tags the new picture, and only then the move is done.
+  w.pano.pictures.set('pic-new', { id: 'pic-new', set: 'set-g1', name: `1-${P}.jpg`, lat: 0, lon: 0, takenAt: '', semantics: [], visibility: null, bytes: 'n' });
+  assert.equal(await syncMoveTags(w.env, w.pano.fetch), 1);
+  assert.ok(w.pano.pictures.get('pic-new')!.semantics.some((t) => t.key === 'OlhaOPosto|kind' && t.value === 'plate'));
+  const after = w.db.sql.prepare('SELECT tags_synced_at FROM photo_moves').get() as { tags_synced_at: string | null };
+  assert.notEqual(after.tags_synced_at, null);
 });
 
 test('removing a photo sent before the galleries also deletes its picture where the migration left it, hidden', async () => {

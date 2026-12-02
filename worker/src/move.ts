@@ -275,11 +275,13 @@ export async function syncMoveTags(env: PublishEnv, fetcher: Fetch = fetch, phot
     if (r && (r.ok || r.status === 404)) {
       // Only while the photo still has the picture tagged: one the relocation
       // replaced meanwhile (src/relocate.ts) needs these tags on the new one.
-      await d.prepare(
+      const res = await d.prepare(
         `UPDATE photo_moves SET tags_synced_at = ? WHERE id = ?
            AND EXISTS (SELECT 1 FROM photos WHERE id = photo_moves.photo_id AND panoramax_id = ?)`,
       ).bind(new Date().toISOString(), m.id, m.panoramax_id).run();
-      done++;
+      if (res.meta.changes === 1) done++;
+      // A later move of this photo waits for this one, on the next run.
+      else blocked.add(m.photo_id);
     } else {
       blocked.add(m.photo_id);
     }

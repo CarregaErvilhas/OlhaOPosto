@@ -42,7 +42,9 @@ export const RELOCATE_BATCH = 2;
 // where they are) never hold back the ones after them. D1 reads only.
 const RELOCATE_WINDOW = 100;
 
-type Misplaced = GalleryPhoto & { panoramax_set: string; panoramax_id: string | null };
+// last_move: the photo's latest move when it was read, so a move made while
+// it is sent again stays for syncMoveTags (src/move.ts).
+type Misplaced = GalleryPhoto & { panoramax_set: string; panoramax_id: string | null; last_move: number | null };
 
 // The photos to move. Starts from the published photos (the cron runs this
 // four times a day: a few thousand rows read, of the 5 million a day of D1
@@ -50,7 +52,7 @@ type Misplaced = GalleryPhoto & { panoramax_set: string; panoramax_id: string | 
 export async function misplacedPhotos(env: GalleryEnv, limit: number): Promise<Misplaced[]> {
   const { results } = await db(env).prepare(
     `SELECT p.id, p.station_id, p.evse_compact, p.kind, p.location_id, p.part, p.credit, p.taken_at, p.created_at,
-            p.panoramax_set, p.panoramax_id
+            p.panoramax_set, p.panoramax_id, (SELECT MAX(m.id) FROM photo_moves m WHERE m.photo_id = p.id) AS last_move
        FROM photos p
        JOIN galleries o ON o.upload_set = p.panoramax_set
        LEFT JOIN galleries g ON g.kind = CASE WHEN p.location_id IS NULL THEN 'station' ELSE 'location' END
@@ -78,12 +80,15 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
       if (!(await fullBytes(env, fetcher, p))) continue;
       if (p.panoramax_id && !(await deletePicture(env, fetcher, p.panoramax_id))) continue;
       const sent = await sendToGallery(env, fetcher, p, now);
-      // The new picture carries the tags of where the photo is now: nothing
-      // is left for the tag swaps of moves, merges and credits.
+      // The new picture carries the tags of where the photo was when it was
+      // read: nothing is left for the tag swaps of moves, merges and credits
+      // made before then. One made since keeps its swap, from those tags.
       const res = await db(env).prepare(
-        `UPDATE photos SET panoramax_set = ?, panoramax_id = ?, site_tag_old = NULL, author_tag_old = NULL
-          WHERE id = ? AND status = 'published'`,
-      ).bind(sent.upload_set, sent.picture_id, p.id).run();
+        `UPDATE photos SET panoramax_set = ?1, panoramax_id = ?2,
+                site_tag_old = CASE WHEN station_id IS ?4 THEN NULL ELSE ?4 END,
+                author_tag_old = CASE WHEN credit IS ?5 THEN NULL ELSE ?5 END
+          WHERE id = ?3 AND status = 'published'`,
+      ).bind(sent.upload_set, sent.picture_id, p.id, p.station_id, p.credit).run();
       if (res.meta.changes !== 1) {
         if (await deletePicture(env, fetcher, sent.picture_id)) continue;
         // Panoramax kept the new picture, and the old one is gone: the row
@@ -95,8 +100,10 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
         await hideCopies(env, p.id, fetcher, now);
         continue;
       }
-      await db(env).prepare('UPDATE photo_moves SET tags_synced_at = ? WHERE photo_id = ? AND tags_synced_at IS NULL')
-        .bind(now.toISOString(), p.id).run();
+      if (p.last_move != null) {
+        await db(env).prepare('UPDATE photo_moves SET tags_synced_at = ? WHERE photo_id = ? AND tags_synced_at IS NULL AND id <= ?')
+          .bind(now.toISOString(), p.id, p.last_move).run();
+      }
       moved++;
     } catch {
       // The next run tries again: the row still names the old picture, and

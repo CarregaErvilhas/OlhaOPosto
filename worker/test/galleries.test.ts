@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  GALLERY_GAP_M, GALLERY_STEP_M, ensureGallery, fileName, placeGallery, type GalleryEnv, type GalleryPhoto,
+  GALLERY_GAP_M, GALLERY_STEP_M, ensureGallery, fileName, placeGallery, removeFromPanoramax, type GalleryEnv, type GalleryPhoto,
 } from '../src/galleries.ts';
 import { MERGE_SQL, mergeBinds } from '../src/merge.ts';
 import { movePhoto } from '../src/move.ts';
@@ -248,4 +248,47 @@ test('relocatePhotos: a photo hidden while it moves, whose new picture Panoramax
   assert.equal(await relocatePhotos(w.env, hiding, NOW), 0);
   assert.deepEqual(w.row(), { station_id: 'EZC-AMD-00052', location_id: null, status: 'hidden', panoramax_set: 'set-1', panoramax_id: 'pic-2' });
   assert.equal(w.pano.pictures.get('pic-2')!.visibility, 'owner-only');
+});
+
+test('relocatePhotos: a move made while the photo is sent again keeps its tag swap for later', async () => {
+  const w = world();
+  await movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, w.pano.fetch, NOW);
+  const send = w.pano.fetch;
+  const moving = async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/complete')) {
+      w.db.sql.exec(`INSERT INTO photo_moves (photo_id, from_category, from_station, to_category, to_station, moved_by, moved_at)
+                     VALUES ('${P}', 'posto', 'EZC-AMD-00052', 'tomada', 'EZC-AMD-00052', 'mod', 'later')`);
+    }
+    return send(url, init);
+  };
+  assert.equal(await relocatePhotos(w.env, moving, NOW), 1);
+  const moves = w.db.sql.prepare('SELECT moved_at, tags_synced_at IS NOT NULL AS synced FROM photo_moves ORDER BY id').all().map((r) => [r.moved_at, r.synced]);
+  assert.deepEqual(moves, [[NOW.toISOString(), 1], ['later', 0]]);
+});
+
+test('a pending photo leaving its gallery takes with it a picture a failed approval left there', async () => {
+  const w = world();
+  // Pending, not on Panoramax by its row; but a failed approval left its
+  // picture in the station's gallery, filed as a station photo.
+  w.db.sql.exec(`UPDATE photos SET status = 'pending', panoramax_set = NULL, panoramax_id = NULL`);
+  w.pano.pictures.get('pic-old')!.name = `1-${P}.jpg`;
+  // Panoramax cannot say: the move waits.
+  w.pano.fail = (method, path) => (method === 'GET' && path.endsWith('/files') ? 500 : null);
+  const refused = await movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, w.pano.fetch, NOW);
+  assert.deepEqual(refused, { error: 'panoramax', status: 502 });
+  assert.equal(w.row().station_id, 'EZC-AMD-00051');
+  w.pano.fail = () => null;
+  const r = await movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, w.pano.fetch, NOW);
+  assert.ok('ok' in r);
+  assert.ok(!w.pano.pictures.has('pic-old'));
+  // Within the same gallery nothing is looked up: the picture stays findable
+  // by the end of its file name, whatever its category.
+  const x = world();
+  x.db.sql.exec(`UPDATE photos SET status = 'pending', panoramax_set = NULL, panoramax_id = NULL`);
+  x.pano.calls.length = 0;
+  await movePhoto(x.env, MOD, P, { category: 'chapa' }, x.pano.fetch, NOW);
+  assert.ok(!callList(x.pano).some((c) => c.endsWith('/files')));
+  const row = x.db.sql.prepare('SELECT * FROM photos').get() as unknown as Parameters<typeof removeFromPanoramax>[2];
+  assert.equal(await removeFromPanoramax(x.env, x.pano.fetch, { ...row, status: 'pending' }), true);
+  assert.ok(!x.pano.pictures.has('pic-old'));
 });

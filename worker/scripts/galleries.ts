@@ -11,7 +11,8 @@
 //   PANORAMAX_TOKEN=… node scripts/galleries.ts --remote [--limit 20] [--chunk 20]
 //
 // For each chunk of photos:
-//   1. The galleries the chunk needs are made, and written to D1 at once.
+//   1. The galleries the chunk needs are made, written to D1 at once and read
+//      back: an approval that made one meanwhile wins, and our set goes.
 //   2. Each 2048 px file is read from Panoramax and kept in --backup (one
 //      file per photo, removed once the photo is in its gallery): from step 3
 //      on it is the only copy.
@@ -101,19 +102,35 @@ await d1Async(target, async (db) => {
 
     // 1. The galleries this chunk needs.
     const made: string[] = [];
+    const ours = new Map<string, string>();
     for (const m of chunk) {
       const k = `${m.key.kind}:${m.key.ref}`;
       const g = toMake.get(k);
-      if (!g || sets.has(k)) continue;
+      if (!g || sets.has(k) || ours.has(k)) continue;
       const setId = await createGallerySet(env, fetch, `OlhaOPosto ${m.key.ref}`);
       made.push(insertGallery(g, setId, now));
-      sets.set(k, { kind: m.key.kind, ref: m.key.ref, upload_set: setId, lat: g.lat, lon: g.lon });
+      ours.set(k, setId);
     }
     write(db, made);
+    // What D1 now holds: an approval may have made one of these galleries
+    // since the script read them, and then its set is the gallery, and ours,
+    // still empty, goes (as ensureGallery does in the Worker).
+    if (ours.size) {
+      for (const g of db.query<GalleryRow>(GALLERIES_SQL)) {
+        const k = `${g.kind}:${g.ref}`;
+        if (!ours.has(k)) continue;
+        sets.set(k, g);
+        if (g.upload_set !== ours.get(k)) await deleteSet(env, fetch, ours.get(k)!);
+      }
+    }
 
     // 2. The files, kept on disk.
     const ready: { m: (typeof chunk)[number]; bytes: Uint8Array; file: string }[] = [];
     for (const m of chunk) {
+      if (!sets.has(`${m.key.kind}:${m.key.ref}`)) {
+        failed.push(`${m.photo.id}: its gallery is not in D1`);
+        continue;
+      }
       const file = join(values.backup!, `${m.photo.id}.jpg`);
       try {
         if (!existsSync(file)) writeFileSync(file, await hdBytes(env, fetch, m.photo.panoramax_id));

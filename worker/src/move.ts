@@ -30,7 +30,7 @@
 // station and takes that station's location (its hub or its station area).
 import { canModerate } from './moderation.ts';
 import { categoryOf, columnsFor, isMovable, isPart, mainTargets, type Category, type Movable, type Part } from './categories.ts';
-import { EVSE_TAG, KIND_TAG, LOCATION_TAG } from './galleries.ts';
+import { EVSE_TAG, KIND_TAG, LOCATION_TAG, galleryOf, leftoverGone, type GalleryEnv } from './galleries.ts';
 import { SITE_TAG } from './construction.ts';
 import { PANORAMAX_URL } from './photos.ts';
 import { pictureUrls, publishMain, purgeUrls, queuePurge, type PublishEnv } from './publish.ts';
@@ -58,7 +58,7 @@ export const MOVE_TAG_BATCH = 5;
 
 export type MoveError =
   | 'not_found' | 'forbidden' | 'bad_category' | 'bad_target' | 'ambiguous_target'
-  | 'other_place' | 'unchanged' | 'unavailable' | 'bad_part';
+  | 'other_place' | 'unchanged' | 'unavailable' | 'bad_part' | 'panoramax';
 export type MoveResult =
   | {
     ok: true; category: Category; station: string; socket: string | null; location: string | null; part: Part | null;
@@ -158,6 +158,16 @@ export async function movePhoto(
   if (to.station_id === photo.station_id && to.evse_compact === photo.evse_compact && to.kind === (photo.kind ?? 'photo')
     && to.location_id === photo.location_id && to.part === photo.part) {
     return fail('unchanged', 409);
+  }
+
+  // 0. A pending photo leaving its gallery: a picture an approval that failed
+  // halfway left there goes first, while it can still be found (it is looked
+  // up in the gallery the photo is in). A photo sent before the galleries has
+  // its own picture instead, which is no leftover.
+  const [a, b] = [galleryOf(photo), galleryOf(to)];
+  if (photo.status === 'pending' && !photo.panoramax_id && env.PANORAMAX_TOKEN && (a.kind !== b.kind || a.ref !== b.ref)
+    && !(await leftoverGone(env as unknown as GalleryEnv, fetcher, photo))) {
+    return fail('panoramax', 502);
   }
 
   // 1. The main photos it leaves. Never a dissolved location's: its static

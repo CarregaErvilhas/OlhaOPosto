@@ -220,6 +220,7 @@ export function openApiSpec() {
             400: err('`bad_body`, `bad_category`, `bad_target`, `bad_part` or `other_place`.'),
             404: err('`not_found`.'),
             409: err('`unchanged`, or `ambiguous_target` with `candidates` (station ids) when the NAP repeats the socket code.'),
+            502: err('`panoramax`: a pending photo leaving its gallery, and Panoramax could not say whether a picture of it is left there. Nothing changed; repeat later.'),
             503: err('`unavailable`: the database refused the change (its daily limit). Nothing changed; repeat later.'),
             ...FORBIDDEN_TOKEN,
           },

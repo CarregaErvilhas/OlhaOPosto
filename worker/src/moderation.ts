@@ -22,7 +22,7 @@ import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
 import { BRAND, accountPath, esc, layout, stationPath, type Lang } from './pages.ts';
 import type { PhotoEnv } from './photos.ts';
 import {
-  PanoramaxError, deletePicture, deleteSet, pictureGone, removeFromPanoramax, sendToGallery, stagedKeys, type GalleryPhoto,
+  PanoramaxError, deletePicture, deleteSet, leftoversGone, pictureGone, removeFromPanoramax, sendToGallery, stagedKeys, type GalleryPhoto,
 } from './galleries.ts';
 import { FAR_M } from './types.ts';
 import { publishMain } from './publish.ts';
@@ -57,7 +57,7 @@ export const canModerate = (role: string) => role === 'moderator' || role === 'a
 export { FAR_M };
 export const QUEUE_LIMIT = 50;
 // movePhoto errors the queue explains; the rest show as move_failed.
-const MOVE_SHOWN = new Set(['unavailable', 'bad_target', 'other_place', 'ambiguous_target', 'panoramax', 'stale']);
+const MOVE_SHOWN = new Set(['unavailable', 'bad_target', 'other_place', 'ambiguous_target']);
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -124,8 +124,6 @@ const T = {
       reason: 'Escolhe o motivo da recusa.',
       publish: 'Mas a cópia para o link estático falhou; a próxima aprovação deste posto tenta outra vez.',
       move_unavailable: 'A base de dados não aceita escritas neste momento (o limite diário). Nada mudou; tenta mais tarde.',
-      move_stale: 'Esta foto foi decidida entretanto. A mudança não se fez.',
-      move_panoramax: 'O Panoramax não respondeu, e esta foto muda de galeria: antes tem de se ver se lá ficou uma cópia de uma aprovação que falhou. Nada mudou; tenta mais tarde.',
       move_bad_target: 'Esse alvo já não existe (a tomada saiu do NAP, ou o local desfez-se). Nada mudou.',
       move_other_place: 'Esse alvo é de outro sítio. Nada mudou.',
       move_ambiguous_target: 'Esse código de tomada está em vários postos. Nada mudou; muda-a pela API ou pelo MCP, com o posto.',
@@ -210,8 +208,6 @@ const T = {
       reason: 'Choose the reason for refusing.',
       publish: 'But copying it to the static link failed; the next approval for this station tries again.',
       move_unavailable: 'The database is not taking writes right now (the daily limit). Nothing changed; try later.',
-      move_stale: 'This photo was decided meanwhile. The move was not made.',
-      move_panoramax: 'Panoramax did not answer, and this photo changes gallery: first it must be checked for a copy left there by an approval that failed. Nothing changed; try later.',
       move_bad_target: 'That target no longer exists (the socket left the NAP, or the location was dissolved). Nothing changed.',
       move_other_place: 'That target is somewhere else. Nothing changed.',
       move_ambiguous_target: 'That socket code is on several stations. Nothing changed; move it through the API or the MCP, with the station.',
@@ -836,6 +832,10 @@ export async function approvePhoto(
   if (sent.existing && await pictureGone(env, fetcher, sent.picture_id)) {
     await putBack(env, fetcher, photo, sent.picture_id, now);
   }
+  // A pending photo moved by a moderator may have left a picture of a failed
+  // approval in a gallery it was in before (a move does not touch
+  // Panoramax): it goes now, never the one just published. Best effort.
+  await leftoversGone(env, fetcher, photo, sent.picture_id).catch(() => false);
   // A photo sent before the galleries: its own hidden set is now empty.
   if (photo.panoramax_set && photo.panoramax_set !== sent.upload_set) await deleteSet(env, fetcher, photo.panoramax_set);
   // Points go to the author, not to the moderator (src/points.ts).
@@ -854,7 +854,7 @@ export async function approvePhoto(
 // picture only if it still names the old one. Anyone else who changed it
 // meanwhile (a move, a removal) owns it, and the new picture goes. Best effort:
 // a failure leaves the row as it was, for the moderators to see.
-export async function putBack(env: PhotoEnv, fetcher: Fetch, photo: Parameters<typeof sendToGallery>[2], oldId: string, now: Date): Promise<void> {
+async function putBack(env: PhotoEnv, fetcher: Fetch, photo: Parameters<typeof sendToGallery>[2], oldId: string, now: Date): Promise<void> {
   try {
     const sent = await sendToGallery(env, fetcher, photo, now);
     const res = await db(env).prepare(

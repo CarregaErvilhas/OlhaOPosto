@@ -367,31 +367,39 @@ async function pictureInGallery(env: GalleryEnv, fetcher: Fetch, setId: string, 
   return (body.files ?? []).find((f) => f.file_name?.endsWith(`-${photoId}.jpg`) && f.picture_id)?.picture_id ?? null;
 }
 
-// A pending photo's picture left in its gallery by an approval that failed
-// halfway, deleted. true when there is none left. Called before the photo
-// leaves the gallery (src/move.ts) and when it is rejected or removed.
-export async function leftoverGone(
-  env: GalleryEnv, fetcher: Fetch, p: { id: string; station_id: string; location_id?: string | null },
+// Pictures of this photo that an approval which failed halfway left in a
+// gallery, deleted: in the gallery of where it is now and of every place a
+// moderator moved it from (photo_moves), since a move does not touch
+// Panoramax. keep: the picture the row names, never deleted; with it, only
+// the galleries it was moved from are looked at (in its own, the same file
+// is found on upload). true when none is left; false when Panoramax could
+// not say or did not delete one. No request for a photo never moved to
+// another gallery, when keep is given.
+export async function leftoversGone(
+  env: GalleryEnv, fetcher: Fetch, p: { id: string; station_id: string; location_id?: string | null }, keep: string | null,
 ): Promise<boolean> {
-  return (await takeOutLeftover(env, fetcher, p)) !== undefined;
-}
-
-// The same, saying which picture went: null when there was none, undefined
-// when Panoramax could not say or did not delete it.
-export async function takeOutLeftover(
-  env: GalleryEnv, fetcher: Fetch, p: { id: string; station_id: string; location_id?: string | null },
-): Promise<string | null | undefined> {
-  const gallery = await findGallery(env, galleryOf(p));
-  if (!gallery) return null;
-  const left = await pictureInGallery(env, fetcher, gallery.upload_set, p.id).catch(() => undefined);
-  if (left === undefined || left === null) return left;
-  return (await deletePicture(env, fetcher, left)) ? left : undefined;
+  const { results: moves } = await db(env).prepare(
+    'SELECT from_station AS station_id, from_location AS location_id FROM photo_moves WHERE photo_id = ?',
+  ).bind(p.id).all<{ station_id: string; location_id: string | null }>();
+  const keys = new Map<string, GalleryKey>();
+  const here = galleryOf(p);
+  for (const k of [here, ...moves.map(galleryOf)]) keys.set(`${k.kind}:${k.ref}`, k);
+  if (keep) keys.delete(`${here.kind}:${here.ref}`);
+  let ok = true;
+  for (const key of keys.values()) {
+    const gallery = await findGallery(env, key);
+    if (!gallery) continue;
+    const left = await pictureInGallery(env, fetcher, gallery.upload_set, p.id).catch(() => undefined);
+    if (left === undefined) ok = false;
+    else if (left && left !== keep && !(await deletePicture(env, fetcher, left))) ok = false;
+  }
+  return ok;
 }
 
 // A photo's place on Panoramax, gone: the picture alone from a gallery, the
 // whole one-photo set of a photo sent before the galleries. A pending photo
 // is not on Panoramax, unless an approval failed halfway: then its gallery is
-// looked up (leftoverGone). true when nothing is left.
+// looked up (leftoversGone). true when nothing is left.
 export async function removeFromPanoramax(
   env: GalleryEnv, fetcher: Fetch,
   p: GalleryPhoto & { status: string; panoramax_set: string | null; panoramax_id: string | null },
@@ -399,5 +407,5 @@ export async function removeFromPanoramax(
   if (p.panoramax_set && !(await isGallerySet(env, p.panoramax_set))) return deleteSet(env, fetcher, p.panoramax_set);
   if (p.panoramax_id) return deletePicture(env, fetcher, p.panoramax_id);
   if (p.status !== 'pending') return true;
-  return leftoverGone(env, fetcher, p);
+  return leftoversGone(env, fetcher, p, null);
 }

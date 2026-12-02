@@ -8,6 +8,7 @@ import {
 } from '../src/galleries.ts';
 import { MERGE_SQL, mergeBinds } from '../src/merge.ts';
 import { movePhoto } from '../src/move.ts';
+import { approvePhoto } from '../src/moderation.ts';
 import { relocatePhotos } from '../src/relocate.ts';
 import type { PublishEnv } from '../src/publish.ts';
 import { distanceM } from '../src/types.ts';
@@ -266,31 +267,35 @@ test('relocatePhotos: a move made while the photo is sent again keeps its tag sw
   assert.deepEqual(moves, [[NOW.toISOString(), 1], ['later', 0]]);
 });
 
-test('a pending photo leaving its gallery takes with it a picture a failed approval left there', async () => {
-  const w = world();
-  // Pending, not on Panoramax by its row; but a failed approval left its
-  // picture in the station's gallery, filed as a station photo.
-  w.db.sql.exec(`UPDATE photos SET status = 'pending', panoramax_set = NULL, panoramax_id = NULL`);
-  w.pano.pictures.get('pic-old')!.name = `1-${P}.jpg`;
-  // Panoramax cannot say: the move waits.
-  w.pano.fail = (method, path) => (method === 'GET' && path.endsWith('/files') ? 500 : null);
-  const refused = await movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, w.pano.fetch, NOW);
-  assert.deepEqual(refused, { error: 'panoramax', status: 502 });
-  assert.equal(w.row().station_id, 'EZC-AMD-00051');
-  w.pano.fail = () => null;
+test('a picture a failed approval left stays findable after the pending photo moves: a rejection or approval clears it', async () => {
+  const pending = () => {
+    const w = world();
+    // Pending, not on Panoramax by its row; but a failed approval left its
+    // picture in the station's gallery, filed as a station photo.
+    w.db.sql.exec(`UPDATE photos SET status = 'pending', panoramax_set = NULL, panoramax_id = NULL`);
+    return w;
+  };
+  // The move itself does not touch Panoramax.
+  const w = pending();
+  w.pano.calls.length = 0;
   const r = await movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, w.pano.fetch, NOW);
   assert.ok('ok' in r);
+  assert.deepEqual(callList(w.pano), []);
+  // Rejected later: its old gallery is looked at too, from the move.
+  const row = w.db.sql.prepare('SELECT * FROM photos').get() as unknown as Parameters<typeof removeFromPanoramax>[2];
+  assert.equal(await removeFromPanoramax(w.env, w.pano.fetch, { ...row, status: 'pending' }), true);
   assert.ok(!w.pano.pictures.has('pic-old'));
-  // Within the same gallery nothing is looked up: the picture stays findable
-  // by the end of its file name, whatever its category.
-  const x = world();
-  x.db.sql.exec(`UPDATE photos SET status = 'pending', panoramax_set = NULL, panoramax_id = NULL`);
-  x.pano.calls.length = 0;
+  // A category change inside one gallery: found by the end of its file name.
+  const x = pending();
   await movePhoto(x.env, MOD, P, { category: 'chapa' }, x.pano.fetch, NOW);
-  assert.ok(!callList(x.pano).some((c) => c.endsWith('/files')));
-  const row = x.db.sql.prepare('SELECT * FROM photos').get() as unknown as Parameters<typeof removeFromPanoramax>[2];
-  assert.equal(await removeFromPanoramax(x.env, x.pano.fetch, { ...row, status: 'pending' }), true);
+  const xrow = x.db.sql.prepare('SELECT * FROM photos').get() as unknown as Parameters<typeof removeFromPanoramax>[2];
+  assert.equal(await removeFromPanoramax(x.env, x.pano.fetch, { ...xrow, status: 'pending' }), true);
   assert.ok(!x.pano.pictures.has('pic-old'));
+  // Panoramax cannot say: the rejection waits.
+  const y = pending();
+  y.pano.fail = (method, path) => (method === 'GET' && path.endsWith('/files') ? 500 : null);
+  const yrow = y.db.sql.prepare('SELECT * FROM photos').get() as unknown as Parameters<typeof removeFromPanoramax>[2];
+  assert.equal(await removeFromPanoramax(y.env, y.pano.fetch, { ...yrow, status: 'pending' }), false);
 });
 
 test('relocatePhotos: a full page of reports may leave some out, so nothing moves', async () => {
@@ -303,21 +308,15 @@ test('relocatePhotos: a full page of reports may leave some out, so nothing move
   assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 1);
 });
 
-test('a move whose leftover an approval published meanwhile stops, and puts the picture back under that row', async () => {
+test('approving a pending photo that was moved clears what a failed approval left in its old gallery', async () => {
   const w = world();
   w.db.sql.exec(`UPDATE photos SET status = 'pending', panoramax_set = NULL, panoramax_id = NULL`);
-  // The approval publishes the leftover while the move deletes it.
-  w.pano.fail = (method, path) => {
-    if (method === 'DELETE' && path.endsWith('/pic-old')) {
-      w.db.sql.exec(`UPDATE photos SET status = 'published', panoramax_set = 'set-g1', panoramax_id = 'pic-old'`);
-    }
-    return null;
-  };
-  const r = await movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, w.pano.fetch, NOW);
-  assert.deepEqual(r, { error: 'stale', status: 409 });
+  await movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, w.pano.fetch, NOW);
+  const res = await approvePhoto(w.env as never, w.pano.fetch, P, 'mod', NOW);
+  assert.ok(['approve', 'main', 'publish'].includes(res));
   const row = w.row();
-  assert.equal(row.station_id, 'EZC-AMD-00051');
   assert.equal(row.status, 'published');
   assert.notEqual(row.panoramax_id, 'pic-old');
   assert.ok(w.pano.pictures.has(row.panoramax_id as string));
+  assert.ok(!w.pano.pictures.has('pic-old'));
 });

@@ -269,3 +269,73 @@ test('panoramaxReady: polls the picture until Panoramax says it is ready, then g
     Object.assign(PANO_WAIT, was);
   }
 });
+
+test('promote: two moderators on a target that never had a main photo, only one wins', async () => {
+  const w = await neverHad();
+  const [a, b] = await Promise.all([
+    promote(w, { target: 'PTEZCEAMD000511', photo: SOCK }),
+    promote(w, { target: 'PTEZCEAMD000511', photo: SOCK }),
+  ]);
+  assert.deepEqual([a, b].map((r) => r.headers.get('location')!.replace(/.*principal=(\w+).*/, '$1')).sort(), ['ok', 'stale']);
+  assert.equal(row(w, 'PTEZCEAMD000511').photo_id, SOCK);
+});
+
+test('promote: a failed copy releases the reservation of a target that never had a main photo', async () => {
+  const w = await neverHad();
+  const fail = async (url: string) => (url.endsWith('/hd.jpg') ? new Response('no', { status: 500 }) : w.fetcher(url));
+  const res = await promoteMain(new Request(`${SITE}/admin/principal`, {
+    method: 'POST',
+    headers: { origin: SITE, cookie: '__Host-oop_session=t' },
+    body: new URLSearchParams({ lang: 'pt', back: 'lost', target: 'PTEZCEAMD000511', photo: SOCK }),
+  }), w.env, fail, NOW);
+  assert.equal(res.headers.get('location'), '/admin/sem-principal?principal=publish#sem-principal');
+  assert.equal(w.db.sql.prepare(`SELECT COUNT(*) AS n FROM selections WHERE target = 'PTEZCEAMD000511'`).get()!.n, 0);
+});
+
+test('an abandoned claim (never published, over 5 minutes old) is listed and taken over; a fresh one is not', async () => {
+  const w = await neverHad();
+  const claimAt = (min: number) => new Date(NOW.getTime() - min * 60_000).toISOString();
+  w.db.sql.exec(`INSERT INTO selections (target, station_id, photo_id, chosen_at) VALUES ('PTEZCEAMD000511', 'EZC-AMD-00051', '${SOCK}', '${claimAt(1)}')`);
+  assert.deepEqual((await missingTargets(w.env, NOW)).map((m) => m.target), ['EZC-AMD-00051']);
+  w.db.sql.exec(`UPDATE selections SET chosen_at = '${claimAt(10)}' WHERE target = 'PTEZCEAMD000511'`);
+  assert.deepEqual((await missingTargets(w.env, NOW)).map((m) => m.target), ['EZC-AMD-00051', 'PTEZCEAMD000511']);
+  assert.equal((await fill(w)).headers.get('location'), '/admin/sem-principal?principal=filled-2#nunca');
+  assert.equal(row(w, 'PTEZCEAMD000511').published_at, NOW.toISOString());
+});
+
+test('a station with only socket photos stays listed after its socket is chosen by hand, for the bulk fill only', async () => {
+  const w = await neverHad();
+  w.db.sql.exec(`UPDATE photos SET status = 'removed' WHERE id = '${GEN}'`);
+  await promote(w, { target: 'PTEZCEAMD000511', photo: SOCK });
+  const missing = await missingTargets(w.env, NOW);
+  assert.deepEqual(missing.map((m) => [m.target, m.first]), [['EZC-AMD-00051', SOCK]]);
+  const html = lostPage('pt', [], {}, missing);
+  assert.match(html, /Só há fotos de tomadas deste posto/);
+  assert.doesNotMatch(html, /name="photo"/);
+  assert.equal((await fill(w)).headers.get('location'), '/admin/sem-principal?principal=filled-1#nunca');
+  assert.equal(row(w, 'EZC-AMD-00051').photo_id, SOCK);
+});
+
+test('fillMissing: a target that fails does not stop the ones after it', async () => {
+  const w = await neverHad();
+  // GEN (the station, oldest) fails; SOCK still fills its socket, and the station with it.
+  const fetcher = async (url: string) => (url.endsWith('/pic-3/hd.jpg') ? new Response('no', { status: 500 }) : w.fetcher(url));
+  const res = await fillMissing(new Request(`${SITE}/admin/principal/preencher`, {
+    method: 'POST', headers: { origin: SITE, cookie: '__Host-oop_session=t' }, body: new URLSearchParams({ lang: 'pt' }),
+  }), w.env, fetcher, NOW);
+  assert.equal(res.headers.get('location'), '/admin/sem-principal?principal=filled-1#nunca');
+  assert.equal(row(w, 'PTEZCEAMD000511').photo_id, SOCK);
+});
+
+test('panoramaxReady: stops at the time budget, whatever the tries left', async () => {
+  const was = { ...PANO_WAIT };
+  Object.assign(PANO_WAIT, { budgetMs: 0, tries: 5, everyMs: 0 });
+  try {
+    let n = 0;
+    const env = { PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test' } as unknown as PublishEnv;
+    assert.equal(await panoramaxReady(env, 'pic-9', async () => { n++; return new Response('{}'); }), false);
+    assert.equal(n, 0);
+  } finally {
+    Object.assign(PANO_WAIT, was);
+  }
+});

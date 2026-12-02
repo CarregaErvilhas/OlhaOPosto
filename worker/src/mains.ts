@@ -25,7 +25,7 @@ import { LOCATION_ID, locationPath } from './locations.ts';
 import { currentUser, page, sameOrigin } from './auth.ts';
 import { BRAND, accountPath, esc, layout, socketPath, stationPath, type Lang } from './pages.ts';
 import type { PhotoEnv } from './photos.ts';
-import { chooseMain, publishMain, type PublishEnv } from './publish.ts';
+import { CLAIM_TTL_MS, chooseMain, publishMain, type PublishEnv } from './publish.ts';
 import { canModerate, queuePath, STAGING_PREFIX } from './moderation.ts';
 import { STATION_ID } from './types.ts';
 
@@ -54,6 +54,10 @@ const LOST_LIMIT = 50;
 // index), and a few per bulk request, for the subrequest limit of a Worker.
 const MISSING_DAYS = 7;
 const FILL_BATCH = 10;
+// Attempts per bulk request: a target that keeps failing (Panoramax never
+// serves its hd.jpg) must not hold back the ones after it. A failure costs
+// fewer subrequests than a fill, so 15 attempts stay within a request.
+const FILL_ATTEMPTS = 15;
 const PHOTOS_PER_TARGET = 12;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -75,6 +79,7 @@ const T = {
     missingTitle: 'Nunca tiveram foto principal',
     missingIntro: 'Alvos com fotos publicadas nos últimos 7 dias mas sem foto principal: a cópia para o link estático falhou na publicação direta. O botão faz o que a aprovação teria feito: a primeira foto aprovada de cada alvo passa a principal.',
     waiting: 'À espera desde',
+    socketsOnly: 'Só há fotos de tomadas deste posto. «Preencher» usa a primeira aprovada, como a aprovação teria feito.',
     fill: (n: number) => `Preencher os ${n} mais antigos`,
     filled: (n: number) => `${n} alvos preenchidos.`,
     errors: {
@@ -104,6 +109,7 @@ const T = {
     missingTitle: 'Never had a main photo',
     missingIntro: 'Targets with photos published in the last 7 days but no main photo: the copy to the static link failed on a direct publish. The button does what the approval would have done: the first approved photo of each target becomes main.',
     waiting: 'Waiting since',
+    socketsOnly: 'There are only socket photos of this station. «Fill» uses the first approved, as the approval would have.',
     fill: (n: number) => `Fill the ${n} oldest`,
     filled: (n: number) => `${n} targets filled.`,
     errors: {
@@ -122,6 +128,9 @@ export interface Candidate {
   id: string;
   credit: string | null;
   approved_at: string | null;
+  // false: the bulk fill may use it, «Tornar principal» may not (a socket
+  // photo under its station, missingTargets).
+  manual?: boolean;
 }
 export interface LostTarget {
   target: string;
@@ -172,27 +181,41 @@ export async function lostTargets(env: PhotoEnv): Promise<LostTarget[]> {
 }
 
 // Targets that never had a main photo although a photo of theirs is
-// published: no selections row at all (a lost one has its row, above). The
-// target of each photo is the one mainTargets gives first, the one chooseMain
-// accepts it for (a socket photo is never offered for its station). Oldest
-// approval first; `lost_at` holds it, «waiting since». Each target's photos
-// come newest first, like the lost ones; the bulk fill takes the oldest.
-const MISSING_TARGET = `COALESCE(NULLIF(p.location_id, ''), NULLIF(p.evse_compact, ''), p.station_id)`;
+// published: no selections row, or only a claim abandoned before its copies
+// (src/publish.ts, CLAIM_TTL_MS). A lost row is listed above instead. Each
+// photo lists under the target mainTargets gives it first, the one
+// «Tornar principal» accepts it for; a socket photo also lists under its
+// station, as the approval would have filled both, but only for the bulk fill
+// (`manual: false`): by hand a station takes only a photo of the station in
+// general. Oldest approval first; `lost_at` holds it, «waiting since». Each
+// target's photos come newest first, like the lost ones; the bulk fill takes
+// the oldest.
 export async function missingTargets(env: PhotoEnv, now = new Date()): Promise<(LostTarget & { first: string })[]> {
   const since = new Date(now.getTime() - MISSING_DAYS * 86_400_000).toISOString();
+  const abandoned = new Date(now.getTime() - CLAIM_TTL_MS).toISOString();
   const { results } = await db(env).prepare(
-    `SELECT ${MISSING_TARGET} AS target, p.station_id, s.name AS station_name, p.id, p.credit, p.approved_at
-       FROM photos p JOIN stations s ON s.id = p.station_id AND s.source = 'nap'
-       LEFT JOIN locations l ON l.id = p.location_id
-      WHERE p.approved_at > ? AND p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'
-        AND (COALESCE(p.location_id, '') = '' OR (p.part = 'overview' AND l.status = 'active'))
-        AND NOT EXISTS (SELECT 1 FROM selections x WHERE x.target = ${MISSING_TARGET})
-      ORDER BY p.approved_at, p.id`,
-  ).bind(since).all<Candidate & { target: string; station_id: string; station_name: string | null }>();
+    `WITH r AS (
+       SELECT p.id, p.station_id, s.name AS station_name, p.credit, p.approved_at, p.location_id, p.evse_compact
+         FROM photos p JOIN stations s ON s.id = p.station_id AND s.source = 'nap'
+         LEFT JOIN locations l ON l.id = p.location_id
+        WHERE p.approved_at > ? AND p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'
+          AND (COALESCE(p.location_id, '') = '' OR (p.part = 'overview' AND l.status = 'active'))
+     ), t AS (
+       SELECT COALESCE(NULLIF(location_id, ''), NULLIF(evse_compact, ''), station_id) AS target, 1 AS manual,
+              id, station_id, station_name, credit, approved_at FROM r
+       UNION ALL
+       SELECT station_id, 0, id, station_id, station_name, credit, approved_at FROM r
+        WHERE COALESCE(location_id, '') = '' AND COALESCE(evse_compact, '') <> ''
+     )
+     SELECT * FROM t
+      WHERE NOT EXISTS (SELECT 1 FROM selections x WHERE x.target = t.target
+        AND (x.published_at IS NOT NULL OR x.lost_at IS NOT NULL OR x.chosen_at >= ?))
+      ORDER BY approved_at, id`,
+  ).bind(since, abandoned).all<Omit<Candidate, 'manual'> & { target: string; station_id: string; station_name: string | null; manual: number }>();
   const by = new Map<string, LostTarget & { first: string }>();
   for (const r of results) {
     const t = by.get(r.target);
-    const photo = { id: r.id, credit: r.credit, approved_at: r.approved_at };
+    const photo = { id: r.id, credit: r.credit, approved_at: r.approved_at, manual: r.manual === 1 };
     if (t) t.photos.unshift(photo);
     else by.set(r.target, { target: r.target, station_id: r.station_id, station_name: r.station_name, lost_at: r.approved_at ?? '', first: r.id, photos: [photo] });
   }
@@ -209,7 +232,9 @@ function lostItem(lang: Lang, l: LostTarget, back: string, sinceLabel?: string):
     : `<p><strong>${t.station}:</strong> <a href="${stationPath(lang, l.station_id)}" target="_blank" rel="noopener">${esc(l.station_name ?? l.station_id)}</a> <span class="muted">${esc(l.station_id)}</span></p>`;
   const since = `<p><strong>${sinceLabel ?? t.since}:</strong> ${esc(l.lost_at.slice(0, 16).replace('T', ' '))} UTC</p>`;
   if (!l.photos.length) return `<article class="lost-item">\n${what}\n${since}\n<p class="muted">${t.none}</p>\n</article>`;
-  const choices = l.photos.map((p) => {
+  const manual = l.photos.filter((p) => p.manual !== false);
+  if (!manual.length) return `<article class="lost-item">\n${what}\n${since}\n<p class="muted">${t.socketsOnly}</p>\n</article>`;
+  const choices = manual.map((p) => {
     const img = `${STAGING_PREFIX}${encodeURIComponent(p.id)}/`;
     return `<label class="lost-choice"><input type="radio" name="photo" value="${esc(p.id)}" required>` +
       `<img src="${img}thumb.jpg" alt="" loading="lazy">` +
@@ -341,15 +366,12 @@ export async function promoteMain(request: Request, env: PublishEnv, fetcher: Fe
   const target = form.get('target');
   const photo = form.get('photo');
   if (typeof target !== 'string' || !STATION_ID.test(target) || typeof photo !== 'string' || !UUID.test(photo)) return back('bad');
-  // Only a target without a live main photo (lost, or never had one): a
-  // second moderator on the same target, or one that was filled meanwhile, is
-  // told so instead of replacing it.
-  const live = await db(env).prepare(`SELECT 1 AS x FROM selections WHERE target = ? AND lost_at IS NULL`)
-    .bind(target).first<{ x: number }>();
-  if (live) return back('stale');
+  // Only a target without a live main photo (lost, or never had one), claimed
+  // before the copies: a second moderator on the same target, or one that was
+  // filled meanwhile, is told so instead of replacing it.
   try {
-    const done = await chooseMain(env, target, photo.toLowerCase(), user.id, fetcher, now);
-    return back(done.targets.length ? 'ok' : 'photo');
+    const done = await chooseMain(env, target, photo.toLowerCase(), user.id, fetcher, now, { reserve: true });
+    return back(done.stale ? 'stale' : done.targets.length ? 'ok' : 'photo');
   } catch {
     return back('publish');
   }
@@ -369,7 +391,10 @@ export async function fillMissing(request: Request, env: PublishEnv, fetcher: Fe
   if (!canModerate(user.role)) return noStore('forbidden', 403);
   const missing = await missingTargets(env, now);
   let filled = 0;
-  for (const m of missing.slice(0, FILL_BATCH)) {
+  let attempts = 0;
+  for (const m of missing) {
+    if (filled >= FILL_BATCH || attempts >= FILL_ATTEMPTS) break;
+    attempts++;
     try {
       if ((await publishMain(env, m.first, user.id, fetcher, now)).length) filled++;
     } catch (err) {

@@ -112,6 +112,9 @@ interface Approved {
 // (`prior` is what to put back if the copies fail).
 interface Claim {
   target: string;
+  // The claim's own chosen_at: its release touches only the row it wrote,
+  // never a later claim of the same photo on the same target.
+  chosenAt: string;
   prior: { photo_id: string; chosen_by: string | null; chosen_at: string; lost_at: string | null } | null;
 }
 
@@ -128,7 +131,7 @@ async function claimTarget(
   const r = await db(env).prepare(
     `INSERT OR IGNORE INTO selections (target, station_id, photo_id, chosen_by, chosen_at) VALUES (?, ?, ?, ?, ?)`,
   ).bind(target, stationId, photoId, userId, now).run();
-  if (r.meta.changes === 1) return { target, prior: null };
+  if (r.meta.changes === 1) return { target, chosenAt: now, prior: null };
   const abandoned = new Date(Date.parse(now) - CLAIM_TTL_MS).toISOString();
   const prior = await db(env).prepare(
     `SELECT photo_id, chosen_by, chosen_at, lost_at FROM selections
@@ -139,17 +142,19 @@ async function claimTarget(
     `UPDATE selections SET photo_id = ?, chosen_by = ?, chosen_at = ?, published_at = NULL, lost_at = NULL, credit_pending = 0
       WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS ? AND published_at IS NULL`,
   ).bind(photoId, userId, now, target, prior.photo_id, prior.chosen_at, prior.lost_at).run();
-  return u.meta.changes === 1 ? { target, prior } : null;
+  return u.meta.changes === 1 ? { target, chosenAt: now, prior } : null;
 }
 
 // Undoes a claim after a failed copy: a new row goes, a row taken over goes
-// back to what it was.
-async function releaseClaim(env: PublishEnv, { target, prior }: Claim, photoId: string): Promise<void> {
+// back to what it was (never published: a row is only taken over while
+// published_at is NULL, and the copies just written are gone again).
+async function releaseClaim(env: PublishEnv, { target, chosenAt, prior }: Claim, photoId: string): Promise<void> {
   const undo = prior
     ? db(env).prepare(
-      'UPDATE selections SET photo_id = ?, chosen_by = ?, chosen_at = ?, lost_at = ? WHERE target = ? AND photo_id = ?',
-    ).bind(prior.photo_id, prior.chosen_by, prior.chosen_at, prior.lost_at, target, photoId)
-    : db(env).prepare('DELETE FROM selections WHERE target = ? AND photo_id = ?').bind(target, photoId);
+      `UPDATE selections SET photo_id = ?, chosen_by = ?, chosen_at = ?, lost_at = ?, published_at = NULL
+        WHERE target = ? AND photo_id = ? AND chosen_at = ?`,
+    ).bind(prior.photo_id, prior.chosen_by, prior.chosen_at, prior.lost_at, target, photoId, chosenAt)
+    : db(env).prepare('DELETE FROM selections WHERE target = ? AND photo_id = ? AND chosen_at = ?').bind(target, photoId, chosenAt);
   await undo.run().catch(() => {});
 }
 

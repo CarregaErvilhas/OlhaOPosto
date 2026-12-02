@@ -402,3 +402,47 @@ test('fillMissing: abandoned claims of a dissolved location are not listed and n
   assert.equal((await fill(w)).headers.get('location'), '/admin/sem-principal?principal=filled-1#nunca');
   assert.equal(row(w, 'EZC-AMD-00051').photo_id, GEN);
 });
+
+test('missingTargets: an old abandoned claim and a newer photo of the same target, the oldest is first', async () => {
+  const w = await neverHad();
+  w.db.sql.exec(`
+    UPDATE photos SET status = 'removed' WHERE id = '${GEN}';
+    INSERT INTO photos (id, station_id, evse_compact, panoramax_set, panoramax_id, credit, uploader_id, status, approved_at, created_at)
+      VALUES ('00000000-0000-0000-0000-000000000009', 'EZC-AMD-00051', 'PTEZCEAMD000511', 's9', 'pic-9', 'Eva', 'ana', 'published', '2026-10-01T10:00:00.000Z', 'x');
+    INSERT INTO selections (target, station_id, photo_id, chosen_at) VALUES ('PTEZCEAMD000511', 'EZC-AMD-00051', '00000000-0000-0000-0000-000000000009', '2026-10-01T10:00:00.000Z');`);
+  const sock = (await missingTargets(w.env, NOW)).find((m) => m.target === 'PTEZCEAMD000511')!;
+  assert.equal(sock.first, '00000000-0000-0000-0000-000000000009');
+  assert.equal(sock.lost_at, '2026-10-01T10:00:00.000Z');
+});
+
+test('publishMain: a failure on the second target puts a taken-over claim back unpublished, still listed', async () => {
+  const w = await neverHad();
+  w.db.sql.exec(`
+    UPDATE photos SET status = 'removed' WHERE id = '${GEN}';
+    INSERT INTO selections (target, station_id, photo_id, chosen_at) VALUES ('PTEZCEAMD000511', 'EZC-AMD-00051', '${SOCK}', '2026-11-20T10:00:00.000Z');`);
+  // The socket's copies go in, the station's fail.
+  const pictures = w.env.PICTURES as { put(k: string): Promise<void> };
+  const put = pictures.put.bind(pictures);
+  pictures.put = async (k: string) => { if (k.startsWith('EZC-AMD-00051')) throw new Error('r2'); return put(k); };
+  await assert.rejects(publishMain(w.env, SOCK, 'mod', w.fetcher, NOW));
+  const r = row(w, 'PTEZCEAMD000511');
+  assert.deepEqual([r.published_at, r.lost_at], [null, null]);
+  assert.equal(w.db.sql.prepare(`SELECT COUNT(*) AS n FROM selections WHERE target = 'EZC-AMD-00051'`).get()!.n, 0);
+  assert.deepEqual((await missingTargets(w.env, NOW)).map((m) => m.target), ['EZC-AMD-00051', 'PTEZCEAMD000511']);
+});
+
+test('publishMain: a stalled claim that fails never removes the later claim of the same photo', async () => {
+  const w = await neverHad();
+  const later = '2026-11-26T12:30:00.000Z';
+  // While this copy hangs, another caller takes the socket over with the same photo and publishes it.
+  const fetcher = async (url: string) => {
+    if (url.endsWith('/hd.jpg')) {
+      w.db.sql.exec(`UPDATE selections SET chosen_at = '${later}', published_at = '${later}' WHERE target = 'PTEZCEAMD000511'`);
+      return new Response('no', { status: 500 });
+    }
+    return w.fetcher(url);
+  };
+  await assert.rejects(publishMain(w.env, SOCK, 'mod', fetcher, NOW));
+  const r = row(w, 'PTEZCEAMD000511');
+  assert.deepEqual([r.photo_id, r.published_at], [SOCK, later]);
+});

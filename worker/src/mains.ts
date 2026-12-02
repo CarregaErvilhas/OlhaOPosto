@@ -226,7 +226,11 @@ export async function missingTargets(env: PhotoEnv, now = new Date()): Promise<(
         AND (COALESCE(p.location_id, '') = '' OR (p.part = 'overview' AND l.status = 'active'))`,
   ).bind(abandoned).all<typeof results[number]>();
   const by = new Map<string, LostTarget & { first: string }>();
-  for (const r of [...results, ...claims]) {
+  // Both lists in one order, oldest approval first: a target's `first` and
+  // «waiting since» come from its oldest photo, whichever list it is in.
+  const all = [...results, ...claims].sort((a, b) =>
+    (a.approved_at ?? '').localeCompare(b.approved_at ?? '') || a.id.localeCompare(b.id));
+  for (const r of all) {
     const t = by.get(r.target);
     const photo = { id: r.id, credit: r.credit, approved_at: r.approved_at, manual: r.manual === 1 };
     if (t) { if (!t.photos.some((p) => p.id === r.id)) t.photos.unshift(photo); }

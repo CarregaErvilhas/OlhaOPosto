@@ -18,7 +18,9 @@
 //
 // The same page lists the targets that never got a main photo although they
 // have a published photo (missingTargets): a direct publish whose copy to the
-// static link failed (src/publish.ts, publishMainWhenReady). Those are filled
+// static link failed (before the galleries, the copy needed Panoramax's hd.jpg,
+// not there yet right after the upload), or a claim abandoned halfway
+// (src/publish.ts, CLAIM_TTL_MS). Those are filled
 // in bulk, the first approved photo of each target, as an approval would have.
 
 import { LOCATION_ID, locationPath } from './locations.ts';

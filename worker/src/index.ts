@@ -9,6 +9,7 @@ import { OWN_THUMB_PREFIX, ownThumbnail, uploadsHtml } from './uploads.ts';
 import { BULK_ACTION, DECIDE_ACTION, STAGING_PREFIX, approveMany, decide, queueHtml, stagingImage } from './moderation.ts';
 import { afterMerges } from './construction.ts';
 import { movePhoto, syncMoveTags } from './move.ts';
+import { relocatePhotos } from './relocate.ts';
 import { ALIAS_ACTION, aliasPath, aliasesHtml, getStationAlias, rekey } from './aliases.ts';
 import { ALERTS_JSON, alertsJson } from './alerts.ts';
 import { ACCOUNT_ACTION, accountAction, accountHtml } from './account.ts';
@@ -680,6 +681,7 @@ export default {
       ['reconcile', () => reconcile(env, fetch)],
       ['syncCredits', () => syncCredits(env, fetch)],
       ['afterMerges', () => afterMerges(env, fetch)],
+      ['relocatePhotos', () => relocatePhotos(env, fetch)],
       ['syncMoveTags', () => syncMoveTags(env, fetch)],
       ['drainPurgeQueue', () => drainPurgeQueue(env, fetch)],
       ['purgeDeleted', () => purgeDeleted(env)],

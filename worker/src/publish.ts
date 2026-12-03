@@ -10,9 +10,10 @@
 // pictures.ocarroeletrico.com without a Worker:
 //   <target>.jpg        1024 px, from pictures-staging
 //   <target>.thumb.jpg   400 px, from pictures-staging
-//   <target>.full.jpg   2048 px, from Panoramax (the only copy of that size)
+//   <target>.full.jpg   2048 px, from pictures-staging (or Panoramax, for a
+//                       photo sent before the galleries: src/galleries.ts)
 // Each copy gets an XMP packet with the author and the licence (and nothing
-// else: the 2048 px copy loses the EXIF Panoramax wrote into it): R2 cannot
+// else: a 2048 px copy from Panoramax loses the EXIF written there): R2 cannot
 // send headers of its own, and CC BY-SA needs the credit to travel with the
 // file. No GPS, no other metadata.
 //
@@ -22,8 +23,8 @@
 // cron retries (drainPurgeQueue).
 
 import { mainTargets } from './categories.ts';
-import { isCleanJpeg, stripMetadata } from '../public/jpeg.js';
-import { PANORAMAX_URL, type PhotoEnv } from './photos.ts';
+import type { PhotoEnv } from './photos.ts';
+import { fullBytes } from './galleries.ts';
 import { PICTURES, SITE, photoPath } from './pages.ts';
 import { STATION_ID } from './types.ts';
 import { awardRefresh, type PointsDb } from './points.ts';
@@ -179,49 +180,6 @@ async function claim(env: PublishEnv, p: Approved, userId: string, now: string):
 // approval of that target can try again, and the error goes up.
 // Every approval comes through here, also of a photo that becomes no main
 // photo: either way the places that show it forget their cached JSON.
-// A direct publish (src/photos.ts) runs right after the upload, while
-// Panoramax is still processing the picture: its hd.jpg, the source of the
-// .full copy, is not there yet (about 4 s, rarely over 10 s). This polls the
-// picture's status until it is ready. The Worker keeps running for 30 s after
-// its response, so the polling stops at `budgetMs` and leaves the rest for
-// the copies. A claim cut short anyway is taken over later (CLAIM_TTL_MS).
-// `tries` and `everyMs` are for the tests.
-export const PANO_WAIT = { budgetMs: 15_000, tries: 10, everyMs: 1500 };
-
-export async function panoramaxReady(env: PublishEnv, pictureId: string, fetcher: Fetch): Promise<boolean> {
-  const base = env.PANORAMAX_URL ?? PANORAMAX_URL;
-  const until = Date.now() + PANO_WAIT.budgetMs;
-  for (let i = 0; i < PANO_WAIT.tries && Date.now() < until; i++) {
-    if (i) await new Promise((r) => setTimeout(r, PANO_WAIT.everyMs));
-    // Each request stops at the budget too, body included.
-    const r = await fetcher(`${base}/api/search?ids=${encodeURIComponent(pictureId)}`, {
-      headers: { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto' },
-      signal: AbortSignal.timeout(Math.max(1, until - Date.now())),
-    }).catch(() => null);
-    if (!r?.ok) continue;
-    const body = await r.json().catch(() => null) as { features?: { properties?: Record<string, unknown> }[] } | null;
-    if (body?.features?.[0]?.properties?.['geovisio:status'] === 'ready') return true;
-  }
-  return false;
-}
-
-// publishMain for a photo that was published on upload: waits for Panoramax
-// first. Runs in waitUntil, so a failure is only logged; the target then
-// shows on the «Sem principal» page (src/mains.ts) for a moderator to fill.
-export async function publishMainWhenReady(
-  env: PublishEnv, photoId: string, pictureId: string, userId: string, fetcher: Fetch = fetch, now = new Date(),
-): Promise<void> {
-  try {
-    if (!await panoramaxReady(env, pictureId, fetcher)) {
-      console.error(`main photo: Panoramax picture not ready in time for ${photoId}`);
-      return;
-    }
-    await publishMain(env, photoId, userId, fetcher, now);
-  } catch (err) {
-    console.error(`main photo: publishing ${photoId} failed: ${err instanceof Error ? err.message : String(err)}`);
-  }
-}
-
 export async function publishMain(
   env: PublishEnv, photoId: string, userId: string, fetcher: Fetch = fetch, now = new Date(),
 ): Promise<string[]> {
@@ -259,17 +217,11 @@ async function publishMainNow(
         if (!obj) throw new Error(`staging ${size.staged} missing`);
         bytes[size.suffix] = new Uint8Array(await obj.arrayBuffer());
       } else {
-        if (!p.panoramax_id) throw new Error('no panoramax id');
-        const base = env.PANORAMAX_URL ?? PANORAMAX_URL;
-        const r = await fetcher(`${base}/api/pictures/${encodeURIComponent(p.panoramax_id)}/hd.jpg`, {
-          headers: { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto' },
-        });
-        if (!r.ok) throw new Error(`panoramax hd ${r.status}`);
-        // Panoramax writes its own EXIF into hd.jpg (the station's position,
-        // the capture time): strip it, like the browser did for our copies.
-        const clean = stripMetadata(new Uint8Array(await r.arrayBuffer()));
-        if (!clean || !isCleanJpeg(clean)) throw new Error('panoramax hd not clean');
-        bytes[size.suffix] = clean;
+        // The private copy; a photo sent before the galleries has it only on
+        // Panoramax, without the EXIF Panoramax writes (src/galleries.ts).
+        const full = await fullBytes(env, fetcher, p);
+        if (!full) throw new Error('2048 px file missing');
+        bytes[size.suffix] = full;
       }
     }
     const packet = xmpPacket({ author: p.credit ?? 'olh\'o\'posto', photoId: p.id });
@@ -358,15 +310,11 @@ export async function chooseMain(
         if (!obj) throw new Error(`staging ${size.staged} missing`);
         bytes[size.suffix] = new Uint8Array(await obj.arrayBuffer());
       } else {
-        if (!p.panoramax_id) throw new Error('no panoramax id');
-        const base = env.PANORAMAX_URL ?? PANORAMAX_URL;
-        const r = await fetcher(`${base}/api/pictures/${encodeURIComponent(p.panoramax_id)}/hd.jpg`, {
-          headers: { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto' },
-        });
-        if (!r.ok) throw new Error(`panoramax hd ${r.status}`);
-        const clean = stripMetadata(new Uint8Array(await r.arrayBuffer()));
-        if (!clean || !isCleanJpeg(clean)) throw new Error('panoramax hd not clean');
-        bytes[size.suffix] = clean;
+        // The private copy; a photo sent before the galleries has it only on
+        // Panoramax, without the EXIF Panoramax writes (src/galleries.ts).
+        const full = await fullBytes(env, fetcher, p);
+        if (!full) throw new Error('2048 px file missing');
+        bytes[size.suffix] = full;
       }
     }
     const packet = xmpPacket({ author: p.credit ?? 'olh\'o\'posto', photoId: p.id });

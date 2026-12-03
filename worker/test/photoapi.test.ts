@@ -165,11 +165,12 @@ test('deletePhoto: the author removes their own published main photo end to end'
   const r = await deletePhoto(w.env as never, user('ana'), MAIN, {}, w.fetcher, NOW);
   assert.deepEqual(r, { ok: true });
   assert.deepEqual(photoRow(w, MAIN), { status: 'removed', refusal_reason: null, refusal_note: null, refused_by: null, approved_by: null });
-  // Static copies are gone, the cache purged, Panoramax's upload set deleted.
+  // Static copies are gone, the cache purged, Panoramax's upload set deleted
+  // (a photo sent before the galleries: the set is its own).
   assert.deepEqual(w.deleted.flat().sort(), ['EZC-AMD-00051.full.jpg', 'EZC-AMD-00051.jpg', 'EZC-AMD-00051.thumb.jpg']);
   assert.ok(w.calls.some((c) => c.url.includes('purge_cache') && c.method === 'POST'));
   assert.ok(w.calls.some((c) => c.url === 'https://pano.test/api/upload_sets/set-1' && c.method === 'DELETE'));
-  assert.deepEqual(w.staged.flat(), [`${MAIN}/main.jpg`, `${MAIN}/thumb.jpg`]);
+  assert.deepEqual(w.staged.flat(), [`${MAIN}/main.jpg`, `${MAIN}/thumb.jpg`, `${MAIN}/full.jpg`]);
   // The station is now without a main photo, for a moderator to choose.
   assert.deepEqual((await lostTargets(w.env as never)).map((l) => l.target), ['EZC-AMD-00051']);
   // Its points stop counting; Bea's stay.
@@ -178,6 +179,16 @@ test('deletePhoto: the author removes their own published main photo end to end'
   assert.deepEqual(await getPhoto(w.env, MAIN), { notFound: true });
   assert.equal((await exportPhotos(w.env)).count, 1);
   assert.deepEqual(await deletePhoto(w.env as never, user('ana'), MAIN, {}, w.fetcher, NOW), { error: 'not_found', status: 404 });
+});
+
+test('deletePhoto: a photo in a gallery takes only its own picture out of it', async () => {
+  const w = await world();
+  w.db.sql.exec(`INSERT INTO galleries (kind, ref, upload_set, lat, lon, created_at) VALUES ('station', 'EZC-AMD-00051', 'set-2', 38.5, -9.25, 'x')`);
+  assert.deepEqual(await deletePhoto(w.env as never, user('bea'), GALLERY, {}, w.fetcher, NOW), { ok: true });
+  const pano = w.calls.filter((c) => c.url.startsWith('https://pano.test/api/pictures/pic-2') || c.url.includes('/items/') || c.url.includes('/upload_sets/'));
+  assert.deepEqual(pano.map((c) => `${c.method} ${c.url.replace('https://pano.test', '')}`), [
+    'PATCH /api/pictures/pic-2', 'GET /api/pictures/pic-2', 'DELETE /api/collections/00000000-0000-0000-0000-000000000000/items/pic-2',
+  ]);
 });
 
 test('deletePhoto: the author can withdraw a photo that is still waiting', async () => {

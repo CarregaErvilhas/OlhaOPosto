@@ -5,7 +5,7 @@ import { tokenHash } from '../src/auth.ts';
 import worker from '../src/index.ts';
 import { fillMissing, lostPage, lostTargets, missingTargets, promoteMain } from '../src/mains.ts';
 import { queuePage } from '../src/moderation.ts';
-import { PANO_WAIT, panoramaxReady, publishMain, type PublishEnv } from '../src/publish.ts';
+import { publishMain, type PublishEnv } from '../src/publish.ts';
 import { d1 } from './d1.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
@@ -247,29 +247,6 @@ test('the page lists the targets that never had a main photo, with the bulk butt
   assert.doesNotMatch(lostPage('pt', [], {}), /Nunca tiveram/);
 });
 
-test('panoramaxReady: polls the picture until Panoramax says it is ready, then gives up', async () => {
-  const was = { ...PANO_WAIT };
-  Object.assign(PANO_WAIT, { tries: 4, everyMs: 0 });
-  try {
-    const env = { PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test' } as unknown as PublishEnv;
-    let n = 0;
-    const later = async (url: string) => {
-      assert.equal(url, 'https://pano.test/api/search?ids=pic-9');
-      n++;
-      const status = n < 3 ? 'waiting-for-process' : 'ready';
-      return new Response(JSON.stringify({ features: [{ properties: { 'geovisio:status': status } }] }));
-    };
-    assert.equal(await panoramaxReady(env, 'pic-9', later), true);
-    assert.equal(n, 3);
-    n = 0;
-    const never = async () => { n++; return new Response('{"features":[]}'); };
-    assert.equal(await panoramaxReady(env, 'pic-9', never), false);
-    assert.equal(n, 4);
-  } finally {
-    Object.assign(PANO_WAIT, was);
-  }
-});
-
 test('promote: two moderators on a target that never had a main photo, only one wins', async () => {
   const w = await neverHad();
   const [a, b] = await Promise.all([
@@ -372,19 +349,6 @@ test('an abandoned claim stays listed after its photo leaves the 7-day window', 
   assert.deepEqual((await missingTargets(w.env, NOW)).map((m) => [m.target, m.first]), [['PTEZCEAMD000511', SOCK]]);
   assert.equal((await fill(w)).headers.get('location'), '/admin/sem-principal?principal=filled-1#nunca');
   assert.equal(row(w, 'PTEZCEAMD000511').published_at, NOW.toISOString());
-});
-
-test('panoramaxReady: stops at the time budget, whatever the tries left', async () => {
-  const was = { ...PANO_WAIT };
-  Object.assign(PANO_WAIT, { budgetMs: 0, tries: 5, everyMs: 0 });
-  try {
-    let n = 0;
-    const env = { PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test' } as unknown as PublishEnv;
-    assert.equal(await panoramaxReady(env, 'pic-9', async () => { n++; return new Response('{}'); }), false);
-    assert.equal(n, 0);
-  } finally {
-    Object.assign(PANO_WAIT, was);
-  }
 });
 
 test('fillMissing: abandoned claims of a dissolved location are not listed and never hold back the fill', async () => {

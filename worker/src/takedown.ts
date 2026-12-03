@@ -19,8 +19,8 @@
 //     part is only a safety net.
 //   - /admin/remocoes: the open reports on our pictures. The service account
 //     owns every picture, which is enough to read and close their reports.
-//     Remove deletes the upload set (the report goes with it, ON DELETE
-//     CASCADE); keep closes the report, makes the picture public again and
+//     Remove deletes the picture from its gallery (the report goes with it,
+//     ON DELETE CASCADE); keep closes the report, makes the picture public again and
 //     refills the static links that are still empty.
 //
 // The report is filed without our token on purpose: Panoramax checks
@@ -28,6 +28,7 @@
 
 import { reasonForReport, type Reason as RefusalReason } from './reasons.ts';
 import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
+import { removeFromPanoramax, stagedKeys, type GalleryPhoto } from './galleries.ts';
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, accountPath, esc, layout, privacyPath, stationPath, type Lang } from './pages.ts';
 import { PHOTO_ID } from './photopage.ts';
 import { turnstileOk, type PhotoEnv } from './photos.ts';
@@ -307,10 +308,12 @@ const json = { 'content-type': 'application/json' };
 
 // Open reports on the service account's pictures (and any it filed). Null
 // when Panoramax cannot be read: the caller must not take that as "none".
+// At most this many, newest first: a list this long may be cut short.
+export const REPORTS_LIMIT = 100;
 export async function openReports(env: PublishEnv, fetcher: Fetch): Promise<Report[] | null> {
   if (!env.PANORAMAX_TOKEN) return null;
   const filter = encodeURIComponent(`status IN ('open', 'open_autofix', 'waiting')`);
-  const r = await fetcher(`${panoBase(env)}/api/users/me/reports?limit=100&filter=${filter}`, { headers: authed(env) }).catch(() => null);
+  const r = await fetcher(`${panoBase(env)}/api/users/me/reports?limit=${REPORTS_LIMIT}&filter=${filter}`, { headers: authed(env) }).catch(() => null);
   if (!r?.ok) return null;
   const body = await r.json().catch(() => null) as { reports?: Report[] } | null;
   return Array.isArray(body?.reports) ? body.reports : null;
@@ -382,31 +385,32 @@ export interface Removal {
 }
 
 // Removes a photo for good: our copies first (static links, cache, a lost
-// main photo goes to «Sem foto principal»), then the upload set on Panoramax,
-// then the row and the staging files. The one path for a removal request, a
+// main photo goes to «Sem foto principal»), then its picture on Panoramax
+// (only that picture from its gallery; the whole one-photo set of a photo
+// sent before the galleries, src/galleries.ts), then the row and the staging
+// files. The one path for a removal request, a
 // moderator and the author (DELETE /api/v1/photos/{id}). 'panoramax' means
 // Panoramax did not answer: nothing more was done, and repeating is safe.
 // Points need nothing here: the ranking only adds up published photos.
 export async function removePhoto(
-  env: TakedownEnv, photo: { id: string; panoramax_set: string | null; status: string },
+  env: TakedownEnv, photo: { id: string; status: string },
   fetcher: Fetch, now: Date, removal: Removal,
 ): Promise<'ok' | 'panoramax'> {
   // A pending photo has nothing public to hide.
   if (photo.status !== 'pending') await hideCopies(env, photo.id, fetcher, now).catch(() => {});
-  if (photo.panoramax_set) {
-    // 404: already gone, which is what we want.
-    const r = await fetcher(`${panoBase(env)}/api/upload_sets/${encodeURIComponent(photo.panoramax_set)}`, {
-      method: 'DELETE', headers: authed(env),
-    }).catch(() => null);
-    if (!r || (!r.ok && r.status !== 404)) return 'panoramax';
-  }
+  const where = await db(env).prepare(
+    `SELECT id, station_id, evse_compact, kind, location_id, part, credit, taken_at, created_at, status, panoramax_set, panoramax_id
+       FROM photos WHERE id = ?`,
+  ).bind(photo.id).first<GalleryPhoto & { status: string; panoramax_set: string | null; panoramax_id: string | null }>();
+  // 404s count as gone, which is what we want.
+  if (where && !(await removeFromPanoramax(env, fetcher, { ...where, status: photo.status }))) return 'panoramax';
   const by = removal.decidedBy ?? null;
   await db(env).prepare(
     `UPDATE photos SET status = 'removed', refusal_reason = ?1, refusal_note = ?2, refused_by = ?3,
             approved_by = COALESCE(?3, approved_by), approved_at = CASE WHEN ?3 IS NULL THEN approved_at ELSE ?4 END
       WHERE id = ?5 AND status IN ('pending', 'published', 'hidden')`,
   ).bind(removal.reason, removal.note ?? null, by, now.toISOString(), photo.id).run();
-  if (env.STAGING) await env.STAGING.delete([`${photo.id}/main.jpg`, `${photo.id}/thumb.jpg`]).catch(() => {});
+  if (env.STAGING) await env.STAGING.delete(stagedKeys(photo.id)).catch(() => {});
   // The exports list photos by id: do not leave a removed one in the edge cache.
   await purgeUrls(env, EXPORT_URLS, fetcher).catch(() => false);
   return 'ok';

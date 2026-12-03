@@ -66,9 +66,8 @@ const dropOauthKv = (config: { kv_namespaces: { binding: string }[] }) => {
   config.kv_namespaces = config.kv_namespaces.filter((ns) => ns.binding !== 'OAUTH_KV');
 };
 
-// Calls fn with the path of a config that points at the real D1 and KV, then
-// removes it.
-export function withRemoteConfig<T>(fn: (config: string) => T, kvMode: KvMode = 'lookup'): T {
+// Writes a config that points at the real D1 and KV; the caller removes it.
+function writeRemoteConfig(kvMode: KvMode): string {
   const config = JSON.parse(readFileSync(CONFIG, 'utf8'));
   const id = remoteDatabaseId();
   for (const db of config.d1_databases) if (db.database_name === DB_NAME) db.database_id = id;
@@ -84,46 +83,74 @@ export function withRemoteConfig<T>(fn: (config: string) => T, kvMode: KvMode = 
     }
   }
   writeFileSync(REMOTE_CONFIG, JSON.stringify(config, null, 2));
+  return REMOTE_CONFIG;
+}
+
+// Calls fn with the path of a config that points at the real D1 and KV, then
+// removes it.
+export function withRemoteConfig<T>(fn: (config: string) => T, kvMode: KvMode = 'lookup'): T {
+  const config = writeRemoteConfig(kvMode);
   try {
-    return fn(REMOTE_CONFIG);
+    return fn(config);
   } finally {
-    rmSync(REMOTE_CONFIG, { force: true });
+    rmSync(config, { force: true });
+  }
+}
+
+// The same for work that awaits in between (scripts/galleries.ts): the file
+// stays until fn's promise settles.
+export async function withRemoteConfigAsync<T>(fn: (config: string) => Promise<T>, kvMode: KvMode = 'lookup'): Promise<T> {
+  const config = writeRemoteConfig(kvMode);
+  try {
+    return await fn(config);
+  } finally {
+    rmSync(config, { force: true });
   }
 }
 
 export type Target = 'local' | 'remote';
 
 // One D1 session: query() for reads, executeFile() for the write batch.
-export function d1<T>(target: Target, fn: (db: {
+export interface D1Session {
   query: <R>(sql: string) => R[];
   executeFile: (path: string) => number | null;
-}) => T): T {
-  const run = (config: string | null) => {
-    const base = ['d1', 'execute', 'DB', `--${target}`, ...(config ? ['-c', config] : [])];
-    return fn({
-      query: <R>(sql: string) => {
-        const out = JSON.parse(wrangler([...base, '--json', '--command', sql], true));
-        return (out[0]?.results ?? []) as R[];
-      },
-      // Rows written, summed over the statements (D1's meta).
-      // The write already happened once wrangler exits 0, so an output we
-      // cannot read is not an error: rows_written is then just unknown. Remote
-      // runs print upload progress on stdout before the JSON, so parse from the
-      // first line that opens it. The local D1 never reports rows_written.
-      executeFile: (path: string) => {
-        const raw = wrangler([...base, '--json', '--yes', '--file', path], true);
-        const start = raw.search(/^\[/m);
-        let out: unknown;
-        try {
-          out = JSON.parse(start < 0 ? raw : raw.slice(start));
-        } catch {
-          return null;
-        }
-        const results = (Array.isArray(out) ? out : [out]) as { meta?: { rows_written?: number } }[];
-        if (!results.some((r) => typeof r?.meta?.rows_written === 'number')) return null;
-        return results.reduce((n, r) => n + (r?.meta?.rows_written ?? 0), 0);
-      },
-    });
+}
+
+function d1Session(target: Target, config: string | null): D1Session {
+  const base = ['d1', 'execute', 'DB', `--${target}`, ...(config ? ['-c', config] : [])];
+  return {
+    query: <R>(sql: string) => {
+      const out = JSON.parse(wrangler([...base, '--json', '--command', sql], true));
+      return (out[0]?.results ?? []) as R[];
+    },
+    // Rows written, summed over the statements (D1's meta).
+    // The write already happened once wrangler exits 0, so an output we
+    // cannot read is not an error: rows_written is then just unknown. Remote
+    // runs print upload progress on stdout before the JSON, so parse from the
+    // first line that opens it. The local D1 never reports rows_written.
+    executeFile: (path: string) => {
+      const raw = wrangler([...base, '--json', '--yes', '--file', path], true);
+      const start = raw.search(/^\[/m);
+      let out: unknown;
+      try {
+        out = JSON.parse(start < 0 ? raw : raw.slice(start));
+      } catch {
+        return null;
+      }
+      const results = (Array.isArray(out) ? out : [out]) as { meta?: { rows_written?: number } }[];
+      if (!results.some((r) => typeof r?.meta?.rows_written === 'number')) return null;
+      return results.reduce((n, r) => n + (r?.meta?.rows_written ?? 0), 0);
+    },
   };
-  return target === 'remote' ? withRemoteConfig(run, 'skip') : run(null);
+}
+
+export function d1<T>(target: Target, fn: (db: D1Session) => T): T {
+  return target === 'remote' ? withRemoteConfig((config) => fn(d1Session(target, config)), 'skip') : fn(d1Session(target, null));
+}
+
+// d1() for work that awaits in between.
+export function d1Async<T>(target: Target, fn: (db: D1Session) => Promise<T>): Promise<T> {
+  return target === 'remote'
+    ? withRemoteConfigAsync((config) => fn(d1Session(target, config)), 'skip')
+    : fn(d1Session(target, null));
 }

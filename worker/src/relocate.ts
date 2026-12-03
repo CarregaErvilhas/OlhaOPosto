@@ -1,0 +1,119 @@
+// Published photos in the wrong gallery (src/galleries.ts), moved into the
+// right one by the 6-hour cron (src/index.ts).
+//
+// A photo's gallery is its station's, or its location's for a «Local» photo.
+// It changes when a moderator moves the photo to another station of the same
+// location, or between «Local» and the station (src/move.ts), and when a
+// merge or a redrawn location finds the new id with a gallery of its own
+// (src/merge.ts, src/locationaliases.ts). Panoramax cannot move a picture
+// from one sequence to another, so the picture is sent again, from the
+// private copy of its 2048 px file, into the right gallery, and the old one
+// deleted first (Panoramax refuses the same file twice). The new picture has
+// a new id: a moved photo has left the targets it was the main photo of, so
+// no panoramax=<id> tag in OpenStreetMap should point at it any more.
+//
+// Only photos already in a gallery: those sent before the galleries, each
+// in a one-photo set of its own, are moved by scripts/galleries.ts, which
+// keeps their ids. Never a photo with an open report on Panoramax: deleting
+// its picture would delete the report (src/takedown.ts).
+//
+// A photo hidden while it moves (a removal request in those seconds) stays
+// hidden: its row keeps the old ids and the new picture is deleted, or, when
+// Panoramax will not delete it, the row takes the new picture, hidden. Small
+// batches: the cron shares the 50 external requests of the Free plan.
+import {
+  deletePicture, fullBytes, sendToGallery, type GalleryEnv, type GalleryPhoto,
+} from './galleries.ts';
+import { REPORTS_LIMIT, hideCopies, openReports } from './takedown.ts';
+import type { TakedownEnv } from './takedown.ts';
+
+type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+interface Stmt {
+  bind(...values: unknown[]): Stmt;
+  all<T>(): Promise<{ results: T[] }>;
+  run(): Promise<{ meta: { changes: number } }>;
+}
+const db = (env: GalleryEnv) => env.DB as unknown as { prepare(sql: string): Stmt };
+
+// About 5 external requests each: the old picture (its sequence, the delete),
+// the file and its completion, and the new gallery when it has none yet.
+export const RELOCATE_BATCH = 2;
+// last_move: the photo's latest move when it was read, so a move made while
+// it is sent again stays for syncMoveTags (src/move.ts).
+type Misplaced = GalleryPhoto & { panoramax_set: string; panoramax_id: string | null; last_move: number | null };
+
+// The photos to move. Starts from the published photos (the cron runs this
+// four times a day: a few thousand rows read, of the 5 million a day of D1
+// Free) and reads each gallery by its key.
+// reported: picture ids with an open report, left where they are (and out of
+// the limit, so they never hold back the photos after them).
+export async function misplacedPhotos(env: GalleryEnv, limit: number, reported: string[] = []): Promise<Misplaced[]> {
+  const { results } = await db(env).prepare(
+    `SELECT p.id, p.station_id, p.evse_compact, p.kind, p.location_id, p.part, p.credit, p.taken_at, p.created_at,
+            p.panoramax_set, p.panoramax_id, (SELECT MAX(m.id) FROM photo_moves m WHERE m.photo_id = p.id) AS last_move
+       FROM photos p
+       JOIN galleries o ON o.upload_set = p.panoramax_set
+       LEFT JOIN galleries g ON g.kind = CASE WHEN p.location_id IS NULL THEN 'station' ELSE 'location' END
+                            AND g.ref = COALESCE(p.location_id, p.station_id)
+      WHERE p.status = 'published' AND p.origin = 'olhaoposto' AND g.upload_set IS NOT o.upload_set
+        AND (p.panoramax_id IS NULL OR lower(p.panoramax_id) NOT IN (SELECT value FROM json_each(?2)))
+      ORDER BY p.approved_at, p.id LIMIT ?1`,
+  ).bind(limit, JSON.stringify(reported)).all<Misplaced>();
+  return results;
+}
+
+// Returns how many photos are now in their gallery.
+export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fetch = fetch, now = new Date()): Promise<number> {
+  if (!env.PANORAMAX_TOKEN || !env.STAGING) return 0;
+  // Panoramax is asked for its reports only when there is work.
+  if (!(await misplacedPhotos(env, 1)).length) return 0;
+  const reports = await openReports(env, fetcher);
+  // A full page may leave out the oldest reports: nothing moves until it is
+  // shorter.
+  if (!reports || reports.length >= REPORTS_LIMIT) return 0;
+  const reported = reports.map((r) => r.picture_id?.toLowerCase()).filter((x): x is string => Boolean(x));
+  const todo = await misplacedPhotos(env, RELOCATE_BATCH, reported);
+  let moved = 0;
+  for (const p of todo) {
+    try {
+      // The file first, in staging: once the old picture is gone, that is the
+      // only copy (a photo whose copy cannot be stored there waits).
+      const bytes = await fullBytes(env, fetcher, p, true);
+      if (!bytes) continue;
+      if (p.panoramax_id && !(await deletePicture(env, fetcher, p.panoramax_id))) continue;
+      const sent = await sendToGallery(env, fetcher, p, now, { bytes });
+      // The new picture carries the tags of where the photo was when it was
+      // read: nothing is left for the tag swaps of moves, merges and credits
+      // made before then. One made since keeps its swap, from those tags.
+      const res = await db(env).prepare(
+        `UPDATE photos SET panoramax_set = ?1, panoramax_id = ?2,
+                site_tag_old = CASE WHEN station_id IS ?4 THEN NULL ELSE ?4 END,
+                author_tag_old = CASE WHEN credit IS ?5 THEN NULL ELSE ?5 END
+          WHERE id = ?3 AND status = 'published'`,
+      ).bind(sent.upload_set, sent.picture_id, p.id, p.station_id, p.credit).run();
+      if (res.meta.changes !== 1) {
+        if (await deletePicture(env, fetcher, sent.picture_id)) continue;
+        // Panoramax kept the new picture, and the old one is gone: the row
+        // names the new one, so a removal deletes it and a «Keep» shows it,
+        // and a hidden photo's is hidden like its old one was.
+        await db(env).prepare(
+          `UPDATE photos SET panoramax_set = ?, panoramax_id = ? WHERE id = ? AND panoramax_id IS ?`,
+        ).bind(sent.upload_set, sent.picture_id, p.id, p.panoramax_id).run();
+        await hideCopies(env, p.id, fetcher, now);
+        continue;
+      }
+      // Moves up to the one it read are in the new picture's tags. One made
+      // since may have been tagged on the old picture, gone by then: it goes
+      // back to pending, for syncMoveTags to tag the new one.
+      await db(env).prepare(
+        `UPDATE photo_moves SET tags_synced_at = CASE WHEN id <= ?3 THEN COALESCE(tags_synced_at, ?1) ELSE NULL END
+          WHERE photo_id = ?2`,
+      ).bind(now.toISOString(), p.id, p.last_move ?? 0).run();
+      moved++;
+    } catch {
+      // The next run tries again: the row still names the old picture, and
+      // deleting it again is a 404, which counts as gone.
+    }
+  }
+  return moved;
+}

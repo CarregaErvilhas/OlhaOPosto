@@ -29,7 +29,7 @@ import {
 } from './lib/locations.ts';
 import { d1, type Target } from './lib/wrangler.ts';
 
-const FEED_URL = 'https://postos.ocarroeletrico.com/ohmigo/chargers.json';
+const FEED_URL = 'https://proximacentauri.ocarroeletrico.com/chargers.json';
 
 const { values } = parseArgs({
   options: {

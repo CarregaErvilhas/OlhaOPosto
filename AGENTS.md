@@ -23,7 +23,7 @@ O que já funciona está em `Docs/arquitetura.md` (o estado das fases no início
 - Servidor Panoramax próprio (só postos), no Zerops (Python 3.14 em Ubuntu, PostgreSQL 18 gerido), com armazenamento no R2: guarda as fotos. Sem logins nem OAuth; o olh'o'posto envia com a conta de serviço `OlhaOPosto`, que não é admin. Em produção.
 - Cloudflare Worker (`olhaoposto.ocarroeletrico.com`) + D1 + KV (`OAUTH_KV`): postos, locais, pesquisa, comentários, login OSM, envio, moderação, seleções, ranking, pedidos de remoção, API `/api/v1` e servidor MCP `/mcp`.
 - R2 `pictures` em `pictures.ocarroeletrico.com`, sem Worker: links estáticos.
-- Import de hora a hora (GitHub Actions) lê `https://postos.ocarroeletrico.com/ohmigo/chargers.json` do NAP dashboard.
+- Import de hora a hora (GitHub Actions) lê `https://proximacentauri.ocarroeletrico.com/chargers.json`, publicado pelo NAP dashboard.
 - Marca "olh'o'posto" (lê-se "Olha o posto") só na apresentação; slug técnica `OlhaOPosto` onde as maiúsculas se veem (Panoramax, etiquetas, User-Agent, MCP) e `olhaoposto` onde têm de ser minúsculas (domínio, Worker, npm, `photos.origin`); detalhe em `Docs/arquitetura.md`. Ficam `pictures` só o R2 (`pictures`, `pictures-staging`) e a D1.
 
 ## Princípios (não negociar sem falar com o responsável do projeto)

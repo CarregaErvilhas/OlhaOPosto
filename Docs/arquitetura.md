@@ -65,7 +65,7 @@ flowchart TB
   end
 
   subgraph GHA["GitHub Actions (horário :23)"]
-    IMP(["import-stations.yml<br/>lê /ohmigo/chargers.json"])
+    IMP(["import-stations.yml<br/>lê chargers.json (proximacentauri.*)"])
   end
 
   subgraph ZE["Zerops: Panoramax (panoramax.*)"]
@@ -109,7 +109,7 @@ O servidor está configurado para isto: licença CC BY-SA 4.0, envio só com tok
 
 A lista de postos válidos vem do NAP (fonte oficial): mais de 8 900 locais e 19 700 pontos.
 
-**Sincronização.** O olh'o'posto lê `/ohmigo/chargers.json` que o NAP dashboard já publica (o mesmo que o site e o ohmigo usam), de hora a hora, pelo GitHub Actions, e faz *upsert* na D1: postos novos entram como `active`, postos que desaparecem passam a `missing_from_nap` (nunca são apagados, para os links e as fotos continuarem a funcionar). O mesmo import traz os postos em construção do OpenStreetMap (abaixo). Corre de hora a hora e não faz nada quando o feed não mudou. Funcionamento e travões em [`cloudflare.md`](cloudflare.md), secção 5.
+**Sincronização.** O olh'o'posto lê o `chargers.json` que o NAP dashboard publica em `https://proximacentauri.ocarroeletrico.com/chargers.json` (o mesmo modelo da rede do site e do ohmigo), de hora a hora, pelo GitHub Actions, e faz *upsert* na D1: postos novos entram como `active`, postos que desaparecem passam a `missing_from_nap` (nunca são apagados, para os links e as fotos continuarem a funcionar). O mesmo import traz os postos em construção do OpenStreetMap (abaixo). Corre de hora a hora e não faz nada quando o feed não mudou. Funcionamento e travões em [`cloudflare.md`](cloudflare.md), secção 5.
 
 **Chave dos links.** O posto usa o `id` do local (`EZC-AMD-00051`: prefixo do operador + código), que é único e é o formato `OPC-XXXXXXXXXX` da proposta inicial. A tomada usa o código EVSE do NAP sem os `*` (`PTEZCEAMD000511`), vindo do campo `evse` de cada ponto do feed. Pontos sem código EVSE no NAP não têm link de tomada.
 

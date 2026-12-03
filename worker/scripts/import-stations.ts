@@ -18,9 +18,8 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import {
-  checkExternalRemovals, checkMissing, diff, diffExternalPhotos, EXTERNAL_COLUMNS, externalSql, toExternalPhotos,
-  toRows, toSql, validateFeed,
-  type CurrentEvse, type CurrentStation, type ExternalPhotoRow, EVSE_COLUMNS, STATION_COLUMNS,
+  checkMissing, diff, toRows, toSql, validateFeed,
+  type CurrentEvse, type CurrentStation, EVSE_COLUMNS, STATION_COLUMNS,
 } from './lib/stations.ts';
 import {
   checkConstructionMissing, constructionSql, diffConstruction, toConstructionRows, type CurrentRow, type Lifecycle,
@@ -109,19 +108,6 @@ d1(target, (db) => {
   const cRefusal = checkConstructionMissing(cd, osmCurrent, flagged.size);
   if (cRefusal && !values['allow-mass-missing']) throw new Error(cRefusal);
 
-  // External photos (references to Panoramax and Commons, never copies). Ours
-  // are left out: their Panoramax UUID is in photos.panoramax_id.
-  const own = new Set(db.query<{ panoramax_id: string }>(
-    `SELECT panoramax_id FROM photos WHERE origin = 'olhaoposto' AND panoramax_id IS NOT NULL`,
-  ).map((r) => r.panoramax_id.toLowerCase()));
-  const externalCurrent = db.query<ExternalPhotoRow>(
-    `SELECT ${EXTERNAL_COLUMNS.join(', ')} FROM photos WHERE origin <> 'olhaoposto'`,
-  );
-  const ext = diffExternalPhotos(toExternalPhotos(feed, own), externalCurrent);
-  console.log(`external photos: +/~${ext.upsert.length} removed ${ext.removed.length} (of ${externalCurrent.length})`);
-  const extRefusal = checkExternalRemovals(ext, externalCurrent.length);
-  if (extRefusal && !values['allow-mass-missing']) throw new Error(extRefusal);
-
   // Locations (hubs and station areas). After the stations: the memberships
   // are written on the station rows, new ones included.
   const loc = toLocationRows(feed);
@@ -142,12 +128,11 @@ d1(target, (db) => {
     locSql = locationsSql(ld, feed.generatedAt);
   }
 
-  // The stations come first: photos.station_id references them, and the
-  // merges point at the NAP stations. The generated_at marker goes last, so a
-  // failed run is rerun.
+  // The stations come first: the merges point at the NAP stations. The
+  // generated_at marker goes last, so a failed run is rerun.
   const marker = toSql(d, feed.generatedAt);
   const statements = [...marker.slice(0, -1), ...constructionSql(cd, feed.generatedAt),
-    ...externalSql(ext, feed.generatedAt), ...locSql, marker[marker.length - 1]];
+    ...locSql, marker[marker.length - 1]];
   if (values['dry-run']) {
     console.log(`dry run: ${statements.length} statements, nothing written`);
     return;

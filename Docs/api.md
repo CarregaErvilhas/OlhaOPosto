@@ -53,30 +53,13 @@ Posto e suas tomadas.
 curl 'https://olhaoposto.ocarroeletrico.com/api/v1/stations/EZC-AMD-00051'
 ```
 
-Resposta: `{ "id", "code", "name", "operator": { "id", "name" }, "address", "municipality", "region", "lat", "lon", "status", "osm", "photo", "photos": [ ... ], "externalPhotos": [ ... ], "points": [ { "id", "evse", "compact", "connector", "kw", "dc", "status", "photo" } ], "updatedAt" }`.
+Resposta: `{ "id", "code", "name", "operator": { "id", "name" }, "address", "municipality", "region", "lat", "lon", "status", "osm", "photo", "photos": [ ... ], "points": [ { "id", "evse", "compact", "connector", "kw", "dc", "status", "photo" } ], "updatedAt" }`.
 
 `photo` é a foto principal do posto ou da tomada, ou `null` quando não há (ver *Objeto `photo`*, abaixo).
 
 O Worker guarda a resposta 5 minutos em cada centro de dados (a do local também, abaixo), e limpa-a quando uma foto desse posto é aprovada, movida, trocada como principal, escondida ou retirada. Um id antigo responde `301` com CORS, para o browser o seguir a partir de outro site.
 
 `photos` são as outras fotos enviadas pelo olh'o'posto e publicadas, as que não são principais de nada (no máximo 24): `[ { "id", "kind", "socket", "credit", "license", "attribution", "page", "thumb" } ]` (`socket` é o código EVSE compacto da tomada que a foto mostra, ou `null` para o posto em geral; `kind` é `photo`, ou `plate` para a chapa de um carregador, a placa de características, que nunca é a foto principal). Não têm link estático: `thumb` é a miniatura do Panoramax e `page` a página de crédito. Num posto sem mais fotos vem `[]`.
-
-`externalPhotos` são as fotos que outras pessoas puseram no OSM e estão noutro sítio (Panoramax, Wikimedia Commons), no máximo 12, só como referência. Nunca são a foto principal, não têm link estático e não entram em `/main-photos`:
-
-```json
-{
-  "id": "ext_7b817c1c57b3392533da706f",
-  "external": true,
-  "origin": "osm_panoramax",
-  "thumb": "https://postos.ocarroeletrico.com/photos/5354aeece5480a4d.jpg",
-  "credit": "5R-MFT",
-  "license": "CC-BY-SA-4.0",
-  "source": "https://api.panoramax.xyz/#focus=pic&pic=b0a380da-9b5f-43c8-8037-72d109137120",
-  "takenAt": "2025-10-28"
-}
-```
-
-`origin` é `osm_panoramax` ou `commons`. Quem as mostra deve dar o `credit` e a `license` e ligar a `source`. `credit` pode ser `null` e `takenAt` também.
 
 **Postos em construção.** Um posto que o OpenStreetMap diz estar em obra e o NAP ainda não tem (id `OSM-w…` ou `OSM-n…`, o elemento OSM) traz também `"lifecycle": "construction"`, `"codes": ["ALM-00114", "ALM-00155"]` (os códigos MOBI.E que o OSM traz, pode ser vazio); em `photos` vêm todas as fotos publicadas, porque não tem principal. Não carrega: não o apresentes como sítio para carregar. Não tem tomadas, `photo` é sempre `null` e não há link estático. Quando o NAP o publica, junta-se ao posto do NAP: as fotos passam para lá e o id antigo responde `301`. Na pesquisa (`GET /stations?q=` e `?lat=&lon=`) também vêm com `lifecycle`; o `has_photo=false` deixa-os de fora.
 
@@ -188,12 +171,11 @@ curl 'https://olhaoposto.ocarroeletrico.com/api/v1/photos/3f2b8d3e-0f0a-4c55-9c4
 - `target` é o posto, ou a tomada (o código sem `*`) quando a foto é de uma tomada; `socket` é `null` numa foto do posto em geral.
 - `lat` e `lon` são as do posto. O GPS da própria foto nunca se publica.
 - Só a foto principal tem os links estáticos de `pictures.*` e os tamanhos conhecidos. Qualquer outra foto publicada traz em `sizes` as imagens do próprio Panoramax (`thumb` e `main`, com `maxPx: null`).
-- Uma foto externa não tem cópia nossa: `sizes` só tem a miniatura (`thumb`, `maxPx: null`), `sourceUrl` é onde ela vive (e onde se tratam o autor, a licença e uma remoção), e `creditPage`, `panoramax` e `report` são `null`. O `attribution` é «© autor, licença», sem «via olh'o'posto». Não se retira com o `DELETE`.
 - Uma foto publicada é pública. O autor e os moderadores, com *token* ou sessão, veem também as outras fotos deles (para seguir um envio): a resposta traz `status` (`pending`, `published`, `hidden` ou `removed`) e, numa recusa, `refusal: { reason, note }`, sem links de imagem, e não fica em cache. Para os outros, essas fotos dão `404`, como um id que não existe.
 
 ### `GET /photos.json`
 
-Exportação completa para quem reutiliza as fotos: **todas** as fotos publicadas dos postos públicos, galeria incluída (não só as principais), cada uma como no `GET /photos/{id}`. Inclui também as referências a fotos externas (Panoramax de outros autores e Commons, ligadas do OSM): distinguem-se por `origin` (`osm_panoramax` ou `commons`, em vez de `olhaoposto`). Cada foto traz a sua licença: não assumas CC BY-SA 4.0 para todas.
+Exportação completa para quem reutiliza as fotos: **todas** as fotos publicadas dos postos públicos, galeria incluída (não só as principais), cada uma como no `GET /photos/{id}`.
 
 ```bash
 curl 'https://olhaoposto.ocarroeletrico.com/api/v1/photos.json'

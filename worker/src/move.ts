@@ -128,7 +128,6 @@ export async function movePhoto(
             s.location_id AS st_location, s.area_id AS st_area
        FROM photos p JOIN stations s ON s.id = p.station_id WHERE p.id = ?`,
   ).bind(id).first<PhotoRow>();
-  // An external photo is only a reference: it is placed at its origin.
   if (!photo || photo.origin !== 'olhaoposto' || !MOVABLE_STATUS.includes(photo.status)) return fail('not_found', 404);
   if (!isMovable(input.category)) return fail('bad_category', 400);
   const category = input.category;

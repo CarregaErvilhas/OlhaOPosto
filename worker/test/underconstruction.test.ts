@@ -85,6 +85,24 @@ test('after a merge the cron publishes the first photo as the NAP station main, 
   assert.deepEqual(await publishMergedMains(w.env, w.fetcher, NOW), []);
 });
 
+test('a photo that cannot be published does not hold the cron batch', async () => {
+  const w = await world();
+  w.db.sql.exec(`
+    INSERT INTO stations (id, code, name, lat, lon, source, status, osm_ref, codes, updated_at) VALUES
+      ('OSM-w3', NULL, 'Obra 3', 38.71, -9.21, 'osm', 'active', 'way/3', NULL, 'x'),
+      ('MOT-ALM-00200', 'ALM-00200', 'Almada 2', 38.7101, -9.2101, 'nap', 'active', 'way/3', NULL, 'x');
+    UPDATE photos SET station_id = 'OSM-w3' WHERE id = '${B}';
+  `);
+  w.merge('OSM-w1', 'MOT-ALM-00114');
+  w.merge('OSM-w3', 'MOT-ALM-00200');
+  // A's copies are gone for good: it never publishes, B's station still does.
+  const env = { ...w.env, STAGING: { async get(k: string) { return k.startsWith(A) ? null : (w.env.STAGING as unknown as { get(k: string): unknown }).get(k); } } } as unknown as PublishEnv;
+  for (const at of [NOW, new Date(NOW.getTime() + 6 * 3_600_000)]) {
+    assert.deepEqual(await publishMergedMains(env, w.fetcher, at), ['MOT-ALM-00200']);
+    w.db.sql.exec(`DELETE FROM selections`);
+  }
+});
+
 test('the cron swaps the site tag on Panoramax and clears the marker', async () => {
   const w = await world();
   w.merge('OSM-w1', 'MOT-ALM-00114');

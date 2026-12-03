@@ -50,9 +50,10 @@ function startsWith(b, at, text) {
 // comments go.
 /** @param {Uint8Array} b @param {number} marker @param {number} start */
 function keep(b, marker, start) {
-  if (marker === 0xfe) return false;
+  if (marker === 0xfe || (marker >= 0xf0 && marker <= 0xfd)) return false;
   if (marker < 0xe0 || marker > 0xef) return true;
-  if (marker === 0xe0 || marker === 0xee) return true;
+  if (marker === 0xe0) return startsWith(b, start + 4, 'JFIF\0');
+  if (marker === 0xee) return startsWith(b, start + 4, 'Adobe\0');
   return marker === 0xe2 && startsWith(b, start + 4, 'ICC_PROFILE\0');
 }
 

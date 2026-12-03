@@ -4,6 +4,7 @@ import { test } from 'node:test';
 
 import { tokenHash } from '../src/auth.ts';
 import worker from '../src/index.ts';
+import { syncMoveTags } from '../src/move.ts';
 import { stationAdminAction } from '../src/stationadmin.ts';
 import { chooseMain, drainPurgeQueue } from '../src/publish.ts';
 import { readFileSync } from 'node:fs';
@@ -167,23 +168,38 @@ test('move: a photo goes to a socket or the plates, its Panoramax tags follow, t
   const move = (photo: string, to: string) => stationAdminAction(post({ action: 'move', station: 'EZC-AMD-00051', target: 'EZC-AMD-00051', photo, to, lang: 'pt' }), w.env as never, fetcher as never, NOW);
   const row = (id: string) => w.db.sql.prepare('SELECT evse_compact, kind FROM photos WHERE id = ?').get(id) as { evse_compact: string | null; kind: string };
 
-  assert.match((await move(B, 'PTEZCEAMD000511')).headers.get('location')!, /r=moved/);
+  assert.match((await move(B, 'PTEZCEAMD000511')).headers.get('location')!, /r=moved\b/);
   assert.deepEqual({ ...row(B) }, { evse_compact: 'PTEZCEAMD000511', kind: 'photo' });
   assert.equal(patches[0].url, 'https://pano.test/api/pictures/pic-b');
-  assert.deepEqual(patches[0].body, { semantics: [{ action: 'add', key: 'osm|ref:EU:EVSE', value: 'PT*EZC*E*AMD*00051*1' }] });
+  assert.deepEqual(patches[0].body, {
+    semantics: [
+      { action: 'delete', key: 'osm|ref:EU:EVSE', value: 'PT*EZC*E*AMD*00051*1' },
+      { action: 'add', key: 'osm|ref:EU:EVSE', value: 'PT*EZC*E*AMD*00051*1' },
+    ],
+  });
 
   await move(B, 'plate');
   assert.deepEqual({ ...row(B) }, { evse_compact: null, kind: 'plate' });
   assert.deepEqual(patches[1].body, { semantics: [
-    { action: 'delete', key: 'osm|ref:EU:EVSE', value: 'PT*EZC*E*AMD*00051*1' },
+    { action: 'delete', key: 'OlhaOPosto|kind', value: 'plate' },
     { action: 'add', key: 'OlhaOPosto|kind', value: 'plate' },
+    { action: 'delete', key: 'osm|ref:EU:EVSE', value: 'PT*EZC*E*AMD*00051*1' },
   ] });
 
-  // Panoramax fails: nothing changes in D1.
+  // Panoramax fails: D1 updates and photo_moves queues a retry for the cron.
   fail = true;
-  assert.match((await move(B, 'EZC-AMD-00051')).headers.get('location')!, /r=move\b/);
-  assert.equal(row(B).kind, 'plate');
+  assert.match((await move(B, 'EZC-AMD-00051')).headers.get('location')!, /r=moved_tags\b/);
+  assert.equal(row(B).kind, 'photo');
+  const pending = w.db.sql.prepare('SELECT tags_synced_at FROM photo_moves WHERE photo_id = ? ORDER BY id DESC LIMIT 1').get(B) as { tags_synced_at: string | null };
+  assert.equal(pending.tags_synced_at, null);
+  // Sending the same move again before the cron still says the tags wait.
+  assert.match((await move(B, 'EZC-AMD-00051')).headers.get('location')!, /r=moved_tags\b/);
   fail = false;
+  assert.equal(await syncMoveTags(w.env as never, fetcher as never), 1);
+  const synced = w.db.sql.prepare('SELECT tags_synced_at FROM photo_moves WHERE photo_id = ? ORDER BY id DESC LIMIT 1').get(B) as { tags_synced_at: string | null };
+  assert.ok(synced.tags_synced_at);
+  // Once synced, the same repeat is a plain move.
+  assert.match((await move(B, 'EZC-AMD-00051')).headers.get('location')!, /r=moved\b/);
 
   // The main photo does not move.
   assert.match((await move(A, 'plate')).headers.get('location')!, /r=ismain/);

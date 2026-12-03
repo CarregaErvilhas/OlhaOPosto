@@ -254,8 +254,11 @@ export async function submitPhoto(
   const caller = signedIn ?? await apiCaller(request, env, 'photos:write', now);
   if ('error' in caller) return reply(caller.status, { error: caller.error });
   const { user, viaToken } = caller;
-  // Before the body is read: a burst of uploads from one account is a script.
-  if (!(await allowed(env.UPLOAD_LIMIT, user.id))) return reply(429, { error: 'too_fast' });
+  // Before the body is read: a burst of uploads from one account or IP is a script.
+  const ip = request.headers.get('cf-connecting-ip');
+  if (!(await allowed(env.UPLOAD_LIMIT, user.id)) || (ip && !(await allowed(env.UPLOAD_LIMIT, `ip:${ip}`)))) {
+    return reply(429, { error: 'too_fast' });
+  }
   const rawLength = request.headers.get('content-length');
   if (rawLength !== null) {
     const length = Number(rawLength);

@@ -11,7 +11,7 @@ export interface RateLimiter {
 }
 
 export interface RateEnv {
-  UPLOAD_LIMIT?: RateLimiter;   // per signed-in user
+  UPLOAD_LIMIT?: RateLimiter;   // per signed-in user and per IP (`ip:<addr>`)
   LOGIN_LIMIT?: RateLimiter;    // per IP, OSM sign-in start and callback
   SEARCH_LIMIT?: RateLimiter;   // per IP, text and nearby search (page and API)
   TAKEDOWN_LIMIT?: RateLimiter; // per IP, the public removal form

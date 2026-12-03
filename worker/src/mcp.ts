@@ -78,6 +78,7 @@ export interface McpDeps {
   fetcher?: Fetch;
   now?: () => Date;
   ctx?: Waiter;
+  ip?: string | null;
 }
 
 const INSTRUCTIONS = `olh'o'posto is a community photo service for EV charging stations and sockets in Portugal.
@@ -455,7 +456,8 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
       taken_at: a.taken_at ?? null,
       exif_lat: a.lat ?? null, exif_lon: a.lon ?? null, license: a.license, no_people: a.no_people,
     }));
-    const req = new Request(`${SITE}/api/v1/photos`, { method: 'POST', body: form });
+    const headers = deps.ip ? { 'cf-connecting-ip': deps.ip } : undefined;
+    const req = new Request(`${SITE}/api/v1/photos`, { method: 'POST', headers, body: form });
     return fromResponse(await submitPhoto(req, env, ctx, fetcher, now(), { user: who.user, viaToken: true }));
   });
 

@@ -8,7 +8,9 @@
 // the import), ?4 when. A station under construction never has a main photo
 // or a static link (they wait for the NAP id), so there is nothing to move in
 // `selections` or in the public bucket: the cron publishes a main for the NAP
-// station from the moved photos if it has none (src/construction.ts).
+// station from the moved photos if it has none (src/construction.ts). The same
+// statements also re-key a NAP station missing from the NAP by hand
+// (src/aliases.ts), whose socket mains move below.
 export const MERGE_SQL: readonly string[] = [
   // The old page and API answer 301 from now on.
   `INSERT INTO station_aliases (old_id, new_id, created_by, created_at) VALUES (?1, ?2, ?3, ?4)
@@ -28,6 +30,13 @@ export const MERGE_SQL: readonly string[] = [
   // Comments follow (src/comments.ts). New ones only go on NAP stations, but
   // a re-key by hand (src/aliases.ts) moves a NAP station too.
   `UPDATE comments SET station_id = ?2 WHERE station_id = ?1`,
+  // A re-key by hand of a NAP station can also carry main photos. A socket the
+  // NAP station keeps under the same code keeps its main (src/data.ts matches
+  // the socket's selection by station). The target is the key, so there is
+  // never a second row to clash with; the old station's own target and its
+  // other sockets keep their static links where they are.
+  `UPDATE selections SET station_id = ?2 WHERE station_id = ?1
+     AND target IN (SELECT evse_compact FROM evses WHERE station_id = ?2)`,
   `UPDATE stations SET status = 'merged', updated_at = ?4 WHERE id = ?1 AND source = 'osm'`,
 ];
 

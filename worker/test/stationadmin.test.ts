@@ -192,10 +192,14 @@ test('move: a photo goes to a socket or the plates, its Panoramax tags follow, t
   assert.equal(row(B).kind, 'photo');
   const pending = w.db.sql.prepare('SELECT tags_synced_at FROM photo_moves WHERE photo_id = ? ORDER BY id DESC LIMIT 1').get(B) as { tags_synced_at: string | null };
   assert.equal(pending.tags_synced_at, null);
+  // Sending the same move again before the cron still says the tags wait.
+  assert.match((await move(B, 'EZC-AMD-00051')).headers.get('location')!, /r=moved_tags\b/);
   fail = false;
   assert.equal(await syncMoveTags(w.env as never, fetcher as never), 1);
   const synced = w.db.sql.prepare('SELECT tags_synced_at FROM photo_moves WHERE photo_id = ? ORDER BY id DESC LIMIT 1').get(B) as { tags_synced_at: string | null };
   assert.ok(synced.tags_synced_at);
+  // Once synced, the same repeat is a plain move.
+  assert.match((await move(B, 'EZC-AMD-00051')).headers.get('location')!, /r=moved\b/);
 
   // The main photo does not move.
   assert.match((await move(A, 'plate')).headers.get('location')!, /r=ismain/);

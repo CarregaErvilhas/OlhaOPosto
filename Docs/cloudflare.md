@@ -195,7 +195,7 @@ Se o Panoramax falhar, nada muda. `approved_by` e `approved_at` guardam quem dec
 
 | Binding | Chave | Limite | Onde |
 | --- | --- | --- | --- |
-| `UPLOAD_LIMIT` | conta | 6 por minuto | `POST /api/v1/photos`, antes de ler o corpo; `429` `too_fast` |
+| `UPLOAD_LIMIT` | conta e IP (`ip:<endereço>`, contados à parte) | 6 por minuto | `POST /api/v1/photos` e `submit_photo` do MCP (o `/mcp` passa o IP de quem chama), antes de ler o corpo; `429` `too_fast` |
 | `LOGIN_LIMIT` | IP | 10 por minuto | `/auth/osm/login`, `/auth/osm/callback` e `/oauth/*` |
 | `SEARCH_LIMIT` | IP | 60 por minuto | `/api/v1/stations` (texto, proximidade e filtros), `/pesquisa`, `/en/search`, `/postos/sem-foto`, `/en/stations/without-photo`, `/mcp` |
 | `TAKEDOWN_LIMIT` | IP | 5 por minuto | `POST /report`; volta ao formulário com `erro=limit` |

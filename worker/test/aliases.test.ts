@@ -109,6 +109,11 @@ test('rekey on missing_from_nap station moves photos/comments and cron publishes
       ('${P}', 'OLD-1', 's1', 'pic-1', 'Ana', 'ana', 'ana', 'published', '2026-01-01', '2026-01-01');
     INSERT INTO comments (id, station_id, user_id, body, status, created_at) VALUES
       ('c1', 'OLD-1', 'ana', 'Moved comment', 'published', '2026-01-01');
+    INSERT INTO evses (station_id, point_id, evse_id, evse_compact, dc, updated_at) VALUES
+      ('OLD-1', 'p1', 'PT*OLD*E*1', 'PTOLDE1', 0, 'x'), ('OLD-1', 'p2', 'PT*OLD*E*2', 'PTOLDE2', 0, 'x'),
+      ('NEW-1', 'p1', 'PT*OLD*E*1', 'PTOLDE1', 0, 'x');
+    INSERT INTO selections (target, station_id, photo_id, chosen_at, published_at) VALUES
+      ('OLD-1', 'OLD-1', '${P}', 'x', 'x'), ('PTOLDE1', 'OLD-1', '${P}', 'x', 'x'), ('PTOLDE2', 'OLD-1', '${P}', 'x', 'x');
   `);
   const r2 = new Set<string>();
   const fetcher = async (url: string) => (String(url).endsWith('/hd.jpg') ? new Response(jpeg(2048, 1536)) : new Response('{}'));
@@ -127,6 +132,10 @@ test('rekey on missing_from_nap station moves photos/comments and cron publishes
   assert.deepEqual({ ...photo }, { station_id: 'NEW-1', site_tag_old: 'OLD-1' });
   const comment = db.sql.prepare('SELECT station_id FROM comments WHERE id = ?').get('c1') as { station_id: string };
   assert.equal(comment.station_id, 'NEW-1');
+  // The socket the new station keeps under the same code takes its main along;
+  // the old station's own target and its other socket stay where they are.
+  assert.deepEqual(db.sql.prepare('SELECT target, station_id FROM selections ORDER BY target').all().map((r) => [r.target, r.station_id]),
+    [['OLD-1', 'OLD-1'], ['PTOLDE1', 'NEW-1'], ['PTOLDE2', 'OLD-1']]);
   assert.deepEqual(await publishMergedMains(env as never, fetcher, new Date('2026-12-02T12:01:00Z')), ['NEW-1']);
   assert.equal(r2.has('NEW-1.jpg'), true);
 });

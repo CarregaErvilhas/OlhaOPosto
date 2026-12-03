@@ -371,7 +371,11 @@ export async function movePhoto(
       : { category: 'tomada', target: to };
   const r = await movePhotoCore(env, user, id, input, fetcher, now);
   if ('ok' in r) return r.tagsPending ? 'moved_tags' : 'moved';
-  if (r.error === 'unchanged') return 'moved';
+  if (r.error === 'unchanged') {
+    // A repeat of a move whose Panoramax tags are still waiting for the cron.
+    const pending = await D.prepare('SELECT 1 AS x FROM photo_moves WHERE photo_id = ? AND tags_synced_at IS NULL LIMIT 1').bind(id).first();
+    return pending ? 'moved_tags' : 'moved';
+  }
   if (r.error === 'not_found') return 'photo';
   if (r.error === 'bad_target' || r.error === 'bad_category' || r.error === 'other_place' || r.error === 'ambiguous_target') return 'bad';
   return 'move';

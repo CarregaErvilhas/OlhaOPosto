@@ -11,7 +11,7 @@ interface Env { DB: D1Database; }
 import { canModerate } from './moderation.ts';
 import { MERGE_SQL, mergeBinds, osmElements } from './merge.ts';
 import { distanceM } from './types.ts';
-import { placeMemoUrls, placeUrls } from './placecache.ts';
+import { placeUrls } from './placecache.ts';
 import { purgeUrls, type PublishEnv } from './publish.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -259,28 +259,14 @@ export async function rekey(
   const repoint = env.DB.prepare(`UPDATE station_aliases SET new_id = ? WHERE new_id = ?`).bind(nw, old);
 
   const at = now.toISOString();
-  if (building) {
-    // One transaction: the alias, the photos and the status move together.
-    await env.DB.batch([...MERGE_SQL.map((q) => env.DB.prepare(q).bind(...mergeBinds(q, [old, nw, user.id, at]))), repoint]);
-    // The old station's cached JSON would answer 200 for minutes; the photos
-    // moved, so the new one's and the export go too (src/placecache.ts).
-    await purgeUrls(env as PublishEnv, placeUrls({ stations: [old, nw] }), fetcher).catch(() => false);
-    return back('ok=merged');
-  }
+  // One transaction: the alias, the photos, the comments and (for OSM construction stations) status move together.
   try {
-    await env.DB.batch([
-      env.DB.prepare(`INSERT INTO station_aliases (old_id, new_id, created_by, created_at) VALUES (?, ?, ?, ?)`)
-        .bind(old, nw, user.id, at),
-      repoint,
-    ]);
+    await env.DB.batch([...MERGE_SQL.map((q) => env.DB.prepare(q).bind(...mergeBinds(q, [old, nw, user.id, at]))), repoint]);
   } catch {
     return back('erro=stale');
   }
-  // Nothing moved but the alias: the two stations' cached JSON only. The ones
-  // repointed above keep their cached 301 to the old id for minutes, which
-  // then 301s here: two hops until it expires (src/placecache.ts).
-  await purgeUrls(env as PublishEnv, placeMemoUrls({ stations: [old, nw] }), fetcher).catch(() => false);
-  return back('ok=1');
+  await purgeUrls(env as PublishEnv, placeUrls({ stations: [old, nw] }), fetcher).catch(() => false);
+  return back(building ? 'ok=merged' : 'ok=1');
 }
 
 // Compatibility aliases.

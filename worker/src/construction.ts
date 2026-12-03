@@ -28,6 +28,10 @@ const db = (env: PublishEnv) => env.DB as unknown as { prepare(sql: string): Stm
 
 export { SITE_TAG };
 export const MAIN_BATCH = 1;
+// Stations tried per run before giving up until the next one (failures cost
+// a few requests each), and the cron period the start rotates with.
+export const MAIN_TRIES = 3;
+const CRON_MS = 6 * 3_600_000;
 export const SITE_TAG_BATCH = 5;
 
 // Step 1. Returns the stations that got a main photo.
@@ -35,7 +39,7 @@ export async function publishMergedMains(env: PublishEnv, fetcher: Fetch = fetch
   const { results } = await db(env).prepare(
     `SELECT p.id, p.station_id, COALESCE(p.approved_by, p.uploader_id) AS by
        FROM station_aliases a
-       JOIN stations o ON o.id = a.old_id AND o.source = 'osm' AND o.status = 'merged'
+       JOIN stations o ON o.id = a.old_id AND ((o.source = 'osm' AND o.status = 'merged') OR (o.source = 'nap' AND o.status = 'missing_from_nap'))
        JOIN stations n ON n.id = a.new_id AND n.source = 'nap'
        JOIN photos p ON p.station_id = a.new_id
       WHERE p.origin = 'olhaoposto' AND p.status = 'published' AND p.evse_compact IS NULL AND p.kind = 'photo'
@@ -44,12 +48,19 @@ export async function publishMergedMains(env: PublishEnv, fetcher: Fetch = fetch
       ORDER BY p.approved_at, p.id`,
   ).all<{ id: string; station_id: string; by: string | null }>();
   const first = new Map<string, { id: string; by: string | null }>();
-  for (const r of results) if (!first.has(r.station_id)) first.set(r.station_id, r);
+  for (const r of results) if (!first.has(r.station_id) && r.by) first.set(r.station_id, r);
+  // A photo that cannot be published (its staged or full-size copy gone)
+  // leaves no selection and stays first. So each run starts further along the
+  // list and tries a few stations, and one broken photo never holds the batch.
+  const queue = [...first];
+  const start = queue.length ? Math.floor(now.getTime() / CRON_MS) % queue.length : 0;
+  const order = [...queue.slice(start), ...queue.slice(0, start)];
   const done: string[] = [];
-  for (const [station, p] of [...first].slice(0, MAIN_BATCH)) {
-    if (!p.by) continue;
-    const targets = await publishMain(env, p.id, p.by, fetcher, now).catch((): string[] => []);
+  for (const [station, p] of order.slice(0, MAIN_TRIES)) {
+    if (done.length >= MAIN_BATCH) break;
+    const targets = await publishMain(env, p.id, p.by!, fetcher, now).catch((): string[] => []);
     if (targets.includes(station)) done.push(station);
+    else console.warn(`publishMergedMains: ${station} (photo ${p.id}) not published`);
   }
   return done;
 }

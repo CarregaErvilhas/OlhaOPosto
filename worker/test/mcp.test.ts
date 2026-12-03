@@ -38,8 +38,8 @@ function world() {
 type Rpc = { id: number; result?: { content: { text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean; tools?: { name: string; description: string }[] }; error?: unknown };
 
 // A bare JSON-RPC client over the in-memory pair: no client package needed.
-async function connect(db: ReturnType<typeof d1>, caller: McpCaller | null = null, env: Record<string, unknown> = {}) {
-  const server = mcpServer({ DB: db, ...env } as never, caller, { fetcher: async () => new Response('no', { status: 500 }) });
+async function connect(db: ReturnType<typeof d1>, caller: McpCaller | null = null, env: Record<string, unknown> = {}, deps: Record<string, unknown> = {}) {
+  const server = mcpServer({ DB: db, ...env } as never, caller, { fetcher: async () => new Response('no', { status: 500 }), ...deps });
   const [client, side] = InMemoryTransport.createLinkedPair();
   const waiting = new Map<number, (m: Rpc) => void>();
   client.onmessage = (m) => {
@@ -280,4 +280,27 @@ test('set_primary_photo: a location takes one of its overviews, and says so', as
   assert.equal((await mod.call('set_primary_photo', { target: 'HUB-w9', photo: 'ov' })).data.error, 'publish_failed');
   db.sql.exec(`UPDATE locations SET status = 'dissolved' WHERE id = 'HUB-w9'`);
   assert.equal((await mod.call('set_primary_photo', { target: 'HUB-w9', photo: 'ov' })).data.error, 'bad_photo');
+});
+
+test('submit_photo: forwards client IP for per-IP UPLOAD_LIMIT enforcement', async () => {
+  const db = world();
+  const keys: string[] = [];
+  const bucket = { async put() {}, async delete() {} };
+  const limit = {
+    async limit({ key }: { key: string }) { keys.push(key); return { success: !key.startsWith('ip:') }; },
+  };
+  const client = await connect(
+    db,
+    ana(['photos:write']),
+    {
+      OSM_CLIENT_ID: 'id', OSM_CLIENT_SECRET: 'sec', SESSION_SECRET: '0123456789abcdef0123456789abcdef',
+      TURNSTILE_SITEKEY: 'sk', TURNSTILE_SECRET: 'ts',
+      PANORAMAX_TOKEN: 'tok', STAGING: bucket, UPLOAD_LIMIT: limit,
+    },
+    { ip: '198.51.100.7' },
+  );
+  const res = await client.call('submit_photo', photoArgs);
+  assert.equal(res.isError, true);
+  assert.equal(res.data.error, 'too_fast');
+  assert.deepEqual(keys, ['u', 'ip:198.51.100.7']);
 });

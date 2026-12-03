@@ -204,8 +204,7 @@ test('stationPage: the location\'s main photo under «Fica em» only while the s
   assert.ok(page.includes('https://pictures.ocarroeletrico.com/EZC-AMD-00051.jpg'));
   assert.ok(!stationPage('pt', at, [point()], { 'EZC-AMD-00051': { credit: 'Ana' } }).includes('location-thumb'));
   assert.ok(!stationPage('pt', at, [point()], { PTEZCEAMD000511: { credit: 'Ana' } }).includes('location-thumb'));
-  assert.ok(!stationPage('pt', at, [point()], {}, [{ id: 'x1', origin: 'commons', thumb: 'https://x/t.jpg', credit: 'Bo', license: 'CC BY-SA 4.0', source: 'https://x', taken_at: null }]).includes('location-thumb'));
-  assert.ok(!stationPage('pt', at, [point()], {}, [], [{ id: 'ph1', credit: 'Ana', panoramax_id: 'p1' }]).includes('location-thumb'));
+  assert.ok(!stationPage('pt', at, [point()], {}, [{ id: 'ph1', credit: 'Ana', panoramax_id: 'p1' }]).includes('location-thumb'));
   assert.ok(!stationPage('pt', station({ location_id: 'EST-w1' }), [point()]).includes('location-thumb'));
 });
 
@@ -251,7 +250,7 @@ test('station under construction: banner, codes, gallery, no static links or soc
   assert.ok(!empty.includes('pictures.ocarroeletrico.com/OSM-w1551836005'));
   assert.ok(!empty.includes('postos.ocarroeletrico.com/?posto='));
   assert.match(empty, /<meta name="robots" content="noindex">/);
-  const withPhotos = stationPage('en', s, [], {}, [], [{ id: 'ph1', credit: 'Ana', panoramax_id: 'pano-1' }]);
+  const withPhotos = stationPage('en', s, [], {}, [{ id: 'ph1', credit: 'Ana', panoramax_id: 'pano-1' }]);
   assert.match(withPhotos, /panoramax\.ocarroeletrico\.com\/api\/pictures\/pano-1\/thumb\.jpg/);
   assert.match(withPhotos, /href="\/en\/p\/ph1"/);
   assert.match(withPhotos, /Under construction according to OpenStreetMap/);

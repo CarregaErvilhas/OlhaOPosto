@@ -225,18 +225,6 @@ export function boundingBox(q: NearQuery): { minLat: number; maxLat: number; min
 // or compact EVSE code).
 export type MainPhotos = Record<string, { credit: string | null; panoramax_id?: string | null; photo_id?: string }>;
 
-// A photo that lives at its origin (Panoramax, Commons), shown in the gallery
-// as a reference with its author, licence and link. Never a main photo.
-export type ExternalPhoto = {
-  id: string;
-  origin: 'osm_panoramax' | 'commons';
-  thumb: string;
-  credit: string | null;
-  license: string;
-  source: string;
-  taken_at: string | null;
-};
-
 // One of our published photos of a station under construction: it has no
 // main photo (no static link until the merge), so they show as a gallery,
 // with Panoramax's own thumbnail and the credit page.

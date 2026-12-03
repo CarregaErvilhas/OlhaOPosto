@@ -21,20 +21,6 @@ Falta uma tabela:
 | --- | --- | --- |
 | `osm_edits` | `osm_element`, `key`, `value`, `photo_id`, `changeset`, `written_at` | O que o bot escreveu no OSM, para só alterar valores dele |
 
-## Publicação dos links estáticos
-
-A primeira foto aprovada de cada alvo já é publicada, a principal já se troca e as fotos externas já aparecem na galeria ([`arquitetura.md`](arquitetura.md), *Links estáticos* e *Fotos externas*). Falta decidir se vale a pena a opção A.
-
-### Fotos externas: copiar quando escolhida como principal (opção A, para discutir mais tarde)
-
-Hoje (opção B) o link estático só existe para fotos enviadas pelo olh'o'posto, e muitos postos que já têm foto noutro lado dão `404`. A alternativa:
-
-- O Worker vai buscar a imagem à origem (2048 px do Panoramax, ou a miniatura do Commons) quando um moderador a escolhe como principal, e grava as três chaves em `pictures`, com o crédito do autor original no XMP.
-- A favor: o link estático cobre logo todos os postos que já têm foto.
-- Contra: guardamos cópias de fotos de outras pessoas (a licença permite-o com crédito). Se a foto sair da origem (o autor apaga-a ou há um pedido de remoção lá), o cron diário tem de o detetar e apagar a cópia. Obrigaria a tirar as externas das exclusões de `selections` e de `publish.ts`.
-
-Outras alternativas a procurar: convidar o autor a reenviar a foto pelo olh'o'posto, ou um host separado com Worker que faça redirect para a origem (sem cópia, mas com o custo de pedidos dos Workers).
-
 ## OSM
 
 - **Etiqueta:** só `panoramax=<uuid>`, que aponta para a foto no nosso servidor Panoramax (as imagens vêm do bucket R2 `panoramax`). O `osm_tags.photo_refs()` do NAP dashboard já a lê. Os links de `pictures.*` são para apps e mapas fora do OSM.
@@ -94,5 +80,4 @@ Orçamento: **10 €/mês** no total.
 - [ ] Modelo de deteção de matrículas para o browser, com pesos de licença permissiva.
 - [ ] Conversa com a comunidade OSM Portugal (bot `OlhaOPosto_bot` e, se fizer sentido, o nome).
 - [ ] Convenção do MapComplete para várias fotos no mesmo elemento (`panoramax:1=`?).
-- [ ] Fotos externas e links estáticos: rever a opção B (em uso) contra a A (*Publicação dos links estáticos*) ou outras alternativas.
 - [ ] Os mosaicos do mapa vêm do `tile.openstreetmap.org`, cuja política de uso aceita sites pequenos com atribuição. Se o uso crescer, passar para um fornecedor próprio ou mosaicos servidos por nós. O mesmo para a pesquisa de moradas no mapa, que usa o Nominatim público (no máximo um pedido por segundo, só ao submeter): se crescer, um proxy no Worker com Cache API ou outro geocodificador.

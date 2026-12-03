@@ -14,7 +14,7 @@ O link nunca muda. Muda só a foto para onde aponta.
 - Login com o OpenStreetMap e envio de fotos, com desfocagem de caras no browser.
 - Fila de moderação; a aprovação publica a foto principal no link estático.
 - API `/api/v1` (leitura aberta, escrita com sessão ou *token*) e servidor MCP em `/mcp`.
-- Pontos, ranking, locais (hubs e áreas de carregamento), comentários, pedidos de remoção e fotos externas do OSM na galeria.
+- Pontos, ranking, locais (hubs e áreas de carregamento), comentários e pedidos de remoção.
 - Servidor Panoramax próprio em `panoramax.ocarroeletrico.com`, federado na rede Panoramax (`api.panoramax.xyz`).
 
 O detalhe está em [`Docs/arquitetura.md`](Docs/arquitetura.md); o que falta, em [`Docs/plan.md`](Docs/plan.md).

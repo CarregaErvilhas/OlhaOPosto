@@ -122,13 +122,6 @@ const CREDIT_HEADERS = {
     .replace("img-src 'self'", `img-src 'self' ${PANORAMAX_IMAGES}`),
 };
 
-// The station page shows thumbnails of external photos, which the NAP
-// dashboard publishes on its own domain (same owner). Only a page that has
-// some gets the host.
-// The old host stays: rows imported before the move still point there, and the
-// CSP also checks the target of its redirect.
-const EXTERNAL_THUMBS = 'https://postos.ocarroeletrico.com https://nap.ocarroeletrico.com';
-
 // 429 from the request limits (src/ratelimit.ts): JSON for the API, a short
 // bilingual line for pages (the page may be the OSM callback, with no language).
 function tooMany(pathname: string): Response {
@@ -318,20 +311,18 @@ function stationHtml(lang: Lang) {
     if (alias) return new Response(null, { status: 301, headers: { location: stationPath(lang, alias), 'cache-control': 'no-store' } });
     const found = await getStation(env, id);
     if (!found) return pageNotFound(lang, messages(lang).noStation(id));
-    // Each image host only on a page that shows it: the external thumbnails,
-    // and Panoramax for the gallery of a station under construction.
-    const hosts = [found.externals.length ? EXTERNAL_THUMBS : '', found.own.length ? PANORAMAX_IMAGES : ''].filter(Boolean);
+    // Panoramax only on a page that shows a gallery of our other photos.
     // connect-src 'self' (in HTML_HEADERS) also lets site.js ask /api/v1/me whether to show «Moderar fotos».
     const csp = HTML_HEADERS['content-security-policy'];
     const headers = {
       ...HTML_HEADERS,
-      'content-security-policy': hosts.length ? csp.replace("img-src 'self'", `img-src 'self' ${hosts.join(' ')}`) : csp,
+      'content-security-policy': found.own.length ? csp.replace("img-src 'self'", `img-src 'self' ${PANORAMAX_IMAGES}`) : csp,
     };
     // Comments only on NAP stations (src/comments.ts): one under construction merges away.
     const comments = found.station.source === 'nap'
       ? commentsSection(lang, id, await stationComments(env, id, STATION_COMMENTS), url?.searchParams.get('comentario') ?? null)
       : '';
-    return new Response(stationPage(lang, found.station, found.points, found.mains, found.externals, found.own, comments), {
+    return new Response(stationPage(lang, found.station, found.points, found.mains, found.own, comments), {
       status: 200,
       headers: {
         ...headers,

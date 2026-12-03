@@ -413,7 +413,7 @@ export function openApiSpec() {
           type: 'object',
           description: 'A photo. The position is the station\'s, never the photo\'s GPS. `sizes` are the stable static links for a main photo and Panoramax\'s own images (maxPx unknown) for the others.',
           properties: {
-            id: str, origin: { type: 'string', description: '`olhaoposto` for photos sent here; `osm_panoramax` or `commons` for a reference to a photo that lives there (no copy here: `sizes.thumb` only, no credit page, no removal request).' },
+            id: str, origin: { type: 'string', description: 'Always `olhaoposto`: a photo sent here.' },
             kind: { enum: ['photo', 'plate'], description: '`plate`: a charger\'s rating plate (model, serial, rated V/A/kW). Gallery only: never a main photo, no static link.' },
             category: { enum: ['local', 'posto', 'tomada', 'chapa'], description: 'What it shows: the hub or station area as a whole (`location`, `part`), the station in general, one socket, or the rating plate (`kind` `plate`).' },
             target: { type: 'string', description: 'The location id (`local`), the station id, or the compact EVSE code of the socket.' },
@@ -423,7 +423,7 @@ export function openApiSpec() {
             station: { type: 'object', properties: { id: str, code: nstr, name: nstr, operator: ref('Operator'), municipality: nstr, lat: num, lon: num } },
             credit: str, license: str, licenseUrl: nstr, attribution: str,
             takenAt: nstr, publishedAt: nstr, isMain: { type: 'boolean' },
-            sizes: nullable(ref('Sizes')), page: str, sourceUrl: { ...nstr, description: 'External photos only: where the photo lives, and where its author, licence and any removal are handled.' }, creditPage: nstr, panoramaxId: nstr, panoramax: nstr, report: nstr,
+            sizes: nullable(ref('Sizes')), page: str, creditPage: nstr, panoramaxId: nstr, panoramax: nstr, report: nstr,
             status: { type: 'string', description: 'Only for the author and moderators.', enum: ['pending', 'published', 'hidden', 'removed'] },
             refusal: { type: 'object', properties: { reason: str, note: nstr } },
           },

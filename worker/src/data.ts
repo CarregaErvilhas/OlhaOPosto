@@ -4,11 +4,9 @@ import { notLocationTarget } from './categories.ts';
 import {
   boundingBox, compactCode, distanceM, ftsQuery, isPublic, PUBLIC_SQL, STATION_ID,
   type EvseMatch, type NearQuery, type PointRow, type SearchRow, type StationFilters, type StationRow,
-  type ExternalPhoto, type MainPhotoRow, type MainPhotos, type OwnPhoto, type RecentStation,
+  type MainPhotoRow, type MainPhotos, type OwnPhoto, type RecentStation,
 } from './types.ts';
 
-// The most external photos shown for one station.
-const EXTERNAL_LIMIT = 12;
 // The most of our own photos shown for a station under construction.
 const OWN_LIMIT = 24;
 // The home page: how many stations, and thumbnails for each.
@@ -19,11 +17,11 @@ export interface Env {
   DB: D1Database;
 }
 
-export async function getStation(env: Env, id: string): Promise<{ station: StationRow; points: PointRow[]; mains: MainPhotos; externals: ExternalPhoto[]; own: OwnPhoto[] } | null> {
+export async function getStation(env: Env, id: string): Promise<{ station: StationRow; points: PointRow[]; mains: MainPhotos; own: OwnPhoto[] } | null> {
   if (!STATION_ID.test(id)) return null;
   // One round trip for both queries: the D1 primary is in the EU jurisdiction
   // (Eastern Europe), so every extra query is another trip from the edge.
-  const [station, points, mains, externals, own] = await env.DB.batch([
+  const [station, points, mains, own] = await env.DB.batch([
     env.DB.prepare(
       `SELECT s.id, s.code, s.opc, s.operator, s.name, s.address, s.municipality, s.region, s.lat, s.lon,
               s.status, s.osm_ref, s.updated_at, s.source, s.codes, s.lifecycle, s.access, s.location_id,
@@ -46,14 +44,6 @@ export async function getStation(env: Env, id: string): Promise<{ station: Stati
         WHERE sel.station_id = ? AND sel.published_at IS NOT NULL AND p.status = 'published'
           AND ${notLocationTarget('sel')}`,
     ).bind(id),
-    // References to photos at their origin (the hourly import writes them).
-    // Few per station; the cap keeps a page and the API bounded.
-    env.DB.prepare(
-      `SELECT id, origin, external_src AS thumb, credit, license, source_url AS source, taken_at
-         FROM photos
-        WHERE station_id = ? AND origin <> 'olhaoposto' AND status = 'published' AND external_src IS NOT NULL
-        ORDER BY origin, taken_at DESC, id LIMIT ${EXTERNAL_LIMIT}`,
-    ).bind(id),
     // Our published photos that are not a main photo (a station under
     // construction has none, so all of its photos): the page shows them as a
     // gallery. Current mains are left out, the page already shows those.
@@ -73,10 +63,7 @@ export async function getStation(env: Env, id: string): Promise<{ station: Stati
   for (const m of mains.results as { target: string; credit: string | null; panoramax_id: string | null; photo_id: string }[]) {
     byTarget[m.target] = { credit: m.credit, panoramax_id: m.panoramax_id, photo_id: m.photo_id };
   }
-  return {
-    station: s, points: points.results as PointRow[], mains: byTarget,
-    externals: externals.results as ExternalPhoto[], own: own.results as OwnPhoto[],
-  };
+  return { station: s, points: points.results as PointRow[], mains: byTarget, own: own.results as OwnPhoto[] };
 }
 
 // The public stations whose photos were published last, for the home page.

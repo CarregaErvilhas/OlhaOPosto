@@ -5,11 +5,11 @@ import { categoryOf } from './categories.ts';
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, photoPath, socketAnchor, stationPath } from './pages.ts';
 import { locationPath } from './locations.ts';
 import { photoLink } from './photolinks.ts';
-import { fromOsm, goneButInService, osmInService, underConstruction, type EvseMatch, type ExternalPhoto, type MainPhotoRow, type MainPhotos, type OwnPhoto, type PointRow, type SearchRow, type StationRow } from './types.ts';
+import { fromOsm, goneButInService, osmInService, underConstruction, type EvseMatch, type MainPhotoRow, type MainPhotos, type OwnPhoto, type PointRow, type SearchRow, type StationRow } from './types.ts';
 
 // GET /api/v1/stations/{id}
-export function stationBody(found: { station: StationRow; points: PointRow[]; mains: MainPhotos; externals?: ExternalPhoto[]; own?: OwnPhoto[] }) {
-  const { station: s, points, mains, externals = [], own = [] } = found;
+export function stationBody(found: { station: StationRow; points: PointRow[]; mains: MainPhotos; own?: OwnPhoto[] }) {
+  const { station: s, points, mains, own = [] } = found;
   const photo = (target: string | null) => {
     const m = target ? mains[target] : undefined;
     return m && target
@@ -42,18 +42,6 @@ export function stationBody(found: { station: StationRow; points: PointRow[]; ma
       attribution: `© ${p.credit ?? BRAND}, CC BY-SA 4.0, via ${BRAND}`,
       page: SITE + photoPath('pt', p.id),
       thumb: `${PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}/thumb.jpg`,
-    })),
-    // Photos at their origin (Panoramax, Commons), as references: never a main
-    // photo, no static link. Show the author, the licence and the source link.
-    externalPhotos: externals.map((p) => ({
-      id: p.id,
-      external: true,
-      origin: p.origin,
-      thumb: p.thumb,
-      credit: p.credit,
-      license: p.license,
-      source: p.source,
-      takenAt: p.taken_at,
     })),
     points: points.map((p) => ({
       id: p.point_id,

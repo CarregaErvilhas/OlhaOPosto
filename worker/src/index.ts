@@ -36,7 +36,7 @@ import { termsPage } from './terms.ts';
 import { groupPage } from './grupo.ts';
 import { evseBody, mainPhotoBody, searchBody, stationBody } from './bodies.ts';
 import { creditPage, getCredit, listSitemapPhotos } from './photopage.ts';
-import { PROMOTE_ACTION, lostHtml, promoteMain } from './mains.ts';
+import { FILL_ACTION, PROMOTE_ACTION, fillMissing, lostHtml, promoteMain } from './mains.ts';
 import { changesHtml } from './locationchanges.ts';
 import {
   COMMENT_DECIDE, COMMENT_DELETE, COMMENT_REPORT, COMMENT_SUBMIT, STATION_COMMENTS, commentsAdminHtml, commentsBody, commentsSection,
@@ -530,6 +530,7 @@ export default {
     if (request.method === 'POST' && pathname === '/report') return submitTakedown(request, env);
     if (request.method === 'POST' && pathname === TAKEDOWN_DECIDE) return decideTakedown(request, env);
     if (request.method === 'POST' && pathname === PROMOTE_ACTION) return promoteMain(request, env);
+    if (request.method === 'POST' && pathname === FILL_ACTION) return fillMissing(request, env);
     if (request.method === 'POST' && pathname === DISSOLVED_ACTION) return moveDissolved(request, env);
     if (request.method === 'POST' && pathname === REDRAWN_ACTION) return confirmRedrawn(request, env);
     if (request.method === 'POST' && pathname === COMMENT_SUBMIT) return submitComment(request, env);

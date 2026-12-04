@@ -176,7 +176,7 @@ export function stationSummary(body) {
  */
 export function locationSummary(body) {
   const part = (/** @type {string} */ p) => (p === 'entrance' || p === 'signs' ? p : 'overview');
-  const has = new Set(body.photos.map((p) => part(p.part)));
+  const has = new Set(/** @type {string[]} */ (body.photos.map((p) => part(p.part))));
   if (body.photo) has.add('overview');
   const areas = body.level === 'hub' ? body.stationAreas.filter((a) => a.stations.length) : [];
   const inArea = new Set(areas.flatMap((a) => a.stations));

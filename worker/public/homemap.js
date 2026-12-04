@@ -222,7 +222,7 @@ export function showSite(id, { center = false } = {}) {
   if (center && site) map?.jumpTo({ center: [site[2], site[1]], zoom: Math.max(map.getZoom(), 15) });
   const location = isLocationSite(id);
   const kicker = h('p', { class: 'panel-kicker' }, location ? '' : t.station);
-  const title = h('h3', { tabindex: '-1', lang: ptLang }, site?.[5] ?? (location ? t.unnamedLocation : t.unnamedStation));
+  const title = h('h3', { tabindex: '-1', lang: site?.[5] ? ptLang : null }, site?.[5] ?? (location ? t.unnamedLocation : t.unnamedStation));
   const code = h('span', { class: 'mono' }, id);
   const body = h('div', { class: 'panel-body' }, h('p', {}, t.panelLoading));
   panel.replaceChildren(
@@ -257,7 +257,10 @@ async function fillPanel(id, parts, turn) {
     if (turn !== asked) return;
     const level = data.level === 'hub' ? t.hub : t.area;
     parts.kicker.textContent = (location ? [level, data.municipality] : [t.station, data.operator?.name, data.municipality]).filter(Boolean).join(' · ');
-    if (data.name) parts.title.textContent = data.name;
+    if (data.name) {
+      parts.title.textContent = data.name;
+      if (ptLang) parts.title.lang = ptLang;
+    }
     parts.code.textContent = data.id;
     parts.body.replaceChildren(...(location ? locationParts(data) : stationParts(data)).filter(Boolean));
   } catch (error) {

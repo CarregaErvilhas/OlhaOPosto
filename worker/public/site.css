@@ -734,6 +734,8 @@ ul.uploads > .queue-item { list-style: none; }
 .map-box .map-canvas { position: absolute; inset: 0; }
 .map-state { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; text-align: center; }
 .map-state[hidden], .map-load[hidden], .map-default[hidden] { display: none; }
+/* The basemap is light in both themes and may draw behind the message. */
+.map-msg { margin: 0; padding: 6px 12px; background: var(--surface); border-radius: 8px; }
 /* MapLibre's own sheet loads later: these must outweigh it. */
 .map-box .maplibregl-ctrl-group button { width: 44px; height: 44px; }
 .map-box .maplibregl-ctrl-attrib a { color: var(--pin-ink); }

@@ -161,9 +161,11 @@ export async function listActiveLocations(env: Env): Promise<{ id: string; lastm
   return results;
 }
 
-// The station has a published main photo: its static link answers 200.
-const HAS_MAIN = `EXISTS (SELECT 1 FROM selections sel JOIN photos ph ON ph.id = sel.photo_id
-   WHERE sel.target = s.id AND sel.published_at IS NOT NULL AND sel.lost_at IS NULL AND ph.status = 'published')`;
+// `target` (a column with a station or location id) has a published main
+// photo: its static link answers 200.
+export const hasMainOf = (target: string) => `EXISTS (SELECT 1 FROM selections sel JOIN photos ph ON ph.id = sel.photo_id
+   WHERE sel.target = ${target} AND sel.published_at IS NOT NULL AND sel.lost_at IS NULL AND ph.status = 'published')`;
+const HAS_MAIN = hasMainOf('s.id');
 
 // The extra WHERE terms of a station query on `stations s`, with their binds
 // in order. Always starts with AND, so it follows a status test.

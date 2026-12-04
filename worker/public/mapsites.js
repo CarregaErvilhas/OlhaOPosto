@@ -2,7 +2,16 @@
 // GET /api/v1/sites is, what each mode paints, and what the side panel says of
 // a station or a location. Apart, so the tests read them without a browser.
 
+import { parseCoords } from './coords.js';
+
 /** @typedef {[id: string, lat: number, lon: number, stations: number, photo: 0 | 1, name: string | null]} Site */
+
+/** The country with its islands: the map does not leave it. */
+export const LIMITS = [[-34, 28], [-3.5, 44.5]];
+/** The zoom of one place: coordinates typed, one result, a station opened. */
+export const NEAR_ZOOM = 15;
+/** The most results the home search asks for, and lists beside the map. */
+export const LISTED = 20;
 
 /** From this zoom the points take their full shapes; below it, small dots. */
 export const FULL_Z = 10.5;
@@ -243,3 +252,76 @@ export function locationSummary(body) {
     outside: areas.length ? body.stations.filter((s) => !inArea.has(s.id)).map((s) => s.id) : [],
   };
 }
+
+export const withinLimits = (/** @type {{ lat: number, lon: number }} */ { lat, lon }) =>
+  lon >= LIMITS[0][0] && lon <= LIMITS[1][0] && lat >= LIMITS[0][1] && lat <= LIMITS[1][1];
+
+/**
+ * What the home page search does with what was typed: coordinates are read
+ * here; words go to the stations search, and those without a space may be a
+ * socket's code too.
+ * @param {string} input
+ * @returns {{ kind: 'coords', lat: number, lon: number, inside: boolean } | { kind: 'words', q: string, code: boolean }}
+ */
+export function readQuery(input) {
+  const q = input.trim();
+  const xy = parseCoords(q);
+  if (xy) return { kind: 'coords', ...xy, inside: withinLimits(xy) };
+  return { kind: 'words', q, code: !/\s/.test(q) };
+}
+
+/** The heading of a list of results: a full one may not be all of them.
+ * @param {{ found: readonly string[], foundTop: string }} t
+ * @param {number} n */
+export const foundText = (t, n) => (n >= LISTED ? fill(t.foundTop, { n }) : plural(t.found, n));
+
+/** The id of the only result, when it is what was typed (in any case). */
+export const exactStation = (/** @type {{ id: string }[]} */ results, /** @type {string} */ q) =>
+  (results.length === 1 && results[0].id.toUpperCase() === q.trim().toUpperCase() ? results[0].id : null);
+
+/**
+ * The stations of GET /api/v1/evses/{evse}, as search results: one, or each
+ * candidate's when the code repeats (300).
+ * @param {{ station?: any, candidates?: { station: any }[] }} body
+ */
+export function evseStations(body) {
+  const found = new Map((body.candidates ?? [body]).map(({ station: s }) =>
+    [s.id, { id: s.id, name: s.name, operator: s.operator }]));
+  return [...found.values()];
+}
+
+/** A result with where GET /api/v1/stations/{id} says it is.
+ * @template {object} R
+ * @param {R} row
+ * @param {{ municipality: string | null, lat: number, lon: number }} station */
+export const placed = (row, { municipality, lat, lon }) => ({ ...row, municipality, lat, lon });
+
+/**
+ * The box around the results, as MapLibre takes it ([[west, south], [east,
+ * north]]), or null when none has coordinates.
+ * @param {{ lat?: number | null, lon?: number | null }[]} points
+ */
+export function fitBox(points) {
+  const at = points.filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon));
+  if (!at.length) return null;
+  const lats = at.map((p) => Number(p.lat));
+  const lons = at.map((p) => Number(p.lon));
+  return [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]];
+}
+
+/** A place's box (public/nominatim.js) as MapLibre takes it. */
+export const placeBox = (/** @type {import('./nominatim.js').Box} */ b) => [[b.west, b.south], [b.east, b.north]];
+
+// What the side column shows over the recent photos (an empty trail): at most
+// the outcome of a search (results or a note), and a site over it. «Back» and
+// Escape take one off.
+/** @typedef {{ kind: string, busy?: boolean }} View */
+
+/** A site over the search's outcome, in place of any other site. A search
+ * still under way is given up.
+ * @template {View} V
+ * @param {V[]} trail
+ * @param {V} site */
+export const openSite = (trail, site) => [...trail.filter((v) => v.kind !== 'site' && !v.busy), site];
+/** @template {View} V @param {V[]} trail */
+export const goBack = (trail) => trail.slice(0, -1);

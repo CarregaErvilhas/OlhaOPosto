@@ -2,17 +2,19 @@
 // the strings public/homemap.js reads from the page, so the script holds no
 // translations and the page works without it (search and recent photos).
 import { locationPath } from './locations.ts';
-import { esc, photoPath, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
+import { esc, photoPath, searchPath, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
 
 // Our own basemap on R2, the one the postos site uses: current.json names the
 // dated .pmtiles file; the glyphs and sprites live next to it.
 export const MAPTILES = 'https://maptiles.ocarroeletrico.com';
+// The search, when no station matches (public/nominatim.js).
+export const NOMINATIM = 'https://nominatim.openstreetmap.org';
 
-// The home page's CSP, from the page's usual one: the basemap is fetched
-// (connect-src), MapLibre's worker is a file of ours (worker-src) and its
+// The home page's CSP, from the page's usual one: the basemap is fetched and
+// Nominatim asked (connect-src), MapLibre's worker is a file of ours (worker-src) and its
 // stylesheet draws the control icons as data: images (img-src).
 export const homeCsp = (base: string) => base
-  .replace("connect-src 'self'", `connect-src 'self' ${MAPTILES}`)
+  .replace("connect-src 'self'", `connect-src 'self' ${MAPTILES} ${NOMINATIM}`)
   .replace('https://pictures.ocarroeletrico.com;', 'https://pictures.ocarroeletrico.com data:;')
   .replace("manifest-src 'self';", "manifest-src 'self'; worker-src 'self';");
 
@@ -44,6 +46,10 @@ const S = {
     send: 'Enviar', sendTo: 'Enviar foto: {name}', seeStations: 'Ver postos',
     sendFirst: 'Enviar a primeira foto', sendMore: 'Enviar mais fotos', sendLocation: 'Enviar foto do local',
     viewStation: 'Ver o posto', viewLocation: 'Ver a página do local', viewPano: 'Ver no Panoramax',
+    onMap: 'No mapa', backResults: '← Resultados', searching: 'A procurar…', found: ['1 posto encontrado', '{n} postos encontrados'],
+    allResults: 'Ver todos na pesquisa', openSearch: 'Abrir a pesquisa', outsideMap: 'Essas coordenadas ficam fora do mapa, que só mostra Portugal.',
+    placeShown: 'Nenhum posto encontrado; mostramos o sítio: {name}', nothing: 'Nenhum posto nem sítio encontrado.',
+    placeFailed: 'Nenhum posto encontrado, e não foi possível procurar o sítio.',
   },
   en: {
     title: 'Photo map',
@@ -71,13 +77,17 @@ const S = {
     send: 'Send', sendTo: 'Send a photo: {name}', seeStations: 'See stations',
     sendFirst: 'Send the first photo', sendMore: 'Send more photos', sendLocation: 'Send a photo of the location',
     viewStation: 'See the station', viewLocation: 'See the location page', viewPano: 'See on Panoramax',
+    onMap: 'On the map', backResults: '← Results', searching: 'Searching…', found: ['1 station found', '{n} stations found'],
+    allResults: 'See all in the search', openSearch: 'Open the search', outsideMap: 'Those coordinates are outside the map, which only shows Portugal.',
+    placeShown: 'No station found; showing the place: {name}', nothing: 'No station or place found.',
+    placeFailed: 'No station found, and the place could not be looked up.',
   },
 } as const;
 
 export const mapConfig = (lang: Lang) => ({
   lang,
   tiles: MAPTILES,
-  paths: { station: stationPath(lang, ''), location: locationPath(lang, ''), photo: photoPath(lang, ''), upload: uploadPath(lang) },
+  paths: { station: stationPath(lang, ''), location: locationPath(lang, ''), photo: photoPath(lang, ''), upload: uploadPath(lang), search: searchPath(lang) },
   t: S[lang],
 });
 

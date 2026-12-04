@@ -778,3 +778,12 @@ ul.uploads > .queue-item { list-style: none; }
 .panel-rows li { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
 .panel-rows a, .panel-links a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; font-weight: 600; }
 .panel-links { display: flex; flex-wrap: wrap; column-gap: 16px; font-size: 0.875rem; }
+.recent .on-map { margin-top: 8px; }
+.map-results { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.map-results li { border-bottom: 1px solid var(--line); }
+.map-result {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; min-height: 44px; padding: 10px 0; font: inherit;
+  text-align: start; overflow-wrap: anywhere; color: var(--text); background: none; border: 0; cursor: pointer;
+}
+.map-result:hover { background: var(--accent-soft); }
+.map-result .mono { font-size: 0.8125rem; }

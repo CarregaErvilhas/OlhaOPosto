@@ -4,11 +4,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  FULL_Z, SQUARE, SQUARE_BUFFER, byPhoto, circlePaint, isLocationSite, layerFilter, locationSummary, nearest, pins,
-  plural, readContrast, readFilter, readSites, ringRadius, shownPhoto, siteFeatures, squareImage, squareLayout, stationSummary,
-  withinView,
+  FULL_Z, SQUARE, SQUARE_BUFFER, byPhoto, circlePaint, evseStations, exactStation, fitBox, goBack, isLocationSite,
+  layerFilter, locationSummary, nearest, openSite, pins, placeBox, plural, readContrast, readFilter, readQuery, readSites,
+  ringRadius, shownPhoto, siteFeatures, squareImage, squareLayout, stationSummary, withinView,
 } from '../public/mapsites.js';
-import { MAPTILES, mapConfig } from '../src/homemap.ts';
+import { findPlace, readPlace } from '../public/nominatim.js';
+import { MAPTILES, NOMINATIM, mapConfig } from '../src/homemap.ts';
 import worker from '../src/index.ts';
 import { homePage } from '../src/pages.ts';
 import { d1 } from './d1.ts';
@@ -31,17 +32,19 @@ test('home page: the map, its filter, contrast toggle, legend and strings, in bo
     const config = configOf(page);
     assert.deepEqual(config, mapConfig(lang));
     assert.deepEqual([config.paths.upload, config.paths.station, config.paths.location], [upload, station, location]);
+    assert.equal(config.paths.search, lang === 'pt' ? '/pesquisa' : '/en/search');
     // The search works without the map, and comes first.
     assert.ok(page.indexOf('role="search"') < page.indexOf('id="mapa"'));
   }
   assert.deepEqual(Object.keys(mapConfig('pt').t), Object.keys(mapConfig('en').t));
 });
 
-test('home page CSP: the basemap host and our own worker, only there', async () => {
+test('home page CSP: the basemap host, Nominatim and our own worker, only there', async () => {
   for (const path of ['/', '/en/']) {
     const csp = (await get(path)).headers.get('content-security-policy')!;
     const rule = (name: string) => csp.split('; ').find((r) => r.startsWith(`${name} `)) ?? '';
-    assert.equal(rule('connect-src'), `connect-src 'self' ${MAPTILES}`);
+    assert.equal(rule('connect-src'), `connect-src 'self' ${MAPTILES} ${NOMINATIM}`);
+    assert.equal(NOMINATIM, 'https://nominatim.openstreetmap.org');
     assert.equal(rule('worker-src'), "worker-src 'self'");
     assert.equal(rule('img-src'), "img-src 'self' https://pictures.ocarroeletrico.com data:");
     assert.equal(rule('script-src'), "script-src 'self'");
@@ -178,4 +181,60 @@ test('map start: bounded by an unbroken interval in view', async (t) => {
   assert.ok(!b.failed);
   await passes(1);
   assert.ok(b.failed);
+});
+
+test('home search: what was typed', () => {
+  assert.deepEqual(readQuery(' 38.72, -9.14 '), { kind: 'coords', lat: 38.72, lon: -9.14, inside: true });
+  // The islands are on the map; Paris is not.
+  const inside = (q: string) => (readQuery(q) as { inside: boolean }).inside;
+  assert.deepEqual(['32.65, -16.91', '39.45, -31.13', '48.85, 2.35', '-9.14, 38.72'].map(inside), [true, true, false, false]);
+  assert.deepEqual(readQuery(' PT*KLS*E281*1 '), { kind: 'words', q: 'PT*KLS*E281*1', code: true });
+  assert.deepEqual(readQuery('Rua Augusta'), { kind: 'words', q: 'Rua Augusta', code: false });
+});
+
+test('home search: the exact station, a socket’s stations and the box to fit', () => {
+  const one = [{ id: 'KLS-LSB-01565' }];
+  assert.equal(exactStation(one, ' kls-lsb-01565 '), 'KLS-LSB-01565');
+  assert.equal(exactStation(one, 'LSB-01565'), null);
+  assert.equal(exactStation([...one, { id: 'X' }], 'KLS-LSB-01565'), null);
+  const station = (id: string) => ({ station: { id, name: 'n', operator: { id: 'KLS', name: 'K' } } });
+  assert.deepEqual(evseStations(station('A')), [{ id: 'A', name: 'n', operator: { id: 'KLS', name: 'K' } }]);
+  assert.deepEqual(evseStations({ candidates: ['A', 'A', 'B'].map(station) }).map((s) => s.id), ['A', 'B']);
+  assert.deepEqual(fitBox([{ lat: 41, lon: -8 }, { lat: 38, lon: -9 }, { lat: null, lon: null }, {}]), [[-9, 38], [-8, 41]]);
+  assert.equal(fitBox([{}]), null);
+});
+
+test('home search: a site over the results, and back one level at a time', () => {
+  const results = { kind: 'results' };
+  const site = (id: string) => ({ kind: 'site', id });
+  const open = openSite([results], site('A'));
+  assert.deepEqual(open, [results, site('A')]);
+  assert.deepEqual(openSite(open, site('B')), [results, site('B')]);
+  assert.deepEqual(goBack(open), [results]);
+  assert.deepEqual(goBack(goBack(open)), []);
+  // A site opened while a search is under way gives the search up.
+  assert.deepEqual(openSite<{ kind: string; id?: string; busy?: boolean }>([{ kind: 'note', busy: true }], site('A')), [site('A')]);
+});
+
+test('Nominatim: only text, in Portugal, a second apart, and never for a search already replaced', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000 });
+  const asked: URL[] = [];
+  const hit = { lat: '38.7', lon: '-9.1', display_name: 'Lisboa', boundingbox: ['38.6', '38.8', '-9.3', '-9.0'] };
+  const get = async (url: string) => {
+    asked.push(new URL(url));
+    return { ok: true, status: 200, json: async () => [hit] };
+  };
+  const find = (q: string, current = true) => findPlace(q, { lang: 'pt', current: () => current, get });
+  assert.equal(await find('38 1000'), null);
+  assert.equal(asked.length, 0);
+  const place = await find('Lisboa');
+  assert.deepEqual(place, readPlace(hit));
+  assert.deepEqual(placeBox(place!.bbox!), [[-9.3, 38.6], [-9.0, 38.8]]);
+  assert.deepEqual([asked[0].origin, asked[0].searchParams.get('countrycodes'), asked[0].searchParams.get('q')], [NOMINATIM, 'pt', 'Lisboa']);
+  const replaced = find('Porto', false);
+  await new Promise(setImmediate);
+  t.mock.timers.tick(1100);
+  assert.equal(await replaced, undefined);
+  assert.equal(asked.length, 1);
+  assert.equal(readPlace(undefined), null);
 });

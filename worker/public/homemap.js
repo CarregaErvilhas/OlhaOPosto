@@ -1,18 +1,17 @@
 // The map of the home page (src/homemap.ts writes its markup and strings).
 // Nothing here loads before the page's own load event, and MapLibre, the
 // basemap style and the PMTiles reader come from public/vendor/ (copied from
-// node_modules, scripts/vendor.ts). The basemap is ours, on maptiles; nothing
-// talks to a third party.
+// node_modules, scripts/vendor.ts). The basemap is ours, on maptiles; the only
+// third party is Nominatim, asked when a search matches no station.
 import {
-  FULL_Z, circlePaint, fill, isLocationSite, layerFilter, locationSummary, nearest, pins, plural, readContrast,
-  readFilter, readSites, ringRadius, shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary,
-  withinView,
+  FULL_Z, LIMITS, NEAR_ZOOM, circlePaint, evseStations, exactStation, fill, fitBox, goBack, isLocationSite, layerFilter,
+  locationSummary, nearest, openSite, pins, placeBox, plural, readContrast, readFilter, readQuery, readSites, ringRadius,
+  shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary, withinView,
 } from './mapsites.js';
+import { findPlace } from './nominatim.js';
 
 const VENDOR = new URL('./vendor/', import.meta.url).href;
 const MAINLAND = [[-9.6, 36.9], [-6.15, 42.2]];
-// The country with its islands.
-const LIMITS = [[-34, 28], [-3.5, 44.5]];
 const LAYERS = ['site-dots', 'site-stations', 'site-locations'];
 // How long a new map may take to be ready for the sites, with the page in view.
 const READY_MS = 30_000;
@@ -37,10 +36,19 @@ const store = {
 let filter = readFilter(store.get('oop-map-filter'));
 let contrast = readContrast(store.get('oop-map-contrast'), matchMedia('(prefers-contrast: more)').matches);
 let map = null;
+/** @type {'idle' | 'loading' | 'ready' | 'failed'} */
+let mapState = 'idle';
 /** @type {Map<string, import('./mapsites.js').Site>} */
 let sites = new Map();
-let chosen = null;
+/** The views over the recent photos (openSite, mapsites.js).
+ * @type {any[]} */
+let trail = [];
+/** A search typed while the map was still loading. */
+let queued = null;
+// Counts what the side column was asked to show: a late answer says nothing.
 let asked = 0;
+const top = () => trail.at(-1) ?? null;
+const openedSite = () => (top()?.kind === 'site' ? top() : null);
 
 function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
@@ -77,7 +85,9 @@ function applyContrast() {
 
 function drawRing() {
   if (!map?.getSource('chosen')) return;
-  const site = chosen ? sites.get(chosen) : null;
+  const open = openedSite();
+  // A station inside a location has no point of its own: the location's.
+  const site = open ? sites.get(open.id) ?? sites.get(open.within) : null;
   map.setPaintProperty('ring-outer', 'circle-stroke-color', contrast ? '#000000' : '#1F3650');
   map.getSource('chosen').setData(siteFeatures(site ? [site] : []));
   if (!site) return;
@@ -121,8 +131,23 @@ async function libraries() {
 // sites changes nothing on the page after that (the retry button stays).
 let loading = 0;
 
+/** The map will not come: a search that waited for it goes to its page. */
+function giveUp() {
+  mapState = 'failed';
+  if (queued !== null) leave(queued);
+}
+
+/** Goes to the search page, leaving nothing under way behind. */
+function leave(q) {
+  queued = null;
+  trail = [];
+  render();
+  location.assign(searchPage(q));
+}
+
 async function load() {
   const turn = ++loading;
+  mapState = 'loading';
   state(t.loading, null);
   try {
     const [libs, list] = await Promise.all([libraries(), readSites({
@@ -131,7 +156,10 @@ async function load() {
       live: () => turn === loading,
       preparing: () => state(t.preparing, null),
     })]);
-    if (!list) return state(t.preparing, t.retry);
+    if (!list) {
+      state(t.preparing, t.retry);
+      return giveUp();
+    }
     sites = new Map(list.map((s) => [s[0], s]));
     await draw(libs, list);
   } catch (error) {
@@ -140,6 +168,7 @@ async function load() {
     map?.remove();
     map = null;
     state(t.failed, t.retry);
+    giveUp();
   }
 }
 
@@ -200,6 +229,11 @@ function draw({ maplibregl, bm, url }, list) {
     applyFilter();
     applyContrast();
     state(null);
+    mapState = 'ready';
+    centre();
+    const q = queued;
+    queued = null;
+    if (q !== null) search(q);
   };
   // A map that never gets this far (or fails here) ends in load()'s catch,
   // which removes it and offers to try again.
@@ -224,40 +258,176 @@ function draw({ maplibregl, bm, url }, list) {
   return withinView(ready, READY_MS, document);
 }
 
-/** Opens a site beside the map; `center` also takes the map there. */
-export function showSite(id, { center = false } = {}) {
-  chosen = id;
+const showMap = () => $('.map-box').scrollIntoView({ block: 'nearest' });
+
+/** Takes the map to the open site when asked to, once it can: when the map is
+ * ready and where the site is is known. */
+function centre() {
+  const open = openedSite();
+  if (!open?.center || mapState !== 'ready') return;
+  const site = sites.get(open.id);
+  const at = site ? [site[2], site[1]] : open.at;
+  if (!at) return;
+  open.center = false;
+  map.jumpTo({ center: at, zoom: Math.max(map.getZoom(), NEAR_ZOOM) });
+}
+
+/** Opens a site beside the map; `center` also takes the map there, and asks
+ * for the map when it is not there. `opener` gets the focus back. */
+export function showSite(id, { center = false, opener = null } = {}) {
+  queued = null;
+  trail = openSite(trail, { kind: 'site', id, center, opener, within: null, at: null });
+  if (center && (mapState === 'idle' || mapState === 'failed')) load();
+  render();
   drawRing();
+  centre();
+  const title = panel.querySelector('h3');
+  title.focus({ preventScroll: true });
+  if (center) showMap();
+  else panel.scrollIntoView({ block: 'nearest' });
+}
+
+const head = (kicker, title, code) => h('div', { class: 'panel-head' },
+  h('div', {}, kicker, title, code),
+  h('button', { type: 'button', class: 'panel-back', onClick: back }, trail.length > 1 ? t.backResults : t.back));
+
+function siteView({ id }) {
   const site = sites.get(id);
-  if (center && site) map?.jumpTo({ center: [site[2], site[1]], zoom: Math.max(map.getZoom(), 15) });
   const location = isLocationSite(id);
   const kicker = h('p', { class: 'panel-kicker' }, location ? '' : t.station);
   const title = h('h3', { tabindex: '-1', lang: site?.[5] ? ptLang : null }, site?.[5] ?? (location ? t.unnamedLocation : t.unnamedStation));
   const code = h('span', { class: 'mono' }, id);
   const body = h('div', { class: 'panel-body' }, h('p', {}, t.panelLoading));
-  panel.replaceChildren(
-    h('div', { class: 'panel-head' },
-      h('div', {}, kicker, title, code),
-      h('button', { type: 'button', class: 'panel-back', onClick: closeSite }, t.back)),
-    body,
-  );
-  recent.hidden = true;
-  title.focus({ preventScroll: true });
-  panel.scrollIntoView({ block: 'nearest' });
-  fillPanel(id, { kicker, title, code, body }, ++asked);
+  panel.replaceChildren(head(kicker, title, code), body);
+  fillPanel(top(), { kicker, title, code, body }, asked);
 }
 
-function closeSite() {
-  chosen = null;
+const searchPage = (q) => `${cfg.paths.search}?q=${encodeURIComponent(q)}`;
+const searchLink = (q, text) => h('div', { class: 'panel-links' }, h('a', { href: searchPage(q) }, text));
+
+/** What a search found: the stations listed, or a line about the place. */
+function searchView({ q, text, rows }) {
+  const title = h('h3', { tabindex: '-1' }, text);
+  const row = (r) => {
+    const button = h('button', { type: 'button', class: 'map-result', 'data-id': r.id, onClick: () => showSite(r.id, { center: true }) },
+      h('strong', { lang: r.name ? ptLang : null }, r.name ?? t.unnamedStation),
+      h('span', { class: 'panel-kicker', lang: ptLang }, [r.operator?.name, r.municipality].filter(Boolean).join(' · ')),
+      h('span', { class: 'mono' }, r.id));
+    return h('li', {}, button);
+  };
+  panel.replaceChildren(...[
+    head(null, title, null),
+    rows ? h('ul', { class: 'map-results', role: 'list' }, ...rows.map(row)) : null,
+    searchLink(q, rows ? t.allResults : t.openSearch),
+  ].filter(Boolean));
+}
+
+function render() {
   asked++;
-  drawRing();
-  const inside = panel.contains(document.activeElement);
-  panel.replaceChildren();
-  recent.hidden = false;
-  if (inside) map?.getCanvas().focus({ preventScroll: true });
+  const view = top();
+  recent.hidden = view !== null;
+  if (!view) panel.replaceChildren();
+  else if (view.kind === 'site') siteView(view);
+  else searchView(view);
 }
 
-async function fillPanel(id, parts, turn) {
+/** One level back: from a site to the search's outcome, from that to the recent
+ * photos. Gives up a search still under way. */
+function back() {
+  if (!trail.length) return;
+  queued = null;
+  const closed = top();
+  const inside = panel.contains(document.activeElement);
+  trail = goBack(trail);
+  render();
+  drawRing();
+  if (!inside) return;
+  const from = top()
+    ? panel.querySelector(`[data-id="${CSS.escape(closed.id ?? '')}"]`) ?? panel.querySelector('h3')
+    : closed.opener?.isConnected ? closed.opener : map?.getCanvas();
+  from?.focus({ preventScroll: true });
+}
+
+/** Shows what a search found in place of whatever was open. */
+function outcome(view) {
+  trail = [view];
+  render();
+  drawRing();
+  if (view.busy) return;
+  panel.querySelector('h3').focus({ preventScroll: true });
+  showMap();
+}
+
+function listStations(q, rows) {
+  const box = fitBox(rows);
+  if (box) map.fitBounds(box, { padding: 40, maxZoom: NEAR_ZOOM, animate: false });
+  outcome({ kind: 'results', q, rows, text: plural(t.found, rows.length) });
+}
+
+/** The home page search on the map: coordinates, then our stations, a
+ * socket's code, and only then a place of that name (Nominatim). */
+async function search(input) {
+  const read = readQuery(input);
+  const note = (text) => outcome({ kind: 'note', q: input, text });
+  if (read.kind === 'coords') {
+    if (!read.inside) return note(t.outsideMap);
+    trail = [];
+    render();
+    drawRing();
+    map.jumpTo({ center: [read.lon, read.lat], zoom: NEAR_ZOOM });
+    map.getCanvas().focus({ preventScroll: true });
+    return showMap();
+  }
+  const { q, code } = read;
+  outcome({ kind: 'note', q, text: t.searching, busy: true });
+  const turn = asked;
+  const get = (path) => fetch(path, { signal: AbortSignal.timeout(FETCH_MS) });
+  try {
+    const res = await get(`/api/v1/stations?q=${encodeURIComponent(q)}`);
+    if (!res.ok) throw new Error('search ' + res.status);
+    const { results } = await res.json();
+    if (turn !== asked) return;
+    const exact = exactStation(results, q);
+    if (exact) {
+      trail = [];
+      return showSite(exact, { center: true });
+    }
+    if (results.length) return listStations(q, results);
+    if (code) {
+      const evse = await get(`/api/v1/evses/${encodeURIComponent(q)}`);
+      // 300: the same code on several sockets.
+      if (evse.status === 200 || evse.status === 300) {
+        const found = evseStations(await evse.json());
+        if (turn !== asked) return;
+        if (found.length > 1) return listStations(q, found);
+        trail = [];
+        return showSite(found[0].id, { center: true });
+      }
+      if (evse.status !== 404) throw new Error('evse ' + evse.status);
+      if (turn !== asked) return;
+    }
+  } catch (error) {
+    // Our own search failed: its page says what it can.
+    if (turn !== asked) return;
+    console.error(error);
+    return leave(q);
+  }
+  try {
+    const place = await findPlace(q, { lang: cfg.lang, current: () => turn === asked });
+    if (place === undefined || turn !== asked) return;
+    if (!place) return note(t.nothing);
+    if (place.bbox) map.fitBounds(placeBox(place.bbox), { padding: 24, maxZoom: 17, animate: false });
+    else map.jumpTo({ center: [place.lon, place.lat], zoom: NEAR_ZOOM });
+    note(fill(t.placeShown, { name: place.name }));
+  } catch (error) {
+    if (turn !== asked) return;
+    console.error(error);
+    note(t.placeFailed);
+  }
+}
+
+async function fillPanel(view, parts, turn) {
+  const { id } = view;
   const location = isLocationSite(id);
   const page = (location ? cfg.paths.location : cfg.paths.station) + encodeURIComponent(id);
   try {
@@ -265,6 +435,12 @@ async function fillPanel(id, parts, turn) {
     if (!res.ok) throw new Error('site ' + res.status);
     const data = await res.json();
     if (turn !== asked) return;
+    if (!location) {
+      view.within = data.location?.id ?? null;
+      view.at = Number.isFinite(data.lat) && Number.isFinite(data.lon) ? [data.lon, data.lat] : null;
+      drawRing();
+      centre();
+    }
     const level = data.level === 'hub' ? t.hub : t.area;
     parts.kicker.textContent = (location ? [level, data.municipality] : [t.station, data.operator?.name, data.municipality]).filter(Boolean).join(' · ');
     if (data.name) {
@@ -278,7 +454,7 @@ async function fillPanel(id, parts, turn) {
     console.error(error);
     parts.body.replaceChildren(
       h('p', {}, t.panelFailed),
-      h('button', { type: 'button', class: 'button', onClick: () => showSite(id) }, t.retry),
+      h('button', { type: 'button', class: 'button', onClick: () => showSite(id, { center: view.center, opener: view.opener }) }, t.retry),
       h('div', { class: 'panel-links' }, h('a', { href: page }, location ? t.viewLocation : t.viewStation)),
     );
   }
@@ -351,7 +527,12 @@ contrastButton.addEventListener('click', () => {
   store.set('oop-map-contrast', contrast ? '1' : '0');
   applyContrast();
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && chosen) closeSite(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.defaultPrevented || !trail.length) return;
+  // In a filled search field, Escape empties it.
+  if (e.target instanceof HTMLInputElement && e.target.value) return;
+  back();
+});
 loadButton.addEventListener('click', load);
 applyFilter();
 applyContrast();
@@ -359,10 +540,40 @@ applyContrast();
 // After the page itself: the search and the recent photos never wait for the
 // map. With data saver on, only when asked.
 function start() {
+  if (mapState !== 'idle') return;
   if (navigator.connection?.saveData) state(t.saveData, t.show);
   else load();
 }
+
+// With the map there, or on its way, the page's search moves it; otherwise the
+// form goes to the search page as it always does.
+function searchOnMap() {
+  const form = document.querySelector('form[role="search"]');
+  form.addEventListener('submit', (e) => {
+    if (mapState !== 'loading' && mapState !== 'ready') return;
+    e.preventDefault();
+    const q = form.elements.q.value.trim();
+    if (mapState === 'ready') return search(q);
+    outcome({ kind: 'note', q, text: t.searching, busy: true });
+    queued = q;
+    showMap();
+  });
+}
+
+/** «No mapa» on each of the recent photos, only where there is a map. */
+function recentButtons() {
+  for (const item of recent.querySelectorAll('.recent > ul > li')) {
+    const id = item.querySelector('a.mono')?.textContent;
+    if (!id) continue;
+    const button = h('button', { type: 'button', class: 'panel-back on-map', 'aria-label': `${t.onMap}: ${id}` }, t.onMap);
+    button.addEventListener('click', () => showSite(id, { center: true, opener: button }));
+    item.append(button);
+  }
+}
+
 if (matchMedia('(scripting: enabled)').matches) {
+  searchOnMap();
+  recentButtons();
   if (document.readyState === 'complete') start();
   else addEventListener('load', start, { once: true });
 }

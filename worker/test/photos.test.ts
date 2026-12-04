@@ -351,3 +351,26 @@ test('submitPhoto: an API token uploads without Turnstile or an origin, with the
   assert.deepEqual((await run(await fakes(), upload({ token: 'oop_abc', turnstile: null, full: jpeg(2048, 1536, EXIF) }))).body, { error: 'bad_photo' });
   assert.deepEqual((await run(await fakes(), upload({ token: 'not-ours', turnstile: null }))).body, { error: 'sign_in_required' });
 });
+
+test('submitPhoto: a location photo is taken at a station inside it, the hub or its station area', async () => {
+  const send = async (location: string) => {
+    const f = await fakes();
+    f.db.sql.exec(`
+      INSERT INTO locations (id, level, lat, lon, stalls, status, updated_at) VALUES ('HUB-w100', 'hub', 38.78, -9.22, 0, 'active', 'x');
+      INSERT INTO locations (id, level, hub_id, lat, lon, stalls, status, updated_at) VALUES
+        ('EST-w200', 'estacao', 'HUB-w100', 38.78, -9.22, 0, 'active', 'x'),
+        ('EST-w300', 'estacao', 'HUB-w100', 38.78, -9.22, 0, 'active', 'x');
+      UPDATE stations SET location_id = 'HUB-w100', area_id = 'EST-w200' WHERE id = 'EZC-AMD-00051';`);
+    const res = await run(f, upload({ meta: { ...goodMeta, target: 'EZC-AMD-00051', location, part: 'entrance' } }));
+    return { ...res, row: f.rows().get(res.body.id as string) };
+  };
+  for (const id of ['HUB-w100', 'EST-w200']) {
+    const ok = await send(id);
+    assert.equal(ok.status, 201, id);
+    assert.equal(ok.row!.location_id, id);
+  }
+  // Another area of the same hub, an unknown id and a malformed one.
+  for (const id of ['EST-w300', 'HUB-w999', 'HUB-x1']) {
+    assert.deepEqual((await send(id)).body, { error: 'bad_target' }, id);
+  }
+});

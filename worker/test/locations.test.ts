@@ -11,6 +11,7 @@ import worker from '../src/index.ts';
 import { CHANGES_SQL } from '../src/locationchanges.ts';
 import { REDRAWN_SQL, confirmRedrawn } from '../src/locationaliases.ts';
 import { forgetPhoto, photoUrls, placeMemoUrls, placeUrls, placesOfPhoto } from '../src/placecache.ts';
+import { locationPreset, offeredLocation } from '../public/codes.js';
 import { d1 } from './d1.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
@@ -386,4 +387,50 @@ test('forgetPhoto purges the places, the export and /api/v1/main-photos in one r
   // An approval leaves the sitemap to its daily copy: each new one reads tens
   // of thousands of rows (src/placecache.ts).
   assert.ok(!purges[0].includes(`${SITE}/sitemap.xml`));
+});
+
+test('the location page sends to the upload page with that exact location', async () => {
+  const db = world();
+  importInto(db);
+  const hubPage = await (await get(db, '/locais/HUB-w100')).text();
+  assert.match(hubPage, /<a href="\/enviar\?local=HUB-w100">Enviar uma foto do local<\/a>/);
+  assert.match(hubPage, /<h3><a href="\/locais\/EST-w200">[\s\S]*?<\/h3>\s*<p><a href="\/enviar\?local=EST-w200">Enviar uma foto desta zona<\/a><\/p>/);
+  assert.doesNotMatch(hubPage, /\?posto=/);
+  const en = await (await get(db, '/en/locations/EST-w200')).text();
+  assert.match(en, /<a href="\/en\/upload\?local=EST-w200">Send a photo of the location<\/a>/);
+  assert.doesNotMatch(en, /Send a photo of this zone/);
+  // A dissolved location takes no photos.
+  importInto(db, feed([], []));
+  assert.doesNotMatch(await (await get(db, '/locais/HUB-w100')).text(), /\?local=/);
+});
+
+test('?local= on the upload page: the API body gives the location, its stations and what «Local» offers', async () => {
+  const db = world();
+  importInto(db);
+  const body = async (path: string) => await (await get(db, path)).json() as any;
+  const zone = locationPreset(await body('/api/v1/locations/EST-w200'))!;
+  assert.equal(zone.id, 'EST-w200');
+  assert.equal(zone.level, 'stationArea');
+  assert.deepEqual([...zone.stations].sort(), ['EDP-LSB-00001', 'EDP-LSB-00002']);
+  assert.ok(zone.stations.has(zone.carrier));
+  const whole = locationPreset(await body('/api/v1/locations/HUB-w100'))!;
+  assert.equal(whole.level, 'hub');
+  assert.equal(whole.stations.size, 3);
+
+  // The station's own JSON names the hub; the link keeps the station area.
+  const inZone = await body('/api/v1/stations/EDP-LSB-00001');
+  assert.equal(offeredLocation(inZone, null)!.id, 'HUB-w100');
+  assert.equal(offeredLocation(inZone, zone)!.id, 'EST-w200');
+  // Outside the linked area, and outside any location.
+  assert.equal(offeredLocation(await body('/api/v1/stations/CPW-LSB-00005'), zone)!.id, 'HUB-w100');
+  assert.equal(offeredLocation(await body('/api/v1/stations/EDP-PRT-00001'), zone), null);
+
+  // In service first.
+  const closed = await body('/api/v1/locations/EST-w200');
+  closed.stations[0].status = 'missing_from_nap';
+  assert.equal(locationPreset(closed)!.carrier, closed.stations[1].id);
+  // Unknown (the API's 404 reaches the page as null) and dissolved: as if absent.
+  assert.equal(locationPreset(null), null);
+  importInto(db, feed([], []));
+  assert.equal(locationPreset(await body('/api/v1/locations/EST-w200')), null);
 });

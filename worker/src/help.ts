@@ -81,7 +81,7 @@ ${toc(PT_TOC)}
 <li><strong>Pela foto:</strong> se a foto tiver GPS, a página de envio lê-o (arredondado a cerca de 100 m) e mostra os postos num raio de ${NEAR_DEFAULT_M} m. Escolhe o teu.</li>
 <li><strong>Pesquisa:</strong> escreve o código do posto (por exemplo EZC-AMD-00051) ou da tomada, a localidade, a morada ou o operador, em «Procurar outro posto» na página de envio ou na <a href="${searchPath('pt')}">pesquisa</a>. Um código completo vai direto ao posto.</li>
 <li><strong>Mapa:</strong> na página de envio, «Escolher no mapa» abre o mapa do OpenStreetMap. Aproxima, carrega em «Ir para a minha localização» ou escreve uma morada, localidade ou coordenadas GPS em «Ir para um local», e toca no posto. O mapa só abre se carregares no botão.</li>
-<li><strong>Pela página do posto:</strong> «Envia a primeira», «Enviar outra foto», «Enviar foto desta tomada» (numa tomada) e «Enviar uma foto do local» (na página de um local) abrem o envio com o posto já escolhido.</li>
+<li><strong>Pela página do posto:</strong> «Envia a primeira», «Enviar outra foto» e «Enviar foto desta tomada» (numa tomada) abrem o envio com o posto já escolhido. Na página de um local, «Enviar uma foto do local» e «Enviar uma foto desta zona» (em cada zona de um hub) abrem-no com o local e a categoria já escolhidos.</li>
 </ul>
 <p>Não sabes o que fotografar? A lista dos <a href="${withoutPhotoPath('pt')}">postos que ainda não têm foto</a> filtra por concelho e operador.</p>
 
@@ -196,7 +196,7 @@ ${toc(EN_TOC).replace('aria-label="Índice"', 'aria-label="Contents"')}
 <li><strong>From the photo:</strong> if the photo has GPS, the upload page reads it (rounded to about 100 m) and lists the stations within ${NEAR_DEFAULT_M} m. Pick yours.</li>
 <li><strong>Search:</strong> type the station code (for example EZC-AMD-00051) or the socket code, the town, the address or the operator, in “Find another station” on the upload page or in the <a href="${searchPath('en')}">search</a>. A full code goes straight to the station.</li>
 <li><strong>Map:</strong> on the upload page, “Choose on the map” opens the OpenStreetMap map. Zoom in, press “Go to my location” or type an address, town or GPS coordinates in “Go to a place”, and tap the station. The map only opens if you press the button.</li>
-<li><strong>From the station page:</strong> “Send the first one”, “Send another photo”, “Send a photo of this socket” (on a socket) and “Send a photo of the location” (on a location page) open the upload page with the station already chosen.</li>
+<li><strong>From the station page:</strong> “Send the first one”, “Send another photo” and “Send a photo of this socket” (on a socket) open the upload page with the station already chosen. On a location page, “Send a photo of the location” and “Send a photo of this zone” (on each zone of a hub) open it with the location and the category already chosen.</li>
 </ul>
 <p>Not sure what to photograph? The list of <a href="${withoutPhotoPath('en')}">stations that still have no photo</a> filters by municipality and operator.</p>
 

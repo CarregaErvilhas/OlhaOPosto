@@ -229,7 +229,7 @@ const L = {
     noLocation: (id: string) => `Não há nenhum local com o código ${id}.`,
     photos: 'Fotos do local', photoBy: 'Foto de', mainAlt: (n: string) => `Vista geral de ${n}`,
     partAlt: (part: string, n: string) => `${part}, ${n}`, link: 'Link estático:',
-    noOverview: 'Ainda não há uma vista geral deste local.', send: 'Enviar uma foto do local',
+    noOverview: 'Ainda não há uma vista geral deste local.', send: 'Enviar uma foto do local', sendArea: 'Enviar uma foto desta zona',
     find: 'Como encontrar os carregadores', missing: 'Fotos que faltam:',
     moderate: 'Moderar as fotos deste local',
     osmAddTitle: 'Acrescentar a vista geral ao OSM',
@@ -254,7 +254,7 @@ const L = {
     noLocation: (id: string) => `There is no location with the code ${id}.`,
     photos: 'Photos of the location', photoBy: 'Photo by', mainAlt: (n: string) => `Overview of ${n}`,
     partAlt: (part: string, n: string) => `${part}, ${n}`, link: 'Static link:',
-    noOverview: 'There is no overview of this location yet.', send: 'Send a photo of the location',
+    noOverview: 'There is no overview of this location yet.', send: 'Send a photo of the location', sendArea: 'Send a photo of this zone',
     find: 'How to find the chargers', missing: 'Photos still missing:',
     moderate: 'Moderate the photos of this location',
     osmAddTitle: 'Add the overview to OSM',
@@ -311,6 +311,11 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
         </li>`;
   };
   const list = (xs: LocationStation[]) => `<ul class="external-list stations" role="list">\n        ${xs.map(stationCard).join('\n        ')}\n      </ul>`;
+  // The upload page with this location chosen (src/upload.ts). Only where a
+  // photo can go: an active location with a station to be taken next to.
+  const sendLink = (id: string, text: string, xs: LocationStation[]) => (l.status === 'active' && xs.length
+    ? `<p><a href="${uploadPath(lang)}?local=${encodeURIComponent(id)}">${text}</a></p>`
+    : '');
   let zones = '';
   // A dissolved hub has no zones and no stations left: no empty heading.
   // «Zonas» only when the hub has station areas; otherwise its stations are
@@ -324,7 +329,7 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
       const ops = [...new Set(xs.map((s) => s.operator).filter((o): o is string => !!o))].join(' · ');
       const label = a.name && a.name !== l.name ? a.name : ops || a.name;
       return `<h3><a href="${locationPath(lang, a.id)}">${label ? nap(lang, label) : esc(a.id)}</a>` +
-        `${a.floor ? ` (${t.floor(esc(a.floor))})` : ''}</h3>\n${list(xs)}`;
+        `${a.floor ? ` (${t.floor(esc(a.floor))})` : ''}</h3>\n${sendLink(a.id, t.sendArea, xs)}${list(xs)}`;
     }).join('\n') + (loose.length ? `\n<h3>${t.loose}</h3>\n${list(loose)}` : '');
   } else if (f.stations.length) {
     zones = `<h2>${t.chargers}</h2>\n${list(f.stations)}`;
@@ -356,10 +361,8 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
       ? `<li><a target="_blank" rel="noopener" href="${PANORAMAX_URL}/viewer?focus=map&amp;map=19/${l.lat}/${l.lon}&amp;pic=${encodeURIComponent(f.main.panoramax_id)}">${t.alsoPano}</a></li>`
       : '',
   ].filter(Boolean);
-  // The overview (static link), the other photos, and a way to send one: the
-  // upload page offers «Local» for any station of the location.
-  const sendAt = first ?? f.stations[0];
-  const send = sendAt && l.status === 'active' ? `<p><a href="${uploadPath(lang)}?posto=${encodeURIComponent(sendAt.id)}">${t.send}</a></p>` : '';
+  // The overview (static link), the other photos, and a way to send one.
+  const send = sendLink(l.id, t.send, f.stations);
   const mainPhoto = f.main
     ? `<figure class="main-photo">
       <a href="${shownPicture(l.id, '.full', f.main.photo_id)}" target="_blank" rel="noopener"><img src="${shownPicture(l.id, '', f.main.photo_id)}" alt="${esc(t.mainAlt(name))}"></a>

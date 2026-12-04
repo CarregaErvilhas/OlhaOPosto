@@ -17,7 +17,7 @@ import { currentUser, loginEnabled, page, type AuthEnv, type Db, type Waiter } f
 import { apiCaller, type ApiSigner } from './tokens.ts';
 import { PANORAMAX_URL, type Lang } from './pages.ts';
 import { distanceM, FAR_M, PUBLIC_SQL, STATION_ID } from './types.ts';
-import { TURNSTILE_ACTION, presetSocket, presetStation, uploadPage } from './upload.ts';
+import { TURNSTILE_ACTION, presetLocation, presetSocket, presetStation, uploadPage } from './upload.ts';
 import { allowed, type RateEnv } from './ratelimit.ts';
 import { stagedKeys } from './galleries.ts';
 import { isPart, type Part } from './categories.ts';
@@ -95,7 +95,8 @@ export async function uploadHtml(lang: Lang, request: Request, env: PhotoEnv, he
   const params = new URL(request.url).searchParams;
   const station = presetStation(params.get('posto'));
   const socket = station ? presetSocket(params.get('tomada')) : null;
-  return page(lang, uploadPage(lang, { user, enabled, sending, sitekey: sending ? env.TURNSTILE_SITEKEY : undefined, station, socket }), 200, headers);
+  const location = presetLocation(params.get('local'));
+  return page(lang, uploadPage(lang, { user, enabled, sending, sitekey: sending ? env.TURNSTILE_SITEKEY : undefined, station, socket, location }), 200, headers);
 }
 
 const reply = (status: number, body: Record<string, unknown>) =>

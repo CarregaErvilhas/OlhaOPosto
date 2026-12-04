@@ -210,7 +210,7 @@ O *token* age como a conta, com o papel e os limites dela, lidos em cada pedido.
 
 ### `POST /photos`
 
-Envio de uma foto (multipart). Campos: `full`, `main`, `thumb` (JPEGs dos três tamanhos: lado maior até 2048, 1024 e 400 px, a mesma imagem, já desfocados e sem nenhum metadado), `meta` (JSON com `station`, `target`, `kind`, `location`, `part`, `taken_at`, `exif_lat`, `exif_lon`, `license: true`, `no_people: true`; `kind` é `photo` por omissão, ou `plate` para a chapa de um carregador, com `target` = o id do posto; para fotos de local, usar `kind: "photo"`, `target` = o id do posto, `location` = o id do local a que esse posto pertence, e `part` = `overview`, `entrance` ou `signs`) e, só com a sessão do site, `turnstile`.
+Envio de uma foto (multipart). Campos: `full`, `main`, `thumb` (JPEGs dos três tamanhos: lado maior até 2048, 1024 e 400 px, a mesma imagem, já desfocados e sem nenhum metadado), `meta` (JSON com `station`, `target`, `kind`, `location`, `part`, `taken_at`, `exif_lat`, `exif_lon`, `license: true`, `no_people: true`; `kind` é `photo` por omissão, ou `plate` para a chapa de um carregador, com `target` = o id do posto; para fotos de local, usar `kind: "photo"`, `target` = o id do posto, `location` = o id de um local a que esse posto pertence (o hub ou a zona onde está), e `part` = `overview`, `entrance` ou `signs`) e, só com a sessão do site, `turnstile`.
 
 ```bash
 curl -X POST 'https://olhaoposto.ocarroeletrico.com/api/v1/photos' \

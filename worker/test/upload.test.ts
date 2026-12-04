@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { presetSocket, presetStation, uploadPage } from '../src/upload.ts';
+import { presetLocation, presetSocket, presetStation, uploadPage } from '../src/upload.ts';
 
 const user = { name: '<b>x</b>', role: 'contributor' };
 
@@ -122,4 +122,19 @@ test('uploadPage: the drop zone wraps the one file input, in both languages', ()
     assert.equal(page.match(/type="file"/g)?.length, 1);
     assert.match(page, /<ul id="photo-list"[^>]* hidden><\/ul>/);
   }
+});
+
+test('presetLocation: hub and station area ids, anything else is dropped', () => {
+  assert.equal(presetLocation(' HUB-w100 '), 'HUB-w100');
+  assert.equal(presetLocation('EST-r7'), 'EST-r7');
+  for (const raw of ['hub-w100', 'EST-n1', 'EZC-AMD-00051', 'HUB-w1<', '', null]) assert.equal(presetLocation(raw), null);
+});
+
+test('uploadPage: ?local= reaches the script, the sign-in link and the language switch, with ?posto= as fallback', () => {
+  const out = uploadPage('pt', { user: null, enabled: true, location: 'EST-w200', station: 'ABT-00026' });
+  assert.ok(out.includes('href="/auth/osm/login?next=%2Fenviar%3Flocal%3DEST-w200%26posto%3DABT-00026"'));
+  assert.ok(out.includes('/en/upload?local=EST-w200&amp;posto=ABT-00026'));
+  const msg = (html: string) => JSON.parse(html.match(/<script type="application\/json" id="upload-msg">(.*?)<\/script>/s)![1]);
+  assert.equal(msg(uploadPage('en', { user, enabled: true, location: 'HUB-w100' })).location, 'HUB-w100');
+  assert.equal(msg(uploadPage('en', { user, enabled: true })).location, null);
 });

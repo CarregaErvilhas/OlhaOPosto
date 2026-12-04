@@ -4,6 +4,7 @@
 // open (src/photos.ts), the page prepares the photo and stops there.
 import { BRAND, accountPath, esc, helpPath, layout, privacyPath, termsPath, uploadPath, withoutPhotoPath, homePath, type AccountView, type Lang } from './pages.ts';
 import { CATEGORY, MOVABLE, PARTS, PART_HINT, PART_NAME, categoryIcon } from './categories.ts';
+import { LOCATION_ID } from './locations.ts';
 
 // The URL the photos will get, for the "Link:" line.
 const PICTURES_HOST = 'pictures.ocarroeletrico.com';
@@ -102,6 +103,9 @@ const T = {
       tooBig: 'A foto tem mais de 40 MB. Escolhe outra.',
       gps: 'GPS lido da foto e arredondado a cerca de 100 m. Postos num raio de 500 m:',
       preset: 'Posto do link que abriste:',
+      presetHub: 'Local do link que abriste: hub {name}. O posto só diz junto a qual foi tirada a foto.',
+      presetArea: 'Local do link que abriste: estação de carregamento {name}. O posto só diz junto a qual foi tirada a foto.',
+      floor: 'piso {f}',
       noGps: 'A foto não tem GPS. Procura o posto pelo código, localidade ou operador.',
       noneNear: 'Não há postos num raio de 500 m. Procura o posto pelo código, localidade ou operador.',
       searching: 'A procurar…',
@@ -246,6 +250,9 @@ const T = {
       tooBig: 'The photo is over 40 MB. Choose another.',
       gps: 'GPS read from the photo and rounded to about 100 m. Stations within 500 m:',
       preset: 'Station from the link you opened:',
+      presetHub: 'Location from the link you opened: hub {name}. The station only says which one the photo was taken next to.',
+      presetArea: 'Location from the link you opened: charging station {name}. The station only says which one the photo was taken next to.',
+      floor: 'level {f}',
       noGps: 'The photo has no GPS. Find the station by code, town or operator.',
       noneNear: 'No stations within 500 m. Find the station by code, town or operator.',
       searching: 'Searching…',
@@ -311,6 +318,8 @@ export interface UploadView {
   station?: string | null;
   // ?tomada=<EVSE>: the socket of that station to pick (a socket on a station page).
   socket?: string | null;
+  // ?local=<HUB-…|EST-…>: the location the photo is of (a location page).
+  location?: string | null;
 }
 
 // A station id or alias as the links carry it: NAP site ids (EZC-AMD-00051),
@@ -325,6 +334,13 @@ export function presetStation(raw: string | null): string | null {
 export function presetSocket(raw: string | null): string | null {
   const v = (raw ?? '').trim().replace(/\*/g, '').toUpperCase();
   return /^[A-Z]{2}[A-Z0-9]{3,60}$/.test(v) ? v : null;
+}
+
+// A hub or station area id as `?local=` carries it. Anything else: null. The
+// page then asks the API whether the location is still there.
+export function presetLocation(raw: string | null): string | null {
+  const v = (raw ?? '').trim();
+  return LOCATION_ID.test(v) ? v : null;
 }
 
 // Must match what the Worker expects back from siteverify (src/photos.ts).
@@ -345,12 +361,12 @@ function categoryCards(lang: Lang): string {
   }).join('\n    ');
 }
 
-function form(lang: Lang, sending: boolean, sitekey?: string, station?: string | null, socket?: string | null): string {
+function form(lang: Lang, sending: boolean, sitekey?: string, station?: string | null, socket?: string | null, location?: string | null): string {
   const t = T[lang];
   const effects = Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].effect[lang]]));
   return `${sending ? `<p class="hint">${t.moderated}</p>` : `<p class="notice">${t.building}</p>`}
 <noscript><p class="notice">${t.noScript}</p></noscript>
-<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, station: station ?? null, presetSocket: socket ?? null, effects, stepStation: t.stepStation, stationsLegend: t.stationsLegend, ...t.js })}</script>
+<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, effects, stepStation: t.stepStation, stationsLegend: t.stationsLegend, ...t.js })}</script>
 <form id="upload" class="upload" hidden>
 <section class="card" aria-labelledby="h-photo">
   <h2 id="h-photo">${t.stepPhoto}</h2>
@@ -472,6 +488,7 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
 export function uploadPage(lang: Lang, p: UploadView): string {
   const t = T[lang];
   const params = new URLSearchParams();
+  if (p.location) params.set('local', p.location);
   if (p.station) params.set('posto', p.station);
   if (p.socket) params.set('tomada', p.socket);
   const q = params.size ? `?${params}` : '';
@@ -491,7 +508,7 @@ export function uploadPage(lang: Lang, p: UploadView): string {
     // The OSM name is the person's own text, in whatever language they chose.
     parts.push(
       `<p class="hint">${t.signedIn} <strong lang="">${esc(p.user.name)}</strong> · <a href="${accountPath(lang)}">${t.account}</a></p>`,
-      form(lang, Boolean(p.sending), p.sitekey, p.station, p.socket),
+      form(lang, Boolean(p.sending), p.sitekey, p.station, p.socket, p.location),
     );
     module = '/upload.js';
   }

@@ -10,7 +10,7 @@
 // otherwise the page stops at the prepared files.
 import { isCleanJpeg, readExif, stripMetadata } from './jpeg.js';
 import { isHeic, readHeicExif } from './heif.js';
-import { groupCodes, operatorCounts } from './codes.js';
+import { groupCodes, locationPreset, offeredLocation, operatorCounts } from './codes.js';
 import { parseCoords } from './coords.js';
 import { addPhotos, opensAdded, removePhoto } from './queue.js';
 
@@ -100,6 +100,10 @@ function init(form, M) {
   let kind = 'photo';
   // ?tomada=: the socket to pick once the preset station is listed (first photo only).
   let wantSocket = M.presetSocket;
+  // ?local=: the location of the link, kept for every photo of this visit, and
+  // whether «Local» is still to be picked (first photo only).
+  let linkedLocation = null;
+  let wantLocal = false;
   let lookup = 0;
   /** Where the chosen station is, for the next photo. */
   let stationPos = null;
@@ -307,8 +311,8 @@ function init(form, M) {
     renderZones();
     const keep = lastStation && (meta?.lat == null || distance(meta.lat, meta.lon, lastStation.lat, lastStation.lon) < RADIUS);
     if (keep) preset(lastStation.id, M.previous);
-    else if (M.station && current === 0) preset(M.station, M.preset);
-    else findNear();
+    else if (M.location && current === 0) presetFromLocation(M.location);
+    else presetFromStation();
     // Saving data: no 15 MB download unless the person asks for it.
     if (!navigator.connection?.saveData) detect();
   }
@@ -324,6 +328,7 @@ function init(form, M) {
     station = null;
     stationReady = false;
     stationLocation = null;
+    wantLocal = false;
     localCard.hidden = true;
     // The next photo may never reach applyTarget (no GPS): drop the card now.
     showLocation(null);
@@ -386,6 +391,31 @@ function init(form, M) {
   async function preset(id, intro) {
     const ok = await listStations(`/api/v1/stations/${encodeURIComponent(id)}`, intro, '', true);
     if (!ok) findNear();
+  }
+
+  // The first photo of the visit starts from the link's station, if any.
+  function presetFromStation() {
+    if (M.station && current === 0) preset(M.station, M.preset);
+    else findNear();
+  }
+
+  // ?local=<HUB-…|EST-…>: «Local» of that location, listed next to one of its
+  // stations. Unknown or dissolved: as if absent, so ?posto= or the GPS decide.
+  async function presetFromLocation(id) {
+    const mine = ++lookup;
+    say(stationIntro, M.searching);
+    const body = await api(`/api/v1/locations/${encodeURIComponent(id)}`).catch(() => null);
+    // A search or another photo took over while this one loaded.
+    if (mine !== lookup) return;
+    const found = locationPreset(body);
+    if (!found) return presetFromStation();
+    linkedLocation = found;
+    locations.set(found.id, body);
+    wantLocal = true;
+    wantSocket = null;
+    const name = [found.name, found.floor ? fill(M.floor, { f: found.floor }) : null].filter(Boolean).join(', ');
+    const intro = found.level === 'hub' ? M.presetHub : M.presetArea;
+    preset(found.carrier, fill(intro, { name: name ? `${name} (${found.id})` : found.id }));
   }
 
   async function search() {
@@ -480,8 +510,14 @@ function init(form, M) {
       categoryList.querySelector('input[value="tomada"]').checked = true;
       category = 'tomada';
     }
-    stationLocation = s.location ?? null;
+    stationLocation = offeredLocation(s, linkedLocation);
     localCard.hidden = !stationLocation;
+    // Not over a category the person picked while the station was loading.
+    if (wantLocal && !category && linkedLocation.stations.has(s.id)) {
+      categoryList.querySelector('input[value="local"]').checked = true;
+      category = 'local';
+    }
+    wantLocal = false;
     if (!stationLocation && category === 'local') {
       categoryList.querySelector('input[value="local"]').checked = false;
       category = null;

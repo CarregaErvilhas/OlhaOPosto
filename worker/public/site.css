@@ -752,7 +752,7 @@ ul.uploads > .queue-item { list-style: none; }
 .high-contrast .pin.location { width: 30px; height: 30px; font-size: 0.8125rem; }
 .map-side .recent { margin: 0; }
 .map-side .recent h2 { margin-top: 0; font-size: 1.25rem; }
-.map-panel { display: flex; flex-direction: column; gap: 14px; }
+.map-panel, .panel-body { display: flex; flex-direction: column; gap: 14px; }
 .map-panel:empty { display: none; }
 .panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
 .panel-head > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }

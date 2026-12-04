@@ -25,13 +25,16 @@ Quem envia aceita também as [condições de utilização](https://olhaoposto.oc
 
 O site usa a Inter, a Space Grotesk e a JetBrains Mono, alojadas no próprio Worker (`worker/public/fonts/`). Estão sob a [SIL Open Font License 1.1](https://openfontlicense.org/), e o texto da licença de cada uma vai ao lado dos ficheiros (`OFL-*.txt`), como a licença pede.
 
-## Bibliotecas e modelo da página de envio
+## Bibliotecas e modelo das páginas
 
-A página de envio carrega três bibliotecas de terceiros, que não estão no repositório: são `devDependencies` do `worker/` copiadas de `node_modules` para `worker/public/vendor/` no deploy (`worker/scripts/vendor.ts`), cada uma com a sua licença ao lado.
+A página de envio e o mapa da página inicial carregam bibliotecas de terceiros, que não estão no repositório: são `devDependencies` do `worker/` copiadas de `node_modules` para `worker/public/vendor/` no deploy (`worker/scripts/vendor.ts`), cada uma com a sua licença ao lado.
 
 - **libheif** (`libheif-js`), para abrir fotos HEIC: [LGPL-3.0](https://www.gnu.org/licenses/lgpl-3.0.html). É servida como ficheiros separados e sem alterações, por isso pode ser trocada por outra versão, como a LGPL pede.
 - **MediaPipe Tasks Vision** (`@mediapipe/tasks-vision`), para procurar caras: Apache-2.0.
 - **Leaflet**, para o mapa: BSD-2-Clause. Os mosaicos do mapa são do OpenStreetMap (© contribuidores do OpenStreetMap, ODbL; mosaicos CC BY-SA 2.0), com a atribuição no próprio mapa.
+- **MapLibre GL JS** (`maplibre-gl`), o mapa da página inicial: BSD-3-Clause.
+- **PMTiles** (`pmtiles`), que lê o ficheiro do mapa base: BSD-3-Clause.
+- **Protomaps basemaps** (`@protomaps/basemaps`), o estilo do mapa base: BSD-3-Clause. Os pacotes `pmtiles` e `@protomaps/basemaps` não trazem ficheiro de licença: o texto está em `worker/scripts/licences/` e é copiado para o lado de cada um. O mapa base em si é um extrato de Portugal do OpenStreetMap (© contribuidores do OpenStreetMap, ODbL), feito com o Protomaps, no nosso `maptiles.ocarroeletrico.com`, com a atribuição no próprio mapa.
 
 O modelo de deteção de caras (BlazeFace, da Google) está em `worker/public/models/`, sob Apache-2.0, com a origem no `README.txt` ao lado.
 

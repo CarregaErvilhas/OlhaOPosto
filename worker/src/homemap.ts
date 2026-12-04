@@ -1,0 +1,127 @@
+// The map of the home page (Docs/arquitetura.md, *API e site*): the markup and
+// the strings public/homemap.js reads from the page, so the script holds no
+// translations and the page works without it (search and recent photos).
+import { locationPath } from './locations.ts';
+import { esc, photoPath, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
+
+// Our own basemap on R2, the one the postos site uses: current.json names the
+// dated .pmtiles file; the glyphs and sprites live next to it.
+export const MAPTILES = 'https://maptiles.ocarroeletrico.com';
+
+// The home page's CSP, from the page's usual one: the basemap is fetched
+// (connect-src), MapLibre's worker is a file of ours (worker-src) and its
+// stylesheet draws the control icons as data: images (img-src).
+export const homeCsp = (base: string) => base
+  .replace("connect-src 'self'", `connect-src 'self' ${MAPTILES}`)
+  .replace('https://pictures.ocarroeletrico.com;', 'https://pictures.ocarroeletrico.com data:;')
+  .replace("manifest-src 'self';", "manifest-src 'self'; worker-src 'self';");
+
+// Pairs are [one, many]; {n}, {k}, {name} and {f} are filled by the script.
+const S = {
+  pt: {
+    title: 'Mapa das fotos',
+    intro: 'Cada ponto é um sítio: um posto, ou um local com vários postos. Toca num para ver as fotos ou enviar a que falta.',
+    filterLabel: 'Mostrar no mapa', all: 'Tudo', photo: 'Com fotos', missing: 'Faltam fotos', contrast: 'Alto contraste',
+    legend: 'Legenda',
+    legendItems: ['Posto com fotos', 'Posto sem fotos', 'Local com fotos', 'Local sem fotos (o número são os postos lá dentro)'],
+    note: 'Os pontos do mapa escolhem-se com o rato ou o dedo. Os mesmos sítios estão na pesquisa e em', noteLink: 'Postos que ainda não têm foto',
+    side: 'Fotos recentes e sítio escolhido', hint: 'Toca num ponto do mapa para ver esse sítio aqui.',
+    mapName: 'Mapa dos postos e locais, com e sem fotos',
+    loading: 'A carregar o mapa…', saveData: 'Poupança de dados ligada: o mapa só carrega se pedires.', show: 'Mostrar mapa',
+    failed: 'Não foi possível carregar o mapa.', retry: 'Tentar de novo', preparing: 'O mapa está a ser preparado. Tenta daqui a um minuto.',
+    zoomIn: 'Aproximar', zoomOut: 'Afastar', attribution: 'Atribuição',
+    gestureCtrl: 'Ctrl + roda para aproximar o mapa', gestureCmd: '⌘ + roda para aproximar o mapa', gestureTouch: 'Usa dois dedos para mover o mapa',
+    back: '← Recentes', panelLoading: 'A carregar…', panelFailed: 'Não foi possível ler este sítio.',
+    station: 'Posto', hub: 'Hub', area: 'Estação de carregamento', unnamedStation: 'Posto sem nome', unnamedLocation: 'Local sem nome',
+    noPhotos: 'Ainda sem fotos', noMain: 'Ainda sem foto principal', firstMain: 'A primeira passa a foto principal do posto',
+    missingParts: 'Faltam:', parts: { overview: 'vista geral', entrance: 'entrada', signs: 'sinalética' },
+    mainAlt: 'Foto principal de {name}', creditPage: 'Foto e crédito',
+    photos: ['1 foto', '{n} fotos'], sockets: ['1 tomada', '{n} tomadas'],
+    socketsMissing: ['1 sem foto', '{n} sem foto'], allSockets: 'todas com foto',
+    locationPhotos: ['1 foto do local', '{n} fotos do local'],
+    withPhoto: '{k} de {n} postos com foto', inAreas: ['numa estação', 'em {n} estações'],
+    stations: ['1 posto', '{n} postos'], level: 'Piso {f}', outside: 'Fora das estações',
+    send: 'Enviar', sendTo: 'Enviar foto: {name}', seeStations: 'Ver postos',
+    sendFirst: 'Enviar a primeira foto', sendMore: 'Enviar mais fotos', sendLocation: 'Enviar foto do local',
+    viewStation: 'Ver o posto', viewLocation: 'Ver a página do local', viewPano: 'Ver no Panoramax',
+  },
+  en: {
+    title: 'Photo map',
+    intro: 'Each point is a site: a station, or a location with several stations. Tap one to see its photos or send the missing one.',
+    filterLabel: 'Show on the map', all: 'All', photo: 'With photos', missing: 'Missing photos', contrast: 'High contrast',
+    legend: 'Legend',
+    legendItems: ['Station with photos', 'Station without photos', 'Location with photos', 'Location without photos (the number is the stations inside)'],
+    note: 'Points on the map are picked by mouse or touch. The same sites are in the search and in', noteLink: 'Stations that still have no photo',
+    side: 'Recent photos and chosen site', hint: 'Tap a point on the map to see that site here.',
+    mapName: 'Map of stations and locations, with and without photos',
+    loading: 'Loading the map…', saveData: 'Data saver is on: the map only loads if you ask.', show: 'Show map',
+    failed: 'The map could not be loaded.', retry: 'Try again', preparing: 'The map is being prepared. Try again in a minute.',
+    zoomIn: 'Zoom in', zoomOut: 'Zoom out', attribution: 'Attribution',
+    gestureCtrl: 'Ctrl + scroll to zoom the map', gestureCmd: '⌘ + scroll to zoom the map', gestureTouch: 'Use two fingers to move the map',
+    back: '← Recent', panelLoading: 'Loading…', panelFailed: 'This site could not be read.',
+    station: 'Station', hub: 'Hub', area: 'Charging area', unnamedStation: 'Unnamed station', unnamedLocation: 'Unnamed location',
+    noPhotos: 'No photos yet', noMain: 'No main photo yet', firstMain: 'The first one becomes the station’s main photo',
+    missingParts: 'Missing:', parts: { overview: 'overview', entrance: 'entrance', signs: 'signs' },
+    mainAlt: 'Main photo of {name}', creditPage: 'Photo and credit',
+    photos: ['1 photo', '{n} photos'], sockets: ['1 socket', '{n} sockets'],
+    socketsMissing: ['1 without a photo', '{n} without a photo'], allSockets: 'all with a photo',
+    locationPhotos: ['1 photo of the location', '{n} photos of the location'],
+    withPhoto: '{k} of {n} stations with a photo', inAreas: ['in 1 charging area', 'in {n} charging areas'],
+    stations: ['1 station', '{n} stations'], level: 'Level {f}', outside: 'Outside the charging areas',
+    send: 'Send', sendTo: 'Send a photo: {name}', seeStations: 'See stations',
+    sendFirst: 'Send the first photo', sendMore: 'Send more photos', sendLocation: 'Send a photo of the location',
+    viewStation: 'See the station', viewLocation: 'See the location page', viewPano: 'See on Panoramax',
+  },
+} as const;
+
+export const mapConfig = (lang: Lang) => ({
+  lang,
+  tiles: MAPTILES,
+  paths: { station: stationPath(lang, ''), location: locationPath(lang, ''), photo: photoPath(lang, ''), upload: uploadPath(lang) },
+  t: S[lang],
+});
+
+const CONTRAST_ICON = '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>';
+
+// `recent` is the list of the latest photos (recentList, src/pages.ts): it sits
+// beside the map until a site is chosen, and is all there is without a script.
+export function homeMap(lang: Lang, recent: string): string {
+  const t = S[lang];
+  const filter = (id: 'all' | 'photo' | 'missing') =>
+    `<button type="button" data-filter="${id}" aria-pressed="${id === 'all'}">${t[id]}</button>`;
+  const swatch = ['station photo', 'station', 'location photo', 'location'];
+  return `<section id="mapa" class="home-map" aria-labelledby="mapa-h">
+<div class="map-head">
+  <div>
+    <h2 id="mapa-h">${t.title}</h2>
+    <p class="hint">${t.intro}</p>
+  </div>
+  <div class="map-tools">
+    <div class="map-filter" role="group" aria-label="${t.filterLabel}">${filter('all')}${filter('photo')}${filter('missing')}</div>
+    <button type="button" class="map-contrast" aria-pressed="false">${CONTRAST_ICON} ${t.contrast}</button>
+  </div>
+</div>
+<div class="map-cols">
+  <div class="map-col">
+    <div class="map-box">
+      <div class="map-canvas"></div>
+      <div class="map-state">
+        <p class="map-msg" role="status">${t.loading}</p>
+        <button type="button" class="button map-load" hidden>${t.show}</button>
+      </div>
+    </div>
+    <ul class="map-legend" role="list" aria-label="${t.legend}">
+${t.legendItems.map((label, i) => `      <li><span class="pin ${swatch[i]}" aria-hidden="true">${i > 1 ? '5' : ''}</span>${label}</li>`).join('\n')}
+    </ul>
+    <p class="hint" id="map-note">${t.note} <a href="${withoutPhotoPath(lang)}">${t.noteLink}</a>.</p>
+  </div>
+  <aside class="map-side" aria-label="${t.side}">
+    <div class="map-panel" aria-live="polite"></div>
+    <div class="map-default">${recent}
+      <p class="hint map-hint">${esc(t.hint)}</p>
+    </div>
+  </aside>
+</div>
+<script type="application/json" id="map-config">${JSON.stringify(mapConfig(lang)).replace(/</g, '\\u003c')}</script>
+</section>`;
+}

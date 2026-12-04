@@ -1,0 +1,181 @@
+// The home page map: its markup and CSP (src/homemap.ts), and the pure parts of
+// the browser script (public/mapsites.js).
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  FULL_Z, SQUARE, SQUARE_BUFFER, byPhoto, circlePaint, isLocationSite, layerFilter, locationSummary, nearest, pins,
+  plural, readContrast, readFilter, readSites, ringRadius, shownPhoto, siteFeatures, squareImage, squareLayout, stationSummary,
+  withinView,
+} from '../public/mapsites.js';
+import { MAPTILES, mapConfig } from '../src/homemap.ts';
+import worker from '../src/index.ts';
+import { homePage } from '../src/pages.ts';
+import { d1 } from './d1.ts';
+
+const get = (path: string) =>
+  worker.fetch(new Request(`https://olhaoposto.ocarroeletrico.com${path}`), { DB: d1() } as never, {} as never);
+const configOf = (page: string) => JSON.parse(page.match(/<script type="application\/json" id="map-config">(.*?)<\/script>/s)![1]);
+
+test('home page: the map, its filter, contrast toggle, legend and strings, in both languages', () => {
+  for (const [lang, upload, station, location] of [
+    ['pt', '/enviar', '/postos/', '/locais/'], ['en', '/en/upload', '/en/stations/', '/en/locations/'],
+  ] as const) {
+    const page = homePage(lang);
+    assert.ok(page.includes('<script type="module" src="/homemap.js"></script>'));
+    assert.deepEqual([...page.matchAll(/data-filter="(\w+)" aria-pressed="(\w+)"/g)].map((m) => [m[1], m[2]]),
+      [['all', 'true'], ['photo', 'false'], ['missing', 'false']]);
+    assert.ok(page.includes('class="map-contrast" aria-pressed="false"'));
+    assert.equal(page.match(/<li><span class="pin /g)?.length, 4);
+    assert.ok(page.includes('class="map-panel" aria-live="polite"'));
+    const config = configOf(page);
+    assert.deepEqual(config, mapConfig(lang));
+    assert.deepEqual([config.paths.upload, config.paths.station, config.paths.location], [upload, station, location]);
+    // The search works without the map, and comes first.
+    assert.ok(page.indexOf('role="search"') < page.indexOf('id="mapa"'));
+  }
+  assert.deepEqual(Object.keys(mapConfig('pt').t), Object.keys(mapConfig('en').t));
+});
+
+test('home page CSP: the basemap host and our own worker, only there', async () => {
+  for (const path of ['/', '/en/']) {
+    const csp = (await get(path)).headers.get('content-security-policy')!;
+    const rule = (name: string) => csp.split('; ').find((r) => r.startsWith(`${name} `)) ?? '';
+    assert.equal(rule('connect-src'), `connect-src 'self' ${MAPTILES}`);
+    assert.equal(rule('worker-src'), "worker-src 'self'");
+    assert.equal(rule('img-src'), "img-src 'self' https://pictures.ocarroeletrico.com data:");
+    assert.equal(rule('script-src'), "script-src 'self'");
+    assert.ok(!/unsafe|blob:/.test(csp));
+  }
+  for (const path of ['/privacidade', '/pesquisa']) {
+    const csp = (await get(path)).headers.get('content-security-policy')!;
+    assert.ok(!csp.includes('maptiles') && !csp.includes('worker-src') && !csp.includes('data:'));
+  }
+});
+
+const SITES: [string, number, number, number, 0 | 1, string | null][] = [
+  ['A-1', 38.7, -9.1, 1, 1, 'x'], ['HUB-w1', 41.1, -8.6, 17, 0, null],
+];
+
+test('sites: kind, features, the filter of each layer and what is remembered', () => {
+  assert.deepEqual(['HUB-w1', 'EST-r2', 'HUB-x', 'OSM-w1', 'EST-w1-2'].map(isLocationSite), [true, true, false, false, false]);
+  assert.deepEqual(siteFeatures(SITES).features.map((f) => [f.geometry.coordinates, f.properties.loc, f.properties.ph]),
+    [[[-9.1, 38.7], 0, 1], [[-8.6, 41.1], 1, 0]]);
+  assert.deepEqual(layerFilter(null, 'all'), ['all']);
+  assert.deepEqual(layerFilter(1, 'all'), ['all', ['==', ['get', 'loc'], 1]]);
+  assert.deepEqual(layerFilter(0, 'missing'), ['all', ['==', ['get', 'loc'], 0], ['==', ['get', 'ph'], 0]]);
+  assert.deepEqual(layerFilter(null, 'photo'), ['all', ['==', ['get', 'ph'], 1]]);
+  assert.deepEqual(['photo', 'missing', 'x', null].map(readFilter), ['photo', 'missing', 'all', 'all']);
+  assert.deepEqual([readContrast(null, true), readContrast(null, false), readContrast('0', true), readContrast('1', false)],
+    [true, false, false, true]);
+});
+
+test('paint: navy and amber, or filled and hollow black, 1.5 times larger', () => {
+  assert.deepEqual(byPhoto(false, 'fill'), ['case', ['==', ['get', 'ph'], 1], '#2C4A6B', '#F2B33D']);
+  assert.deepEqual(byPhoto(true, 'fill'), ['case', ['==', ['get', 'ph'], 1], '#000000', '#FFFFFF']);
+  assert.equal(pins(true).none.stroke, '#000000');
+  assert.equal(pins(true).scale, 1.5);
+  assert.deepEqual(circlePaint(false, true)['circle-radius'], byPhoto(false, 'dot'));
+  const size = (contrast: boolean) => squareLayout(contrast)['icon-size'] as unknown[];
+  assert.equal(size(true)[2], (size(false)[2] as number) * 1.5);
+  assert.equal(ringRadius(SITES[1], true) > ringRadius(SITES[1], false), true);
+  assert.ok(FULL_Z > 10 && FULL_Z <= 11);
+});
+
+test('the square image: a distance field with its edge at 191', () => {
+  const { width, data } = squareImage();
+  assert.equal(width, SQUARE + 2 * SQUARE_BUFFER);
+  const alpha = (x: number, y: number) => data[(y * width + x) * 4 + 3];
+  const mid = width / 2;
+  assert.equal(alpha(mid, mid), 255);
+  assert.equal(alpha(0, 0), 0);
+  // The pixels either side of the left edge straddle 191.
+  assert.ok(alpha(SQUARE_BUFFER - 1, mid) < 191 && alpha(SQUARE_BUFFER, mid) > 191);
+});
+
+test('taps, texts and static links', () => {
+  assert.equal(nearest([{ id: 'far', x: 20, y: 0 }, { id: 'near', x: 3, y: 4 }], { x: 0, y: 0 }), 'near');
+  assert.equal(nearest([], { x: 0, y: 0 }), null);
+  assert.deepEqual([1, 3].map((n) => plural(['1 posto', '{n} postos'], n)), ['1 posto', '3 postos']);
+  assert.equal(shownPhoto({ photoId: 'abcdef1234', sizes: { main: { url: 'https://p/x.jpg' } } }), 'https://p/x.jpg?v=abcdef12');
+});
+
+test('panel counts: a station and a hub with its areas', () => {
+  const main = { photoId: 'm', target: 'A-1', panoramax: 'https://pano' };
+  assert.deepEqual(stationSummary({ photo: main, photos: [{ id: 'o' }], points: [{ photo: main }, { photo: null }] }),
+    { photos: 2, sockets: 2, socketsMissing: 1, panoramax: 'https://pano' });
+  const area = { id: 'EST-w2', name: 'a', floor: '-1', stations: ['A-1', 'B-1'], photo: null, photos: [] };
+  const hub = {
+    level: 'hub', photo: null, photos: [{ part: 'entrance' }],
+    stations: [{ id: 'A-1', operator: 'Op', hasPhoto: true }, { id: 'B-1', operator: 'Op', hasPhoto: false }, { id: 'C-1', operator: null, hasPhoto: false }],
+    stationAreas: [area, { ...area, id: 'EST-w3', stations: [] }],
+  };
+  assert.deepEqual(locationSummary(hub), {
+    stations: 3, withPhoto: 1, ownPhotos: 1, missing: ['overview', 'signs'],
+    areas: [{ id: 'EST-w2', name: 'a', floor: '-1', stations: 2, operators: ['Op'] }], outside: ['C-1'],
+  });
+  // An area with a photo and no public station: no row, the photo still counts.
+  const empty = locationSummary({ ...hub, photos: [], stationAreas: [{ ...area, id: 'EST-w4', stations: [], photo: {} }] });
+  assert.deepEqual([empty.ownPhotos, empty.areas], [1, []]);
+  const alone = locationSummary({ ...hub, level: 'stationArea', stationAreas: [] });
+  assert.deepEqual([alone.areas, alone.outside], [[], []]);
+});
+
+test('sites: waits on 503 twice, and says nothing once the load is given up', async () => {
+  const answer = (status: number, sites: unknown[] = []) =>
+    ({ ok: status === 200, status, headers: { get: () => '5' }, json: async () => ({ sites }) });
+  const run = async (statuses: number[], alive: boolean[] = []) => {
+    const log: unknown[] = [];
+    const got = await readSites({
+      get: async () => answer(statuses.shift()!, SITES),
+      wait: async (ms) => log.push(ms),
+      live: () => alive.shift() ?? true,
+      preparing: () => log.push('preparing'),
+    });
+    return [got?.length ?? null, log];
+  };
+  assert.deepEqual(await run([503, 200]), [2, ['preparing', 5000]]);
+  assert.deepEqual(await run([503, 503, 503]), [null, ['preparing', 5000, 'preparing', 5000]]);
+  // Given up before the 503 arrived, or during the wait.
+  assert.deepEqual(await run([503], [false]), [null, []]);
+  assert.deepEqual(await run([503], [true, false]), [null, ['preparing', 5000]]);
+  await assert.rejects(run([500]));
+});
+
+test('map start: bounded by an unbroken interval in view', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const never = new Promise(() => {});
+  const page = (hidden = false) => Object.assign(new EventTarget(), { hidden });
+  const turn = (p: ReturnType<typeof page>, hidden: boolean) => {
+    p.hidden = hidden;
+    p.dispatchEvent(new Event('visibilitychange'));
+  };
+  const watch = (p: ReturnType<typeof page>) => {
+    const got = { failed: false };
+    withinView(never, 30, p).catch(() => { got.failed = true; });
+    return got;
+  };
+  const passes = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await new Promise(setImmediate);
+  };
+  await withinView(Promise.resolve(), 30, page());
+  await assert.rejects(withinView(Promise.reject(new Error('layers')), 30, page()), /layers/);
+  const shown = page();
+  const a = watch(shown);
+  await passes(30);
+  assert.ok(a.failed);
+  // Hidden from the start, then hidden for most of the interval: it starts over.
+  const away = page(true);
+  const b = watch(away);
+  await passes(1000);
+  turn(away, false);
+  await passes(10);
+  turn(away, true);
+  await passes(19);
+  turn(away, false);
+  await passes(29);
+  assert.ok(!b.failed);
+  await passes(1);
+  assert.ok(b.failed);
+});

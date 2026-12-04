@@ -1,0 +1,245 @@
+// The pure parts of the home page map (public/homemap.js): what a site of
+// GET /api/v1/sites is, what each mode paints, and what the side panel says of
+// a station or a location. Apart, so the tests read them without a browser.
+
+/** @typedef {[id: string, lat: number, lon: number, stations: number, photo: 0 | 1, name: string | null]} Site */
+
+/** From this zoom the points take their full shapes; below it, small dots. */
+export const FULL_Z = 10.5;
+/** The side of the square image of a location, and the empty border around it
+ * that holds its distance field. */
+export const SQUARE = 48;
+export const SQUARE_BUFFER = 8;
+export const FILTERS = ['all', 'photo', 'missing'];
+
+/** A site is a location (hub or station area) or a station on its own. */
+export const isLocationSite = (/** @type {string} */ id) => /^(HUB|EST)-[wr]\d+$/.test(id);
+
+/** The remembered filter; «Tudo» when there is none. */
+export const readFilter = (/** @type {string | null} */ v) => (v && FILTERS.includes(v) ? v : 'all');
+
+/** The remembered high contrast; the system's preference until a choice. */
+export const readContrast = (/** @type {string | null} */ v, /** @type {boolean} */ prefersMore) =>
+  (v === '1' ? true : v === '0' ? false : prefersMore);
+
+/**
+ * The sites of GET /api/v1/sites. 503 only right after a first deploy, while
+ * the file is being built: waits as the answer says, twice. Null when it is
+ * still not there, or when `live` says the load that asked was given up.
+ * @param {{ get: () => Promise<{ ok: boolean, status: number, headers: { get: (name: string) => string | null }, json: () => Promise<any> }>,
+ *   wait: (ms: number) => Promise<unknown>, live: () => boolean, preparing: () => void }} load
+ * @returns {Promise<Site[] | null>}
+ */
+export async function readSites({ get, wait, live, preparing }) {
+  for (let tries = 0; ; tries++) {
+    const res = await get();
+    if (res.ok) return (await res.json()).sites;
+    if (res.status !== 503) throw new Error('sites ' + res.status);
+    if (tries === 2 || !live()) return null;
+    preparing();
+    await wait(1000 * Math.min(Number(res.headers.get('retry-after')) || 60, 120));
+    if (!live()) return null;
+  }
+}
+
+/**
+ * Settles as `ready` does, or rejects after `ms` of the page in view without a
+ * break. A hidden page may not draw: no time runs then, and coming back into
+ * view starts the interval again.
+ * @param {Promise<unknown>} ready
+ * @param {number} ms
+ * @param {{ hidden: boolean, addEventListener: (type: string, run: () => void) => void,
+ *   removeEventListener: (type: string, run: () => void) => void }} page
+ */
+export function withinView(ready, ms, page) {
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  let arm = () => {};
+  const late = new Promise((_, fail) => {
+    arm = () => {
+      clearTimeout(timer);
+      if (!page.hidden) timer = setTimeout(() => fail(new Error('too slow')), ms);
+    };
+  });
+  arm();
+  page.addEventListener('visibilitychange', arm);
+  return Promise.race([ready, late]).finally(() => {
+    clearTimeout(timer);
+    page.removeEventListener('visibilitychange', arm);
+  });
+}
+
+export const siteFeatures = (/** @type {Site[]} */ sites) => ({
+  type: 'FeatureCollection',
+  features: sites.map(([id, lat, lon, n, ph]) => ({
+    type: 'Feature',
+    geometry: { type: 'Point', coordinates: [lon, lat] },
+    properties: { id, n, ph, loc: isLocationSite(id) ? 1 : 0 },
+  })),
+});
+
+/**
+ * The MapLibre filter of a layer: its kind of site (1 location, 0 station,
+ * null both) and the filter chosen.
+ * @param {0 | 1 | null} loc
+ * @param {string} filter
+ */
+export function layerFilter(loc, filter) {
+  /** @type {unknown[]} */
+  const parts = [];
+  if (loc !== null) parts.push(['==', ['get', 'loc'], loc]);
+  if (filter !== 'all') parts.push(['==', ['get', 'ph'], filter === 'photo' ? 1 : 0]);
+  return ['all', ...parts];
+}
+
+// Navy and amber; in high contrast, filled black or hollow, and 1.5 times
+// larger, so the difference never rests on colour.
+export const pins = (/** @type {boolean} */ contrast) => (contrast
+  ? {
+    scale: 1.5, text: 13,
+    photo: { fill: '#000000', stroke: '#FFFFFF', width: 2, label: '#FFFFFF', radius: 6.5, dot: 3.5, dotWidth: 1 },
+    none: { fill: '#FFFFFF', stroke: '#000000', width: 3, label: '#000000', radius: 5.5, dot: 3, dotWidth: 1.75 },
+  }
+  : {
+    scale: 1, text: 10,
+    photo: { fill: '#2C4A6B', stroke: '#FFFFFF', width: 1.5, label: '#FFFFFF', radius: 4, dot: 2.5, dotWidth: 0.75 },
+    none: { fill: '#F2B33D', stroke: '#1F3650', width: 1.5, label: '#1F3650', radius: 4, dot: 2.5, dotWidth: 0.5 },
+  });
+
+/** An expression with one value for sites with a photo and one for the others.
+ * @param {boolean} contrast
+ * @param {'fill' | 'stroke' | 'width' | 'label' | 'radius' | 'dot' | 'dotWidth'} key */
+export function byPhoto(contrast, key) {
+  const p = pins(contrast);
+  return ['case', ['==', ['get', 'ph'], 1], p.photo[key], p.none[key]];
+}
+
+/** Circles: the stations, and every site as a dot at low zoom. */
+export const circlePaint = (/** @type {boolean} */ contrast, /** @type {boolean} */ dot) => ({
+  'circle-radius': byPhoto(contrast, dot ? 'dot' : 'radius'),
+  'circle-color': byPhoto(contrast, 'fill'),
+  'circle-stroke-color': byPhoto(contrast, 'stroke'),
+  'circle-stroke-width': byPhoto(contrast, dot ? 'dotWidth' : 'width'),
+});
+
+/** A location's side in CSS px: larger with more stations in it. */
+export const squareSide = (/** @type {number} */ n) => (n >= 10 ? 24 : n >= 5 ? 20 : 16);
+
+export const squareLayout = (/** @type {boolean} */ contrast) => {
+  const size = (/** @type {number} */ n) => (squareSide(n) * pins(contrast).scale) / SQUARE;
+  return {
+    'icon-image': 'oop-square',
+    'icon-size': ['step', ['get', 'n'], size(1), 5, size(5), 10, size(10)],
+    'icon-allow-overlap': true,
+    'icon-ignore-placement': true,
+    'text-field': ['to-string', ['get', 'n']],
+    // A font of the basemap's glyphs (maptiles).
+    'text-font': ['Noto Sans Medium'],
+    'text-size': pins(contrast).text,
+    // Where two squares overlap, one number shows, not a pile of them.
+    'text-allow-overlap': false,
+    'text-optional': true,
+    'text-padding': 0,
+  };
+};
+
+export const squarePaint = (/** @type {boolean} */ contrast) => ({
+  'icon-color': byPhoto(contrast, 'fill'),
+  'icon-halo-color': byPhoto(contrast, 'stroke'),
+  'icon-halo-width': byPhoto(contrast, 'width'),
+  'text-color': byPhoto(contrast, 'label'),
+});
+
+/** The rounded square as a signed distance field (MapLibre's SDF images: the
+ * edge at alpha 191, 8 px of gradient), so one image takes any colour and
+ * border. */
+export function squareImage(radius = 13) {
+  const size = SQUARE + 2 * SQUARE_BUFFER;
+  const data = new Uint8ClampedArray(size * size * 4);
+  const inner = SQUARE / 2 - radius;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const qx = Math.abs(x + 0.5 - size / 2) - inner;
+      const qy = Math.abs(y + 0.5 - size / 2) - inner;
+      const d = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - radius;
+      data.set([255, 255, 255, 255 - 255 * (d / 8 + 0.25)], (y * size + x) * 4);
+    }
+  }
+  return { width: size, height: size, data };
+}
+
+/** The radius of the ring around the chosen site. */
+export function ringRadius(/** @type {Site} */ site, /** @type {boolean} */ contrast) {
+  if (!isLocationSite(site[0])) return contrast ? 10 : 7;
+  return Math.round(squareSide(site[3]) * pins(contrast).scale * 0.75) + 2;
+}
+
+/** The id of the candidate closest to the tap.
+ * @param {{ id: string, x: number, y: number }[]} candidates
+ * @param {{ x: number, y: number }} at */
+export function nearest(candidates, at) {
+  let best = null;
+  let least = Infinity;
+  for (const c of candidates) {
+    const d = (c.x - at.x) ** 2 + (c.y - at.y) ** 2;
+    if (d < least) [best, least] = [c.id, d];
+  }
+  return best;
+}
+
+export const fill = (/** @type {string} */ text, /** @type {Record<string, string | number>} */ values) =>
+  text.replace(/\{(\w+)\}/g, (all, k) => String(values[k] ?? all));
+/** @param {readonly string[]} pair @param {number} n */
+export const plural = (pair, n) => fill(pair[n === 1 ? 0 : 1], { n });
+
+/** A static link with the photo's id, so a replaced main photo is not shown
+ * from the browser's cache under the new credit (shownPicture, src/pages.ts). */
+export const shownPhoto = (/** @type {{ photoId?: string, sizes: { main: { url: string } } }} */ photo) =>
+  photo.sizes.main.url + (photo.photoId ? `?v=${encodeURIComponent(photo.photoId.slice(0, 8))}` : '');
+
+/**
+ * What the panel counts of a station (GET /api/v1/stations/{id}): its photos,
+ * main and others, and the sockets still without one.
+ * @param {{ photo: { photoId?: string, target: string, panoramax: string | null } | null,
+ *   photos: { id: string }[], points: { photo: { photoId?: string, target: string, panoramax: string | null } | null }[] }} body
+ */
+export function stationSummary(body) {
+  const mains = [body.photo, ...body.points.map((p) => p.photo)].filter((p) => p !== null);
+  return {
+    photos: new Set([...mains.map((p) => p.photoId ?? p.target), ...body.photos.map((p) => p.id)]).size,
+    sockets: body.points.length,
+    socketsMissing: body.points.filter((p) => !p.photo).length,
+    panoramax: mains.find((p) => p.panoramax)?.panoramax ?? null,
+  };
+}
+
+/**
+ * What the panel counts of a location (GET /api/v1/locations/{id}): stations
+ * with a photo, its own photos, the parts nobody sent yet (as on its page) and,
+ * in a hub, its charging areas and the stations outside them.
+ * @param {{ level: string, photo: object | null, photos: { part: string }[],
+ *   stations: { id: string, operator: string | null, hasPhoto: boolean }[],
+ *   stationAreas: { id: string, name: string | null, floor: string | null, stations: string[], photo: object | null, photos: object[] }[] }} body
+ */
+export function locationSummary(body) {
+  const part = (/** @type {string} */ p) => (p === 'entrance' || p === 'signs' ? p : 'overview');
+  const has = new Set(/** @type {string[]} */ (body.photos.map((p) => part(p.part))));
+  if (body.photo) has.add('overview');
+  const areas = body.level === 'hub' ? body.stationAreas.filter((a) => a.stations.length) : [];
+  const inArea = new Set(areas.flatMap((a) => a.stations));
+  return {
+    stations: body.stations.length,
+    withPhoto: body.stations.filter((s) => s.hasPhoto).length,
+    // Every area's, also one with no public stations: the map counts its photo.
+    ownPhotos: [body, ...(body.level === 'hub' ? body.stationAreas : [])].reduce((n, l) => n + (l.photo ? 1 : 0) + l.photos.length, 0),
+    missing: ['overview', 'entrance', 'signs'].filter((p) => !has.has(p)),
+    areas: areas.map((a) => ({
+      id: a.id,
+      name: a.name,
+      floor: a.floor,
+      stations: a.stations.length,
+      operators: [...new Set(body.stations.filter((s) => a.stations.includes(s.id)).map((s) => s.operator).filter(Boolean))],
+    })),
+    outside: areas.length ? body.stations.filter((s) => !inArea.has(s.id)).map((s) => s.id) : [],
+  };
+}

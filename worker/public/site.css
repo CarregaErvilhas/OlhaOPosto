@@ -73,6 +73,12 @@
 --alert: #C0262D;
 --on-alert: #FFFFFF;
   --brand: #F2B33D;
+  /* The home page map's points: the basemap is light in both themes. */
+  --pin-photo: #2C4A6B;
+  --pin-none: #F2B33D;
+  --pin-ink: #1F3650;
+  --pin-black: #000000;
+  --pin-white: #FFFFFF;
   --sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --display: "Space Grotesk", var(--sans);
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -689,3 +695,86 @@ ul.uploads > .queue-item { list-style: none; }
 .bulk-dlg::backdrop { background: rgb(15 19 26 / .5); overflow: hidden; overscroll-behavior: contain; }
 .bulk-dlg h1 { margin: 0 0 8px; font-family: var(--display); font-size: 1.25rem; }
 .bulk-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 16px 0 0; }
+
+/* The home page map (src/homemap.ts, public/homemap.js). Without a script only
+   the side column's recent photos show; the map's box has its height from the
+   start, so nothing moves when it loads. */
+.home-map { margin: 24px 0; }
+.map-head, .map-col, .map-hint { display: none; }
+@media (scripting: enabled) {
+  .map-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .map-col { display: flex; flex-direction: column; gap: 10px; flex: 999 1 35rem; min-width: 0; }
+  .map-hint { display: block; }
+  .map-cols { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+  .map-side {
+    flex: 1 1 20rem; min-width: 0; max-width: 100%; padding: 16px 20px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+  }
+}
+@media (scripting: enabled) and (min-width: 960px) { .map-side { max-width: 25rem; } }
+.map-head h2 { margin: 0; font-size: 1.5rem; }
+.map-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.map-filter { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: var(--chip); border-radius: 12px; }
+.map-filter button, .map-contrast, .panel-back {
+  min-height: 44px; padding: 0 14px; font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer; border-radius: 8px;
+}
+.map-filter button { color: var(--text-2); background: transparent; border: 1px solid transparent; }
+.map-filter button[aria-pressed="true"] { color: var(--text); background: var(--surface); border-color: var(--control); }
+.map-contrast { display: inline-flex; align-items: center; gap: 8px; color: var(--text); background: var(--surface); border: 1px solid var(--control); }
+.map-contrast[aria-pressed="true"] { color: var(--surface); background: var(--text); border-color: var(--text); }
+@media (forced-colors: active) {
+  .map-filter button[aria-pressed="true"], .map-contrast[aria-pressed="true"] { border: 3px solid Highlight; }
+}
+.map-box {
+  position: relative; height: clamp(22rem, 70svh, 37.5rem); overflow: hidden;
+  background: var(--empty); border: 1px solid var(--line-strong); border-radius: 12px;
+}
+/* Two classes: MapLibre's .maplibregl-map would make the container relative,
+   with no height. */
+.map-box .map-canvas { position: absolute; inset: 0; }
+.map-state { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; text-align: center; }
+.map-state[hidden], .map-load[hidden], .map-default[hidden] { display: none; }
+/* The basemap is light in both themes and may draw behind the message. */
+.map-msg { margin: 0; padding: 6px 12px; background: var(--surface); border-radius: 8px; }
+/* MapLibre's own sheet loads later: these must outweigh it. */
+.map-box .maplibregl-ctrl-group button { width: 44px; height: 44px; }
+.map-box .maplibregl-ctrl-attrib a { color: var(--pin-ink); }
+.map-legend { display: none; }
+@media (scripting: enabled) {
+  .map-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 0; list-style: none; font-size: 0.8125rem; color: var(--text-2); }
+}
+.map-legend li { display: flex; align-items: center; gap: 8px; }
+.pin {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 12px; height: 12px;
+  border-radius: 50%; background: var(--pin-none); border: 1.5px solid var(--pin-ink); color: var(--pin-ink);
+  font-size: 0.6875rem; font-weight: 600; line-height: 1;
+}
+.pin.photo { background: var(--pin-photo); border-color: var(--pin-white); color: var(--pin-white); outline: 1px solid var(--pin-photo); }
+.pin.location { width: 20px; height: 20px; border-radius: 6px; }
+/* On white, as on the map: on a dark page a black swatch would read as hollow. */
+.high-contrast .map-legend { padding: 8px 12px; background: var(--pin-white); color: var(--pin-black); border-radius: 8px; }
+.high-contrast .pin { width: 17px; height: 17px; background: var(--pin-white); border: 3px solid var(--pin-black); color: var(--pin-black); }
+.high-contrast .pin.photo { background: var(--pin-black); border: 2px solid var(--pin-white); color: var(--pin-white); outline: 1px solid var(--pin-black); }
+.high-contrast .pin.location { width: 30px; height: 30px; font-size: 0.8125rem; }
+.map-side .recent { margin: 0; }
+.map-side .recent h2 { margin-top: 0; font-size: 1.25rem; }
+.map-panel, .panel-body { display: flex; flex-direction: column; gap: 14px; }
+.map-panel:empty { display: none; }
+.panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.panel-head > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.panel-head h3 { margin: 0; font-family: var(--display); font-size: 1.25rem; line-height: 1.2; }
+.panel-back { flex: none; color: var(--accent); background: var(--surface); border: 1px solid var(--control); }
+.panel-kicker, .panel-credit { margin: 0; font-size: 0.8125rem; color: var(--muted); }
+.panel-photo { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.panel-photo img { width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; background: var(--empty); }
+.panel-empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 9rem;
+  padding: 12px; text-align: center; background: var(--empty); border: 1.5px dashed var(--dashed); border-radius: 10px; color: var(--text-2);
+}
+.panel-empty strong { color: var(--text); }
+.map-panel p { margin: 0; }
+.panel-cta { justify-content: center; min-height: 44px; }
+.panel-rows { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); font-size: 0.875rem; }
+.panel-rows li { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+.panel-rows a, .panel-links a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; font-weight: 600; }
+.panel-links { display: flex; flex-wrap: wrap; column-gap: 16px; font-size: 0.875rem; }

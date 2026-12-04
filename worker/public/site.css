@@ -749,6 +749,8 @@ ul.uploads > .queue-item { list-style: none; }
 }
 .pin.photo { background: var(--pin-photo); border-color: var(--pin-white); color: var(--pin-white); outline: 1px solid var(--pin-photo); }
 .pin.location { width: 20px; height: 20px; border-radius: 6px; }
+/* On white, as on the map: on a dark page a black swatch would read as hollow. */
+.high-contrast .map-legend { padding: 8px 12px; background: var(--pin-white); color: var(--pin-black); border-radius: 8px; }
 .high-contrast .pin { width: 17px; height: 17px; background: var(--pin-white); border: 3px solid var(--pin-black); color: var(--pin-black); }
 .high-contrast .pin.photo { background: var(--pin-black); border: 2px solid var(--pin-white); color: var(--pin-white); outline: 1px solid var(--pin-black); }
 .high-contrast .pin.location { width: 30px; height: 30px; font-size: 0.8125rem; }

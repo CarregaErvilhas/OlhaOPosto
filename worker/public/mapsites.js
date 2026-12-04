@@ -10,6 +10,8 @@ import { parseCoords } from './coords.js';
 export const LIMITS = [[-34, 28], [-3.5, 44.5]];
 /** The zoom of one place: coordinates typed, one result, a station opened. */
 export const NEAR_ZOOM = 15;
+/** The most results the home search asks for, and lists beside the map. */
+export const LISTED = 20;
 
 /** From this zoom the points take their full shapes; below it, small dots. */
 export const FULL_Z = 10.5;
@@ -267,6 +269,11 @@ export function readQuery(input) {
   if (xy) return { kind: 'coords', ...xy, inside: withinLimits(xy) };
   return { kind: 'words', q, code: !/\s/.test(q) };
 }
+
+/** The heading of a list of results: a full one may not be all of them.
+ * @param {{ found: readonly string[], foundTop: string }} t
+ * @param {number} n */
+export const foundText = (t, n) => (n >= LISTED ? fill(t.foundTop, { n }) : plural(t.found, n));
 
 /** The id of the only result, when it is what was typed (in any case). */
 export const exactStation = (/** @type {{ id: string }[]} */ results, /** @type {string} */ q) =>

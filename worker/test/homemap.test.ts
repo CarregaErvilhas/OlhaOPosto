@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  FULL_Z, SQUARE, SQUARE_BUFFER, byPhoto, circlePaint, evseStations, exactStation, fitBox, goBack, isLocationSite,
+  FULL_Z, SQUARE, SQUARE_BUFFER, byPhoto, circlePaint, evseStations, exactStation, fitBox, foundText, goBack, isLocationSite,
   layerFilter, locationSummary, nearest, openSite, pins, placeBox, plural, readContrast, readFilter, readQuery, readSites,
   ringRadius, shownPhoto, siteFeatures, squareImage, squareLayout, stationSummary, withinView,
 } from '../public/mapsites.js';
@@ -202,6 +202,8 @@ test('home search: the exact station, a socket’s stations and the box to fit',
   assert.deepEqual(evseStations({ candidates: ['A', 'A', 'B'].map(station) }).map((s) => s.id), ['A', 'B']);
   assert.deepEqual(fitBox([{ lat: 41, lon: -8 }, { lat: 38, lon: -9 }, { lat: null, lon: null }, {}]), [[-9, 38], [-8, 41]]);
   assert.equal(fitBox([{}]), null);
+  assert.deepEqual([1, 19, 20].map((n) => foundText(mapConfig('pt').t, n)),
+    ['1 posto encontrado', '19 postos encontrados', 'Primeiros 20 postos encontrados']);
 });
 
 test('home search: a site over the results, and back one level at a time', () => {

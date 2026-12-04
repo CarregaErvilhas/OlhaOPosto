@@ -4,7 +4,7 @@
 // node_modules, scripts/vendor.ts). The basemap is ours, on maptiles; the only
 // third party is Nominatim, asked when a search matches no station.
 import {
-  FULL_Z, LIMITS, NEAR_ZOOM, circlePaint, evseStations, exactStation, fill, fitBox, goBack, isLocationSite, layerFilter,
+  FULL_Z, LIMITS, LISTED, NEAR_ZOOM, circlePaint, evseStations, exactStation, fill, fitBox, foundText, goBack, isLocationSite, layerFilter,
   locationSummary, nearest, openSite, pins, placeBox, plural, readContrast, readFilter, readQuery, readSites, ringRadius,
   shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary, withinView,
 } from './mapsites.js';
@@ -361,7 +361,7 @@ function outcome(view) {
 function listStations(q, rows) {
   const box = fitBox(rows);
   if (box) map.fitBounds(box, { padding: 40, maxZoom: NEAR_ZOOM, animate: false });
-  outcome({ kind: 'results', q, rows, text: plural(t.found, rows.length) });
+  outcome({ kind: 'results', q, rows, text: foundText(t, rows.length) });
 }
 
 /** The home page search on the map: coordinates, then our stations, a
@@ -383,7 +383,7 @@ async function search(input) {
   const turn = asked;
   const get = (path) => fetch(path, { signal: AbortSignal.timeout(FETCH_MS) });
   try {
-    const res = await get(`/api/v1/stations?q=${encodeURIComponent(q)}`);
+    const res = await get(`/api/v1/stations?q=${encodeURIComponent(q)}&limit=${LISTED}`);
     if (!res.ok) throw new Error('search ' + res.status);
     const { results } = await res.json();
     if (turn !== asked) return;

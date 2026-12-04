@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  FULL_Z, SQUARE, SQUARE_BUFFER, byPhoto, circlePaint, evseStations, exactStation, fitBox, foundText, goBack, isLocationSite,
+  FULL_Z, SQUARE, SQUARE_BUFFER, byPhoto, circlePaint, evseStations, exactStation, fitBox, foundText, goBack, placed, isLocationSite,
   layerFilter, locationSummary, nearest, openSite, pins, placeBox, plural, readContrast, readFilter, readQuery, readSites,
   ringRadius, shownPhoto, siteFeatures, squareImage, squareLayout, stationSummary, withinView,
 } from '../public/mapsites.js';
@@ -202,6 +202,8 @@ test('home search: the exact station, a socket’s stations and the box to fit',
   assert.deepEqual(evseStations({ candidates: ['A', 'A', 'B'].map(station) }).map((s) => s.id), ['A', 'B']);
   assert.deepEqual(fitBox([{ lat: 41, lon: -8 }, { lat: 38, lon: -9 }, { lat: null, lon: null }, {}]), [[-9, 38], [-8, 41]]);
   assert.equal(fitBox([{}]), null);
+  // A socket code's stations come without coordinates until each is asked.
+  assert.deepEqual(fitBox([placed({ id: 'A' }, { municipality: 'Lisboa', lat: 38.7, lon: -9.1 })]), [[-9.1, 38.7], [-9.1, 38.7]]);
   assert.deepEqual([1, 19, 20].map((n) => foundText(mapConfig('pt').t, n)),
     ['1 posto encontrado', '19 postos encontrados', 'Primeiros 20 postos encontrados']);
 });
@@ -233,10 +235,18 @@ test('Nominatim: only text, in Portugal, a second apart, and never for a search 
   assert.deepEqual(place, readPlace(hit));
   assert.deepEqual(placeBox(place!.bbox!), [[-9.3, 38.6], [-9.0, 38.8]]);
   assert.deepEqual([asked[0].origin, asked[0].searchParams.get('countrycodes'), asked[0].searchParams.get('q')], [NOMINATIM, 'pt', 'Lisboa']);
+  const second = find('Porto');
+  await new Promise(setImmediate);
+  t.mock.timers.tick(1099);
+  await new Promise(setImmediate);
+  assert.equal(asked.length, 1);
+  t.mock.timers.tick(1);
+  await second;
+  assert.equal(asked.length, 2);
   const replaced = find('Porto', false);
   await new Promise(setImmediate);
   t.mock.timers.tick(1100);
   assert.equal(await replaced, undefined);
-  assert.equal(asked.length, 1);
+  assert.equal(asked.length, 2);
   assert.equal(readPlace(undefined), null);
 });

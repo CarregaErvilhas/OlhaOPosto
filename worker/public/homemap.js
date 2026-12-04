@@ -5,7 +5,7 @@
 // third party is Nominatim, asked when a search matches no station.
 import {
   FULL_Z, LIMITS, LISTED, NEAR_ZOOM, circlePaint, evseStations, exactStation, fill, fitBox, foundText, goBack, isLocationSite, layerFilter,
-  locationSummary, nearest, openSite, pins, placeBox, plural, readContrast, readFilter, readQuery, readSites, ringRadius,
+  locationSummary, nearest, openSite, pins, placeBox, placed, plural, readContrast, readFilter, readQuery, readSites, ringRadius,
   shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary, withinView,
 } from './mapsites.js';
 import { findPlace } from './nominatim.js';
@@ -137,12 +137,17 @@ function giveUp() {
   if (queued !== null) leave(queued);
 }
 
-/** Goes to the search page, leaving nothing under way behind. */
+const searchForm = () => document.querySelector('form[role="search"]');
+
+/** Sends the page's own search form to the search page, leaving nothing under
+ * way behind. submit() skips the submit event, which would bring it back here. */
 function leave(q) {
   queued = null;
   trail = [];
   render();
-  location.assign(searchPage(q));
+  const form = searchForm();
+  form.elements.q.value = q;
+  form.submit();
 }
 
 async function load() {
@@ -399,7 +404,14 @@ async function search(input) {
       if (evse.status === 200 || evse.status === 300) {
         const found = evseStations(await evse.json());
         if (turn !== asked) return;
-        if (found.length > 1) return listStations(q, found);
+        if (found.length > 1) {
+          // The answer has no coordinates: each station says where it is.
+          const rows = await Promise.all(found.slice(0, LISTED).map((row) => get(`/api/v1/stations/${encodeURIComponent(row.id)}`)
+            .then(async (r) => (r.ok ? placed(row, await r.json()) : row))
+            .catch(() => row)));
+          if (turn !== asked) return;
+          return listStations(q, rows);
+        }
         trail = [];
         return showSite(found[0].id, { center: true });
       }
@@ -548,7 +560,7 @@ function start() {
 // With the map there, or on its way, the page's search moves it; otherwise the
 // form goes to the search page as it always does.
 function searchOnMap() {
-  const form = document.querySelector('form[role="search"]');
+  const form = searchForm();
   form.addEventListener('submit', (e) => {
     if (mapState !== 'loading' && mapState !== 'ready') return;
     e.preventDefault();

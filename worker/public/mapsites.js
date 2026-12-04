@@ -290,6 +290,12 @@ export function evseStations(body) {
   return [...found.values()];
 }
 
+/** A result with where GET /api/v1/stations/{id} says it is.
+ * @template {object} R
+ * @param {R} row
+ * @param {{ municipality: string | null, lat: number, lon: number }} station */
+export const placed = (row, { municipality, lat, lon }) => ({ ...row, municipality, lat, lon });
+
 /**
  * The box around the results, as MapLibre takes it ([[west, south], [east,
  * north]]), or null when none has coordinates.

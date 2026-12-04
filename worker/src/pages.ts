@@ -4,7 +4,7 @@
 // operators): it only reaches the markup through esc(). That text is
 // Portuguese whatever the page language, and English pages mark it as such
 // (lang="pt-PT") so screen readers read it with the right voice.
-import { homeMap } from './homemap.ts';
+import { homeMap, searchNotice } from './homemap.ts';
 import { MAX_QUERY, fromOsm, goneButInService, osmInService, type EvseMatch, type MainPhotos, type OwnPhoto, type PointRow, type RecentStation, type SearchRow, type StationRow } from './types.ts';
 import type { AlertCounts, AlertKind } from './alerts.ts';
 import { MEDALS, POINTS, SAME_TARGET_DAYS, type Medal, type RankingRow } from './points.ts';
@@ -973,7 +973,7 @@ export function accountPage(
 }
 
 // The search box: a plain GET form, so it works without JavaScript.
-function searchForm(lang: Lang, q = ''): string {
+function searchForm(lang: Lang, q = '', notice = ''): string {
   const t = T[lang];
   return `<form class="search" action="${searchPath(lang)}" method="get" role="search">
   <label for="q">${t.searchLabel}</label>
@@ -982,7 +982,7 @@ function searchForm(lang: Lang, q = ''): string {
       autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-describedby="q-hint">
     <button type="submit">${t.searchButton}</button>
   </div>
-  <p id="q-hint" class="hint">${t.searchHint}</p>
+  <p id="q-hint" class="hint">${t.searchHint}${notice}</p>
 </form>`;
 }
 
@@ -1024,7 +1024,7 @@ export function homePage(lang: Lang, recent: RecentStation[] = []): string {
     body: `<div class="page-msg">
 <h1>${t.homeH1}</h1>
 <p>${t.homeText}</p>
-${searchForm(lang)}
+${searchForm(lang, '', searchNotice(lang))}
 <p>${t.homeExample} <a href="${stationPath(lang, 'EZC-AMD-00051')}">${t.homeExampleLink}</a>.</p>
 </div>
 ${homeMap(lang, recentList(lang, recent))}

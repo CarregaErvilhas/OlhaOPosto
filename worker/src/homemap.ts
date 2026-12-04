@@ -47,6 +47,7 @@ const S = {
     sendFirst: 'Enviar a primeira foto', sendMore: 'Enviar mais fotos', sendLocation: 'Enviar foto do local',
     viewStation: 'Ver o posto', viewLocation: 'Ver a página do local', viewPano: 'Ver no Panoramax',
     onMap: 'No mapa', backResults: '← Resultados', searching: 'A procurar…', found: ['1 posto encontrado', '{n} postos encontrados'], foundTop: 'Primeiros {n} postos encontrados',
+    searchNotice: 'Com o mapa, se nenhum posto corresponder, o texto é enviado ao Nominatim (OpenStreetMap) para procurar o sítio.',
     allResults: 'Ver todos na pesquisa', openSearch: 'Abrir a pesquisa', outsideMap: 'Essas coordenadas ficam fora do mapa, que só mostra Portugal.',
     placeShown: 'Nenhum posto encontrado; mostramos o sítio: {name}', nothing: 'Nenhum posto nem sítio encontrado.',
     placeFailed: 'Nenhum posto encontrado, e não foi possível procurar o sítio.',
@@ -78,11 +79,15 @@ const S = {
     sendFirst: 'Send the first photo', sendMore: 'Send more photos', sendLocation: 'Send a photo of the location',
     viewStation: 'See the station', viewLocation: 'See the location page', viewPano: 'See on Panoramax',
     onMap: 'On the map', backResults: '← Results', searching: 'Searching…', found: ['1 station found', '{n} stations found'], foundTop: 'First {n} stations found',
+    searchNotice: 'With the map, if no station matches, the text is sent to Nominatim (OpenStreetMap) to find the place.',
     allResults: 'See all in the search', openSearch: 'Open the search', outsideMap: 'Those coordinates are outside the map, which only shows Portugal.',
     placeShown: 'No station found; showing the place: {name}', nothing: 'No station or place found.',
     placeFailed: 'No station found, and the place could not be looked up.',
   },
 } as const;
+
+// Said by the home page's search box, only where its script runs.
+export const searchNotice = (lang: Lang) => ` <span class="map-hint">${esc(S[lang].searchNotice)}</span>`;
 
 export const mapConfig = (lang: Lang) => ({
   lang,

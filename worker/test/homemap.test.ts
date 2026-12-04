@@ -33,6 +33,8 @@ test('home page: the map, its filter, contrast toggle, legend and strings, in bo
     assert.deepEqual(config, mapConfig(lang));
     assert.deepEqual([config.paths.upload, config.paths.station, config.paths.location], [upload, station, location]);
     assert.equal(config.paths.search, lang === 'pt' ? '/pesquisa' : '/en/search');
+    // The search box says where unmatched text goes, in the field's own hint.
+    assert.match(page, /<p id="q-hint" class="hint">[^<]*<span class="map-hint">[^<]*Nominatim[^<]*<\/span><\/p>/);
     // The search works without the map, and comes first.
     assert.ok(page.indexOf('role="search"') < page.indexOf('id="mapa"'));
   }

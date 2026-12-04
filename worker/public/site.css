@@ -729,7 +729,9 @@ ul.uploads > .queue-item { list-style: none; }
   position: relative; height: clamp(22rem, 70svh, 37.5rem); overflow: hidden;
   background: var(--empty); border: 1px solid var(--line-strong); border-radius: 12px;
 }
-.map-canvas { position: absolute; inset: 0; }
+/* Two classes: MapLibre's .maplibregl-map would make the container relative,
+   with no height. */
+.map-box .map-canvas { position: absolute; inset: 0; }
 .map-state { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; text-align: center; }
 .map-state[hidden], .map-load[hidden], .map-default[hidden] { display: none; }
 /* MapLibre's own sheet loads later: these must outweigh it. */

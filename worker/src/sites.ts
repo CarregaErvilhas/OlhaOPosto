@@ -133,9 +133,21 @@ const opaque = (tag: string) => tag.trim().replace(/^W\//, '');
 const matches = (header: string | null, etag: string) =>
   header !== null && header.split(',').some((t) => t.trim() === '*' || opaque(t) === opaque(etag));
 
+// While there is no file, a request builds it only after taking this claim: one
+// row of import_state, so one request in all data centres builds, and a build
+// that fails (an R2 put) is not repeated on every read. The cron needs none.
+const CLAIM_MS = 60 * 60 * 1000;
+async function claimFirstBuild(env: Env, now: Date): Promise<boolean> {
+  const r = await env.DB.prepare(
+    `INSERT INTO import_state (key, value) VALUES ('sites_first_build', ?1)
+       ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE import_state.value < ?2`,
+  ).bind(now.toISOString(), new Date(now.getTime() - CLAIM_MS).toISOString()).run();
+  return r.meta.changes === 1;
+}
+
 // GET /api/v1/sites. Every URL shares one cached copy (a query string does not
 // get a new one). Only before the first cron run is there no file in R2: it is
-// built here once, and stored.
+// built here once, and stored; a request that finds it being built gets 503.
 export async function sitesResponse(
   request: Request, env: SitesEnv, ctx: ExecutionContext, headers: Record<string, string>,
 ): Promise<Response> {
@@ -144,6 +156,11 @@ export async function sitesResponse(
   let res = await cache?.match(key).catch(() => undefined);
   if (!res) {
     const stored = await bucket(env).get(SITES_KEY);
+    if (!stored && !(await claimFirstBuild(env, new Date()))) {
+      return new Response(JSON.stringify({ error: 'not_ready' }), {
+        status: 503, headers: { ...headers, 'cache-control': 'no-store', 'retry-after': '60' },
+      });
+    }
     const { body, etag } = stored ? { body: await stored.text(), etag: stored.httpEtag } : await writeSites(env);
     res = new Response(body, { headers: { ...headers, 'cache-control': `public, max-age=${TTL}`, etag } });
     if (cache) ctx.waitUntil(cache.put(key, res.clone()).catch(() => {}));

@@ -174,10 +174,37 @@ test('GET /api/v1/sites builds the file once when R2 has none, then only reads i
   assert.equal(first.headers.get('etag'), '"v1"');
   const body = await first.text();
   assert.equal(body, r2.objects.get(SITES_KEY)!.body);
-  assert.equal(db.queries(), 3);
+  // The claim, then the build.
+  assert.equal(db.queries(), 4);
   const second = await get(env);
   assert.equal(await second.text(), body);
-  assert.equal(db.queries(), 3);
+  assert.equal(db.queries(), 4);
+  assert.equal(r2.puts(), 1);
+});
+
+test('before the file exists, concurrent reads build it once and the others get 503', async () => {
+  const r2 = bucket();
+  const env = { DB: world(), PICTURES: r2 };
+  const both = await Promise.all([get(env), get(env)]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 503]);
+  assert.equal(r2.puts(), 1);
+  const waiting503 = both.find((r) => r.status === 503)!;
+  assert.equal(waiting503.headers.get('retry-after'), '60');
+  assert.equal(waiting503.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await waiting503.json(), { error: 'not_ready' });
+});
+
+test('a first build whose put fails is not repeated until its claim is an hour old', async () => {
+  const db = world();
+  const q = counted(db);
+  const r2 = bucket();
+  const env = { DB: q.DB, PICTURES: { ...r2, put: async () => { throw new Error('R2 down'); } } };
+  await assert.rejects(get(env), /R2 down/);
+  const after = q.queries();
+  assert.equal((await get(env)).status, 503);
+  assert.equal(q.queries(), after + 1);
+  db.sql.exec(`UPDATE import_state SET value = '2000-01-01T00:00:00.000Z' WHERE key = 'sites_first_build'`);
+  assert.equal((await get({ DB: q.DB, PICTURES: r2 })).status, 200);
   assert.equal(r2.puts(), 1);
 });
 

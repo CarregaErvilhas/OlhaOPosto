@@ -101,7 +101,7 @@ Todos os pontos do mapa, num só pedido: um por local (`HUB-…` ou `EST-…`, o
 
 Cada ponto é `[id, lat, lon, n, ph, nome]`: o tipo vê-se pelo `id` (`HUB-w…`/`EST-w…`, e o mesmo com `r`, é um local; o resto, um posto); `lat` e `lon` com 5 casas; `n`, os postos públicos no ponto; `ph`, `1` se há uma foto principal (de um dos postos, do local ou de uma das estações dentro do hub); `nome`, o do local, senão o de um posto, senão `null`.
 
-Verificado de hora a hora e refeito quando algo mudou (e pelo menos uma vez por dia); `generatedAt` é a última construção. Em cache 5 minutos, com `ETag` (`If-None-Match` responde `304`).
+Verificado de hora a hora e refeito quando algo mudou (e pelo menos uma vez por dia); `generatedAt` é a última construção. Em cache 5 minutos, com `ETag` (`If-None-Match` responde `304`). Só logo a seguir ao primeiro deploy, enquanto o ficheiro é construído, pode responder `503` `not_ready`, com `Retry-After`.
 
 ### Objeto `photo`
 

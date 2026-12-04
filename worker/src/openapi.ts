@@ -149,7 +149,7 @@ export function openApiSpec() {
           summary: 'Every site of the map',
           description:
             'One point per location (`HUB-…` or `EST-…`, the top level its stations sit in) and one per public station in no location, without stations under construction. Checked hourly and rebuilt when something changed (at least once a day): `generatedAt` is the last build. Cached 5 minutes, with an `ETag` (`If-None-Match` answers 304).',
-          responses: { 200: json(ref('Sites'), 'Sites, by id.'), 304: { description: 'Unchanged.' } },
+          responses: { 200: json(ref('Sites'), 'Sites, by id.'), 304: { description: 'Unchanged.' }, 503: err('`not_ready`: just after the first deploy, the file is still being built; retry after `Retry-After`.') },
         },
       },
       '/main-photos': {

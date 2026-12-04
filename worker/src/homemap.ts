@@ -24,7 +24,7 @@ const S = {
     filterLabel: 'Mostrar no mapa', all: 'Tudo', photo: 'Com fotos', missing: 'Faltam fotos', contrast: 'Alto contraste',
     legend: 'Legenda',
     legendItems: ['Posto com fotos', 'Posto sem fotos', 'Local com fotos', 'Local sem fotos (o número são os postos lá dentro)'],
-    note: 'O mapa escolhe-se com o rato ou o dedo. Os mesmos sítios estão na pesquisa e em', noteLink: 'Postos que ainda não têm foto',
+    note: 'Os pontos do mapa escolhem-se com o rato ou o dedo. Os mesmos sítios estão na pesquisa e em', noteLink: 'Postos que ainda não têm foto',
     side: 'Fotos recentes e sítio escolhido', hint: 'Toca num ponto do mapa para ver esse sítio aqui.',
     mapName: 'Mapa dos postos e locais, com e sem fotos',
     loading: 'A carregar o mapa…', saveData: 'Poupança de dados ligada: o mapa só carrega se pedires.', show: 'Mostrar mapa',

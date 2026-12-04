@@ -73,6 +73,7 @@ function applyContrast() {
 function drawRing() {
   if (!map?.getSource('chosen')) return;
   const site = chosen ? sites.get(chosen) : null;
+  map.setPaintProperty('ring-outer', 'circle-stroke-color', contrast ? '#000000' : '#1F3650');
   map.getSource('chosen').setData(siteFeatures(site ? [site] : []));
   if (!site) return;
   const r = ringRadius(site, contrast);
@@ -98,7 +99,7 @@ async function libraries() {
   const [ml, bm, current] = await Promise.all([
     import(VENDOR + 'maplibre/maplibre-gl.mjs'),
     import(VENDOR + 'basemaps/basemaps.mjs'),
-    fetch(cfg.tiles + '/current.json', { credentials: 'omit' }).then((r) => {
+    fetch(cfg.tiles + '/current.json', { credentials: 'omit', cache: 'no-store' }).then((r) => {
       if (!r.ok) throw new Error('current.json ' + r.status);
       return r.json();
     }),

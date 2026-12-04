@@ -5,7 +5,7 @@
 // talks to a third party.
 import {
   FULL_Z, circlePaint, fill, isLocationSite, layerFilter, locationSummary, nearest, pins, plural, readContrast,
-  readFilter, ringRadius, shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary,
+  readFilter, readSites, ringRadius, shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary,
 } from './mapsites.js';
 
 const VENDOR = new URL('./vendor/', import.meta.url).href;
@@ -112,27 +112,25 @@ async function libraries() {
   return { maplibregl, bm, url: `pmtiles://${cfg.tiles}/${current.pmtiles}` };
 }
 
-// 503 only right after a first deploy, while the file is being built
-// (GET /api/v1/sites): wait as it says, twice, then leave it to the person.
-async function readSites() {
-  for (let tries = 0; ; tries++) {
-    const res = await fetch('/api/v1/sites');
-    if (res.ok) return (await res.json()).sites;
-    if (res.status !== 503) throw new Error('sites ' + res.status);
-    if (tries === 2) return null;
-    state(t.preparing, null);
-    await new Promise((ok) => setTimeout(ok, 1000 * Math.min(Number(res.headers.get('retry-after')) || 60, 120)));
-  }
-}
+// The load under way: one that failed is left behind, and its wait for the
+// sites changes nothing on the page after that (the retry button stays).
+let loading = 0;
 
 async function load() {
+  const turn = ++loading;
   state(t.loading, null);
   try {
-    const [libs, list] = await Promise.all([libraries(), readSites()]);
+    const [libs, list] = await Promise.all([libraries(), readSites({
+      get: () => fetch('/api/v1/sites'),
+      wait: (ms) => new Promise((ok) => setTimeout(ok, ms)),
+      live: () => turn === loading,
+      preparing: () => state(t.preparing, null),
+    })]);
     if (!list) return state(t.preparing, t.retry);
     sites = new Map(list.map((s) => [s[0], s]));
     draw(libs, list);
   } catch (error) {
+    loading++;
     console.error(error);
     map?.remove();
     map = null;

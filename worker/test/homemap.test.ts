@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 import {
   FULL_Z, SQUARE, SQUARE_BUFFER, byPhoto, circlePaint, isLocationSite, layerFilter, locationSummary, nearest, pins,
-  plural, readContrast, readFilter, ringRadius, shownPhoto, siteFeatures, squareImage, squareLayout, stationSummary,
+  plural, readContrast, readFilter, readSites, ringRadius, shownPhoto, siteFeatures, squareImage, squareLayout, stationSummary,
 } from '../public/mapsites.js';
 import { MAPTILES, mapConfig } from '../src/homemap.ts';
 import worker from '../src/index.ts';
@@ -113,6 +113,30 @@ test('panel counts: a station and a hub with its areas', () => {
     stations: 3, withPhoto: 1, ownPhotos: 1, missing: ['overview', 'signs'],
     areas: [{ id: 'EST-w2', name: 'a', floor: '-1', stations: 2, operators: ['Op'] }], outside: ['C-1'],
   });
+  // An area with a photo and no public station: no row, the photo still counts.
+  const empty = locationSummary({ ...hub, photos: [], stationAreas: [{ ...area, id: 'EST-w4', stations: [], photo: {} }] });
+  assert.deepEqual([empty.ownPhotos, empty.areas], [1, []]);
   const alone = locationSummary({ ...hub, level: 'stationArea', stationAreas: [] });
   assert.deepEqual([alone.areas, alone.outside], [[], []]);
+});
+
+test('sites: waits on 503 twice, and says nothing once the load is given up', async () => {
+  const answer = (status: number, sites: unknown[] = []) =>
+    ({ ok: status === 200, status, headers: { get: () => '5' }, json: async () => ({ sites }) });
+  const run = async (statuses: number[], alive: boolean[] = []) => {
+    const log: unknown[] = [];
+    const got = await readSites({
+      get: async () => answer(statuses.shift()!, SITES),
+      wait: async (ms) => log.push(ms),
+      live: () => alive.shift() ?? true,
+      preparing: () => log.push('preparing'),
+    });
+    return [got?.length ?? null, log];
+  };
+  assert.deepEqual(await run([503, 200]), [2, ['preparing', 5000]]);
+  assert.deepEqual(await run([503, 503, 503]), [null, ['preparing', 5000, 'preparing', 5000]]);
+  // Given up before the 503 arrived, or during the wait.
+  assert.deepEqual(await run([503], [false]), [null, []]);
+  assert.deepEqual(await run([503], [true, false]), [null, ['preparing', 5000]]);
+  await assert.rejects(run([500]));
 });

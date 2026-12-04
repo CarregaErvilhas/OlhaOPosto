@@ -22,6 +22,26 @@ export const readFilter = (/** @type {string | null} */ v) => (v && FILTERS.incl
 export const readContrast = (/** @type {string | null} */ v, /** @type {boolean} */ prefersMore) =>
   (v === '1' ? true : v === '0' ? false : prefersMore);
 
+/**
+ * The sites of GET /api/v1/sites. 503 only right after a first deploy, while
+ * the file is being built: waits as the answer says, twice. Null when it is
+ * still not there, or when `live` says the load that asked was given up.
+ * @param {{ get: () => Promise<{ ok: boolean, status: number, headers: { get: (name: string) => string | null }, json: () => Promise<any> }>,
+ *   wait: (ms: number) => Promise<unknown>, live: () => boolean, preparing: () => void }} load
+ * @returns {Promise<Site[] | null>}
+ */
+export async function readSites({ get, wait, live, preparing }) {
+  for (let tries = 0; ; tries++) {
+    const res = await get();
+    if (res.ok) return (await res.json()).sites;
+    if (res.status !== 503) throw new Error('sites ' + res.status);
+    if (tries === 2 || !live()) return null;
+    preparing();
+    await wait(1000 * Math.min(Number(res.headers.get('retry-after')) || 60, 120));
+    if (!live()) return null;
+  }
+}
+
 export const siteFeatures = (/** @type {Site[]} */ sites) => ({
   type: 'FeatureCollection',
   features: sites.map(([id, lat, lon, n, ph]) => ({
@@ -183,7 +203,8 @@ export function locationSummary(body) {
   return {
     stations: body.stations.length,
     withPhoto: body.stations.filter((s) => s.hasPhoto).length,
-    ownPhotos: [body, ...areas].reduce((n, l) => n + (l.photo ? 1 : 0) + l.photos.length, 0),
+    // Every area's, also one with no public stations: the map counts its photo.
+    ownPhotos: [body, ...(body.level === 'hub' ? body.stationAreas : [])].reduce((n, l) => n + (l.photo ? 1 : 0) + l.photos.length, 0),
     missing: ['overview', 'entrance', 'signs'].filter((p) => !has.has(p)),
     areas: areas.map((a) => ({
       id: a.id,

@@ -42,6 +42,26 @@ export async function readSites({ get, wait, live, preparing }) {
   }
 }
 
+/**
+ * Settles as `ready` does, or rejects when `ms` pass with the page in view. A
+ * hidden page may not draw, so then it waits another `ms`.
+ * @param {Promise<unknown>} ready
+ * @param {number} ms
+ * @param {() => boolean} hidden
+ */
+export function withinView(ready, ms, hidden) {
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  const late = new Promise((_, fail) => {
+    const check = () => {
+      if (hidden()) timer = setTimeout(check, ms);
+      else fail(new Error('too slow'));
+    };
+    timer = setTimeout(check, ms);
+  });
+  return Promise.race([ready, late]).finally(() => clearTimeout(timer));
+}
+
 export const siteFeatures = (/** @type {Site[]} */ sites) => ({
   type: 'FeatureCollection',
   features: sites.map(([id, lat, lon, n, ph]) => ({

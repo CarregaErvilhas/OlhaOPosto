@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import {
   FULL_Z, SQUARE, SQUARE_BUFFER, byPhoto, circlePaint, isLocationSite, layerFilter, locationSummary, nearest, pins,
   plural, readContrast, readFilter, readSites, ringRadius, shownPhoto, siteFeatures, squareImage, squareLayout, stationSummary,
+  withinView,
 } from '../public/mapsites.js';
 import { MAPTILES, mapConfig } from '../src/homemap.ts';
 import worker from '../src/index.ts';
@@ -139,4 +140,14 @@ test('sites: waits on 503 twice, and says nothing once the load is given up', as
   assert.deepEqual(await run([503], [false]), [null, []]);
   assert.deepEqual(await run([503], [true, false]), [null, ['preparing', 5000]]);
   await assert.rejects(run([500]));
+});
+
+test('map start: bounded while in view, not while hidden', async () => {
+  const never = new Promise(() => {});
+  await withinView(Promise.resolve(), 5, () => false);
+  await assert.rejects(withinView(never, 5, () => false), /too slow/);
+  await assert.rejects(withinView(Promise.reject(new Error('layers')), 5, () => false), /layers/);
+  let looks = 0;
+  await assert.rejects(withinView(never, 5, () => ++looks < 3), /too slow/);
+  assert.equal(looks, 3);
 });

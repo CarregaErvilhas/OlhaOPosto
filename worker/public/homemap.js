@@ -6,6 +6,7 @@
 import {
   FULL_Z, circlePaint, fill, isLocationSite, layerFilter, locationSummary, nearest, pins, plural, readContrast,
   readFilter, readSites, ringRadius, shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary,
+  withinView,
 } from './mapsites.js';
 
 const VENDOR = new URL('./vendor/', import.meta.url).href;
@@ -13,6 +14,8 @@ const MAINLAND = [[-9.6, 36.9], [-6.15, 42.2]];
 // The country with its islands.
 const LIMITS = [[-34, 28], [-3.5, 44.5]];
 const LAYERS = ['site-dots', 'site-stations', 'site-locations'];
+// How long a new map may take to be ready for the sites, with the page in view.
+const READY_MS = 30_000;
 
 const root = document.getElementById('mapa');
 const cfg = JSON.parse(document.getElementById('map-config').textContent);
@@ -128,7 +131,7 @@ async function load() {
     })]);
     if (!list) return state(t.preparing, t.retry);
     sites = new Map(list.map((s) => [s[0], s]));
-    draw(libs, list);
+    await draw(libs, list);
   } catch (error) {
     loading++;
     console.error(error);
@@ -180,7 +183,7 @@ function draw({ maplibregl, bm, url }, list) {
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-left');
   map.getCanvas().setAttribute('aria-describedby', 'map-note');
 
-  map.once('style.load', () => {
+  const addSites = () => {
     map.addImage('oop-square', squareImage(), { sdf: true });
     map.addSource('sites', { type: 'geojson', data: siteFeatures(list) });
     map.addSource('chosen', { type: 'geojson', data: siteFeatures([]) });
@@ -195,7 +198,12 @@ function draw({ maplibregl, bm, url }, list) {
     applyFilter();
     applyContrast();
     state(null);
-  });
+  };
+  // A map that never gets this far (or fails here) ends in load()'s catch,
+  // which removes it and offers to try again.
+  const ready = new Promise((ok, ko) => map.once('style.load', () => {
+    try { addSites(); ok(null); } catch (error) { ko(error); }
+  }));
 
   // A tap picks the closest site within reach of a finger (44 px across); the
   // dots of the whole country are too close for that, so less there.
@@ -211,6 +219,7 @@ function draw({ maplibregl, bm, url }, list) {
   };
   map.on('click', (e) => { const id = under(e.point); if (id) showSite(id); });
   map.on('mousemove', (e) => { map.getCanvas().style.cursor = under(e.point) ? 'pointer' : ''; });
+  return withinView(ready, READY_MS, () => document.hidden);
 }
 
 /** Opens a site beside the map; `center` also takes the map there. */

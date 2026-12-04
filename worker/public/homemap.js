@@ -16,6 +16,8 @@ const LIMITS = [[-34, 28], [-3.5, 44.5]];
 const LAYERS = ['site-dots', 'site-stations', 'site-locations'];
 // How long a new map may take to be ready for the sites, with the page in view.
 const READY_MS = 30_000;
+// A request that never answers must end in the retry button too.
+const FETCH_MS = 60_000;
 
 const root = document.getElementById('mapa');
 const cfg = JSON.parse(document.getElementById('map-config').textContent);
@@ -102,7 +104,7 @@ async function libraries() {
   const [ml, bm, current] = await Promise.all([
     import(VENDOR + 'maplibre/maplibre-gl.mjs'),
     import(VENDOR + 'basemaps/basemaps.mjs'),
-    fetch(cfg.tiles + '/current.json', { credentials: 'omit', cache: 'no-store' }).then((r) => {
+    fetch(cfg.tiles + '/current.json', { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(FETCH_MS) }).then((r) => {
       if (!r.ok) throw new Error('current.json ' + r.status);
       return r.json();
     }),
@@ -124,7 +126,7 @@ async function load() {
   state(t.loading, null);
   try {
     const [libs, list] = await Promise.all([libraries(), readSites({
-      get: () => fetch('/api/v1/sites'),
+      get: () => fetch('/api/v1/sites', { signal: AbortSignal.timeout(FETCH_MS) }),
       wait: (ms) => new Promise((ok) => setTimeout(ok, ms)),
       live: () => turn === loading,
       preparing: () => state(t.preparing, null),
@@ -219,7 +221,7 @@ function draw({ maplibregl, bm, url }, list) {
   };
   map.on('click', (e) => { const id = under(e.point); if (id) showSite(id); });
   map.on('mousemove', (e) => { map.getCanvas().style.cursor = under(e.point) ? 'pointer' : ''; });
-  return withinView(ready, READY_MS, () => document.hidden);
+  return withinView(ready, READY_MS, document);
 }
 
 /** Opens a site beside the map; `center` also takes the map there. */

@@ -43,23 +43,30 @@ export async function readSites({ get, wait, live, preparing }) {
 }
 
 /**
- * Settles as `ready` does, or rejects when `ms` pass with the page in view. A
- * hidden page may not draw, so then it waits another `ms`.
+ * Settles as `ready` does, or rejects after `ms` of the page in view without a
+ * break. A hidden page may not draw: no time runs then, and coming back into
+ * view starts the interval again.
  * @param {Promise<unknown>} ready
  * @param {number} ms
- * @param {() => boolean} hidden
+ * @param {{ hidden: boolean, addEventListener: (type: string, run: () => void) => void,
+ *   removeEventListener: (type: string, run: () => void) => void }} page
  */
-export function withinView(ready, ms, hidden) {
+export function withinView(ready, ms, page) {
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
+  let arm = () => {};
   const late = new Promise((_, fail) => {
-    const check = () => {
-      if (hidden()) timer = setTimeout(check, ms);
-      else fail(new Error('too slow'));
+    arm = () => {
+      clearTimeout(timer);
+      if (!page.hidden) timer = setTimeout(() => fail(new Error('too slow')), ms);
     };
-    timer = setTimeout(check, ms);
   });
-  return Promise.race([ready, late]).finally(() => clearTimeout(timer));
+  arm();
+  page.addEventListener('visibilitychange', arm);
+  return Promise.race([ready, late]).finally(() => {
+    clearTimeout(timer);
+    page.removeEventListener('visibilitychange', arm);
+  });
 }
 
 export const siteFeatures = (/** @type {Site[]} */ sites) => ({

@@ -142,12 +142,40 @@ test('sites: waits on 503 twice, and says nothing once the load is given up', as
   await assert.rejects(run([500]));
 });
 
-test('map start: bounded while in view, not while hidden', async () => {
+test('map start: bounded by an unbroken interval in view', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const never = new Promise(() => {});
-  await withinView(Promise.resolve(), 5, () => false);
-  await assert.rejects(withinView(never, 5, () => false), /too slow/);
-  await assert.rejects(withinView(Promise.reject(new Error('layers')), 5, () => false), /layers/);
-  let looks = 0;
-  await assert.rejects(withinView(never, 5, () => ++looks < 3), /too slow/);
-  assert.equal(looks, 3);
+  const page = (hidden = false) => Object.assign(new EventTarget(), { hidden });
+  const turn = (p: ReturnType<typeof page>, hidden: boolean) => {
+    p.hidden = hidden;
+    p.dispatchEvent(new Event('visibilitychange'));
+  };
+  const watch = (p: ReturnType<typeof page>) => {
+    const got = { failed: false };
+    withinView(never, 30, p).catch(() => { got.failed = true; });
+    return got;
+  };
+  const passes = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await new Promise(setImmediate);
+  };
+  await withinView(Promise.resolve(), 30, page());
+  await assert.rejects(withinView(Promise.reject(new Error('layers')), 30, page()), /layers/);
+  const shown = page();
+  const a = watch(shown);
+  await passes(30);
+  assert.ok(a.failed);
+  // Hidden from the start, then hidden for most of the interval: it starts over.
+  const away = page(true);
+  const b = watch(away);
+  await passes(1000);
+  turn(away, false);
+  await passes(10);
+  turn(away, true);
+  await passes(19);
+  turn(away, false);
+  await passes(29);
+  assert.ok(!b.failed);
+  await passes(1);
+  assert.ok(b.failed);
 });

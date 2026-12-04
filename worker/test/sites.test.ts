@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import worker from '../src/index.ts';
-import { SITES_CRON, SITES_KEY, buildSites, type Site } from '../src/sites.ts';
+import { FINGERPRINT_SQL, FORCED_HOUR, SITES_CRON, SITES_KEY, buildSites, refreshSites, type Site } from '../src/sites.ts';
 import { LOCATION_ID } from '../src/locations.ts';
 import { STATION_ID } from '../src/types.ts';
 import { d1 } from './d1.ts';
@@ -56,13 +56,13 @@ function main(
 }
 
 async function sites(db: ReturnType<typeof d1>) {
-  const body = JSON.parse(await buildSites({ DB: db } as never, NOW)) as { generatedAt: string; sites: Site[] };
+  const body = JSON.parse((await buildSites({ DB: db } as never, NOW)).body) as { generatedAt: string; sites: Site[] };
   return new Map(body.sites.map((s) => [s[0], s]));
 }
 const photoOf = async (db: ReturnType<typeof d1>, id: string) => (await sites(db)).get(id)![4];
 
 test('one site per location and per station in none; construction and merged left out', async () => {
-  const body = await buildSites({ DB: world() } as never, NOW);
+  const { body } = await buildSites({ DB: world() } as never, NOW);
   assert.deepEqual(JSON.parse(body), {
     generatedAt: '2000-01-02T03:04:05.000Z',
     sites: [
@@ -125,26 +125,30 @@ test('a location has a photo through itself, one of its areas or one of its stat
   assert.equal(await photoOf(gone, 'HUB-w100'), 0);
 });
 
-// An R2 stand-in with the two calls the module makes.
+// An R2 stand-in with the calls the module makes.
 function bucket() {
-  const objects = new Map<string, { body: string; etag: string }>();
+  const objects = new Map<string, { body: string; etag: string; customMetadata?: Record<string, string> }>();
   let puts = 0;
   return {
     objects,
     puts: () => puts,
+    async head(key: string) {
+      const o = objects.get(key);
+      return o ? { httpEtag: o.etag, customMetadata: o.customMetadata } : null;
+    },
     async get(key: string) {
       const o = objects.get(key);
       return o ? { httpEtag: o.etag, text: async () => o.body } : null;
     },
-    async put(key: string, body: string) {
+    async put(key: string, body: string, options?: { customMetadata?: Record<string, string> }) {
       const etag = `"v${++puts}"`;
-      objects.set(key, { body, etag });
+      objects.set(key, { body, etag, customMetadata: options?.customMetadata });
       return { httpEtag: etag };
     },
   };
 }
 
-// The queries the Worker makes, counted.
+// The statements the Worker prepares, counted.
 function counted(db: ReturnType<typeof d1>) {
   let queries = 0;
   return {
@@ -170,10 +174,10 @@ test('GET /api/v1/sites builds the file once when R2 has none, then only reads i
   assert.equal(first.headers.get('etag'), '"v1"');
   const body = await first.text();
   assert.equal(body, r2.objects.get(SITES_KEY)!.body);
-  assert.equal(db.queries(), 2);
+  assert.equal(db.queries(), 3);
   const second = await get(env);
   assert.equal(await second.text(), body);
-  assert.equal(db.queries(), 2);
+  assert.equal(db.queries(), 3);
   assert.equal(r2.puts(), 1);
 });
 
@@ -213,12 +217,88 @@ test('the hourly cron writes the file and runs nothing else', async () => {
   const db = counted(world());
   const r2 = bucket();
   const run: Promise<unknown>[] = [];
-  await worker.scheduled({ cron: SITES_CRON } as never, { DB: db.DB, PICTURES: r2 } as never,
+  await worker.scheduled({ cron: SITES_CRON, scheduledTime: NOW.getTime() } as never, { DB: db.DB, PICTURES: r2 } as never,
     { waitUntil: (p: Promise<unknown>) => { run.push(p); } } as never);
   await Promise.all(run);
-  assert.equal(db.queries(), 2);
+  assert.equal(db.queries(), 3);
   assert.equal(r2.puts(), 1);
   assert.equal((JSON.parse(r2.objects.get(SITES_KEY)!.body) as { sites: Site[] }).sites.length, 5);
+});
+
+const hour = (h: number) => new Date(Date.UTC(2000, 0, 2, h, 17));
+const quiet = hour((FORCED_HOUR + 1) % 24);
+
+// A world with its file already built.
+async function builtWorld() {
+  const db = world();
+  main(db, 'EDP-PRT-00001', 'EDP-PRT-00001', { published: '2000-01-01T00:00:00.000Z' });
+  const q = counted(db);
+  const r2 = bucket();
+  const env = { DB: q.DB, PICTURES: r2 } as never;
+  assert.equal(await refreshSites(env, quiet), true);
+  return { db, q, r2, env };
+}
+
+test('nothing changed: one query, no build', async () => {
+  const { q, r2, env } = await builtWorld();
+  const before = q.queries();
+  assert.equal(await refreshSites(env, quiet), false);
+  assert.equal(q.queries(), before + 1);
+  assert.equal(r2.puts(), 1);
+});
+
+test('each thing the file depends on makes the next run build, once', async () => {
+  const later = '2000-02-01T00:00:00.000Z';
+  const changes: [string, (db: ReturnType<typeof d1>) => void][] = [
+    ['the first import marker', (db) => db.sql.exec(`INSERT INTO import_state (key, value) VALUES ('generated_at', 'a')`)],
+    ['a merge or re-key', (db) => db.sql.exec(`INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('EDP-PRT-00009', 'EDP-PRT-00001', 'x')`)],
+    ['a new main photo', (db) => main(db, 'EDP-CBR-00001', 'EDP-CBR-00001', { published: later })],
+    ['a main replaced', (db) => db.sql.prepare('UPDATE selections SET published_at = ?').run(later)],
+    ['a main lost', (db) => db.sql.prepare('UPDATE selections SET lost_at = ?, published_at = NULL').run(later)],
+    ['a photo hidden, its purge failed', (db) => db.sql.exec(`UPDATE photos SET status = 'hidden'`)],
+  ];
+  for (const [what, change] of changes) {
+    const { db, r2, env } = await builtWorld();
+    change(db);
+    assert.equal(await refreshSites(env, quiet), true, what);
+    assert.equal(await refreshSites(env, quiet), false, `${what}, again`);
+    assert.equal(r2.puts(), 2, what);
+  }
+});
+
+test('a new feed and a hidden photo shown again build too', async () => {
+  const { db, env } = await builtWorld();
+  db.sql.exec(`INSERT INTO import_state (key, value) VALUES ('generated_at', 'a'); UPDATE photos SET status = 'hidden'`);
+  await refreshSites(env, quiet);
+  db.sql.exec(`UPDATE import_state SET value = 'b' WHERE key = 'generated_at'`);
+  assert.equal(await refreshSites(env, quiet), true);
+  db.sql.exec(`UPDATE photos SET status = 'published'`);
+  assert.equal(await refreshSites(env, quiet), true);
+});
+
+test('the forced hour builds with nothing changed, and so does a file without a fingerprint', async () => {
+  const { r2, env } = await builtWorld();
+  assert.equal(await refreshSites(env, hour(FORCED_HOUR)), true);
+  assert.equal(r2.puts(), 2);
+  delete r2.objects.get(SITES_KEY)!.customMetadata;
+  assert.equal(await refreshSites(env, quiet), true);
+  r2.objects.delete(SITES_KEY);
+  assert.equal(await refreshSites(env, quiet), true);
+});
+
+test('the file a request builds on first deploy carries its fingerprint', async () => {
+  const db = world();
+  const r2 = bucket();
+  await get({ DB: db, PICTURES: r2 });
+  assert.equal(await refreshSites({ DB: db, PICTURES: r2 } as never, quiet), false);
+});
+
+test('the check searches an index for every part, it never scans a table', () => {
+  const plan = world().sql.prepare(`EXPLAIN QUERY PLAN ${FINGERPRINT_SQL}`).all() as { detail: string }[];
+  const reads = plan.map((p) => p.detail).filter((d) => /^(SCAN|SEARCH) /.test(d) && d !== 'SCAN CONSTANT ROW');
+  assert.equal(reads.length, 5, reads.join('\n'));
+  assert.ok(reads.every((d) => d.startsWith('SEARCH ')), reads.join('\n'));
+  assert.ok(reads.some((d) => d.includes('selections_published')), reads.join('\n'));
 });
 
 test('wrangler.json has both crons, and the key can never be a photo link', () => {

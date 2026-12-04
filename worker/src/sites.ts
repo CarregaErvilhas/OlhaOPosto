@@ -4,15 +4,19 @@
 //
 // Never built per request: D1 Free stops every query once a day reads 5
 // million rows (Docs/cloudflare.md, section 4), and a build reads the whole
-// stations table. The hourly cron writes the JSON to R2 and the route serves
-// that copy, kept a few minutes in this data centre's Cache API.
+// stations table. The hourly cron writes the JSON to R2, only when something it
+// depends on changed, and the route serves that copy, kept a few minutes in
+// this data centre's Cache API.
 import { hasMainOf, type Env } from './data.ts';
 import { memoUrl } from './memo.ts';
 import { PUBLIC_SQL } from './types.ts';
 
-// The cron of wrangler.json that builds the file; any other runs the tasks of
-// scheduled() (src/index.ts).
+// The cron of wrangler.json that refreshes the file; any other runs the tasks
+// of scheduled() (src/index.ts).
 export const SITES_CRON = '17 * * * *';
+// The run of this hour (UTC) builds whatever the fingerprint says, so a change
+// it cannot see lasts a day at most.
+export const FORCED_HOUR = 4;
 // In the `pictures` bucket, which pictures.ocarroeletrico.com serves whole. A
 // static photo link is <target>.jpg and a target has no slash (STATION_ID), so
 // this key can never be one.
@@ -36,6 +40,25 @@ SELECT l.id, l.hub_id, l.name, l.lat, l.lon, ${hasMainOf('l.id')} AS photo
   FROM locations l
  WHERE l.status = 'active'`;
 
+// What the file depends on, in a handful of rows read: every part has an index
+// (or is one primary key row), so none of them scans a table.
+//   feed      the import's marker, written last: stations, locations and
+//             memberships change with a new feed
+//   alias     a merge or a re-key by hand (MERGE_SQL, src/merge.ts)
+//   published a main photo published or replaced
+//   lost      a main photo that left: moved, hidden or removed
+//   hidden    photos hidden now: a hide whose purge failed has no lost_at yet
+// Not seen until FORCED_HOUR: an import rerun by hand on the same feed, SQL run
+// by hand, and a published photo removed within one hour while its purge fails
+// (until the 6-hourly retry marks the main as lost, src/takedown.ts).
+export const FINGERPRINT_SQL = `
+SELECT (SELECT value FROM import_state WHERE key = 'generated_at') AS feed,
+       (SELECT MAX(rowid) FROM station_aliases) AS alias,
+       (SELECT MAX(published_at) FROM selections WHERE published_at IS NOT NULL) AS published,
+       (SELECT MAX(lost_at) FROM selections WHERE lost_at IS NOT NULL) AS lost,
+       (SELECT COUNT(*) FROM photos WHERE status = 'hidden') AS hidden`;
+const fingerprintOf = (row: unknown) => JSON.stringify(Object.values(row as object));
+
 interface Row { id: string; name: string | null; lat: number; lon: number; photo: number }
 type StationSiteRow = Row & { location_id: string | null };
 type LocationSiteRow = Row & { hub_id: string | null };
@@ -50,8 +73,12 @@ const site = (r: Row, stations: number, photo: boolean): Site =>
 // map). photo: one of the site's stations, the location or one of its station
 // areas has a main photo. An unnamed location takes the first of its stations'
 // names.
-export async function buildSites(env: Env, now = new Date()): Promise<string> {
-  const [stations, locations] = await env.DB.batch([env.DB.prepare(STATIONS_SQL), env.DB.prepare(LOCATIONS_SQL)]);
+export async function buildSites(env: Env, now = new Date()): Promise<{ body: string; fingerprint: string }> {
+  // One batch, one snapshot: the fingerprint is of the rows read here, so a
+  // change made meanwhile is built by the next run.
+  const [mark, stations, locations] = await env.DB.batch(
+    [FINGERPRINT_SQL, STATIONS_SQL, LOCATIONS_SQL].map((q) => env.DB.prepare(q)),
+  );
   const active = new Map<string, LocationSiteRow>();
   const areaPhoto = new Set<string>();
   for (const l of locations.results as LocationSiteRow[]) {
@@ -75,18 +102,30 @@ export async function buildSites(env: Env, now = new Date()): Promise<string> {
   }
   for (const [id, name] of stationNames) sites.get(id)![5] ??= name;
   const sorted = [...sites.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
-  return JSON.stringify({ generatedAt: now.toISOString(), sites: sorted });
+  return { body: JSON.stringify({ generatedAt: now.toISOString(), sites: sorted }), fingerprint: fingerprintOf(mark.results[0]) };
 }
 
 const bucket = (env: SitesEnv) => env.PICTURES as R2Bucket;
 
-// Builds the file and keeps it in R2.
+// Builds the file and keeps it in R2, with the fingerprint it was built from.
 export async function writeSites(env: SitesEnv, now = new Date()): Promise<{ body: string; etag: string }> {
-  const body = await buildSites(env, now);
+  const { body, fingerprint } = await buildSites(env, now);
   const stored = await bucket(env).put(SITES_KEY, body, {
     httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: `public, max-age=${TTL}` },
+    customMetadata: { fingerprint },
   });
   return { body, etag: stored.httpEtag };
+}
+
+// The hourly cron: builds only when the file is missing, its fingerprint is no
+// longer the data's, or at FORCED_HOUR. Says whether it built.
+export async function refreshSites(env: SitesEnv, at: Date): Promise<boolean> {
+  if (at.getUTCHours() !== FORCED_HOUR) {
+    const built = (await bucket(env).head(SITES_KEY))?.customMetadata?.fingerprint;
+    if (built && built === fingerprintOf(await env.DB.prepare(FINGERPRINT_SQL).first())) return false;
+  }
+  await writeSites(env);
+  return true;
 }
 
 // The edge may turn our ETag into a weak one when it compresses the body.

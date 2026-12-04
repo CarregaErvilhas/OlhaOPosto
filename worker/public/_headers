@@ -34,6 +34,10 @@
   Cache-Control: public, no-cache
 /codes.js
   Cache-Control: public, no-cache
+/homemap.js
+  Cache-Control: public, no-cache
+/mapsites.js
+  Cache-Control: public, no-cache
 /queue.js
   Cache-Control: public, no-cache
 # Libraries copied from node_modules at deploy (scripts/vendor.ts): same names

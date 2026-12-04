@@ -1,4 +1,4 @@
-// Copies the browser libraries the upload page loads from public/vendor/,
+// Copies the browser libraries our pages load from public/vendor/,
 // straight out of node_modules: the versions are the ones in package.json
 // (Dependabot bumps them), and no third-party file is committed. Runs before
 // `wrangler dev` and before every deploy (scripts/deploy.ts), so the folder,
@@ -7,8 +7,12 @@
 //   libheif-js       LGPL-3.0     HEIC photos (public/heic.js)
 //   @mediapipe/...   Apache-2.0   face detection (public/detect.js)
 //   leaflet          BSD-2-Clause the station map (public/upload.js)
+//   maplibre-gl      BSD-3-Clause the home page map (public/homemap.js)
+//   pmtiles          BSD-3-Clause   its basemap file reader
+//   @protomaps/...   BSD-3-Clause   its basemap style
 //
-// Each library keeps its licence file next to it. It also runs
+// Each library keeps its licence file next to it (pmtiles and @protomaps ship
+// none: ours are in scripts/licences/). It also runs
 // scripts/brand.ts, so both callers get the group's shared files too.
 import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -28,6 +32,16 @@ const FILES: [string, string][] = [
   ['leaflet/dist/leaflet.js', 'leaflet/leaflet.js'],
   ['leaflet/dist/leaflet.css', 'leaflet/leaflet.css'],
   ['leaflet/LICENSE', 'leaflet/LICENSE'],
+  // maplibre-gl.mjs finds its worker file next to itself, served by us: the
+  // page's CSP needs no blob: worker.
+  ['maplibre-gl/dist/maplibre-gl.mjs', 'maplibre/maplibre-gl.mjs'],
+  ['maplibre-gl/dist/maplibre-gl-worker.mjs', 'maplibre/maplibre-gl-worker.mjs'],
+  ['maplibre-gl/dist/maplibre-gl.css', 'maplibre/maplibre-gl.css'],
+  ['maplibre-gl/LICENSE.txt', 'maplibre/LICENSE.txt'],
+  ['pmtiles/dist/pmtiles.js', 'pmtiles/pmtiles.js'],
+  ['../scripts/licences/pmtiles.txt', 'pmtiles/LICENSE.txt'],
+  ['@protomaps/basemaps/dist/esm/index.js', 'basemaps/basemaps.mjs'],
+  ['../scripts/licences/protomaps-basemaps.txt', 'basemaps/LICENSE.txt'],
 ];
 
 rmSync(OUT, { recursive: true, force: true });

@@ -4,6 +4,7 @@
 // operators): it only reaches the markup through esc(). That text is
 // Portuguese whatever the page language, and English pages mark it as such
 // (lang="pt-PT") so screen readers read it with the right voice.
+import { homeMap } from './homemap.ts';
 import { MAX_QUERY, fromOsm, goneButInService, osmInService, type EvseMatch, type MainPhotos, type OwnPhoto, type PointRow, type RecentStation, type SearchRow, type StationRow } from './types.ts';
 import type { AlertCounts, AlertKind } from './alerts.ts';
 import { MEDALS, POINTS, SAME_TARGET_DAYS, type Medal, type RankingRow } from './points.ts';
@@ -1019,11 +1020,15 @@ export function homePage(lang: Lang, recent: RecentStation[] = []): string {
     description: t.homeDesc,
     path: homePath(lang),
     alternates: { pt: homePath('pt'), en: homePath('en') },
+    module: '/homemap.js',
     body: `<div class="page-msg">
 <h1>${t.homeH1}</h1>
 <p>${t.homeText}</p>
 ${searchForm(lang)}
-<p>${t.homeExample} <a href="${stationPath(lang, 'EZC-AMD-00051')}">${t.homeExampleLink}</a>.</p>${recentList(lang, recent)}
+<p>${t.homeExample} <a href="${stationPath(lang, 'EZC-AMD-00051')}">${t.homeExampleLink}</a>.</p>
+</div>
+${homeMap(lang, recentList(lang, recent))}
+<div class="page-msg">
 <p>${t.homeApi} <code>/api/v1/stations?q=</code>, <code>/api/v1/stations/{id}</code> ${t.and} <code>/api/v1/evses/{evse}</code>.</p>
 <p><a href="${withoutPhotoPath(lang)}">${t.homeNoPhoto}</a> · <a href="${rankingPath(lang)}">${lang === 'pt' ? 'Ranking de contribuidores' : 'Contributor ranking'}</a></p>
 </div>`,

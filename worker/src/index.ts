@@ -2,6 +2,7 @@
 // read-only API and sign-in with OpenStreetMap (auth.ts). Fonts, CSS and icons in public/ are Workers static assets,
 // served before this code runs. Static photo links are served by the R2
 // bucket on pictures.ocarroeletrico.com, never by this Worker (Docs/arquitetura.md).
+import { homeCsp } from './homemap.ts';
 import { getLocation, locationBody, locationMessages, locationPage, locationPath } from './locations.ts';
 import { ROLE_ACTION, setRole, usersHtml } from './admin.ts';
 import { decisionsHtml } from './decisions.ts';
@@ -301,8 +302,10 @@ async function mainPhotosJson(env: Env, url: URL): Promise<Response> {
 async function homeHtml(lang: Lang, env: Env): Promise<Response> {
   const recent = await recentPhotoStations(env);
   const res = html(lang, homePage(lang, recent));
-  // The Panoramax host only when there are thumbnails to show.
-  if (recent.length) res.headers.set('content-security-policy', CREDIT_HEADERS['content-security-policy']);
+  // The basemap and the map's worker only here (src/homemap.ts); the Panoramax
+  // host only when there are thumbnails to show.
+  const base = recent.length ? CREDIT_HEADERS : HTML_HEADERS;
+  res.headers.set('content-security-policy', homeCsp(base['content-security-policy']));
   return res;
 }
 

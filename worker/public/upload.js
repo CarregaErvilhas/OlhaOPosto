@@ -401,10 +401,19 @@ function init(form, M) {
 
   // ?local=<HUB-…|EST-…>: «Local» of that location, listed next to one of its
   // stations. Unknown or dissolved: as if absent, so ?posto= or the GPS decide.
+  // A location redrawn in OSM answers 301 to the new one, and the line says so.
   async function presetFromLocation(id) {
     const mine = ++lookup;
     say(stationIntro, M.searching);
-    const body = await api(`/api/v1/locations/${encodeURIComponent(id)}`).catch(() => null);
+    let body;
+    try {
+      body = await api(`/api/v1/locations/${encodeURIComponent(id)}`);
+    } catch {
+      // Not the same as unknown: the link may be fine. Say so and let the
+      // person reload or search, instead of searching near the photo.
+      if (mine === lookup) say(stationIntro, M.linkFailed);
+      return;
+    }
     // A search or another photo took over while this one loaded.
     if (mine !== lookup) return;
     const found = locationPreset(body);
@@ -415,7 +424,8 @@ function init(form, M) {
     wantSocket = null;
     const name = [found.name, found.floor ? fill(M.floor, { f: found.floor }) : null].filter(Boolean).join(', ');
     const intro = found.level === 'hub' ? M.presetHub : M.presetArea;
-    preset(found.carrier, fill(intro, { name: name ? `${name} (${found.id})` : found.id }));
+    const line = fill(intro, { name: name ? `${name} (${found.id})` : found.id });
+    preset(found.carrier, found.id === id ? line : `${line} ${fill(M.redrawn, { id })}`);
   }
 
   async function search() {

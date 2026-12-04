@@ -24,7 +24,7 @@ Zona `ocarroeletrico.com`, na conta Cloudflare existente. O servidor Panoramax (
 
 | Bucket | Acesso | Para quê |
 | --- | --- | --- |
-| `pictures` | Público só pelo custom domain `pictures.ocarroeletrico.com`; `r2.dev` desligado | Links estáticos: as três chaves de cada foto principal |
+| `pictures` | Público só pelo custom domain `pictures.ocarroeletrico.com`; `r2.dev` desligado | Links estáticos: as três chaves de cada foto principal. E o ficheiro dos pontos do mapa, `_internal/map/sites.json` (secção 4) |
 | `pictures-staging` | Privado: sem domínio, `r2.dev` desligado | Os três tamanhos de cada foto (2048, 1024 e 400 px), enquanto ela existir |
 | `panoramax` | Privado ([`infra.md`](infra.md), secção 5) | Armazenamento do Panoramax |
 
@@ -74,6 +74,7 @@ O código está em `worker/`. O Worker chama-se `olhaoposto` e responde em `olha
 | `GET /api/v1/locations/{id}` | Um hub ou estação, com as estações, os postos e as fotos (num hub, também as de cada estação, numa segunda ida à D1). Guardado como o posto. Aprovar, mover, trocar a principal, esconder ou retirar uma foto faz *purge* do JSON do posto, do local, da estação e do hub dela, e do `photos.json`, pela API de *purge* da zona, que limpa a Cache API em todos os centros de dados. Uma purga que falhe não entra na fila: a cópia expira em 5 minutos |
 | `GET /api/v1/photos/{id}` | Uma foto publicada (`src/photoapi.ts`): crédito, licença, alvo, posto, tamanhos, id no Panoramax. Com CORS e `max-age=300`. O autor e os moderadores, com *token* ou sessão, veem também as outras (com o estado e o motivo da recusa), sem cache. `404` para as outras |
 | `GET /api/v1/photos.json` | Exportação de todas as fotos publicadas (galeria incluída). A Cache API do Worker guarda-a um dia (`max-age=86400`), como o `sitemap.xml`; remover uma foto faz *purge* deste URL (`EXPORT_URLS` em `src/takedown.ts`), e também aprovar, mover ou trocar a principal (`src/placecache.ts`), para o refresh do site postos ver a mudança |
+| `GET /api/v1/sites` | Os pontos do mapa (`src/sites.ts`; regras em `arquitetura.md`, *Site e API*). Lê o ficheiro que o *cron* horário põe no R2 `pictures`, com CORS, `max-age=300` e o `ETag` do objeto (`If-None-Match` responde `304`). Uma cópia na Cache API por centro de dados, qualquer que seja a *query*: quase todos os pedidos não tocam no R2 nem na D1. Só antes da primeira corrida do *cron*, sem ficheiro, o pedido o constrói e guarda |
 | `GET /api/v1/openapi.json` | A API em OpenAPI 3.1 (`src/openapi.ts`). O teste `test/openapi.test.ts` falha se uma rota de `/api/v1` do `src/index.ts` não estiver lá |
 | `GET /postos/sem-foto`, `/en/stations/without-photo` | Postos públicos sem foto principal, com pesquisa por texto (FTS5, como a `/pesquisa`), filtros por concelho e operador (caixas com `datalist`) e uma ligação ao envio de cada um (`src/nophoto.ts`). Conta os postos por concelho e operador de cada vez (uma leitura da tabela `stations`), com `SEARCH_LIMIT` e `max-age=300` |
 | `GET /api/v1/evses/{evse}` | Tomada pelo código EVSE, com ou sem os `*` (`PT*EZC*E*AMD*00051*1` ou `PTEZCEAMD000511`), e o posto a que pertence, cada um com a foto principal (`photo`, ou `null`). `300` com a lista `candidates` se o código estiver em mais de um posto |
@@ -299,6 +300,8 @@ O token que o Builds cria para a conta tem de poder ler e escrever na D1 (listar
 | Centro de Faro | 500 m | 8 | 21 |
 
 Lisboa é o pior caso: a faixa de latitude atravessa a cidade inteira. Do lado das escritas, um *upsert* de um posto com os mesmos valores escreve 4 linhas, mais uma do que antes da `0005`, porque o import reescreve `lat` e `lon`.
+
+**Os pontos do mapa, de hora a hora** (`triggers.crons` no `wrangler.json`; `scheduled` no `src/index.ts` separa os dois *crons* pelo `event.cron`, e o horário só faz isto). Cada construção percorre a tabela `stations` e a `locations`, uma vez cada, num só `batch`: cerca de 12 600 linhas lidas e nenhuma escrita na D1, ou seja cerca de 300 mil por dia, 6% do limite. A mesma coisa com `JOIN` e `GROUP BY` no SQL lia o dobro. O resultado (cerca de 6600 pontos, 415 kB, 134 kB com gzip) vai para o R2 `pictures` na chave `_internal/map/sites.json`: um link estático é `<alvo>.jpg` e um alvo não tem `/`, por isso nunca colide. Como o bucket é todo público, o ficheiro também responde em `pictures.*` (são só dados públicos), mas ninguém deve usar esse endereço: a Cache Rule (secção 3) guarda-o 30 dias. O plano Free tem um limite de *cron triggers* por conta; este Worker usa dois.
 
 **Leituras: o limite que já parou a D1.** A D1 Free lê no máximo 5 milhões de linhas por dia e, acima disso, recusa todas as consultas até à meia-noite UTC, também as escritas: não entram envios nem decisões. Num dia passou dos 6 milhões, quase tudo de duas consultas que percorrem tabelas inteiras:
 

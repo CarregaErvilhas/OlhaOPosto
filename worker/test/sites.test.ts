@@ -1,0 +1,229 @@
+// The home page map's sites (src/sites.ts): the SQL on the real migrations,
+// GET /api/v1/sites over the copy in R2, and the hourly cron that writes it.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+import worker from '../src/index.ts';
+import { SITES_CRON, SITES_KEY, buildSites, type Site } from '../src/sites.ts';
+import { LOCATION_ID } from '../src/locations.ts';
+import { STATION_ID } from '../src/types.ts';
+import { d1 } from './d1.ts';
+
+const SITE = 'https://olhaoposto.ocarroeletrico.com';
+const NOW = new Date('2000-01-02T03:04:05Z');
+
+// A mall hub with a station area and a loose station, an unnamed station area
+// on its own, and a station in no location.
+function world() {
+  const db = d1();
+  db.sql.exec(`
+    INSERT INTO locations (id, level, name, hub_id, lat, lon, status, updated_at) VALUES
+      ('HUB-w100', 'hub', 'Centro Comercial X', NULL, 38.750000123, -9.190000987, 'active', 'x'),
+      ('EST-w200', 'estacao', 'Piso -1', 'HUB-w100', 38.7495, -9.1905, 'active', 'x'),
+      ('EST-w300', 'estacao', NULL, NULL, 40.2, -8.4, 'active', 'x'),
+      ('HUB-w400', 'hub', 'Desfeito', NULL, 39.0, -9.0, 'dissolved', 'x');
+    INSERT INTO stations (id, name, lat, lon, status, location_id, area_id, updated_at) VALUES
+      ('EDP-LSB-00001', 'CC X 1', 38.7495, -9.1905, 'active', 'HUB-w100', 'EST-w200', 'x'),
+      ('EDP-LSB-00002', 'CC X 2', 38.7496, -9.1905, 'missing_from_nap', 'HUB-w100', 'EST-w200', 'x'),
+      ('CPW-LSB-00005', 'Solta', 38.75, -9.189, 'active', 'HUB-w100', NULL, 'x'),
+      ('EDP-CBR-00001', 'Coimbra B', 40.2001, -8.4, 'active', 'EST-w300', 'EST-w300', 'x'),
+      ('EDP-CBR-00002', 'Coimbra A', 40.2002, -8.4, 'active', 'EST-w300', 'EST-w300', 'x'),
+      ('EDP-PRT-00001', 'Porto', 41.123456789, -8.612345678, 'active', NULL, NULL, 'x'),
+      ('EDP-PRT-00002', '', 41.2, -8.7, 'active', 'HUB-w400', NULL, 'x'),
+      ('EDP-PRT-00009', 'Fundido', 41.3, -8.7, 'merged', NULL, NULL, 'x');
+    INSERT INTO stations (id, name, lat, lon, status, source, lifecycle, location_id, updated_at) VALUES
+      ('OSM-w1', 'Em obras', 37.0, -8.0, 'active', 'osm', 'construction', NULL, 'x'),
+      ('OSM-w2', 'Obras antigas', 37.1, -8.0, 'active', 'osm', NULL, NULL, 'x'),
+      ('OSM-w3', 'Obras no centro', 38.75, -9.19, 'active', 'osm', 'construction', 'HUB-w100', 'x'),
+      ('OSM-w4', 'Hotel', 37.2, -8.0, 'active', 'osm', 'operating', NULL, 'x');
+  `);
+  return db;
+}
+
+let photos = 0;
+// A published main photo behind `target`; `over` breaks one of the conditions.
+function main(
+  db: ReturnType<typeof d1>, target: string, station: string,
+  over: { published?: string | null; lost?: string | null; status?: string } = {},
+) {
+  const id = `00000000-0000-4000-8000-${String(++photos).padStart(12, '0')}`;
+  db.sql.prepare('INSERT INTO photos (id, station_id, status, created_at) VALUES (?, ?, ?, ?)')
+    .run(id, station, over.status ?? 'published', 'x');
+  db.sql.prepare('INSERT INTO selections (target, station_id, photo_id, chosen_at, published_at, lost_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(target, station, id, 'x', over.published === undefined ? 'x' : over.published, over.lost ?? null);
+}
+
+async function sites(db: ReturnType<typeof d1>) {
+  const body = JSON.parse(await buildSites({ DB: db } as never, NOW)) as { generatedAt: string; sites: Site[] };
+  return new Map(body.sites.map((s) => [s[0], s]));
+}
+const photoOf = async (db: ReturnType<typeof d1>, id: string) => (await sites(db)).get(id)![4];
+
+test('one site per location and per station in none; construction and merged left out', async () => {
+  const body = await buildSites({ DB: world() } as never, NOW);
+  assert.deepEqual(JSON.parse(body), {
+    generatedAt: '2000-01-02T03:04:05.000Z',
+    sites: [
+      // An unnamed location takes the first name of its stations.
+      ['EDP-PRT-00001', 41.12346, -8.61235, 1, 0, 'Porto'],
+      // Its location is dissolved: it stands on its own.
+      ['EDP-PRT-00002', 41.2, -8.7, 1, 0, null],
+      ['EST-w300', 40.2, -8.4, 2, 0, 'Coimbra A'],
+      // The location's position and name; the station under construction in it does not count.
+      ['HUB-w100', 38.75, -9.19, 3, 0, 'Centro Comercial X'],
+      // In service, only on OpenStreetMap.
+      ['OSM-w4', 37.2, -8, 1, 0, 'Hotel'],
+    ],
+  });
+  // Compact: no spaces between the values.
+  assert.ok(body.includes('"sites":[["EDP-PRT-00001",41.12346,'));
+});
+
+test('the id says the kind: a location id is never a station of this map', async () => {
+  const ids = [...(await sites(world())).keys()];
+  assert.deepEqual(ids.filter((id) => LOCATION_ID.test(id)), ['EST-w300', 'HUB-w100']);
+  assert.ok(ids.every((id) => STATION_ID.test(id)));
+});
+
+test('a station has a photo only with a live, published main photo of its own', async () => {
+  for (const over of [{ published: null }, { lost: 'x' }, { status: 'hidden' }]) {
+    const db = world();
+    main(db, 'EDP-PRT-00001', 'EDP-PRT-00001', over);
+    assert.equal(await photoOf(db, 'EDP-PRT-00001'), 0, JSON.stringify(over));
+  }
+  const db = world();
+  main(db, 'EDP-PRT-00001', 'EDP-PRT-00001');
+  assert.equal(await photoOf(db, 'EDP-PRT-00001'), 1);
+  assert.equal(await photoOf(db, 'HUB-w100'), 0);
+});
+
+test('a location has a photo through itself, one of its areas or one of its stations', async () => {
+  const cases: [string, string, string][] = [
+    ['its own main photo', 'HUB-w100', 'EDP-LSB-00001'],
+    ['a station area of the hub', 'EST-w200', 'EDP-LSB-00001'],
+    ['a station in it', 'CPW-LSB-00005', 'CPW-LSB-00005'],
+  ];
+  for (const [what, target, station] of cases) {
+    const db = world();
+    main(db, target, station);
+    const all = await sites(db);
+    assert.equal(all.get('HUB-w100')![4], 1, what);
+    // The count does not change with the photos, and the area never shows on its own.
+    assert.equal(all.get('HUB-w100')![3], 3, what);
+    assert.equal(all.has('EST-w200'), false, what);
+    assert.equal(all.get('EST-w300')![4], 0, what);
+  }
+  const db = world();
+  main(db, 'EST-w300', 'EDP-CBR-00001');
+  assert.equal(await photoOf(db, 'EST-w300'), 1);
+  // A dissolved station area no longer speaks for its hub.
+  const gone = world();
+  main(gone, 'EST-w200', 'EDP-LSB-00001');
+  gone.sql.exec(`UPDATE locations SET status = 'dissolved' WHERE id = 'EST-w200'`);
+  assert.equal(await photoOf(gone, 'HUB-w100'), 0);
+});
+
+// An R2 stand-in with the two calls the module makes.
+function bucket() {
+  const objects = new Map<string, { body: string; etag: string }>();
+  let puts = 0;
+  return {
+    objects,
+    puts: () => puts,
+    async get(key: string) {
+      const o = objects.get(key);
+      return o ? { httpEtag: o.etag, text: async () => o.body } : null;
+    },
+    async put(key: string, body: string) {
+      const etag = `"v${++puts}"`;
+      objects.set(key, { body, etag });
+      return { httpEtag: etag };
+    },
+  };
+}
+
+// The queries the Worker makes, counted.
+function counted(db: ReturnType<typeof d1>) {
+  let queries = 0;
+  return {
+    queries: () => queries,
+    DB: { prepare: (q: string) => { queries++; return db.prepare(q); }, batch: db.batch },
+  };
+}
+
+const waiting: Promise<unknown>[] = [];
+const ctx = { waitUntil: (p: Promise<unknown>) => { waiting.push(p); } } as never;
+const get = (env: object, headers: Record<string, string> = {}, query = '') =>
+  worker.fetch(new Request(`${SITE}/api/v1/sites${query}`, { headers }), env as never, ctx);
+
+test('GET /api/v1/sites builds the file once when R2 has none, then only reads it', async () => {
+  const db = counted(world());
+  const r2 = bucket();
+  const env = { DB: db.DB, PICTURES: r2 };
+  const first = await get(env);
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get('content-type'), 'application/json; charset=utf-8');
+  assert.equal(first.headers.get('cache-control'), 'public, max-age=300');
+  assert.equal(first.headers.get('access-control-allow-origin'), '*');
+  assert.equal(first.headers.get('etag'), '"v1"');
+  const body = await first.text();
+  assert.equal(body, r2.objects.get(SITES_KEY)!.body);
+  assert.equal(db.queries(), 2);
+  const second = await get(env);
+  assert.equal(await second.text(), body);
+  assert.equal(db.queries(), 2);
+  assert.equal(r2.puts(), 1);
+});
+
+test('GET /api/v1/sites answers 304 to the ETag it gave, weak or not', async () => {
+  const env = { DB: world(), PICTURES: bucket() };
+  const etag = (await get(env)).headers.get('etag')!;
+  for (const sent of [etag, `W/${etag}`, `"other", ${etag}`]) {
+    const res = await get(env, { 'if-none-match': sent });
+    assert.equal(res.status, 304, sent);
+    assert.equal(res.headers.get('etag'), etag);
+    assert.equal(res.headers.get('cache-control'), 'public, max-age=300');
+    assert.equal(await res.text(), '');
+  }
+  assert.equal((await get(env, { 'if-none-match': '"old"' })).status, 200);
+});
+
+test('GET /api/v1/sites: the Cache API answers without R2 or D1, whatever the query string', async (t) => {
+  const store = new Map<string, Response>();
+  (globalThis as { caches?: unknown }).caches = {
+    default: {
+      async match(req: Request) { return store.get(req.url)?.clone(); },
+      async put(req: Request, res: Response) { store.set(req.url, res); },
+    },
+  };
+  t.after(() => { delete (globalThis as { caches?: unknown }).caches; });
+  const first = await get({ DB: world(), PICTURES: bucket() });
+  const body = await first.text();
+  await Promise.all(waiting);
+  assert.equal(store.size, 1);
+  // Neither binding: a hit touches neither.
+  const hit = await get({}, {}, '?x=1');
+  assert.equal(await hit.text(), body);
+  assert.equal((await get({}, { 'if-none-match': first.headers.get('etag')! })).status, 304);
+});
+
+test('the hourly cron writes the file and runs nothing else', async () => {
+  const db = counted(world());
+  const r2 = bucket();
+  const run: Promise<unknown>[] = [];
+  await worker.scheduled({ cron: SITES_CRON } as never, { DB: db.DB, PICTURES: r2 } as never,
+    { waitUntil: (p: Promise<unknown>) => { run.push(p); } } as never);
+  await Promise.all(run);
+  assert.equal(db.queries(), 2);
+  assert.equal(r2.puts(), 1);
+  assert.equal((JSON.parse(r2.objects.get(SITES_KEY)!.body) as { sites: Site[] }).sites.length, 5);
+});
+
+test('wrangler.json has both crons, and the key can never be a photo link', () => {
+  const config = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'wrangler.json'), 'utf8'));
+  assert.deepEqual(config.triggers.crons, ['0 */6 * * *', SITES_CRON]);
+  assert.ok(SITES_KEY.includes('/'));
+  assert.equal(STATION_ID.test(SITES_KEY.split('.')[0]), false);
+});

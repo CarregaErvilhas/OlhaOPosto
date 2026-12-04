@@ -142,6 +142,16 @@ export function openApiSpec() {
           responses: { 200: json({ type: 'object', properties: { role: nstr, moderator: { type: 'boolean' } } }, 'The session\'s role.') },
         },
       },
+      '/sites': {
+        get: {
+          tags: ['Stations'],
+          operationId: 'listSites',
+          summary: 'Every site of the map',
+          description:
+            'One point per location (`HUB-…` or `EST-…`, the top level its stations sit in) and one per public station in no location, without stations under construction. Rebuilt hourly, cached 5 minutes, with an `ETag` (`If-None-Match` answers 304).',
+          responses: { 200: json(ref('Sites'), 'Sites, by id.'), 304: { description: 'Unchanged.' } },
+        },
+      },
       '/main-photos': {
         get: {
           tags: ['Photos'],
@@ -407,6 +417,21 @@ export function openApiSpec() {
           properties: {
             license: str,
             photos: { type: 'array', items: { type: 'object', properties: { target: str, station: { type: 'object', properties: { id: str, code: nstr } }, credit: nstr, thumb: str, main: str, full: str, page: str, panoramax: nstr, publishedAt: str } } },
+          },
+        },
+        Sites: {
+          type: 'object',
+          properties: {
+            generatedAt: { type: 'string', format: 'date-time' },
+            sites: {
+              type: 'array',
+              items: {
+                type: 'array',
+                description: '`[id, lat, lon, stations, photo, name]`. `id`: a location (`HUB-w…`, `EST-w…`) or a station. `lat`, `lon`: 5 decimals. `stations`: public stations at the site. `photo`: 1 when the site has a main photo (a station\'s, the location\'s or one of its station areas\'). `name`: the location\'s, else a station\'s, else `null`.',
+                prefixItems: [str, num, num, { type: 'integer', minimum: 1 }, { enum: [0, 1] }, nstr],
+                minItems: 6, maxItems: 6,
+              },
+            },
           },
         },
         Photo: {

@@ -61,7 +61,7 @@ async function sites(db: ReturnType<typeof d1>) {
 }
 const photoOf = async (db: ReturnType<typeof d1>, id: string) => (await sites(db)).get(id)![4];
 
-test('one site per location and per station in none; construction and merged left out', async () => {
+test('one site per location and per station in none; construction included and merged left out', async () => {
   const { body } = await buildSites({ DB: world() } as never, NOW);
   assert.deepEqual(JSON.parse(body), {
     generatedAt: '2000-01-02T03:04:05.000Z',
@@ -71,8 +71,11 @@ test('one site per location and per station in none; construction and merged lef
       // Its location is dissolved: it stands on its own.
       ['EDP-PRT-00002', 41.2, -8.7, 1, 0, null],
       ['EST-w300', 40.2, -8.4, 2, 0, 'Coimbra A'],
-      // The location's position and name; the station under construction in it does not count.
-      ['HUB-w100', 38.75, -9.19, 3, 0, 'Centro Comercial X'],
+      // The location's position and name; includes the station under construction in it.
+      ['HUB-w100', 38.75, -9.19, 4, 0, 'Centro Comercial X'],
+      // Under construction, only on OpenStreetMap.
+      ['OSM-w1', 37, -8, 1, 0, 'Em obras'],
+      ['OSM-w2', 37.1, -8, 1, 0, 'Obras antigas'],
       // In service, only on OpenStreetMap.
       ['OSM-w4', 37.2, -8, 1, 0, 'Hotel'],
     ],
@@ -111,7 +114,7 @@ test('a location has a photo through itself, one of its areas or one of its stat
     const all = await sites(db);
     assert.equal(all.get('HUB-w100')![4], 1, what);
     // The count does not change with the photos, and the area never shows on its own.
-    assert.equal(all.get('HUB-w100')![3], 3, what);
+    assert.equal(all.get('HUB-w100')![3], 4, what);
     assert.equal(all.has('EST-w200'), false, what);
     assert.equal(all.get('EST-w300')![4], 0, what);
   }
@@ -249,7 +252,7 @@ test('the hourly cron writes the file and runs nothing else', async () => {
   await Promise.all(run);
   assert.equal(db.queries(), 3);
   assert.equal(r2.puts(), 1);
-  assert.equal((JSON.parse(r2.objects.get(SITES_KEY)!.body) as { sites: Site[] }).sites.length, 5);
+  assert.equal((JSON.parse(r2.objects.get(SITES_KEY)!.body) as { sites: Site[] }).sites.length, 7);
 });
 
 const hour = (h: number) => new Date(Date.UTC(2000, 0, 2, h, 17));
@@ -303,10 +306,12 @@ test('a new feed and a hidden photo shown again build too', async () => {
   assert.equal(await refreshSites(env, quiet), true);
 });
 
-test('the forced hour builds with nothing changed, and so does a file without a fingerprint', async () => {
+test('the forced hour builds with nothing changed, and so does a file without a fingerprint or from an older version', async () => {
   const { r2, env } = await builtWorld();
   assert.equal(await refreshSites(env, hour(FORCED_HOUR)), true);
   assert.equal(r2.puts(), 2);
+  r2.objects.get(SITES_KEY)!.customMetadata = { fingerprint: '[null,null,null,null,0]' };
+  assert.equal(await refreshSites(env, quiet), true);
   delete r2.objects.get(SITES_KEY)!.customMetadata;
   assert.equal(await refreshSites(env, quiet), true);
   r2.objects.delete(SITES_KEY);

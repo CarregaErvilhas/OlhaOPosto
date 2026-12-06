@@ -275,9 +275,20 @@ export function readQuery(input) {
  * @param {number} n */
 export const foundText = (t, n) => (n >= LISTED ? fill(t.foundTop, { n }) : plural(t.found, n));
 
-/** The id of the only result, when it is what was typed (in any case). */
-export const exactStation = (/** @type {{ id: string }[]} */ results, /** @type {string} */ q) =>
-  (results.length === 1 && results[0].id.toUpperCase() === q.trim().toUpperCase() ? results[0].id : null);
+/** The id of the only result, when it is what was typed (in any case) or its OSM element. */
+export function exactStation(/** @type {{ id: string }[]} */ results, /** @type {string} */ q) {
+  if (results.length !== 1) return null;
+  const id = results[0].id;
+  const s = q.trim();
+  if (id.toUpperCase() === s.toUpperCase()) return id;
+  const osm = s.match(/^(?:https?:\/\/)?(?:www\.)?(?:openstreetmap|osm)\.org\/(node|way)\/(\d+)(?:[/?#].*)?$/i)
+    ?? s.match(/^(?:osm[-:/\s]+)?(node|way|[nw])[-:/\s]?(\d+)$/i);
+  if (osm && /^OSM-[nw]\d+$/.test(id)) {
+    const kind = osm[1].toLowerCase().startsWith('n') ? 'n' : 'w';
+    if (id === `OSM-${kind}${osm[2]}`) return id;
+  }
+  return null;
+}
 
 /**
  * The stations of GET /api/v1/evses/{evse}, as search results: one, or each

@@ -27,14 +27,14 @@ export type Site = [id: string, lat: number, lon: number, stations: number, phot
 
 export type SitesEnv = Env & { PICTURES?: unknown };
 
-// Public stations as in the search, without those under construction
-// (underConstruction, src/types.ts): nobody charges there yet. And every active
-// location, areas included. Two scans grouped here: joining and grouping in SQL
-// read about twice the rows.
+// Every public station (including those under construction, so visitors can
+// find them on the map and upload photos), and every active location, areas
+// included. Two scans grouped here: joining and grouping in SQL read about
+// twice the rows.
 const STATIONS_SQL = `
 SELECT s.id, s.name, s.lat, s.lon, s.location_id, ${hasMainOf('s.id')} AS photo
   FROM stations s
- WHERE s.status IN ${PUBLIC_SQL} AND (s.source <> 'osm' OR s.lifecycle = 'operating')`;
+ WHERE s.status IN ${PUBLIC_SQL}`;
 const LOCATIONS_SQL = `
 SELECT l.id, l.hub_id, l.name, l.lat, l.lon, ${hasMainOf('l.id')} AS photo
   FROM locations l
@@ -57,7 +57,10 @@ SELECT (SELECT value FROM import_state WHERE key = 'generated_at') AS feed,
        (SELECT MAX(published_at) FROM selections WHERE published_at IS NOT NULL) AS published,
        (SELECT MAX(lost_at) FROM selections WHERE lost_at IS NOT NULL) AS lost,
        (SELECT COUNT(*) FROM photos WHERE status = 'hidden') AS hidden`;
-const fingerprintOf = (row: unknown) => JSON.stringify(Object.values(row as object));
+// Bumped when the query or site format changes so the next hourly cron
+// rebuilds the R2 file without waiting for FORCED_HOUR.
+const SITES_VERSION = 2;
+const fingerprintOf = (row: unknown) => JSON.stringify([SITES_VERSION, ...Object.values(row as object)]);
 
 interface Row { id: string; name: string | null; lat: number; lon: number; photo: number }
 type StationSiteRow = Row & { location_id: string | null };

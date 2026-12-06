@@ -129,6 +129,9 @@ test('searchSites: an OSM reference finds the loaded site', () => {
     assert.deepEqual(searchSites(sites, q).map((r) => r.id), ['OSM-w123'], q);
   }
   assert.deepEqual(searchSites(sites, 'node/123'), []);
+  // The page passes Map.values(), which can be read once.
+  const hub = new Map([['HUB-w100', ['HUB-w100', 38.7, -9.1, 4, 1, 'Hub']]] as never);
+  assert.deepEqual(searchSites(hub.values() as never, 'w100').map((r) => r.id), ['HUB-w100']);
 });
 
 test('searchSites: client-side light-mode search matches code and name without accents', () => {

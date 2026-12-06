@@ -463,6 +463,9 @@ async function fillPanel(view, parts, turn) {
       // D1 unavailable (light mode): render what R2 sites.json and pictures.*
       // already provide with zero database queries.
       if (turn !== asked) return;
+      // Read the body before building the photo: its error listener needs the figure in the panel.
+      const quota = await res.json().then((b) => b && b.error === 'db_quota_exceeded', () => false);
+      if (turn !== asked) return;
       const site = sites.get(id);
       const name = site[5] ?? (location ? t.unnamedLocation : t.unnamedStation);
       parts.kicker.textContent = location ? [t.hub, plural(t.stations, site[3])].join(' · ') : t.station;
@@ -480,8 +483,6 @@ async function fillPanel(view, parts, turn) {
       } else {
         items.push(empty(t.noPhotos, ''));
       }
-      const quota = await res.json().then((b) => b && b.error === 'db_quota_exceeded', () => false);
-      if (turn !== asked) return;
       items.push(
         h('p', { class: 'hint' }, quota ? t.panelLight : t.panelDown),
         h('button', { type: 'button', class: 'button secondary', onClick: () => showSite(id, { center: view.center, opener: view.opener }) }, t.retry),

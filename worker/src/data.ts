@@ -101,7 +101,7 @@ export async function recentPhotoStations(env: Env): Promise<RecentStation[]> {
     // Stations already found are left out, so one busy station cannot use up
     // every batch before the older ones are reached.
     const seen = [...found.keys()];
-    const seenSql = seen.length ? ` AND p.station_id NOT IN (${seen.map(() => '?').join(',')})` : '';
+    const seenSql = seen.length ? ' AND p.station_id NOT IN (SELECT value FROM json_each(?))' : '';
     const stmt = env.DB.prepare(
       `SELECT p.id, p.station_id, p.approved_at,
               s.name, s.municipality, s.source, s.status, s.lifecycle
@@ -112,7 +112,7 @@ export async function recentPhotoStations(env: Env): Promise<RecentStation[]> {
         ORDER BY p.approved_at DESC, p.id DESC
         LIMIT ${BATCH}`,
     );
-    const args = [...(cursorAt === null ? [] : [cursorAt, cursorId]), ...seen];
+    const args = [...(cursorAt === null ? [] : [cursorAt, cursorId]), ...(seen.length ? [JSON.stringify(seen)] : [])];
     const bound: D1PreparedStatement = args.length ? stmt.bind(...args) : stmt;
     const { results } = await bound.all<BatchRow>();
     for (const r of results) {

@@ -352,9 +352,11 @@ const foldText = (/** @type {string} */ s) => s.normalize('NFD').replace(/\p{M}/
  */
 export function searchSites(sites, raw, limit = LISTED) {
   const q = foldText(raw.trim());
+  // One pass over an iterator (Map.values()) is all there is: keep the rows.
+  const all = [...sites];
   const osmId = osmSiteId(raw);
   if (osmId) {
-    for (const s of sites) {
+    for (const s of all) {
       if (s[0] === osmId) return [{ id: s[0], name: s[5], lat: s[1], lon: s[2], operator: null, municipality: null }];
     }
   }
@@ -362,7 +364,7 @@ export function searchSites(sites, raw, limit = LISTED) {
   if (!tokens.length) return [];
   /** @type {{ rank: number, row: { id: string, name: string | null, lat: number, lon: number, operator: null, municipality: null } }[]} */
   const hits = [];
-  for (const s of sites) {
+  for (const s of all) {
     const id = foldText(s[0]);
     const name = s[5] ? foldText(s[5]) : '';
     const hay = name ? `${id} ${name}` : id;

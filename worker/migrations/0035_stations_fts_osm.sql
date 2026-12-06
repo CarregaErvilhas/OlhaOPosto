@@ -4,7 +4,7 @@
 DROP TRIGGER IF EXISTS stations_fts_insert;
 DROP TRIGGER IF EXISTS stations_fts_delete;
 DROP TRIGGER IF EXISTS stations_fts_update;
-DROP TABLE stations_fts;
+DROP TABLE IF EXISTS stations_fts;
 
 CREATE VIRTUAL TABLE stations_fts USING fts5(
   id, code, name, address, municipality, operator, opc, codes, osm_ref, osm_stalls,

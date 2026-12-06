@@ -1,6 +1,8 @@
 // Word search on the real FTS5 SQL: a country name typed next to a town must
 // not narrow the town to the operators named after the country (#141).
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import worker from '../src/index.ts';
@@ -85,4 +87,14 @@ test('searchStations: OSM prefixes, URLs, stalls, bare ids, and road names', asy
     assert.equal(res.status, 302, q);
     assert.equal(res.headers.get('location'), '/postos/OSM-w1589934811', q);
   }
+
+  // Migration 0035 can be re-run after dropping stations_fts and its triggers (Docs/cloudflare.md).
+  db.sql.exec(`
+    DROP TRIGGER stations_fts_insert;
+    DROP TRIGGER stations_fts_delete;
+    DROP TRIGGER stations_fts_update;
+    DROP TABLE stations_fts;
+  `);
+  db.sql.exec(readFileSync(join(import.meta.dirname, '..', 'migrations', '0035_stations_fts_osm.sql'), 'utf8'));
+  assert.deepEqual(await ids('way/1589934811'), ['OSM-w1589934811']);
 });

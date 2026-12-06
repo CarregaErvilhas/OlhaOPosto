@@ -310,7 +310,7 @@ test('the forced hour builds with nothing changed, and so does a file without a 
   const { r2, env } = await builtWorld();
   assert.equal(await refreshSites(env, hour(FORCED_HOUR)), true);
   assert.equal(r2.puts(), 2);
-  r2.objects.get(SITES_KEY)!.customMetadata = { fingerprint: '[null,null,null,null,0]' };
+  r2.objects.get(SITES_KEY)!.customMetadata = { fingerprint: '[null,null,"2000-01-01T00:00:00.000Z",null,0]' };
   assert.equal(await refreshSites(env, quiet), true);
   delete r2.objects.get(SITES_KEY)!.customMetadata;
   assert.equal(await refreshSites(env, quiet), true);

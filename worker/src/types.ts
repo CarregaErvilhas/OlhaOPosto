@@ -130,7 +130,88 @@ export const API_MAX_RESULTS = 50;
 const MAX_TERMS = 6;
 const COUNTRY = new Set(['portugal']);
 
+export type OsmType = 'node' | 'way' | 'relation';
+export interface OsmRef {
+  type: OsmType | null;
+  digits: string | null;
+  ambiguous: boolean;
+  shortOnly?: boolean;
+}
+
+const OSM_TYPE_MAP: Record<string, OsmType> = {
+  n: 'node', node: 'node',
+  w: 'way', way: 'way',
+  r: 'relation', rel: 'relation', relation: 'relation',
+};
+const OSM_SHORT_MAP: Record<OsmType, 'n' | 'w' | 'r'> = {
+  node: 'n', way: 'w', relation: 'r',
+};
+
+// Recognizes OpenStreetMap element references, prefixes, and URLs so users
+// can search by e.g. OSM-w1589934811, way/1589934811, w1589934811, osm:123,
+// or https://www.openstreetmap.org/way/1589934811.
+export function parseOsmRef(raw: string): OsmRef | null {
+  const s = raw.normalize('NFC').slice(0, MAX_QUERY).trim();
+  if (!s) return null;
+
+  const url = /^(?:https?:\/\/)?(?:www\.)?(?:openstreetmap|osm)\.org\/(node|way|relation)\/(\d+)(?:[/?#].*)?$/i.exec(s);
+  if (url) return { type: OSM_TYPE_MAP[url[1].toLowerCase()], digits: url[2], ambiguous: false };
+
+  const osmTyped = /^osm[-:/\s]+(node|way|relation|rel|[nwr])[-:/\s]?(\d+)$/i.exec(s);
+  if (osmTyped) return { type: OSM_TYPE_MAP[osmTyped[1].toLowerCase()], digits: osmTyped[2], ambiguous: false };
+
+  const osmDigits = /^osm[-:/\s]+(\d+)$/i.exec(s);
+  if (osmDigits) return { type: null, digits: osmDigits[1], ambiguous: false };
+
+  const osmTypeOnly = /^osm[-:/\s]+(node|way|relation|rel|[nwr])\/?$/i.exec(s);
+  if (osmTypeOnly) {
+    const rawType = osmTypeOnly[1].toLowerCase();
+    return { type: OSM_TYPE_MAP[rawType], digits: null, ambiguous: false, shortOnly: rawType.length === 1 && s.includes('-') };
+  }
+
+  const fullTyped = /^(node|way|relation|rel)[-:/\s]?(\d+)$/i.exec(s);
+  if (fullTyped) return { type: OSM_TYPE_MAP[fullTyped[1].toLowerCase()], digits: fullTyped[2], ambiguous: false };
+
+  const shortSep = /^([nwr])[:/](\d+)$/i.exec(s);
+  if (shortSep) return { type: OSM_TYPE_MAP[shortSep[1].toLowerCase()], digits: shortSep[2], ambiguous: false };
+
+  const shortDirect = /^([nwr])(\d+)$/i.exec(s);
+  if (shortDirect) return { type: OSM_TYPE_MAP[shortDirect[1].toLowerCase()], digits: shortDirect[2], ambiguous: true };
+
+  return null;
+}
+
+// Canonical OSM station id (OSM-w123 or OSM-n123) when `raw` names a node or
+// way with digits; null otherwise.
+export function osmStationId(raw: string): string | null {
+  const ref = parseOsmRef(raw);
+  if (!ref?.type || !ref.digits || ref.type === 'relation') return null;
+  return `OSM-${OSM_SHORT_MAP[ref.type]}${ref.digits}`;
+}
+
 export function ftsQuery(raw: string): string | null {
+  const osm = parseOsmRef(raw);
+  if (osm) {
+    if (osm.type && osm.digits) {
+      const short = OSM_SHORT_MAP[osm.type];
+      if (!osm.ambiguous) {
+        return `({osm_ref osm_stalls} : "${osm.type} ${osm.digits}"* OR ("OSM" AND "${short}${osm.digits}"*))`;
+      }
+      // Ambiguous short-letter+digits (e.g. w1589934811 or road N125): keep
+      // the plain token so road names still match, and only prefix-match OSM
+      // ids when at least 4 digits are given so N125 does not match node/125*.
+      const osmTerm = osm.digits.length >= 4
+        ? `{osm_ref osm_stalls} : "${osm.type} ${osm.digits}"*`
+        : `{osm_ref osm_stalls} : "${osm.type} ${osm.digits}"`;
+      return `("${short}${osm.digits}"* OR ${osmTerm})`;
+    }
+    if (osm.digits) return `{osm_ref osm_stalls} : "${osm.digits}"*`;
+    if (osm.type) {
+      return osm.shortOnly
+        ? `{id} : ("OSM" AND "${OSM_SHORT_MAP[osm.type]}"*)`
+        : `{osm_ref osm_stalls} : "${osm.type}"`;
+    }
+  }
   const words = raw.normalize('NFC').slice(0, MAX_QUERY).split(/[^\p{L}\p{N}]+/u)
     .filter((t) => t.length >= 2);
   const places = words.filter((t) => !COUNTRY.has(t.toLowerCase()));

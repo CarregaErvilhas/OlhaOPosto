@@ -199,6 +199,12 @@ test('home search: the exact station, a socket’s stations and the box to fit',
   assert.equal(exactStation(one, ' kls-lsb-01565 '), 'KLS-LSB-01565');
   assert.equal(exactStation(one, 'LSB-01565'), null);
   assert.equal(exactStation([...one, { id: 'X' }], 'KLS-LSB-01565'), null);
+  const osm = [{ id: 'OSM-w1589934811' }];
+  for (const q of ['osm-w1589934811', 'way/1589934811', 'w1589934811', 'https://www.openstreetmap.org/way/1589934811']) {
+    assert.equal(exactStation(osm, q), 'OSM-w1589934811', q);
+  }
+  assert.equal(exactStation(osm, '1589934811'), null);
+  assert.equal(exactStation(osm, 'node/1589934811'), null);
   const station = (id: string) => ({ station: { id, name: 'n', operator: { id: 'KLS', name: 'K' } } });
   assert.deepEqual(evseStations(station('A')), [{ id: 'A', name: 'n', operator: { id: 'KLS', name: 'K' } }]);
   assert.deepEqual(evseStations({ candidates: ['A', 'A', 'B'].map(station) }).map((s) => s.id), ['A', 'B']);

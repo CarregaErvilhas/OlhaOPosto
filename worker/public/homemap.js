@@ -314,9 +314,11 @@ const searchLink = (q, text) => h('div', { class: 'panel-links' }, h('a', { href
 function searchView({ q, text, rows }) {
   const title = h('h3', { tabindex: '-1' }, text);
   const row = (r) => {
+    const meta = [r.operator?.name, r.municipality].filter(Boolean).join(' · ');
     const button = h('button', { type: 'button', class: 'map-result', 'data-id': r.id, onClick: () => showSite(r.id, { center: true }) },
       h('strong', { lang: r.name ? ptLang : null }, r.name ?? t.unnamedStation),
-      h('span', { class: 'panel-kicker', lang: ptLang }, [r.operator?.name, r.municipality].filter(Boolean).join(' · ')),
+      r.lifecycle === 'construction' ? h('span', { class: 'panel-kicker' }, t.underConstruction) : null,
+      meta ? h('span', { class: 'panel-kicker', lang: ptLang }, meta) : null,
       h('span', { class: 'mono' }, r.id));
     return h('li', {}, button);
   };
@@ -454,7 +456,8 @@ async function fillPanel(view, parts, turn) {
       centre();
     }
     const level = data.level === 'hub' ? t.hub : t.area;
-    parts.kicker.textContent = (location ? [level, data.municipality] : [t.station, data.operator?.name, data.municipality]).filter(Boolean).join(' · ');
+    const stationKind = data.lifecycle === 'construction' ? t.underConstruction : t.station;
+    parts.kicker.textContent = (location ? [level, data.municipality] : [stationKind, data.operator?.name, data.municipality]).filter(Boolean).join(' · ');
     if (data.name) {
       parts.title.textContent = data.name;
       if (ptLang) parts.title.lang = ptLang;

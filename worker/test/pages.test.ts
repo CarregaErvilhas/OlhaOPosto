@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { BRAND, esc, evseChoicePage, homePage, notFoundPage, searchPage, stationPage } from '../src/pages.ts';
 import { sitemapXml } from '../src/sitemap.ts';
-import { compactCode, ftsQuery, type PointRow, type SearchRow, type StationRow } from '../src/types.ts';
+import { compactCode, ftsQuery, osmStationId, parseOsmRef, type PointRow, type SearchRow, type StationRow } from '../src/types.ts';
 
 const station = (extra: Partial<StationRow> = {}): StationRow => ({
   id: 'EZC-AMD-00051', code: 'AMD-00051', opc: 'EZC3', operator: 'EZ - CHARG3, Lda', name: null,
@@ -145,6 +145,19 @@ test('ftsQuery: drops "Portugal" next to a place, keeps it alone (#141)', () => 
   assert.equal(ftsQuery('Portugal'), '"Portugal"*');
   assert.equal(ftsQuery('Beja PT'), '"Beja"* AND "PT"*');
   assert.equal(ftsQuery('Iberdrola Portugal Beja'), '"Iberdrola"* AND "Beja"*');
+});
+
+test('parseOsmRef, osmStationId and ftsQuery: OSM references and URLs', () => {
+  assert.deepEqual(parseOsmRef('way/1589934811'), { type: 'way', digits: '1589934811', ambiguous: false });
+  assert.deepEqual(parseOsmRef('w1589934811'), { type: 'way', digits: '1589934811', ambiguous: true });
+  assert.deepEqual(parseOsmRef('osm-1589934811'), { type: null, digits: '1589934811', ambiguous: false });
+  assert.equal(parseOsmRef('1589934811'), null);
+  assert.equal(osmStationId('https://www.openstreetmap.org/way/1589934811'), 'OSM-w1589934811');
+  assert.equal(osmStationId('node/14404098069'), 'OSM-n14404098069');
+  assert.equal(osmStationId('relation/42'), null);
+  assert.equal(osmStationId('osm-1589934811'), null);
+  assert.equal(ftsQuery('N125'), '("n125"* OR {osm_ref osm_stalls} : "node 125")');
+  assert.equal(ftsQuery('way/1589934811'), '({osm_ref osm_stalls} : "way 1589934811"* OR ("OSM" AND "w1589934811"*))');
 });
 
 test('search page: escapes the query, links each language, is not indexed', () => {

@@ -125,16 +125,24 @@ export async function buildSites(
 const bucket = (env: SitesEnv) => env.PICTURES as R2Bucket;
 
 // Builds both files and keeps them in R2, with the fingerprint they were built from.
-export async function writeSites(env: SitesEnv, now = new Date()): Promise<{ body: string; etag: string }> {
+// With `lenient` (a visitor's request) a failed facets write is logged, not thrown:
+// the map is already stored and is what the visitor asked for. The facets keep
+// the old fingerprint, so the next cron run builds again.
+export async function writeSites(env: SitesEnv, now = new Date(), lenient = false): Promise<{ body: string; etag: string }> {
   const { body, facetsBody, fingerprint } = await buildSites(env, now);
   const stored = await bucket(env).put(SITES_KEY, body, {
     httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: `public, max-age=${TTL}` },
     customMetadata: { fingerprint },
   });
-  await bucket(env).put(FACETS_KEY, facetsBody, {
-    httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: `public, max-age=${TTL}` },
-    customMetadata: { fingerprint },
-  });
+  try {
+    await bucket(env).put(FACETS_KEY, facetsBody, {
+      httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: `public, max-age=${TTL}` },
+      customMetadata: { fingerprint },
+    });
+  } catch (err) {
+    if (!lenient) throw err;
+    console.error('writeSites: facets write failed:', err);
+  }
   return { body, etag: stored.httpEtag };
 }
 
@@ -186,7 +194,7 @@ export async function sitesResponse(
         status: 503, headers: { ...headers, 'cache-control': 'no-store', 'retry-after': '60' },
       });
     }
-    const { body, etag } = stored ? { body: await stored.text(), etag: stored.httpEtag } : await writeSites(env);
+    const { body, etag } = stored ? { body: await stored.text(), etag: stored.httpEtag } : await writeSites(env, new Date(), true);
     res = new Response(body, { headers: { ...headers, 'cache-control': `public, max-age=${TTL}`, etag } });
     if (cache) ctx.waitUntil(cache.put(key, res.clone()).catch(() => {}));
   }

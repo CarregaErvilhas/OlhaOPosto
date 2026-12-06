@@ -186,6 +186,25 @@ test('GET /api/v1/sites builds the file once when R2 has none, then only reads i
   assert.ok(r2.objects.has(FACETS_KEY));
 });
 
+test('a failed facets write does not fail the request that built the map, and the cron retries it', async () => {
+  const r2 = bucket();
+  const put = r2.put;
+  r2.put = async (key, body, options) => {
+    if (key === FACETS_KEY) throw new Error('R2 put failed');
+    return put(key, body, options);
+  };
+  const env = { DB: world(), PICTURES: r2 };
+  const res = await get(env);
+  assert.equal(res.status, 200);
+  assert.ok(r2.objects.has(SITES_KEY));
+  assert.ok(!r2.objects.has(FACETS_KEY));
+  // The cron sees the missing facets, builds again and, being strict, throws while R2 rejects.
+  await assert.rejects(refreshSites(env as never, quiet));
+  r2.put = put;
+  assert.equal(await refreshSites(env as never, quiet), true);
+  assert.ok(r2.objects.has(FACETS_KEY));
+});
+
 test('before the file exists, concurrent reads build it once and the others get 503', async () => {
   const r2 = bucket();
   const env = { DB: world(), PICTURES: r2 };

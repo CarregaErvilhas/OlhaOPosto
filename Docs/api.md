@@ -8,7 +8,7 @@ Base: `https://olhaoposto.ocarroeletrico.com/api/v1`
 
 ### `GET /stations?q=<texto>`
 
-Pesquisa por texto (nome, morada, concelho, operador, ID).
+Pesquisa por texto (nome, morada, concelho, operador, ID ou referência OSM: `way/…`, `node/…`, `OSM-w…`, número ou URL).
 
 ```bash
 curl 'https://olhaoposto.ocarroeletrico.com/api/v1/stations?q=EZC+AMD'
@@ -93,7 +93,7 @@ Um local: um hub (`HUB-w…`, `HUB-r…`) ou uma estação de carregamento (`EST
 
 ### `GET /sites`
 
-Todos os pontos do mapa, num só pedido: um por local (`HUB-…` ou `EST-…`, o nível de cima onde os postos estão) e um por posto público fora de um local, sem os postos em construção.
+Todos os pontos do mapa, num só pedido: um por local (`HUB-…` ou `EST-…`, o nível de cima onde os postos estão) e um por posto público fora de um local, incluindo os postos em construção.
 
 ```json
 {"generatedAt":"<ISO 8601>","sites":[["HUB-w100",38.75,-9.19,3,1,"Centro Comercial X"],["EZC-AMD-00051",38.7536,-9.2302,1,0,null]]}

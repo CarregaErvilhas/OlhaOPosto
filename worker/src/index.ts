@@ -62,7 +62,7 @@ import type { OAuthEnv } from './oauth.ts';
 const oauth = () => import('./oauth.ts');
 const agentGrants = async (env: OAuthEnv) => (env.OAUTH_KV ? (await oauth()).agentGrants(env) : undefined);
 import {
-  API_MAX_RESULTS, compactCode, ftsQuery, hasFilters, MAX_QUERY, NEAR_MAX_M, parseFilters, parseNear, STATION_ID,
+  API_MAX_RESULTS, compactCode, ftsQuery, hasFilters, MAX_QUERY, NEAR_MAX_M, osmStationId, parseFilters, parseNear, STATION_ID,
 } from './types.ts';
 
 // The API is for apps and agents, not for search results.
@@ -458,8 +458,9 @@ async function searchJson(env: Env, url: URL): Promise<Response> {
 // a word search. Both lookups are on primary keys or indexes.
 async function searchHtml(lang: Lang, env: Env, url: URL): Promise<Response> {
   const q = queryOf(url);
-  // Most codes are upper case (EZC-AMD-00051), Tesla's are lower case hex: try both.
-  for (const id of new Set([q, q.toUpperCase()])) {
+  // Most codes are upper case (EZC-AMD-00051), Tesla's are lower case hex,
+  // and OSM references may arrive as way/123 or URLs: try each.
+  for (const id of new Set([q, q.toUpperCase(), osmStationId(q)].filter((v): v is string => !!v))) {
     if (STATION_ID.test(id) && (await getStation(env, id))) {
       return new Response(null, { status: 302, headers: { location: stationPath(lang, id), 'cache-control': 'no-store' } });
     }

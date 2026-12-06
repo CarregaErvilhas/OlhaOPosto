@@ -325,3 +325,31 @@ export const placeBox = (/** @type {import('./nominatim.js').Box} */ b) => [[b.w
 export const openSite = (trail, site) => [...trail.filter((v) => v.kind !== 'site' && !v.busy), site];
 /** @template {View} V @param {V[]} trail */
 export const goBack = (trail) => trail.slice(0, -1);
+
+const foldText = (/** @type {string} */ s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+/**
+ * Light-mode client-side search over the R2 sites already loaded on the map,
+ * used when /api/v1/stations returns 503 (D1 daily quota exceeded). Matches
+ * every typed token against site id or name (case- and accent-insensitive).
+ * @param {Iterable<Site>} sites
+ * @param {string} raw
+ * @param {number} [limit]
+ */
+export function searchSites(sites, raw, limit = LISTED) {
+  const q = foldText(raw.trim());
+  const tokens = q.split(/\s+/).filter((w) => w.length >= 2);
+  if (!tokens.length) return [];
+  /** @type {{ rank: number, row: { id: string, name: string | null, lat: number, lon: number, operator: null, municipality: null } }[]} */
+  const hits = [];
+  for (const s of sites) {
+    const id = foldText(s[0]);
+    const name = s[5] ? foldText(s[5]) : '';
+    const hay = name ? `${id} ${name}` : id;
+    if (!tokens.every((w) => hay.includes(w))) continue;
+    const rank = id === q ? 0 : id.startsWith(q) ? 1 : name.startsWith(q) ? 2 : 3;
+    hits.push({ rank, row: { id: s[0], name: s[5], lat: s[1], lon: s[2], operator: null, municipality: null } });
+  }
+  hits.sort((a, b) => a.rank - b.rank || (a.row.id < b.row.id ? -1 : 1));
+  return hits.slice(0, limit).map((h) => h.row);
+}

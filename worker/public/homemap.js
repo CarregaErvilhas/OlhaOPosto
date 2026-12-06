@@ -6,7 +6,7 @@
 import {
   FULL_Z, LIMITS, LISTED, NEAR_ZOOM, circlePaint, evseStations, exactStation, fill, fitBox, foundText, goBack, isLocationSite, layerFilter,
   locationSummary, nearest, openSite, pins, placeBox, placed, plural, readContrast, readFilter, readQuery, readSites, ringRadius,
-  shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary, withinView,
+  searchSites, shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary, withinView,
 } from './mapsites.js';
 import { findPlace } from './nominatim.js';
 
@@ -389,34 +389,47 @@ async function search(input) {
   const get = (path) => fetch(path, { signal: AbortSignal.timeout(FETCH_MS) });
   try {
     const res = await get(`/api/v1/stations?q=${encodeURIComponent(q)}&limit=${LISTED}`);
-    if (!res.ok) throw new Error('search ' + res.status);
-    const { results } = await res.json();
-    if (turn !== asked) return;
-    const exact = exactStation(results, q);
-    if (exact) {
-      trail = [];
-      return showSite(exact, { center: true });
-    }
-    if (results.length) return listStations(q, results);
-    if (code) {
-      const evse = await get(`/api/v1/evses/${encodeURIComponent(q)}`);
-      // 300: the same code on several sockets.
-      if (evse.status === 200 || evse.status === 300) {
-        const found = evseStations(await evse.json());
-        if (turn !== asked) return;
-        if (found.length > 1) {
-          // The answer has no coordinates: each station says where it is.
-          const rows = await Promise.all(found.slice(0, LISTED).map((row) => get(`/api/v1/stations/${encodeURIComponent(row.id)}`)
-            .then(async (r) => (r.ok ? placed(row, await r.json()) : row))
-            .catch(() => row)));
-          if (turn !== asked) return;
-          return listStations(q, rows);
-        }
-        trail = [];
-        return showSite(found[0].id, { center: true });
-      }
-      if (evse.status !== 404) throw new Error('evse ' + evse.status);
+    if (res.status === 503 && sites.size) {
+      // D1 unavailable (light mode): search loaded R2 map sites client-side,
+      // and fall through to Nominatim if nothing matches.
       if (turn !== asked) return;
+      const local = searchSites(sites.values(), q, LISTED);
+      const exact = exactStation(local, q);
+      if (exact) {
+        trail = [];
+        return showSite(exact, { center: true });
+      }
+      if (local.length) return listStations(q, local);
+    } else {
+      if (!res.ok) throw new Error('search ' + res.status);
+      const { results } = await res.json();
+      if (turn !== asked) return;
+      const exact = exactStation(results, q);
+      if (exact) {
+        trail = [];
+        return showSite(exact, { center: true });
+      }
+      if (results.length) return listStations(q, results);
+      if (code) {
+        const evse = await get(`/api/v1/evses/${encodeURIComponent(q)}`);
+        // 300: the same code on several sockets.
+        if (evse.status === 200 || evse.status === 300) {
+          const found = evseStations(await evse.json());
+          if (turn !== asked) return;
+          if (found.length > 1) {
+            // The answer has no coordinates: each station says where it is.
+            const rows = await Promise.all(found.slice(0, LISTED).map((row) => get(`/api/v1/stations/${encodeURIComponent(row.id)}`)
+              .then(async (r) => (r.ok ? placed(row, await r.json()) : row))
+              .catch(() => row)));
+            if (turn !== asked) return;
+            return listStations(q, rows);
+          }
+          trail = [];
+          return showSite(found[0].id, { center: true });
+        }
+        if (evse.status !== 404) throw new Error('evse ' + evse.status);
+        if (turn !== asked) return;
+      }
     }
   } catch (error) {
     // Our own search failed: its page says what it can.
@@ -444,6 +457,34 @@ async function fillPanel(view, parts, turn) {
   const page = (location ? cfg.paths.location : cfg.paths.station) + encodeURIComponent(id);
   try {
     const res = await fetch(`/api/v1/${location ? 'locations' : 'stations'}/${encodeURIComponent(id)}`);
+    if (res.status === 503 && sites.has(id)) {
+      // D1 unavailable (light mode): render what R2 sites.json and pictures.*
+      // already provide with zero database queries.
+      if (turn !== asked) return;
+      const site = sites.get(id);
+      const name = site[5] ?? (location ? t.unnamedLocation : t.unnamedStation);
+      parts.kicker.textContent = location ? [t.hub, plural(t.stations, site[3])].join(' · ') : t.station;
+      const items = [];
+      if (site[4] && cfg.pictures) {
+        const staticBase = `${cfg.pictures}/${encodeURIComponent(id)}`;
+        const img = h('img', { src: `${staticBase}.main.jpg`, alt: fill(t.mainAlt, { name }), width: '1024', height: '768' });
+        const fig = h('figure', { class: 'panel-photo' },
+          img,
+          h('figcaption', { class: 'panel-credit' }, h('a', { href: `${staticBase}.jpg`, target: '_blank', rel: 'noopener' }, t.staticPhoto)));
+        // A hub's map dot may be marked as having photos through one of its
+        // stations rather than its own overview photo: hide cleanly on 404.
+        img.addEventListener('error', () => fig.replaceWith(empty(t.noMain, '')));
+        items.push(fig);
+      } else {
+        items.push(empty(t.noPhotos, ''));
+      }
+      items.push(
+        h('p', { class: 'hint' }, t.panelLight),
+        h('button', { type: 'button', class: 'button secondary', onClick: () => showSite(id, { center: view.center, opener: view.opener }) }, t.retry),
+      );
+      parts.body.replaceChildren(...items);
+      return;
+    }
     if (!res.ok) throw new Error('site ' + res.status);
     const data = await res.json();
     if (turn !== asked) return;

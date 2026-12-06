@@ -3,7 +3,7 @@
 // served before this code runs. Static photo links are served by the R2
 // bucket on pictures.ocarroeletrico.com, never by this Worker (Docs/arquitetura.md).
 import { homeCsp } from './homemap.ts';
-import { getLocation, locationBody, locationMessages, locationPage, locationPath } from './locations.ts';
+import { LOCATION_ID, getLocation, locationBody, locationMessages, locationPage, locationPath } from './locations.ts';
 import { ROLE_ACTION, setRole, usersHtml } from './admin.ts';
 import { decisionsHtml } from './decisions.ts';
 import { OWN_THUMB_PREFIX, ownThumbnail, uploadsHtml } from './uploads.ts';
@@ -20,7 +20,7 @@ import { submitPhoto, uploadHtml, type PhotoEnv } from './photos.ts';
 import { chooseMain, drainPurgeQueue } from './publish.ts';
 import { syncCredits } from './credit.ts';
 import { RETRY_AFTER, allowed, clientIp, type RateEnv } from './ratelimit.ts';
-import { filterStations, findEvse, getStation, listMainPhotos, listActiveLocations, listStations, nearStations, recentPhotoStations, searchStations, type Env } from './data.ts';
+import { filterStations, findEvse, getStation, isD1Error, isD1QuotaError, listMainPhotos, listActiveLocations, listStations, nearStations, recentPhotoStations, searchStations, type Env } from './data.ts';
 import { deletePhoto, exportPhotos, getPhoto, optionalCaller } from './photoapi.ts';
 import { openApiSpec } from './openapi.ts';
 import { noPhotoData, noPhotoPage } from './nophoto.ts';
@@ -28,7 +28,7 @@ import { ranking, type RankingRow } from './points.ts';
 import { HOME_RECENT_MEMO, MAIN_PHOTOS_MEMO, memo } from './memo.ts';
 import { PLACE_TTL, locationMemoKey, stationMemoKey } from './placecache.ts';
 import {
-  PICTURES, SITE, evseChoicePage, homePage, messages, notFoundPage, rankingPage, rankingPath, searchPage, socketAnchor, stationPage, stationPath, type Lang,
+  PICTURES, SITE, evseChoicePage, homePage, messages, notFoundPage, rankingPage, rankingPath, searchPage, socketAnchor, stationPage, stationPath, unavailablePage, type Lang,
 } from './pages.ts';
 import { privacyPage } from './privacy.ts';
 import { helpPage } from './help.ts';
@@ -300,13 +300,22 @@ async function mainPhotosJson(env: Env, url: URL): Promise<Response> {
 }
 
 async function homeHtml(lang: Lang, env: Env, url: URL): Promise<Response> {
-  const recent = await memo(url.origin, HOME_RECENT_MEMO, PUBLIC_D1_TTL, () => recentPhotoStations(env));
-  const res = html(lang, homePage(lang, recent));
-  // The basemap and the map's worker only here (src/homemap.ts); the Panoramax
-  // host only when there are thumbnails to show.
-  const base = recent.length ? CREDIT_HEADERS : HTML_HEADERS;
-  res.headers.set('content-security-policy', homeCsp(base['content-security-policy']));
-  return res;
+  try {
+    const recent = await memo(url.origin, HOME_RECENT_MEMO, PUBLIC_D1_TTL, () => recentPhotoStations(env));
+    const res = html(lang, homePage(lang, recent));
+    // The basemap and the map's worker only here (src/homemap.ts); the Panoramax
+    // host only when there are thumbnails to show.
+    const base = recent.length ? CREDIT_HEADERS : HTML_HEADERS;
+    res.headers.set('content-security-policy', homeCsp(base['content-security-policy']));
+    return res;
+  } catch (err) {
+    // D1 unavailable (e.g. daily free-tier limit exceeded): serve the full
+    // home page in light mode so the R2-backed interactive map keeps working.
+    console.error('homeHtml fallback to light mode:', err);
+    const res = html(lang, homePage(lang, [], true), 200, 'no-store');
+    res.headers.set('content-security-policy', homeCsp(HTML_HEADERS['content-security-policy']));
+    return res;
+  }
 }
 
 function stationHtml(lang: Lang) {
@@ -501,8 +510,50 @@ async function setSelection(request: Request, env: Env & PhotoEnv, ctx: Executio
   }
 }
 
-export default {
-  async fetch(request: Request, env: Env & TakedownEnv & RateEnv & OAuthEnv, ctx: ExecutionContext): Promise<Response> {
+const secondsUntilUtcMidnight = (now = new Date()): number => {
+  const next = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  return Math.max(60, Math.ceil((next - now.getTime()) / 1000));
+};
+
+function targetFromPath(pathname: string): string | undefined {
+  if (pathname === '/postos/sem-foto' || pathname === '/en/stations/without-photo') return undefined;
+  const m = pathname.match(/^\/(?:postos|en\/stations|locais|en\/locations)\/([^/]+)$/);
+  if (!m) return undefined;
+  const id = param(m[1]);
+  return id && (STATION_ID.test(id) || LOCATION_ID.test(id)) ? id : undefined;
+}
+
+function errorResponse(pathname: string, err: unknown): Response {
+  const quota = isD1QuotaError(err);
+  const retryAfter = quota ? secondsUntilUtcMidnight() : 60;
+  if (pathname.startsWith('/api/') || pathname === '/mcp' || pathname.startsWith('/oauth/') || pathname === ALERTS_JSON) {
+    return new Response(
+      JSON.stringify({
+        error: quota ? 'db_quota_exceeded' : 'db_unavailable',
+        detail: quota
+          ? 'Daily D1 free-tier limit exceeded; resets at 00:00 UTC. GET /api/v1/sites and pictures.ocarroeletrico.com keep working.'
+          : 'Database temporarily unavailable.',
+        retry_after: retryAfter,
+      }),
+      {
+        status: 503,
+        headers: { ...JSON_HEADERS, 'cache-control': 'no-store', 'retry-after': String(retryAfter) },
+      },
+    );
+  }
+  const lang: Lang = pathname.startsWith('/en/') ? 'en' : 'pt';
+  return new Response(unavailablePage(lang, { quota, target: targetFromPath(pathname) }), {
+    status: 503,
+    headers: {
+      ...HTML_HEADERS,
+      'content-language': lang === 'pt' ? 'pt-PT' : 'en',
+      'cache-control': 'no-store',
+      'retry-after': String(retryAfter),
+    },
+  });
+}
+
+async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & OAuthEnv, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const { pathname } = url;
     // The MCP server and its OAuth (src/oauth.ts), with the request limits of
@@ -664,6 +715,17 @@ export default {
     if (pathname.startsWith('/api/')) return notFound();
     const lang: Lang = pathname.startsWith('/en/') ? 'en' : 'pt';
     return pageNotFound(lang, messages(lang).noPage);
+}
+
+export default {
+  async fetch(request: Request, env: Env & TakedownEnv & RateEnv & OAuthEnv, ctx: ExecutionContext): Promise<Response> {
+    try {
+      return await handleFetch(request, env, ctx);
+    } catch (err) {
+      if (!isD1Error(err)) throw err;
+      console.error('worker D1 error:', err);
+      return errorResponse(new URL(request.url).pathname, err);
+    }
   },
   // Two crons (wrangler.json). Every hour (SITES_CRON), only the map's file,
   // rebuilt when it changed (src/sites.ts). Every 6 hours: retries the hides

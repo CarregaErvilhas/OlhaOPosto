@@ -17,6 +17,19 @@ export interface Env {
   DB: D1Database;
 }
 
+// Cloudflare D1 free-tier quota errors carry messages like
+// "D1_ERROR: ... exceeded ... limit" or mention quota/daily read/write limits.
+export const isD1QuotaError = (err: unknown): boolean => {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /quota|exceeded|daily.*limit|row.*limit|too many.*read|read.*limit|write.*limit/i.test(msg);
+};
+
+export const isD1Error = (err: unknown): boolean => {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/fts5|syntax error/i.test(msg)) return false;
+  return isD1QuotaError(err) || /\bD1_[A-Z_]+\b|SQLITE_(?:BUSY|LOCKED|FULL|IOERR|CANTOPEN|NOMEM)|database.*(unavailable|busy|locked|overloaded)/i.test(msg);
+};
+
 export async function getStation(env: Env, id: string): Promise<{ station: StationRow; points: PointRow[]; mains: MainPhotos; own: OwnPhoto[] } | null> {
   if (!STATION_ID.test(id)) return null;
   // One round trip for both queries: the D1 primary is in the EU jurisdiction
@@ -242,9 +255,12 @@ export async function searchStations(env: Env, raw: string, limit: number, filte
         LIMIT ?`,
     ).bind(match, ...f.binds, limit).all<SearchRow>();
     return results;
-  } catch {
-    // ftsQuery leaves no syntax for MATCH to choke on, but a search must never
-    // turn into a 500: no results is the honest answer.
+  } catch (err) {
+    // Re-throw D1 quota/outage errors so the Worker returns 503 and the home
+    // map switches to client-side light-mode search instead of showing 0 hits.
+    if (isD1Error(err)) throw err;
+    // ftsQuery leaves no syntax for MATCH to choke on, but a syntax quirk must
+    // never turn into a 500: no results is the honest answer.
     return [];
   }
 }

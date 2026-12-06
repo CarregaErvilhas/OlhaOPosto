@@ -263,6 +263,8 @@ test('takedown: a failed purge keeps the selections, and reconcile finishes the 
   const retry = JSON.parse(w.calls.filter((c) => c.url.includes('purge_cache')).at(-1)!.body!).files as string[];
   assert.ok(retry.includes('https://pictures.ocarroeletrico.com/EZC-AMD-00051.full.jpg'));
   assert.ok(!retry.includes(`${SITE}/sitemap.xml`));
+  // The home list is purged on every try, so a failed first purge cannot leave it stale.
+  assert.ok(retry.includes(`${SITE}/__memo/home-recent`));
   assert.deepEqual(selections(w), []);
   assert.deepEqual(lost(w), ['EZC-AMD-00051', 'PTEZCEAMD000511']);
   // A lost row is not "still to clear": the next run purges nothing more.

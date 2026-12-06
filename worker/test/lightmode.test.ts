@@ -111,6 +111,26 @@ test('D1-dependent JSON API routes return 503 JSON with CORS when D1 fails (incl
   }
 });
 
+test('home light mode: only a quota error promises the midnight return', async () => {
+  const env = { DB: brokenD1('D1_ERROR: internal network timeout'), PICTURES: r2WithSites() };
+  const res = await get('/en/', env);
+  assert.equal(res.status, 200);
+  const body = await res.text();
+  assert.ok(body.includes('the database is temporarily unavailable'));
+  assert.ok(!body.includes('reached its daily free-tier limit'));
+});
+
+test('searchSites: an OSM reference finds the loaded site', () => {
+  const sites: [string, number, number, number, 0 | 1, string | null][] = [
+    ['OSM-w123', 38.7, -9.1, 1, 0, 'Posto OSM'],
+    ['EZC-AMD-00051', 38.75, -9.23, 1, 1, 'Amadora Centro'],
+  ];
+  for (const q of ['way/123', 'w123', 'osm-w123', 'https://www.openstreetmap.org/way/123']) {
+    assert.deepEqual(searchSites(sites, q).map((r) => r.id), ['OSM-w123'], q);
+  }
+  assert.deepEqual(searchSites(sites, 'node/123'), []);
+});
+
 test('searchSites: client-side light-mode search matches code and name without accents', () => {
   const sites: [string, number, number, number, 0 | 1, string | null][] = [
     ['EZC-AMD-00051', 38.75, -9.23, 1, 1, 'Amadora Centro'],

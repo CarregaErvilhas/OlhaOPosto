@@ -188,6 +188,7 @@ const T = {
     unavailableMapHint: 'O mapa na página inicial (incluindo o filtro «Faltam fotos») e os links estáticos das fotos continuam a funcionar sem base de dados.',
     unavailableStaticPhoto: 'Se este sítio já tiver foto principal, o link estático continua a funcionar:',
     homeLightNotice: 'Modo leve: a base de dados atingiu o limite diário gratuito e volta às 00:00 UTC. O mapa, a pesquisa básica e as fotos principais continuam a funcionar.',
+    homeLightDown: 'Modo leve: a base de dados está temporariamente indisponível. O mapa, a pesquisa básica e as fotos principais continuam a funcionar. Tenta de novo daqui a pouco.',
     back: 'Voltar ao início',
     noStation: (id: string) => `Não há nenhum posto público com o código ${id}.`,
     noPublishedPhoto: (id: string) => `Não há nenhuma foto publicada com o código ${id}.`,
@@ -373,6 +374,7 @@ const T = {
     unavailableMapHint: 'The home page map (including the “Missing photos” filter) and static photo links keep working without the database.',
     unavailableStaticPhoto: 'If this site already has a main photo, its static link still works:',
     homeLightNotice: 'Light mode: the database reached its daily free-tier limit and returns at 00:00 UTC. The map, basic search and main photos still work.',
+    homeLightDown: 'Light mode: the database is temporarily unavailable. The map, basic search and main photos still work. Try again shortly.',
     back: 'Back to home',
     noStation: (id: string) => `There is no public station with the code ${id}.`,
     noPublishedPhoto: (id: string) => `There is no published photo with the code ${id}.`,
@@ -1056,9 +1058,9 @@ ${stations.map((s) => {
 </section>`;
 }
 
-export function homePage(lang: Lang, recent: RecentStation[] = [], lightMode = false): string {
+export function homePage(lang: Lang, recent: RecentStation[] = [], lightMode: false | 'quota' | 'down' = false): string {
   const t = T[lang];
-  const notice = lightMode ? `<p class="notice" role="status">${t.homeLightNotice}</p>\n` : '';
+  const notice = lightMode ? `<p class="notice" role="status">${lightMode === 'quota' ? t.homeLightNotice : t.homeLightDown}</p>\n` : '';
   return layout({
     lang,
     title: t.homeTitle,

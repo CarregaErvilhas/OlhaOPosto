@@ -302,7 +302,6 @@ export function buildAnalyzedDb(): { db: DatabaseSync; tables: Set<string> } {
 }
 
 let shared: { db: DatabaseSync; tables: Set<string> } | null = null;
-const checked = new Set<string>();
 
 export function plannerDb(): { db: DatabaseSync; tables: Set<string> } {
   return (shared ??= buildAnalyzedDb());
@@ -311,10 +310,10 @@ export function plannerDb(): { db: DatabaseSync; tables: Set<string> } {
 // Extracts alias -> real table name mappings from a SQL query so SCAN of an
 // alias (e.g. "SCAN sel" or "SCAN p") resolves to its real table name while
 // CTE / subquery aliases ("SCAN page", "SCAN r") are recognised as non-tables.
-function aliasMap(sql: string, tables: Set<string>): Map<string, string> {
+export function aliasMap(sql: string, tables: Set<string>): Map<string, string> {
   const map = new Map<string, string>();
   for (const t of tables) map.set(t.toLowerCase(), t.toLowerCase());
-  const re = /\b(?:FROM|JOIN|UPDATE|INTO)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(?:AS\s+)?([A-Za-z_][A-Za-z0-9_]*))?/gi;
+  const re = /\b(?:FROM|JOIN|UPDATE|INTO)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(?:AS\s+)?(?!(?:WHERE|ON|SET|JOIN|LEFT|RIGHT|INNER|CROSS|OUTER|GROUP|ORDER|LIMIT|UNION|VALUES|SELECT|USING|INDEXED|NOT)\b)([A-Za-z_][A-Za-z0-9_]*))?/gi;
   const kw = new Set(['WHERE', 'ON', 'SET', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'CROSS', 'OUTER', 'GROUP', 'ORDER', 'LIMIT', 'UNION', 'VALUES', 'SELECT', 'USING', 'INDEXED', 'NOT']);
   for (const m of sql.matchAll(re)) {
     const tbl = m[1].toLowerCase();
@@ -359,16 +358,17 @@ export function checkQueryPlan(sql: string): string[] {
       continue;
     }
     if (!/^SCAN\b/.test(d) || d === 'SCAN CONSTANT ROW' || /\bVIRTUAL TABLE\b/.test(d)) continue;
-    const m = d.match(/^SCAN\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+USING\s+(?:COVERING\s+)?INDEX\s+([A-Za-z_][A-Za-z0-9_]*))?/);
+    const m = d.match(/^SCAN\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+EXISTS)?(?:\s+USING\s+(?:COVERING\s+)?INDEX\s+([A-Za-z_][A-Za-z0-9_]*))?/);
     if (!m) continue;
     const realTable = aliases.get(m[1].toLowerCase());
     if (!realTable) continue; // CTE or derived subquery, not a physical table
     const idx = m[2];
-    if (idx && ALLOWED_PARTIAL_INDEXES.has(idx)) continue;
-    if (insideCorrelated(row)) {
+    // Newer SQLite marks a subquery scan as `SCAN t EXISTS`: it may repeat per outer row.
+    if (insideCorrelated(row) || /^SCAN\s+\S+\s+EXISTS\b/.test(d)) {
       violations.push(`correlated subquery scans table "${realTable}" (${d})`);
       continue;
     }
+    if (idx && ALLOWED_PARTIAL_INDEXES.has(idx)) continue;
     if (SMALL_BOUNDED_TABLES.has(realTable)) continue;
     if (ALLOWED_SCANS.some((a) => a.match.test(norm))) continue;
     violations.push(`unapproved full scan of table "${realTable}" (${d})`);
@@ -377,20 +377,34 @@ export function checkQueryPlan(sql: string): string[] {
 }
 
 // Called automatically by test/d1.ts for every query prepared from worker/src/.
-// Each unique normalized SQL string is checked once per process.
+// A violation is recorded, never thrown: the app may catch an error from an
+// optional query and carry on, which would hide a prohibited plan. The test
+// process fails at exit instead (see below). Only passing SQL is cached, so a
+// failing query is reported again by every later preparation.
+const passed = new Set<string>();
+export const planViolations: string[] = [];
+
 export function assertQueryPlan(sql: string, origin?: string): void {
   const norm = normalizeSql(sql);
   if (!/^(SELECT|WITH|UPDATE|DELETE)\b/i.test(norm)) return;
-  if (checked.has(norm)) return;
-  checked.add(norm);
+  if (passed.has(norm)) return;
   const violations = checkQueryPlan(sql);
-  if (!violations.length) return;
+  if (!violations.length) {
+    passed.add(norm);
+    return;
+  }
   const planText = explainPlan(sql).map((r) => `  ${r.detail}`).join('\n');
-  throw new Error(
+  const message =
     `D1 query guardrail failed${origin ? ` (${origin})` : ''}:\n` +
     violations.map((v) => `  - ${v}`).join('\n') +
     `\nSQL: ${norm}\nEXPLAIN QUERY PLAN:\n${planText}\n` +
     `Fix by adding an index, rewriting the query (e.g. paginate/CROSS JOIN/UNION ALL), ` +
-    `or — only for cached/cron queries — registering it in worker/test/querybudget.ts ALLOWED_SCANS.`,
-  );
+    `or — only for cached/cron queries — registering it in worker/test/querybudget.ts ALLOWED_SCANS.`;
+  if (!planViolations.includes(message)) planViolations.push(message);
 }
+
+process.on('exit', () => {
+  if (!planViolations.length) return;
+  console.error(`\n${planViolations.length} prohibited D1 query plan(s):\n\n${planViolations.join('\n\n')}`);
+  process.exitCode = 1;
+});

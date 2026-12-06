@@ -469,7 +469,7 @@ async function fillPanel(view, parts, turn) {
       const items = [];
       if (site[4] && cfg.pictures) {
         const staticBase = `${cfg.pictures}/${encodeURIComponent(id)}`;
-        const img = h('img', { src: `${staticBase}.main.jpg`, alt: fill(t.mainAlt, { name }), width: '1024', height: '768' });
+        const img = h('img', { src: `${staticBase}.jpg`, alt: fill(t.mainAlt, { name }), width: '1024', height: '768' });
         const fig = h('figure', { class: 'panel-photo' },
           img,
           h('figcaption', { class: 'panel-credit' }, h('a', { href: `${staticBase}.jpg`, target: '_blank', rel: 'noopener' }, t.staticPhoto)));
@@ -480,8 +480,10 @@ async function fillPanel(view, parts, turn) {
       } else {
         items.push(empty(t.noPhotos, ''));
       }
+      const quota = await res.json().then((b) => b && b.error === 'db_quota_exceeded', () => false);
+      if (turn !== asked) return;
       items.push(
-        h('p', { class: 'hint' }, t.panelLight),
+        h('p', { class: 'hint' }, quota ? t.panelLight : t.panelDown),
         h('button', { type: 'button', class: 'button secondary', onClick: () => showSite(id, { center: view.center, opener: view.opener }) }, t.retry),
       );
       parts.body.replaceChildren(...items);

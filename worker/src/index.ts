@@ -312,7 +312,7 @@ async function homeHtml(lang: Lang, env: Env, url: URL): Promise<Response> {
     // D1 unavailable (e.g. daily free-tier limit exceeded): serve the full
     // home page in light mode so the R2-backed interactive map keeps working.
     console.error('homeHtml fallback to light mode:', err);
-    const res = html(lang, homePage(lang, [], true), 200, 'no-store');
+    const res = html(lang, homePage(lang, [], isD1QuotaError(err) ? 'quota' : 'down'), 200, 'no-store');
     res.headers.set('content-security-policy', homeCsp(HTML_HEADERS['content-security-policy']));
     return res;
   }

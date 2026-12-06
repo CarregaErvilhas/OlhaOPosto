@@ -298,6 +298,13 @@ test('each thing the file depends on makes the next run build, once', async () =
   }
 });
 
+test('a facets file left behind by a failed write makes the next run build', async () => {
+  const { r2, env } = await builtWorld();
+  r2.objects.get(FACETS_KEY)!.customMetadata = { fingerprint: 'stale' };
+  assert.equal(await refreshSites(env, quiet), true);
+  assert.equal(await refreshSites(env, quiet), false);
+});
+
 test('a new feed and a hidden photo shown again build too', async () => {
   const { db, env } = await builtWorld();
   db.sql.exec(`INSERT INTO import_state (key, value) VALUES ('generated_at', 'a'); UPDATE photos SET status = 'hidden'`);

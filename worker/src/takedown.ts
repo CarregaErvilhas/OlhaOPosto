@@ -375,7 +375,8 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
   // rebuild the sitemap again.
   purge.push(
     ...placeUrls(await placesOfPhoto(env, photoId).catch(() => ({}))),
-    ...(hid ? [memoUrl(SITE, HOME_RECENT_MEMO), SITEMAP] : []),
+    memoUrl(SITE, HOME_RECENT_MEMO),
+    ...(hid ? [SITEMAP] : []),
   );
   if (!(await purgeUrls(env, purge, fetcher))) failed.push('purge');
   else if (!failed.includes('pictures') && !failed.includes('panoramax') && results.length) {

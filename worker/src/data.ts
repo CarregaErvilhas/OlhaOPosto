@@ -98,17 +98,22 @@ export async function recentPhotoStations(env: Env): Promise<RecentStation[]> {
 
   for (let step = 0; step < MAX_BATCHES; step++) {
     const cursorSql = cursorAt === null ? '' : ' AND (p.approved_at, p.id) < (?, ?)';
+    // Stations already found are left out, so one busy station cannot use up
+    // every batch before the older ones are reached.
+    const seen = [...found.keys()];
+    const seenSql = seen.length ? ` AND p.station_id NOT IN (${seen.map(() => '?').join(',')})` : '';
     const stmt = env.DB.prepare(
       `SELECT p.id, p.station_id, p.approved_at,
               s.name, s.municipality, s.source, s.status, s.lifecycle
          FROM photos p JOIN stations s ON s.id = p.station_id
         WHERE p.origin = 'olhaoposto' AND p.status = 'published' AND p.kind <> 'plate'
           AND p.panoramax_id IS NOT NULL AND p.approved_at IS NOT NULL
-          AND s.status IN ${PUBLIC_SQL}${cursorSql}
+          AND s.status IN ${PUBLIC_SQL}${cursorSql}${seenSql}
         ORDER BY p.approved_at DESC, p.id DESC
         LIMIT ${BATCH}`,
     );
-    const bound: D1PreparedStatement = cursorAt === null ? stmt : stmt.bind(cursorAt, cursorId);
+    const args = [...(cursorAt === null ? [] : [cursorAt, cursorId]), ...seen];
+    const bound: D1PreparedStatement = args.length ? stmt.bind(...args) : stmt;
     const { results } = await bound.all<BatchRow>();
     for (const r of results) {
       if (cutoff !== null && r.approved_at < cutoff) break;

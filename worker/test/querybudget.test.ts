@@ -19,7 +19,7 @@ import { lostTargets, missingTargets } from '../src/mains.ts';
 import { flaggedPhotos } from '../src/flags.ts';
 import { redrawnLocations } from '../src/locationaliases.ts';
 import {
-  ALLOWED_SCANS, buildAnalyzedDb, checkQueryPlan, explainPlan,
+  ALLOWED_SCANS, aliasMap, buildAnalyzedDb, checkQueryPlan, explainPlan, plannerDb,
 } from './querybudget.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
@@ -194,7 +194,8 @@ test('hot-path and admin queries use their indexes on a 2,000-station analyzed D
   // 6. socketsWithoutPhoto deep cursor + filtered: seeks PK / stations_municipality, never scans evses.
   traced.ran.length = 0;
   await socketsWithoutPhoto(env, {}, 20, 'EDP-LSB-01500|P1');
-  assert.ok(traced.ran[0].plan.some((d) => d.includes('PRIMARY KEY ((station_id,point_id)>(?,?))')), traced.ran[0].plan.join('\n'));
+  // Older SQLite (Node 24) prints the range on station_id only, newer on the pair.
+  assert.ok(traced.ran[0].plan.some((d) => /PRIMARY KEY \(\(?station_id(?:,point_id\))?>/.test(d)), traced.ran[0].plan.join('\n'));
   assert.ok(traced.ran[0].plan.some((d) => d.includes('sqlite_autoindex_selections_1')), traced.ran[0].plan.join('\n'));
   if (traced.ran[0].fullscanStep !== undefined) assert.equal(traced.ran[0].fullscanStep, 0);
 
@@ -252,6 +253,36 @@ test('recentPhotoStations steps across batches when one station dominates newest
   assert.equal(recent[0].photos.length, 4);
   assert.notEqual(recent[1].id, 'EDP-LSB-00001');
   assert.notEqual(recent[2].id, 'EDP-LSB-00001');
+});
+
+test('recentPhotoStations finds older stations behind more than 600 photos of one', async () => {
+  const { db } = buildAnalyzedDb();
+  const ins = db.prepare(
+    `INSERT INTO photos (id, origin, station_id, panoramax_id, status, approved_at, created_at, kind)
+     VALUES (?, 'olhaoposto', 'EDP-LSB-00001', ?, 'published', ?, '2026-12-06T00:00:00Z', 'photo')`,
+  );
+  for (let i = 0; i < 650; i++) {
+    const ts = new Date(Date.UTC(2026, 11, 7, 0, 0, i)).toISOString();
+    ins.run(`00000000-0000-4000-a000-${String(i).padStart(12, '0')}`, `pano-busy-${i}`, ts);
+  }
+  const recent = await recentPhotoStations({ DB: tracedDb(db) } as never);
+  assert.equal(recent.length, 3);
+  assert.equal(recent[0].id, 'EDP-LSB-00001');
+  assert.equal(new Set(recent.map((r) => r.id)).size, 3);
+});
+
+test('guardrail: an unaliased table before a bare JOIN keeps the joined alias', () => {
+  const { tables } = plannerDb();
+  assert.equal(aliasMap('SELECT 1 FROM users JOIN photos p ON p.uploader_id = users.id', tables).get('p'), 'photos');
+});
+
+test('guardrail: a partial-index scan inside a correlated subquery is rejected', () => {
+  const v = checkQueryPlan(
+    `SELECT p.id FROM photos p WHERE p.uploader_id = ?
+       AND EXISTS (SELECT 1 FROM comments c INDEXED BY comments_open
+                    WHERE c.status IN ('pending', 'reported') AND c.body = p.credit)`,
+  );
+  assert.ok(v.some((x) => x.includes('correlated')), v.join('\n'));
 });
 
 test('nophoto facets are served from R2 built by writeSites with zero D1 facet scan', async () => {

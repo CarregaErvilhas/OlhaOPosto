@@ -147,7 +147,7 @@ export async function refreshSites(env: SitesEnv, at: Date): Promise<boolean> {
       bucket(env).head(FACETS_KEY),
     ]);
     const built = sitesMeta?.customMetadata?.fingerprint;
-    if (built && facetsMeta && built === fingerprintOf(await env.DB.prepare(FINGERPRINT_SQL).first())) return false;
+    if (built && facetsMeta?.customMetadata?.fingerprint === built && built === fingerprintOf(await env.DB.prepare(FINGERPRINT_SQL).first())) return false;
   }
   await writeSites(env);
   return true;

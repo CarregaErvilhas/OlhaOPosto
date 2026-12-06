@@ -40,6 +40,7 @@ const T = {
   pt: {
     title: (id: string) => `Fotos do posto ${id}`,
     intro: 'Todas as fotos publicadas deste posto e das tomadas. Para trocar a principal por uma melhor, torna a melhor principal primeiro; depois, se a antiga deve sair, remove-a com o motivo. Remover a principal deixa o posto ou a tomada sem foto principal (o link estático dá 404) até escolheres outra.',
+    introTitle: 'Regras da foto principal',
     station: 'Posto em geral',
     socket: (n: number) => `Tomada ${n}`,
     plates: 'Chapas',
@@ -83,6 +84,7 @@ const T = {
   en: {
     title: (id: string) => `Photos of station ${id}`,
     intro: 'Every published photo of this station and its sockets. To replace the main photo with a better one, make the better one main first; then, if the old one should go, remove it with the reason. Removing the main photo leaves the station or socket without one (the static link answers 404) until you choose another.',
+    introTitle: 'Main photo rules',
     station: 'Station in general',
     socket: (n: number) => `Socket ${n}`,
     plates: 'Rating plates',
@@ -191,34 +193,48 @@ function photoItem(lang: Lang, s: AdminStation, target: string, p: AdminPhoto, i
 <input type="hidden" name="photo" value="${esc(p.id)}">
 <input type="hidden" name="lang" value="${lang}">`;
   // A rating plate is never a main photo: it can only be removed.
-  const promote = isMain || s.source !== 'nap' || p.kind === 'plate' ? '' : `<form method="post" action="${STATION_ADMIN_ACTION}">
+  const promote = isMain || s.source !== 'nap' || p.kind === 'plate' ? '' : `<form method="post" action="${STATION_ADMIN_ACTION}" class="promote-form">
 ${hidden}
 <input type="hidden" name="action" value="promote">
-<button type="submit" class="button">${t.promote}</button></form>`;
+<button type="submit" class="button compact">${t.promote}</button></form>`;
   // Moving the main photo would leave its target without one: promote
   // another first. The tags on Panoramax follow (osm|ref:EU:EVSE, OlhaOPosto|kind).
   const others = dests.filter((d) => d.value !== here);
-  const move = isMain || !others.length ? (isMain ? `<p class="hint">${t.moveMain}</p>` : '') : `<form method="post" action="${STATION_ADMIN_ACTION}" class="move-photo">
+  const move = isMain || !others.length ? (isMain ? `<span class="hint admin-main-note">${t.moveMain}</span>` : '') : `<details class="photo-drawer">
+<summary class="button secondary compact">${t.move}</summary>
+<form method="post" action="${STATION_ADMIN_ACTION}" class="drawer-body move-photo">
 ${hidden}
 <input type="hidden" name="action" value="move">
 <label for="to-${esc(p.id)}">${t.moveTo}</label>
 <select id="to-${esc(p.id)}" name="to" required><option value="" selected disabled>${t.movePick}</option>${others.map((d) => `<option value="${esc(d.value)}">${esc(d.label)}</option>`).join('')}</select>
-<button type="submit" class="button secondary">${t.move}</button></form>`;
-  const remove = `<form method="post" action="${STATION_ADMIN_ACTION}" class="remove-photo">
+<button type="submit" class="button compact">${t.move}</button></form></details>`;
+  const remove = `<details class="photo-drawer danger">
+<summary class="button danger-ghost compact">${isMain ? t.removeMain : t.remove}</summary>
+<form method="post" action="${STATION_ADMIN_ACTION}" class="drawer-body remove-photo">
 ${hidden}
 <input type="hidden" name="action" value="remove">
 <label for="reason-${esc(p.id)}">${t.reason}</label>
 <select id="reason-${esc(p.id)}" name="reason" required>${reasonOptions(lang, t.reasonPick)}</select>
 <label for="note-${esc(p.id)}">${t.note}</label>
 <input id="note-${esc(p.id)}" name="note" maxlength="200" autocomplete="off">
-<button type="submit" class="button secondary">${isMain ? t.removeMain : t.remove}</button></form>`;
+<button type="submit" class="button danger compact">${isMain ? t.removeMain : t.remove}</button></form></details>`;
   const date = (p.taken_at ?? p.approved_at ?? '').slice(0, 10);
   return `<li class="admin-photo${isMain ? ' is-main' : ''}">
-<a href="${img}main.jpg" target="_blank" rel="noopener"><img src="${img}thumb.jpg" alt="" loading="lazy"></a>
-<p>${isMain ? `<span class="chip ok">${t.main}</span> ` : ''}${t.sentBy} <span lang="">${esc(p.credit ?? '—')}</span>${date ? ` · ${esc(date)}` : ''} · <a href="${photoPath(lang, p.id)}">${t.credit}</a></p>
-${promote}
-${move}
-${remove}
+<div class="admin-photo-media">
+  <a href="${img}main.jpg" target="_blank" rel="noopener"><img src="${img}thumb.jpg" alt="" loading="lazy"></a>
+  ${isMain ? `<span class="photo-badge">${t.main}</span>` : ''}
+</div>
+<div class="admin-photo-body">
+  <div class="admin-photo-meta">
+    <span class="admin-photo-author" lang="">${esc(p.credit ?? '—')}${date ? ` · ${esc(date)}` : ''}</span>
+    <a href="${photoPath(lang, p.id)}">${t.credit}</a>
+  </div>
+  <div class="admin-photo-actions">
+    ${promote}
+    ${move}
+    ${remove}
+  </div>
+</div>
 </li>`;
 }
 
@@ -237,6 +253,11 @@ export function stationAdminPage(lang: Lang, d: StationPhotos, result?: string):
     { target: s.id, title: t.plates, meta: '', plates: true },
   ];
   const dests = destinations(lang, s, d.points);
+  const jumps = groups.map((g) => {
+    const count = d.photos.filter((p) => (p.kind === 'plate') === Boolean(g.plates) && (p.evse_compact ?? s.id) === g.target).length;
+    const href = `#${g.plates ? 'chapas' : `t-${esc(g.target)}`}`;
+    return `<a class="admin-jump" href="${href}">${esc(g.title)} <span class="jump-count">${count}</span></a>`;
+  });
   const sections = groups.map((g) => {
     const photos = d.photos.filter((p) => (p.kind === 'plate') === Boolean(g.plates) && (p.evse_compact ?? s.id) === g.target);
     const main = mains.get(g.target);
@@ -247,7 +268,10 @@ export function stationAdminPage(lang: Lang, d: StationPhotos, result?: string):
       lost.has(g.target) ? `<p class="notice">${t.lost}</p>` : '',
     ].join('');
     return `<section class="card admin-target" id="${g.plates ? 'chapas' : `t-${esc(g.target)}`}">
-<h2>${esc(g.title)}</h2>${g.meta ? `\n<p class="meta mono">${esc(g.meta)}</p>` : ''}
+<div class="admin-target-head">
+  <div><h2>${esc(g.title)}</h2>${g.meta ? `\n  <p class="meta mono">${esc(g.meta)}</p>` : ''}</div>
+  <span class="hint">${photos.length}</span>
+</div>
 ${notes}${photos.length
       ? `<ul class="admin-photos" role="list">\n${photos.map((p) => photoItem(lang, s, g.target, p, p.id === main, dests)).join('\n')}\n</ul>`
       : `<p class="muted">${t.none}</p>`}
@@ -263,12 +287,16 @@ ${notes}${photos.length
     noindex: true,
     switchTo: { pt: stationAdminPath('pt', s.id), en: stationAdminPath('en', s.id) },
     body: [
+      `<div class="admin-head">`,
+      `<div><p class="admin-back"><a href="${stationPath(lang, s.id)}">← ${t.back}</a></p>`,
       `<h1>${esc(t.title(s.id))}</h1>`,
       s.name ? `<p class="subtitle" lang="">${esc(s.name)}</p>` : '',
+      `</div>`,
+      `<details class="help-details"><summary class="button secondary compact">${t.introTitle}</summary><p class="help-body">${t.intro}</p></details>`,
+      `</div>`,
       msg,
-      `<p>${t.intro}</p>`,
+      `<nav class="admin-jumps" aria-label="${esc(t.title(s.id))}">${jumps.join('\n')}</nav>`,
       ...sections,
-      `<p><a href="${stationPath(lang, s.id)}">${t.back}</a></p>`,
     ].filter(Boolean).join('\n'),
   });
 }

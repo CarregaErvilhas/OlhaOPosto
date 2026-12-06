@@ -185,9 +185,9 @@ test('home page has a search form with a visible label', () => {
 test('every page has the theme picker, hidden until theme.js shows it', () => {
   for (const [page, label] of [[homePage('pt'), 'Tema'], [notFoundPage('en', 'x'), 'Theme']] as const) {
     assert.ok(page.includes('<script src="/theme.js"></script>'));
-    assert.ok(page.includes('<div class="theme" hidden>'));
-    assert.ok(page.includes(`<label for="theme">${label}</label>`));
-    assert.ok(page.includes('<option value="auto">') && page.includes('<option value="dark">'));
+    assert.ok(page.includes('<button type="button" class="theme-btn" id="theme" hidden'));
+    assert.ok(page.includes(`data-auto="${label}:`));
+    assert.ok(page.includes('data-light=') && page.includes('data-dark='));
   }
 });
 

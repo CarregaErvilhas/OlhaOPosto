@@ -42,18 +42,27 @@
   });
 
   document.addEventListener('DOMContentLoaded', () => {
-    const select = document.getElementById('theme');
-    if (!select) return;
-    select.value = valid(root.dataset.theme) ? root.dataset.theme : 'auto';
-    select.closest('.theme')?.removeAttribute('hidden');
-    select.addEventListener('change', () => {
-      const v = select.value;
+    const btn = document.getElementById('theme');
+    if (!btn) return;
+    const MODES = ['auto', 'light', 'dark'];
+    const apply = (mode) => {
+      btn.dataset.mode = mode;
+      const label = btn.dataset[mode] || mode;
+      btn.setAttribute('aria-label', label);
+      btn.setAttribute('title', label);
+    };
+    const current = () => (valid(root.dataset.theme) ? root.dataset.theme : 'auto');
+    apply(current());
+    btn.hidden = false;
+    btn.addEventListener('click', () => {
+      const next = MODES[(MODES.indexOf(current()) + 1) % MODES.length];
       try {
-        if (valid(v)) localStorage.setItem(KEY, v);
+        if (valid(next)) localStorage.setItem(KEY, next);
         else localStorage.removeItem(KEY);
       } catch { /* the choice still holds for this page */ }
-      if (valid(v)) root.dataset.theme = v;
+      if (valid(next)) root.dataset.theme = next;
       else delete root.dataset.theme;
+      apply(next);
     });
   });
 })();

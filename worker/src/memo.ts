@@ -19,6 +19,8 @@ export const memoUrl = (origin: string | URL, key: string) => new URL(PREFIX + e
 
 // The public list of main photos (src/index.ts), purged by a takedown.
 export const MAIN_PHOTOS_MEMO = 'main-photos';
+// The home page's recent photo stations (src/index.ts), purged alongside photo changes.
+export const HOME_RECENT_MEMO = 'home-recent';
 
 export async function memo<T>(origin: string | URL, key: string, ttlSeconds: number, compute: () => Promise<T>): Promise<T> {
   if (typeof caches === 'undefined') return compute();

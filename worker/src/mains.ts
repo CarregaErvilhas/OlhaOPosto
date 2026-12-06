@@ -159,22 +159,24 @@ export async function lostTargets(env: PhotoEnv): Promise<LostTarget[]> {
   // The same rule as chooseMain: the station target takes photos of the
   // station in general, a socket target only photos of that socket, a
   // location only overviews of that location (from any of its stations).
-  // Two joins, each on its own index (photos_station, photos_location).
+  // Scoped to the <=LOST_LIMIT targets from the first query so historical
+  // lost targets beyond the page are never joined.
+  const wanted = JSON.stringify(rows.map((r) => r.target));
   const { results: photos } = await db(env).prepare(
     `SELECT sel.target, p.id, p.credit, p.approved_at, p.created_at
-       FROM selections sel
+       FROM json_each(?1) w
+       CROSS JOIN selections sel ON sel.target = w.value AND sel.lost_at IS NOT NULL
        JOIN photos p ON p.station_id = sel.station_id AND p.status = 'published' AND p.origin = 'olhaoposto'
         AND p.kind = 'photo' AND p.id <> sel.photo_id AND p.location_id IS NULL
         AND ((sel.target = sel.station_id AND p.evse_compact IS NULL) OR p.evse_compact = sel.target)
-      WHERE sel.lost_at IS NOT NULL
      UNION ALL
      SELECT sel.target, p.id, p.credit, p.approved_at, p.created_at
-       FROM selections sel
+       FROM json_each(?1) w
+       CROSS JOIN selections sel ON sel.target = w.value AND sel.lost_at IS NOT NULL
        JOIN photos p ON p.location_id = sel.target AND p.status = 'published' AND p.origin = 'olhaoposto'
         AND p.part = 'overview' AND p.id <> sel.photo_id
-      WHERE sel.lost_at IS NOT NULL
       ORDER BY 4 DESC, 5 DESC`,
-  ).all<Candidate & { target: string }>();
+  ).bind(wanted).all<Candidate & { target: string }>();
   return rows.map((r) => ({
     ...r,
     photos: photos.filter((p) => p.target === r.target).slice(0, PHOTOS_PER_TARGET)
@@ -196,11 +198,12 @@ export async function missingTargets(env: PhotoEnv, now = new Date()): Promise<(
   const since = new Date(now.getTime() - MISSING_DAYS * 86_400_000).toISOString();
   const abandoned = new Date(now.getTime() - CLAIM_TTL_MS).toISOString();
   const { results } = await db(env).prepare(
-    `WITH r AS (
+    `WITH r AS MATERIALIZED (
        SELECT p.id, p.station_id, s.name AS station_name, p.credit, p.approved_at, p.location_id, p.evse_compact
-         FROM photos p JOIN stations s ON s.id = p.station_id AND s.source = 'nap'
+         FROM photos p INDEXED BY photos_approved_at
+         JOIN stations s ON s.id = p.station_id AND s.source = 'nap'
          LEFT JOIN locations l ON l.id = p.location_id
-        WHERE p.approved_at > ? AND p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'
+        WHERE p.approved_at > ? AND +p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'
           AND (COALESCE(p.location_id, '') = '' OR (p.part = 'overview' AND l.status = 'active'))
      ), t AS (
        SELECT COALESCE(NULLIF(location_id, ''), NULLIF(evse_compact, ''), station_id) AS target, 1 AS manual,

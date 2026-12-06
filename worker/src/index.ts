@@ -25,7 +25,7 @@ import { deletePhoto, exportPhotos, getPhoto, optionalCaller } from './photoapi.
 import { openApiSpec } from './openapi.ts';
 import { noPhotoData, noPhotoPage } from './nophoto.ts';
 import { ranking, type RankingRow } from './points.ts';
-import { MAIN_PHOTOS_MEMO, memo } from './memo.ts';
+import { HOME_RECENT_MEMO, MAIN_PHOTOS_MEMO, memo } from './memo.ts';
 import { PLACE_TTL, locationMemoKey, stationMemoKey } from './placecache.ts';
 import {
   PICTURES, SITE, evseChoicePage, homePage, messages, notFoundPage, rankingPage, rankingPath, searchPage, socketAnchor, stationPage, stationPath, type Lang,
@@ -299,8 +299,8 @@ async function mainPhotosJson(env: Env, url: URL): Promise<Response> {
   });
 }
 
-async function homeHtml(lang: Lang, env: Env): Promise<Response> {
-  const recent = await recentPhotoStations(env);
+async function homeHtml(lang: Lang, env: Env, url: URL): Promise<Response> {
+  const recent = await memo(url.origin, HOME_RECENT_MEMO, PUBLIC_D1_TTL, () => recentPhotoStations(env));
   const res = html(lang, homePage(lang, recent));
   // The basemap and the map's worker only here (src/homemap.ts); the Panoramax
   // host only when there are thumbnails to show.
@@ -597,8 +597,8 @@ export default {
       if (pathname === '/api/v1/stations') return searchJson(env, url);
       return searchHtml(pathname === '/pesquisa' ? 'pt' : 'en', env, url);
     }
-    if (pathname === '/') return homeHtml('pt', env);
-    if (pathname === '/en/') return homeHtml('en', env);
+    if (pathname === '/') return homeHtml('pt', env, url);
+    if (pathname === '/en/') return homeHtml('en', env, url);
     if (pathname === '/en') return new Response(null, { status: 301, headers: { location: '/en/' } });
     if (pathname === '/ajuda') return html('pt', helpPage('pt'));
     if (pathname === '/en/help') return html('en', helpPage('en'));

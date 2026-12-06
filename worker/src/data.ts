@@ -67,33 +67,75 @@ export async function getStation(env: Env, id: string): Promise<{ station: Stati
 }
 
 // The public stations whose photos were published last, for the home page.
+// Walks the `photos_recent` partial index newest-first in small batches until
+// RECENT_STATIONS distinct public stations are found, then reads up to
+// RECENT_PHOTOS latest photos for just those stations.
 export async function recentPhotoStations(env: Env): Promise<RecentStation[]> {
-  const { results } = await env.DB.prepare(
-    `WITH pics AS (
-       SELECT p.id, p.station_id, p.credit, p.panoramax_id, p.approved_at AS at
+  type BatchRow = {
+    id: string; station_id: string; approved_at: string;
+    name: string | null; municipality: string | null; source: string; status: string; lifecycle: string | null;
+  };
+  type PhotoItem = RecentStation['photos'][number];
+  const BATCH = 60;
+  const MAX_BATCHES = 10;
+  const found = new Map<string, { last: string; name: string | null; municipality: string | null; source: string; status: string; lifecycle: string | null }>();
+  let cursorAt: string | null = null;
+  let cursorId: string | null = null;
+  let cutoff: string | null = null;
+
+  for (let step = 0; step < MAX_BATCHES; step++) {
+    const cursorSql = cursorAt === null ? '' : ' AND (p.approved_at, p.id) < (?, ?)';
+    const stmt = env.DB.prepare(
+      `SELECT p.id, p.station_id, p.approved_at,
+              s.name, s.municipality, s.source, s.status, s.lifecycle
          FROM photos p JOIN stations s ON s.id = p.station_id
         WHERE p.origin = 'olhaoposto' AND p.status = 'published' AND p.kind <> 'plate'
-          AND p.panoramax_id IS NOT NULL AND s.status IN ${PUBLIC_SQL}
-     ), latest AS (
-       SELECT station_id, max(at) AS last FROM pics GROUP BY station_id
-        ORDER BY last DESC, station_id LIMIT ${RECENT_STATIONS}
-     ), ranked AS (
-       SELECT pics.*, latest.last,
-              row_number() OVER (PARTITION BY pics.station_id ORDER BY pics.at DESC, pics.id) AS n
-         FROM pics JOIN latest ON latest.station_id = pics.station_id
-     )
-     SELECT r.station_id, r.id, r.credit, r.panoramax_id, s.name, s.municipality, s.source, s.status, s.lifecycle
-       FROM ranked r JOIN stations s ON s.id = r.station_id
-      WHERE r.n <= ${RECENT_PHOTOS}
-      ORDER BY r.last DESC, r.station_id, r.n`,
-  ).all<Omit<RecentStation, 'id' | 'photos'> & RecentStation['photos'][number] & { station_id: string }>();
-  const stations = new Map<string, RecentStation>();
-  for (const { station_id: id, name, municipality, source, status, lifecycle, ...photo } of results) {
-    const s = stations.get(id) ?? { id, name, municipality, source, status, lifecycle, photos: [] };
-    s.photos.push(photo);
-    stations.set(id, s);
+          AND p.panoramax_id IS NOT NULL AND p.approved_at IS NOT NULL
+          AND s.status IN ${PUBLIC_SQL}${cursorSql}
+        ORDER BY p.approved_at DESC, p.id DESC
+        LIMIT ${BATCH}`,
+    );
+    const bound: D1PreparedStatement = cursorAt === null ? stmt : stmt.bind(cursorAt, cursorId);
+    const { results } = await bound.all<BatchRow>();
+    for (const r of results) {
+      if (cutoff !== null && r.approved_at < cutoff) break;
+      if (!found.has(r.station_id)) {
+        found.set(r.station_id, {
+          last: r.approved_at, name: r.name, municipality: r.municipality,
+          source: r.source, status: r.status, lifecycle: r.lifecycle,
+        });
+        if (found.size === RECENT_STATIONS) cutoff = r.approved_at;
+      }
+    }
+    if (results.length < BATCH) break;
+    const last = results[results.length - 1];
+    if (cutoff !== null && last.approved_at < cutoff) break;
+    cursorAt = last.approved_at;
+    cursorId = last.id;
   }
-  return [...stations.values()];
+  if (!found.size) return [];
+
+  const chosen = [...found.entries()]
+    .sort((a, b) => (a[1].last === b[1].last ? (a[0] < b[0] ? -1 : 1) : a[1].last > b[1].last ? -1 : 1))
+    .slice(0, RECENT_STATIONS);
+  const batches = await env.DB.batch(chosen.map(([stationId]) =>
+    env.DB.prepare(
+      `SELECT id, credit, panoramax_id
+         FROM photos
+        WHERE station_id = ? AND status = 'published' AND origin = 'olhaoposto'
+          AND kind <> 'plate' AND panoramax_id IS NOT NULL
+        ORDER BY approved_at DESC, id
+        LIMIT ${RECENT_PHOTOS}`,
+    ).bind(stationId)));
+  return chosen.map(([id, meta], i) => ({
+    id,
+    name: meta.name,
+    municipality: meta.municipality,
+    source: meta.source,
+    status: meta.status,
+    lifecycle: meta.lifecycle,
+    photos: (batches[i].results as PhotoItem[]),
+  }));
 }
 
 // Every published main photo of a public station or socket, for sites that
@@ -239,25 +281,21 @@ export async function filterStations(env: Env, filters: StationFilters, limit: n
 }
 
 export interface Facet { value: string; label: string; n: number }
+export interface NoPhotoFacets { total: number; municipalities: Facet[]; operators: Facet[] }
 
-// Stations without a main photo, counted by town and by operator, for the
-// filters of the "sem foto" page. One scan of the stations table, so the page
-// keeps the result for a few minutes (src/nophoto.ts, src/memo.ts).
-export async function withoutPhotoFacets(env: Env): Promise<{ total: number; municipalities: Facet[]; operators: Facet[] }> {
-  const { results } = await env.DB.prepare(
-    `SELECT s.municipality, s.opc, s.operator, COUNT(*) AS n
-       FROM stations s WHERE ${PUBLIC} AND s.source = 'nap' AND NOT ${HAS_MAIN}
-      GROUP BY s.municipality, s.opc, s.operator`,
-  ).all<{ municipality: string | null; opc: string | null; operator: string | null; n: number }>();
+export function buildNoPhotoFacets(
+  rows: { municipality: string | null; opc: string | null; operator: string | null; n?: number }[],
+): NoPhotoFacets {
   const town = new Map<string, number>();
   const op = new Map<string, Facet>();
   let total = 0;
-  for (const r of results) {
-    total += r.n;
-    if (r.municipality) town.set(r.municipality, (town.get(r.municipality) ?? 0) + r.n);
+  for (const r of rows) {
+    const n = r.n ?? 1;
+    total += n;
+    if (r.municipality) town.set(r.municipality, (town.get(r.municipality) ?? 0) + n);
     if (r.opc) {
       const prev = op.get(r.opc);
-      op.set(r.opc, { value: r.opc, label: r.operator ?? r.opc, n: (prev?.n ?? 0) + r.n });
+      op.set(r.opc, { value: r.opc, label: r.operator ?? r.opc, n: (prev?.n ?? 0) + n });
     }
   }
   const byLabel = (a: Facet, b: Facet) => a.label.localeCompare(b.label, 'pt');
@@ -266,6 +304,18 @@ export async function withoutPhotoFacets(env: Env): Promise<{ total: number; mun
     municipalities: [...town].map(([value, n]) => ({ value, label: value, n })).sort(byLabel),
     operators: [...op.values()].sort(byLabel),
   };
+}
+
+// Stations without a main photo, counted by town and by operator, for the
+// filters of the "sem foto" page. Fallback when the R2 copy built by the
+// hourly sites cron is absent (tests, or before the first cron run).
+export async function withoutPhotoFacets(env: Env): Promise<NoPhotoFacets> {
+  const { results } = await env.DB.prepare(
+    `SELECT s.municipality, s.opc, s.operator, COUNT(*) AS n
+       FROM stations s WHERE ${PUBLIC} AND s.source = 'nap' AND NOT ${HAS_MAIN}
+      GROUP BY s.municipality, s.opc, s.operator`,
+  ).all<{ municipality: string | null; opc: string | null; operator: string | null; n: number }>();
+  return buildNoPhotoFacets(results);
 }
 
 export interface MissingSocket {
@@ -281,23 +331,26 @@ export interface MissingSocket {
 
 // Sockets with a NAP EVSE code (they have a static link) and no main photo
 // yet, on active stations, for the MCP campaigns (src/mcp.ts). Keyset paging
-// on (station id, point id) as in filterStations.
+// on PRIMARY KEY (station_id, point_id) via row-value comparison so deep pages
+// seek directly instead of scanning `evses`.
 export async function socketsWithoutPhoto(
   env: Env, filters: StationFilters, limit: number, after = '',
 ): Promise<{ rows: MissingSocket[]; next: string | null }> {
   const f = filterSql({ ...filters, hasPhoto: undefined });
+  const sep = after.indexOf('|');
+  const [afterStation, afterPoint] = after ? (sep >= 0 ? [after.slice(0, sep), after.slice(sep + 1)] : [after, '']) : ['', ''];
   const { results } = await env.DB.prepare(
     `SELECT e.station_id, s.name, s.municipality, s.operator, e.evse_id, e.evse_compact, e.connector, e.max_kw,
             e.station_id || '|' || e.point_id AS cursor
        FROM evses e JOIN stations s ON s.id = e.station_id
       WHERE s.status = 'active' AND e.evse_compact IS NOT NULL AND e.status = 'active'
-        AND e.station_id || '|' || e.point_id > ?${f.sql}
+        AND s.id >= ? AND (e.station_id, e.point_id) > (?, ?)${f.sql}
         AND NOT EXISTS (SELECT 1 FROM selections sel JOIN photos ph ON ph.id = sel.photo_id
-          WHERE sel.target = e.evse_compact AND sel.station_id = e.station_id
+          WHERE sel.target = e.evse_compact AND +sel.station_id = e.station_id
             AND sel.published_at IS NOT NULL AND ph.status = 'published')
       ORDER BY e.station_id, e.point_id
       LIMIT ?`,
-  ).bind(after, ...f.binds, limit + 1).all<MissingSocket & { cursor: string }>();
+  ).bind(afterStation, afterStation, afterPoint, ...f.binds, limit + 1).all<MissingSocket & { cursor: string }>();
   const page = results.slice(0, limit);
   return {
     rows: page.map(({ cursor: _c, ...r }) => r),

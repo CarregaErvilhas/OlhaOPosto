@@ -8,7 +8,7 @@ import { accountPage, accountPath, esc, medalBadge, rankingPath, termsPath, type
 import {
   MAX_LEN, MIN_LEN, changeCredit, creditState, nextChangeAt, syncCredits, type CreditDb,
 } from './credit.ts';
-import { alertCounts, alertReports, clearAlerts, staffCookie, type AlertsDb } from './alerts.ts';
+import { cachedAlertCounts, clearAlerts, staffCookie, type AlertsDb } from './alerts.ts';
 import { canModerate } from './moderation.ts';
 import type { PublishEnv } from './publish.ts';
 import { MEDALS, myPoints, setRankingOptOut, type MyPoints, type PointsDb } from './points.ts';
@@ -267,11 +267,11 @@ async function render(
       + (grants ? agentsSection(lang, grants) : '');
   }
   const loginError = notes.error && !user ? notes.error : undefined;
-  // The bell (src/alerts.ts): counts for moderators and admins, and the hint
-  // that tells alerts.js to ask, set or cleared on every visit.
+  // The bell (src/alerts.ts): counts for moderators and admins (shared via
+  // memo with /conta/alertas.json), and the hint that tells alerts.js to ask.
   const staff = Boolean(user && canModerate(user.role));
   const alerts = staff
-    ? await alertCounts(env.DB as unknown as AlertsDb, user!.id, now, await alertReports(env as unknown as PublishEnv)).catch(() => undefined)
+    ? await cachedAlertCounts(new URL(request.url).origin, env as AuthEnv & PublishEnv, user!.id, now).catch(() => undefined)
     : undefined;
   return page(lang, accountPage(lang, { user, enabled, error: loginError, sections, alerts }), status, headers, [staffCookie(staff)]);
 }

@@ -1,0 +1,327 @@
+// D1 Free quota guardrails: verifies that hot-path, admin and cron queries use
+// their indexes on a production-shaped DB, that the guardrail in querybudget.ts
+// rejects regressions, and that R2 / memo caching avoids repeated D1 scans.
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import type { DatabaseSync } from 'node:sqlite';
+
+import worker from '../src/index.ts';
+import { SESSION_COOKIE, tokenHash } from '../src/auth.ts';
+import { filterStations, recentPhotoStations, socketsWithoutPhoto } from '../src/data.ts';
+import { FACETS_KEY, writeSites } from '../src/sites.ts';
+import { noPhotoData } from '../src/nophoto.ts';
+import { alertCounts, cachedAlertCounts } from '../src/alerts.ts';
+import { missingStationsWithPhotos } from '../src/aliases.ts';
+import { awardApproval } from '../src/points.ts';
+import { lostTargets, missingTargets } from '../src/mains.ts';
+import { flaggedPhotos } from '../src/flags.ts';
+import { redrawnLocations } from '../src/locationaliases.ts';
+import {
+  ALLOWED_SCANS, buildAnalyzedDb, checkQueryPlan, explainPlan,
+} from './querybudget.ts';
+
+const SITE = 'https://olhaoposto.ocarroeletrico.com';
+const SRC_DIR = join(import.meta.dirname, '..', 'src');
+
+// Wraps a pre-seeded DatabaseSync with the Worker's D1 interface while recording
+// every SQL statement executed and its EXPLAIN QUERY PLAN.
+function tracedDb(sql: DatabaseSync) {
+  const ran: { query: string; plan: string[]; fullscanStep?: number; vmStep?: number }[] = [];
+  const prepare = (query: string) => {
+    let args: unknown[] = [];
+    const record = (st: ReturnType<DatabaseSync['prepare']>) => {
+      const plan = explainPlan(query).map((r) => r.detail);
+      const statFn = (st as unknown as { stat?: (name: string) => number }).stat;
+      const entry: (typeof ran)[number] = { query, plan };
+      if (typeof statFn === 'function') {
+        entry.fullscanStep = statFn.call(st, 'fullscanStep');
+        entry.vmStep = statFn.call(st, 'vmStep');
+      }
+      ran.push(entry);
+    };
+    const s = {
+      bind(...a: unknown[]) { args = a; return s; },
+      async first<T>() {
+        const st = sql.prepare(query);
+        const out = (st.get(...(args as never[])) ?? null) as T | null;
+        record(st);
+        return out;
+      },
+      async all<T>() {
+        const st = sql.prepare(query);
+        const results = st.all(...(args as never[])) as T[];
+        record(st);
+        return { results };
+      },
+      async run() {
+        const st = sql.prepare(query);
+        const r = st.run(...(args as never[]));
+        record(st);
+        return { meta: { changes: Number(r.changes) } };
+      },
+      step() {
+        const st = sql.prepare(query);
+        if (st.columns().length) {
+          const results = st.all(...(args as never[]));
+          record(st);
+          return { results, meta: { changes: 0 } };
+        }
+        const r = st.run(...(args as never[]));
+        record(st);
+        return { results: [], meta: { changes: Number(r.changes) } };
+      },
+    };
+    return s;
+  };
+  return {
+    sql,
+    ran,
+    prepare,
+    async batch(stmts: { step(): unknown }[]) {
+      sql.exec('BEGIN');
+      try {
+        const out = stmts.map((s) => s.step());
+        sql.exec('COMMIT');
+        return out;
+      } catch (err) {
+        sql.exec('ROLLBACK');
+        throw err;
+      }
+    },
+  };
+}
+
+function fakeR2() {
+  const objects = new Map<string, { body: string; etag: string; customMetadata?: Record<string, string> }>();
+  let n = 0;
+  return {
+    objects,
+    async head(key: string) {
+      const o = objects.get(key);
+      return o ? { httpEtag: o.etag, customMetadata: o.customMetadata } : null;
+    },
+    async get(key: string) {
+      const o = objects.get(key);
+      return o ? { httpEtag: o.etag, text: async () => o.body } : null;
+    },
+    async put(key: string, body: string, options?: { customMetadata?: Record<string, string> }) {
+      const etag = `"v${++n}"`;
+      objects.set(key, { body, etag, customMetadata: options?.customMetadata });
+      return { httpEtag: etag };
+    },
+  };
+}
+
+test('guardrail: rejects unindexed scans, correlated subquery scans and automatic indexes', () => {
+  // Unindexed full table scan on photos (e.g. missing panoramax_id predicate).
+  assert.ok(
+    checkQueryPlan(`SELECT id FROM photos WHERE credit = ?`).some((v) => v.includes('unapproved full scan of table "photos"')),
+  );
+  // Correlated subquery doing a full scan (the exact O(N*M) bug class from uploads.ts).
+  assert.ok(
+    checkQueryPlan(
+      `SELECT p.id, EXISTS (SELECT 1 FROM selections sel WHERE sel.chosen_by = p.uploader_id) AS x
+         FROM photos p WHERE p.uploader_id = ? LIMIT 20`,
+    ).some((v) => v.includes('correlated subquery scans table "selections"') || v.includes('ephemeral automatic index')),
+  );
+  // Clean indexed query passes with zero violations.
+  assert.deepEqual(
+    checkQueryPlan(
+      `SELECT 1 FROM selections WHERE photo_id = ?`,
+    ),
+    [],
+  );
+});
+
+test('hot-path and admin queries use their indexes on a 2,000-station analyzed DB', async () => {
+  const { db } = buildAnalyzedDb();
+  const traced = tracedDb(db);
+  const env = { DB: traced } as never;
+
+  // 1. recentPhotoStations: uses photos_recent + photos_station, never scans photos.
+  traced.ran.length = 0;
+  const recent = await recentPhotoStations(env);
+  assert.equal(recent.length, 3);
+  assert.ok(traced.ran[0].plan.some((d) => d.includes('photos_recent')), traced.ran[0].plan.join('\n'));
+  for (const r of traced.ran) {
+    assert.deepEqual(checkQueryPlan(r.query), [], r.plan.join('\n'));
+    if (r.fullscanStep !== undefined) assert.equal(r.fullscanStep, 0, r.query);
+  }
+
+  // 2. missingStationsWithPhotos: uses stations_alert_candidates partial index.
+  traced.ran.length = 0;
+  await missingStationsWithPhotos(env, '2026-11-01T00:00:00Z');
+  assert.ok(
+    traced.ran[0].plan.some((d) => d.includes('stations_alert_candidates')),
+    traced.ran[0].plan.join('\n'),
+  );
+  for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], r.plan.join('\n'));
+
+  // 3. alertCounts: uses users_created_at, photos_status_created, selections_lost, comments_open.
+  traced.ran.length = 0;
+  db.prepare(`UPDATE users SET alerts_seen_at = '2026-11-15T00:00:00Z' WHERE id = 'u-0'`).run();
+  await alertCounts(traced as never, 'u-0', new Date('2026-12-06T00:00:00Z'), []);
+  const countsQuery = traced.ran.find((r) => r.query.includes('AS queue'))!;
+  assert.ok(countsQuery.plan.some((d) => d.includes('users_created_at')), countsQuery.plan.join('\n'));
+  for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], r.plan.join('\n'));
+
+  // 4. awardApproval / recentOnTarget: drives from photos_station -> points_photo (not points_user).
+  traced.ran.length = 0;
+  db.prepare(
+    `INSERT INTO photos (id, origin, station_id, uploader_id, status, approved_at, created_at, kind)
+     VALUES ('00000000-0000-4000-8000-999999999999', 'olhaoposto', 'EDP-LSB-00001', 'u-0', 'published', '2026-12-06T00:00:00Z', '2026-12-06T00:00:00Z', 'photo')`,
+  ).run();
+  await awardApproval(traced as never, '00000000-0000-4000-8000-999999999999', new Date('2026-12-06T00:00:00Z'));
+  const recentCheck = traced.ran.find((r) => r.query.includes('SELECT 1 AS hit'))!;
+  assert.ok(recentCheck.plan.some((d) => d.includes('photos_station')), recentCheck.plan.join('\n'));
+  assert.ok(recentCheck.plan.some((d) => d.includes('points_photo')), recentCheck.plan.join('\n'));
+  assert.equal(recentCheck.plan.some((d) => d.includes('points_user')), false, recentCheck.plan.join('\n'));
+  if (recentCheck.fullscanStep !== undefined) assert.equal(recentCheck.fullscanStep, 0);
+
+  // 5. filterStations by municipality & opc: uses stations_municipality / stations_opc.
+  traced.ran.length = 0;
+  await filterStations(env, { municipality: 'Mun7', hasPhoto: false }, 50);
+  assert.ok(traced.ran[0].plan.some((d) => d.includes('stations_municipality')), traced.ran[0].plan.join('\n'));
+  if (traced.ran[0].fullscanStep !== undefined) assert.equal(traced.ran[0].fullscanStep, 0);
+
+  traced.ran.length = 0;
+  await filterStations(env, { opc: 'OPC5', hasPhoto: false }, 50);
+  assert.ok(traced.ran[0].plan.some((d) => d.includes('stations_opc')), traced.ran[0].plan.join('\n'));
+  if (traced.ran[0].fullscanStep !== undefined) assert.equal(traced.ran[0].fullscanStep, 0);
+
+  // 6. socketsWithoutPhoto deep cursor + filtered: seeks PK / stations_municipality, never scans evses.
+  traced.ran.length = 0;
+  await socketsWithoutPhoto(env, {}, 20, 'EDP-LSB-01500|P1');
+  assert.ok(traced.ran[0].plan.some((d) => d.includes('PRIMARY KEY ((station_id,point_id)>(?,?))')), traced.ran[0].plan.join('\n'));
+  assert.ok(traced.ran[0].plan.some((d) => d.includes('sqlite_autoindex_selections_1')), traced.ran[0].plan.join('\n'));
+  if (traced.ran[0].fullscanStep !== undefined) assert.equal(traced.ran[0].fullscanStep, 0);
+
+  traced.ran.length = 0;
+  await socketsWithoutPhoto(env, { municipality: 'Mun7' }, 20, '');
+  assert.ok(traced.ran[0].plan.some((d) => d.includes('stations_municipality')), traced.ran[0].plan.join('\n'));
+  if (traced.ran[0].fullscanStep !== undefined) assert.equal(traced.ran[0].fullscanStep, 0);
+
+  // 7. lostTargets, missingTargets, flaggedPhotos, redrawnLocations: zero disallowed scans.
+  traced.ran.length = 0;
+  await lostTargets(env);
+  await missingTargets(env, new Date('2026-12-06T00:00:00Z'));
+  await flaggedPhotos(env);
+  await redrawnLocations(env);
+  for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], `${r.query}\n${r.plan.join('\n')}`);
+});
+
+test('uploads page (/conta/envios) uses selections_photo covering index for prolific uploader', async () => {
+  const { db } = buildAnalyzedDb();
+  const traced = tracedDb(db);
+  // Seed a session for prolific uploader u-0 (250 photos, 400 selections in DB).
+  const tok = 'test-session-token';
+  db.prepare(`INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, 'u-0', '2026-12-01T00:00:00Z', '2099-01-01T00:00:00Z')`)
+    .run(await tokenHash(tok));
+
+  traced.ran.length = 0;
+  const res = await worker.fetch(
+    new Request(`${SITE}/conta/envios?pagina=2`, { headers: { cookie: `${SESSION_COOKIE}=${tok}` } }),
+    { DB: traced } as never,
+    {} as never,
+  );
+  assert.equal(res.status, 200);
+  const uploadsQ = traced.ran.find((r) => r.query.includes('WITH page AS'))!;
+  assert.ok(uploadsQ, 'expected paginated CTE query in uploads.ts');
+  assert.ok(uploadsQ.plan.some((d) => d.includes('COVERING INDEX selections_photo')), uploadsQ.plan.join('\n'));
+  assert.deepEqual(checkQueryPlan(uploadsQ.query), [], uploadsQ.plan.join('\n'));
+  if (uploadsQ.fullscanStep !== undefined) assert.equal(uploadsQ.fullscanStep, 0);
+});
+
+test('recentPhotoStations steps across batches when one station dominates newest approvals', async () => {
+  const { db } = buildAnalyzedDb();
+  // Insert 70 brand-new photos all on one station so batch 1 (LIMIT 60) sees only 1 station.
+  const ins = db.prepare(
+    `INSERT INTO photos (id, origin, station_id, panoramax_id, status, approved_at, created_at, kind)
+     VALUES (?, 'olhaoposto', 'EDP-LSB-00001', ?, 'published', ?, '2026-12-06T00:00:00Z', 'photo')`,
+  );
+  for (let i = 0; i < 70; i++) {
+    const ts = new Date(Date.UTC(2026, 11, 6, 12, 0, i)).toISOString();
+    ins.run(`00000000-0000-4000-9000-${String(i).padStart(12, '0')}`, `pano-new-${i}`, ts);
+  }
+  const traced = tracedDb(db);
+  const recent = await recentPhotoStations({ DB: traced } as never);
+  assert.equal(recent.length, 3);
+  assert.equal(recent[0].id, 'EDP-LSB-00001');
+  assert.equal(recent[0].photos.length, 4);
+  assert.notEqual(recent[1].id, 'EDP-LSB-00001');
+  assert.notEqual(recent[2].id, 'EDP-LSB-00001');
+});
+
+test('nophoto facets are served from R2 built by writeSites with zero D1 facet scan', async () => {
+  const { db } = buildAnalyzedDb();
+  const r2 = fakeR2();
+  const traced = tracedDb(db);
+  await writeSites({ DB: traced, PICTURES: r2 } as never);
+  assert.ok(r2.objects.has(FACETS_KEY));
+
+  traced.ran.length = 0;
+  const view = await noPhotoData({ DB: traced, PICTURES: r2 } as never, 'pt', new URL(`${SITE}/postos/sem-foto`));
+  assert.ok(view.total > 0);
+  assert.equal(
+    traced.ran.some((r) => r.query.includes('GROUP BY s.municipality')),
+    false,
+    'expected R2 facets instead of D1 GROUP BY scan',
+  );
+});
+
+test('home page and /conta alerts share Cache API memo across repeated requests', async (t) => {
+  const store = new Map<string, Response>();
+  (globalThis as { caches?: unknown }).caches = {
+    default: {
+      async match(req: Request) { return store.get(req.url)?.clone(); },
+      async put(req: Request, res: Response) { store.set(req.url, res); },
+    },
+  };
+  t.after(() => { delete (globalThis as { caches?: unknown }).caches; });
+
+  const { db } = buildAnalyzedDb();
+  db.prepare(`UPDATE users SET alerts_seen_at = '2026-11-15T00:00:00Z' WHERE id = 'u-0'`).run();
+  const traced = tracedDb(db);
+
+  // Home page: first hit reads D1, second hit serves recentPhotoStations from memo (0 D1 queries).
+  const r1 = await worker.fetch(new Request(`${SITE}/`), { DB: traced } as never, {} as never);
+  assert.equal(r1.status, 200);
+  const afterFirstHome = traced.ran.length;
+  assert.ok(afterFirstHome > 0);
+  const r2 = await worker.fetch(new Request(`${SITE}/en/`), { DB: traced } as never, {} as never);
+  assert.equal(r2.status, 200);
+  assert.equal(traced.ran.length, afterFirstHome, 'second home visit should reuse home-recent memo');
+
+  // Alerts: first call computes counts, second call only reads alerts_seen_at (1 PK lookup, 0 missing-station scans).
+  traced.ran.length = 0;
+  const c1 = await cachedAlertCounts(SITE, { DB: traced } as never, 'u-0');
+  const firstAlertsQueries = traced.ran.length;
+  assert.ok(firstAlertsQueries >= 3);
+  const c2 = await cachedAlertCounts(SITE, { DB: traced } as never, 'u-0');
+  assert.deepEqual(c2, c1);
+  assert.equal(traced.ran.length - firstAlertsQueries, 1, 'cachedAlertCounts hit should only check alerts_seen_at PK');
+});
+
+test('static SQL guardrails: no index-defeating cursor concatenation and clean ALLOWED_SCANS', () => {
+  const srcFiles = readdirSync(SRC_DIR).filter((f) => f.endsWith('.ts'));
+  assert.ok(srcFiles.length >= 30);
+
+  for (const f of srcFiles) {
+    const text = readFileSync(join(SRC_DIR, f), 'utf8');
+    // Catch `col1 || '|' || col2 > ?` style keyset predicates that defeat composite primary keys.
+    assert.equal(
+      /\|\|\s*['"][^'"]*['"]\s*\|\|\s*[A-Za-z0-9_.]+\s*[<>]=?/.test(text),
+      false,
+      `${f} compares a concatenated keyset cursor in SQL; use row-value comparison (a, b) > (?, ?)`,
+    );
+  }
+
+  // Every allowlist entry must point to a real src file and stay strictly bounded.
+  assert.ok(ALLOWED_SCANS.length <= 12, `ALLOWED_SCANS grew to ${ALLOWED_SCANS.length}; review D1 quota impact`);
+  for (const entry of ALLOWED_SCANS) {
+    assert.ok(srcFiles.includes(entry.file), `stale ALLOWED_SCANS file: ${entry.file}`);
+    assert.ok(entry.reason.length >= 15, `missing reason for ALLOWED_SCANS entry ${entry.id}`);
+  }
+});

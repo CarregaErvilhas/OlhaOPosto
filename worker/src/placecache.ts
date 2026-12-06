@@ -9,7 +9,7 @@
 // centre. Best effort: a failed purge is not queued, the copies expire on
 // their own after PLACE_TTL. The gallery export goes too, so the postos data
 // refresh sees the change.
-import { MAIN_PHOTOS_MEMO, memoUrl } from './memo.ts';
+import { HOME_RECENT_MEMO, MAIN_PHOTOS_MEMO, memoUrl } from './memo.ts';
 import { SITE } from './pages.ts';
 import { purgeUrls, type PublishEnv } from './publish.ts';
 
@@ -69,9 +69,11 @@ export function placeMemoUrls(...all: Places[]): string[] {
 // The URLs to purge for these places, the export included.
 export const placeUrls = (...all: Places[]): string[] => [PHOTOS_EXPORT, ...placeMemoUrls(...all)];
 
-// What forgetPhoto purges: the places, and the Worker's copy of
-// /api/v1/main-photos, which an approval can change.
-export const photoUrls = (...all: Places[]): string[] => [...placeUrls(...all), memoUrl(SITE, MAIN_PHOTOS_MEMO)];
+// What forgetPhoto purges: the places, the Worker's copy of /api/v1/main-photos,
+// and the home page's recent stations list, which an approval can change.
+export const photoUrls = (...all: Places[]): string[] => [
+  ...placeUrls(...all), memoUrl(SITE, MAIN_PHOTOS_MEMO), memoUrl(SITE, HOME_RECENT_MEMO),
+];
 
 // Purges the places of a photo (and any `also`), in one request. Never throws.
 export async function forgetPhoto(env: PublishEnv, photoId: string, fetcher: Fetch, also: Places = {}): Promise<void> {

@@ -49,15 +49,22 @@ type Misplaced = GalleryPhoto & { panoramax_set: string; panoramax_id: string | 
 // the limit, so they never hold back the photos after them).
 export async function misplacedPhotos(env: GalleryEnv, limit: number, reported: string[] = []): Promise<Misplaced[]> {
   const { results } = await db(env).prepare(
-    `SELECT p.id, p.station_id, p.evse_compact, p.kind, p.location_id, p.part, p.credit, p.taken_at, p.created_at,
-            p.panoramax_set, p.panoramax_id, (SELECT MAX(m.id) FROM photo_moves m WHERE m.photo_id = p.id) AS last_move
-       FROM photos p
-       JOIN galleries o ON o.upload_set = p.panoramax_set
-       LEFT JOIN galleries g ON g.kind = CASE WHEN p.location_id IS NULL THEN 'station' ELSE 'location' END
-                            AND g.ref = COALESCE(p.location_id, p.station_id)
-      WHERE p.status = 'published' AND p.origin = 'olhaoposto' AND g.upload_set IS NOT o.upload_set
-        AND (p.panoramax_id IS NULL OR lower(p.panoramax_id) NOT IN (SELECT value FROM json_each(?2)))
-      ORDER BY p.approved_at, p.id LIMIT ?1`,
+    `WITH found AS (
+       SELECT p.id, p.station_id, p.evse_compact, p.kind, p.location_id, p.part, p.credit, p.taken_at, p.created_at,
+              p.panoramax_set, p.panoramax_id, p.approved_at
+         FROM photos p
+         JOIN galleries o ON o.upload_set = p.panoramax_set
+         LEFT JOIN galleries g ON g.kind = CASE WHEN p.location_id IS NULL THEN 'station' ELSE 'location' END
+                              AND g.ref = COALESCE(p.location_id, p.station_id)
+        WHERE p.status = 'published' AND p.origin = 'olhaoposto' AND g.upload_set IS NOT o.upload_set
+          AND (p.panoramax_id IS NULL OR lower(p.panoramax_id) NOT IN (SELECT value FROM json_each(?2)))
+        ORDER BY p.approved_at, p.id LIMIT ?1
+     )
+     SELECT f.id, f.station_id, f.evse_compact, f.kind, f.location_id, f.part, f.credit, f.taken_at, f.created_at,
+            f.panoramax_set, f.panoramax_id,
+            (SELECT MAX(m.id) FROM photo_moves m WHERE m.photo_id = f.id) AS last_move
+       FROM found f
+      ORDER BY f.approved_at, f.id`,
   ).bind(limit, JSON.stringify(reported)).all<Misplaced>();
   return results;
 }

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import worker from '../src/index.ts';
-import { FINGERPRINT_SQL, FORCED_HOUR, SITES_CRON, SITES_KEY, buildSites, refreshSites, type Site } from '../src/sites.ts';
+import { FACETS_KEY, FINGERPRINT_SQL, FORCED_HOUR, SITES_CRON, SITES_KEY, buildSites, refreshSites, type Site } from '../src/sites.ts';
 import { LOCATION_ID } from '../src/locations.ts';
 import { STATION_ID } from '../src/types.ts';
 import { d1 } from './d1.ts';
@@ -179,7 +179,8 @@ test('GET /api/v1/sites builds the file once when R2 has none, then only reads i
   const second = await get(env);
   assert.equal(await second.text(), body);
   assert.equal(db.queries(), 4);
-  assert.equal(r2.puts(), 1);
+  assert.equal(r2.puts(), 2);
+  assert.ok(r2.objects.has(FACETS_KEY));
 });
 
 test('before the file exists, concurrent reads build it once and the others get 503', async () => {
@@ -187,7 +188,7 @@ test('before the file exists, concurrent reads build it once and the others get 
   const env = { DB: world(), PICTURES: r2 };
   const both = await Promise.all([get(env), get(env)]);
   assert.deepEqual(both.map((r) => r.status).sort(), [200, 503]);
-  assert.equal(r2.puts(), 1);
+  assert.equal(r2.puts(), 2);
   const waiting503 = both.find((r) => r.status === 503)!;
   assert.equal(waiting503.headers.get('retry-after'), '60');
   assert.equal(waiting503.headers.get('cache-control'), 'no-store');
@@ -205,7 +206,7 @@ test('a first build whose put fails is not repeated until its claim is an hour o
   assert.equal(q.queries(), after + 1);
   db.sql.exec(`UPDATE import_state SET value = '2000-01-01T00:00:00.000Z' WHERE key = 'sites_first_build'`);
   assert.equal((await get({ DB: q.DB, PICTURES: r2 })).status, 200);
-  assert.equal(r2.puts(), 1);
+  assert.equal(r2.puts(), 2);
 });
 
 test('GET /api/v1/sites answers 304 to the ETag it gave, weak or not', async () => {
@@ -248,8 +249,9 @@ test('the hourly cron writes the file and runs nothing else', async () => {
     { waitUntil: (p: Promise<unknown>) => { run.push(p); } } as never);
   await Promise.all(run);
   assert.equal(db.queries(), 3);
-  assert.equal(r2.puts(), 1);
+  assert.equal(r2.puts(), 2);
   assert.equal((JSON.parse(r2.objects.get(SITES_KEY)!.body) as { sites: Site[] }).sites.length, 5);
+  assert.equal((JSON.parse(r2.objects.get(FACETS_KEY)!.body) as { total: number }).total, 7);
 });
 
 const hour = (h: number) => new Date(Date.UTC(2000, 0, 2, h, 17));
@@ -271,7 +273,7 @@ test('nothing changed: one query, no build', async () => {
   const before = q.queries();
   assert.equal(await refreshSites(env, quiet), false);
   assert.equal(q.queries(), before + 1);
-  assert.equal(r2.puts(), 1);
+  assert.equal(r2.puts(), 2);
 });
 
 test('each thing the file depends on makes the next run build, once', async () => {
@@ -289,7 +291,7 @@ test('each thing the file depends on makes the next run build, once', async () =
     change(db);
     assert.equal(await refreshSites(env, quiet), true, what);
     assert.equal(await refreshSites(env, quiet), false, `${what}, again`);
-    assert.equal(r2.puts(), 2, what);
+    assert.equal(r2.puts(), 4, what);
   }
 });
 
@@ -306,10 +308,12 @@ test('a new feed and a hidden photo shown again build too', async () => {
 test('the forced hour builds with nothing changed, and so does a file without a fingerprint', async () => {
   const { r2, env } = await builtWorld();
   assert.equal(await refreshSites(env, hour(FORCED_HOUR)), true);
-  assert.equal(r2.puts(), 2);
+  assert.equal(r2.puts(), 4);
   delete r2.objects.get(SITES_KEY)!.customMetadata;
   assert.equal(await refreshSites(env, quiet), true);
   r2.objects.delete(SITES_KEY);
+  assert.equal(await refreshSites(env, quiet), true);
+  r2.objects.delete(FACETS_KEY);
   assert.equal(await refreshSites(env, quiet), true);
 });
 

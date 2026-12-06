@@ -116,8 +116,12 @@ async function taken(d: CreditDb, userId: string, key: string): Promise<boolean>
     await d.batch(fill).catch(() => {});
   }
   if (clash) return true;
-  const row = await d.prepare('SELECT 1 AS x FROM users WHERE id != ?1 AND (pseudonym_key = ?2 OR osm_key = ?2) LIMIT 1')
-    .bind(userId, key).first<{ x: number }>();
+  const row = await d.prepare(
+    `SELECT 1 AS x FROM users WHERE pseudonym_key = ?2 AND pseudonym_key IS NOT NULL AND id != ?1
+     UNION ALL
+     SELECT 1 AS x FROM users WHERE osm_key = ?2 AND id != ?1
+     LIMIT 1`,
+  ).bind(userId, key).first<{ x: number }>();
   return row !== null;
 }
 

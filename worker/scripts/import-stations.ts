@@ -65,8 +65,14 @@ d1(target, (db) => {
     console.log('feed unchanged since the last import; nothing to do (--force to rerun)');
     return;
   }
+  // One scan of `stations` feeds NAP diff, OSM construction/operating diff and
+  // location memberships instead of four separate full-table reads.
+  type StationSnapshot = CurrentStation & CurrentRow & Membership;
+  const allStations = db.query<StationSnapshot>(
+    `SELECT ${STATION_COLUMNS.join(', ')}, source, status, codes, lifecycle, osm_stalls, access, location_id, area_id FROM stations`,
+  );
   const current = {
-    stations: db.query<CurrentStation>(`SELECT ${STATION_COLUMNS.join(', ')}, source, status FROM stations`),
+    stations: allStations,
     evses: db.query<CurrentEvse>(`SELECT ${EVSE_COLUMNS.join(', ')}, status FROM evses`),
   };
   const d = diff(rows, current);
@@ -79,12 +85,9 @@ d1(target, (db) => {
 
   // Stations under construction. The NAP stations they may merge into are D1
   // as this run leaves it: the feed's rows active, the ones it dropped gone.
-  const osmCurrent = db.query<CurrentRow>(
-    `SELECT id, source, status, code, codes, operator, name, municipality, region, lat, lon, osm_ref, lifecycle, osm_stalls, access
-       FROM stations WHERE source = 'osm'`,
-  );
+  const osmCurrent = allStations.filter((s) => s.source === 'osm');
   // NAP stations flagged as still in service on OSM (missing from the NAP).
-  const flagged = new Set(db.query<{ id: string }>(`SELECT id FROM stations WHERE source = 'nap' AND lifecycle = 'operating'`).map((r) => r.id));
+  const flagged = new Set(allStations.filter((s) => s.source === 'nap' && s.lifecycle === 'operating').map((s) => s.id));
   const gone = new Set(d.missingStations);
   const nap = new Map(current.stations.filter((s) => s.source === 'nap')
     .map((s) => [s.id, { id: s.id, status: gone.has(s.id) ? 'missing_from_nap' : s.status, code: s.code, osm_ref: s.osm_ref, lifecycle: flagged.has(s.id) ? 'operating' : null }]));
@@ -116,8 +119,7 @@ d1(target, (db) => {
     console.log('locations: no stationAreas/hubs in the feed; nothing touched');
   } else {
     const locCurrent = db.query<CurrentLocation>(`SELECT ${LOCATION_COLUMNS.join(', ')}, status FROM locations`);
-    const memCurrent = db.query<Membership>(
-      `SELECT id, location_id, area_id FROM stations WHERE location_id IS NOT NULL OR area_id IS NOT NULL`);
+    const memCurrent = allStations.filter((s) => s.location_id !== null || s.area_id !== null);
     const ids = new Set([...current.stations.map((s) => s.id), ...rows.stations.map((s) => s.id)]);
     const ld = diffLocations(loc, locCurrent, memCurrent, ids);
     console.log(`locations: ${loc.locations.length} in the feed, +/~${ld.upsert.length} dissolved ${ld.dissolved.length}` +

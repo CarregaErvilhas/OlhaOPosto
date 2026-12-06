@@ -170,12 +170,13 @@ export interface Flagged {
   category: Movable; suggested: Movable; flagged_at: string;
 }
 
-// From photo_flags (a few rows), each photo by primary key. A photo already
-// moved to the suggested category, or no longer published, drops out.
+// From photo_flags (a few rows), each photo by primary key. CROSS JOIN keeps
+// SQLite from starting at `photos` and scanning the whole table. A photo
+// already moved to the suggested category, or no longer published, drops out.
 export const FLAGGED_SQL =
   `SELECT p.id, p.station_id, s.name AS station_name, s.location_id AS st_location,
           ${categorySql('p')} AS category, f.suggested, f.flagged_at
-     FROM photo_flags f JOIN photos p ON p.id = f.photo_id JOIN stations s ON s.id = p.station_id
+     FROM photo_flags f CROSS JOIN photos p ON p.id = f.photo_id JOIN stations s ON s.id = p.station_id
     WHERE p.status = 'published' AND ${categorySql('p')} <> f.suggested
     ORDER BY f.flagged_at
     LIMIT ${FLAG_LIMIT_ROWS}`;

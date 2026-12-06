@@ -174,16 +174,24 @@ export async function usersHtml(lang: Lang, request: Request, env: AuthEnv, head
   if (!actor) return redirect(`/auth/osm/login?next=${encodeURIComponent(adminUsersPath(lang))}`);
   if (!canManageUsers(actor.role)) return page(lang, forbiddenPage(lang), 403, headers);
   const q = (url.searchParams.get('q') ?? '').trim().slice(0, 100);
-  // LIKE wildcards in the name are matched literally.
-  const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-  const { results } = await adminDb(env).prepare(
-    `SELECT u.id, u.osm_name, u.role, u.last_login_at, u.promoted_at,
-            COALESCE(p.pseudonym, p.osm_name) AS promoted_by_name
-       FROM users u LEFT JOIN users p ON p.id = u.promoted_by
-      WHERE ? = '' OR u.osm_name LIKE ? ESCAPE '\\'
-      ORDER BY u.last_login_at DESC
-      LIMIT ${LIST_LIMIT}`,
-  ).bind(q, like).all<UserRow>();
+  // Empty filter uses the users_last_login index directly without scanning `users`.
+  const { results } = q === ''
+    ? await adminDb(env).prepare(
+      `SELECT u.id, u.osm_name, u.role, u.last_login_at, u.promoted_at,
+              COALESCE(p.pseudonym, p.osm_name) AS promoted_by_name
+         FROM users u LEFT JOIN users p ON p.id = u.promoted_by
+        WHERE u.last_login_at > ''
+        ORDER BY u.last_login_at DESC
+        LIMIT ${LIST_LIMIT}`,
+    ).all<UserRow>()
+    : await adminDb(env).prepare(
+      `SELECT u.id, u.osm_name, u.role, u.last_login_at, u.promoted_at,
+              COALESCE(p.pseudonym, p.osm_name) AS promoted_by_name
+         FROM users u LEFT JOIN users p ON p.id = u.promoted_by
+        WHERE u.osm_name LIKE ? ESCAPE '\\'
+        ORDER BY u.last_login_at DESC
+        LIMIT ${LIST_LIMIT}`,
+    ).bind(`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`).all<UserRow>();
   const ok = url.searchParams.get('ok') === '1';
   const error = url.searchParams.get('erro') ?? undefined;
   return page(lang, usersPage(lang, actor, results ?? [], { q, ok, error }), 200, headers);

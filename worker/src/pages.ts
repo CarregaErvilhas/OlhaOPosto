@@ -250,6 +250,23 @@ const T = {
     alertsSince: (n: number) => (n === 1 ? '1 novidade desde a última vez que limpaste.' : `${n} novidades desde a última vez que limpaste.`),
     alertsClear: 'Limpar novidades',
     alertsNone: 'Sem novidades desde a última vez que limpaste.',
+    navLabel: 'Navegação principal',
+    myUploads: 'Os meus envios',
+    myComments: 'Os meus comentários',
+    hubTitle: 'Moderação e gestão',
+    hubTriage: 'Triagem',
+    hubCatalogue: 'Catálogo e fotos',
+    hubAlertsSummary: (n: number) => (n === 1 ? '1 novidade' : `${n} novidades`),
+    staffDesc: {
+      moderationQueue: 'Fotos pendentes de aprovação',
+      withoutMain: 'Alvos com link estático a 404',
+      commentsQueue: 'Pendentes ou denunciados',
+      takedowns: 'Denúncias abertas no Panoramax',
+      placePhotos: 'Reorganizar fotos em lote',
+      missingStations: 'Desaparecidos ou fundidos',
+      changedLocations: 'Alterações dos últimos imports',
+      manageUsers: 'Papéis e permissões de acesso',
+    } as Record<string, string>,
     loginErrors: {
       denied: 'O início de sessão foi cancelado no OpenStreetMap.',
       expired: 'O pedido expirou ou foi aberto noutro separador. Tenta outra vez.',
@@ -436,6 +453,23 @@ const T = {
     alertsSince: (n: number) => (n === 1 ? '1 new item since you last cleared.' : `${n} new items since you last cleared.`),
     alertsClear: 'Clear news',
     alertsNone: 'Nothing new since you last cleared.',
+    navLabel: 'Main navigation',
+    myUploads: 'My uploads',
+    myComments: 'My comments',
+    hubTitle: 'Moderation and admin',
+    hubTriage: 'Triage',
+    hubCatalogue: 'Catalogue and photos',
+    hubAlertsSummary: (n: number) => (n === 1 ? '1 new' : `${n} new`),
+    staffDesc: {
+      moderationQueue: 'Photos waiting for approval',
+      withoutMain: 'Targets returning 404 on static links',
+      commentsQueue: 'Pending or reported comments',
+      takedowns: 'Open reports on Panoramax',
+      placePhotos: 'Reorganise photos in batches',
+      missingStations: 'Gone from NAP or merged',
+      changedLocations: 'Changes from recent imports',
+      manageUsers: 'Roles and access permissions',
+    } as Record<string, string>,
     loginErrors: {
       denied: 'Signing in was cancelled on OpenStreetMap.',
       expired: 'The request expired or was opened in another tab. Try again.',
@@ -493,8 +527,12 @@ export function osmEditUrl(row: { evse_compact: string | null; osm_ref: string |
 
 const ICON_CAMERA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="3.5"/><path d="M8 6l1.5-2h5L16 6"/></svg>';
 const ICON_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
+const ICON_PLUS = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 // The alert bell in the header (src/alerts.ts); alerts.js shows it.
-const ICON_BELL = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ICON_BELL = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ICON_THEME_AUTO = '<svg class="theme-i-auto" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18V3z" fill="currentColor" stroke="none"/></svg>';
+const ICON_THEME_LIGHT = '<svg class="theme-i-light" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+const ICON_THEME_DARK = '<svg class="theme-i-dark" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
 const ICON_COPY = '<svg class="idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 012-2h10"/></svg>';
 // Shown after a copy, so success is a shape change and not only a colour change.
 const ICON_CHECK = '<svg class="done" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
@@ -602,18 +640,14 @@ ${p.script ? '<script src="/site.js" defer></script>\n' : ''}${p.module ? `<scri
       <img src="/pic-icon.svg" alt="" width="34" height="34">
       <span class="brand-name"><span aria-hidden="true">${BRAND}</span><span class="sr-only" lang="pt-PT">${BRAND_SPOKEN}</span></span>
     </a>
-    <a class="header-link" href="${uploadPath(p.lang)}">${t.uploadLink}</a>
-    <a class="header-link" href="${accountPath(p.lang)}">${t.accountTitle}</a>
-    <a class="alerts-bell" href="${accountPath(p.lang)}#alertas" hidden data-one="${esc(t.alertsBell(1))}" data-many="${esc(t.alertsBell(2).replace('2', '{n}'))}">${ICON_BELL}<span class="alerts-n" aria-hidden="true"></span></a>
-    <div class="theme" hidden>
-      <label for="theme">${t.theme}</label>
-      <select id="theme">
-        <option value="auto">${t.themeAuto}</option>
-        <option value="light">${t.themeLight}</option>
-        <option value="dark">${t.themeDark}</option>
-      </select>
-    </div>
-    <a class="lang-switch" href="${esc(otherHref)}" hreflang="${HTML_LANG[other]}" lang="${HTML_LANG[other]}">${t.other}</a>
+    <nav class="site-nav" aria-label="${esc(t.navLabel)}">
+      <a class="header-cta" href="${uploadPath(p.lang)}">${ICON_PLUS}<span>${t.uploadLink}</span></a>
+      <a class="header-link" href="${accountPath(p.lang)}">${t.accountTitle}</a>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a class="alerts-bell" href="${accountPath(p.lang)}#alertas" hidden data-one="${esc(t.alertsBell(1))}" data-many="${esc(t.alertsBell(2).replace('2', '{n}'))}">${ICON_BELL}<span class="alerts-n" aria-hidden="true"></span></a>
+      <button type="button" class="theme-btn" id="theme" hidden data-auto="${esc(t.theme)}: ${esc(t.themeAuto)}" data-light="${esc(t.theme)}: ${esc(t.themeLight)}" data-dark="${esc(t.theme)}: ${esc(t.themeDark)}">${ICON_THEME_AUTO}${ICON_THEME_LIGHT}${ICON_THEME_DARK}</button>
+      <a class="lang-switch" href="${esc(otherHref)}" hreflang="${HTML_LANG[other]}" lang="${HTML_LANG[other]}">${t.other}</a>
+    </nav>
   </div>
 </header>
 <main>
@@ -941,32 +975,82 @@ ${staticPart}
 // The admin lists, each with what came in since the bell was last cleared,
 // and the button that clears it (src/alerts.ts). #alertas is where the bell
 // in the header points.
-const STAFF_LINKS: [AlertKind, Record<Lang, string>, 'moderationQueue' | 'manageUsers' | 'takedowns' | 'withoutMain' | 'missingStations' | 'commentsQueue'][] = [
+type StaffLabel = 'moderationQueue' | 'manageUsers' | 'takedowns' | 'withoutMain' | 'missingStations' | 'commentsQueue' | 'placePhotos' | 'changedLocations';
+
+const STAFF_ICONS: Record<StaffLabel, string> = {
+  moderationQueue: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
+  withoutMain: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+  commentsQueue: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  takedowns: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>',
+  placePhotos: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>',
+  missingStations: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>',
+  changedLocations: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>',
+  manageUsers: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+};
+
+const TRIAGE_LINKS: [AlertKind, Record<Lang, string>, StaffLabel][] = [
   ['queue', { pt: '/admin/fila', en: '/en/admin/queue' }, 'moderationQueue'],
-  ['comments', { pt: '/admin/comentarios', en: '/en/admin/comments' }, 'commentsQueue'],
-  ['users', { pt: '/admin/utilizadores', en: '/en/admin/users' }, 'manageUsers'],
-  ['takedowns', { pt: '/admin/remocoes', en: '/en/admin/takedowns' }, 'takedowns'],
   ['noMain', { pt: '/admin/sem-principal', en: '/en/admin/no-main' }, 'withoutMain'],
-  ['missing', { pt: '/admin/postos-fora-do-nap', en: '/en/admin/stations-missing' }, 'missingStations'],
+  ['comments', { pt: '/admin/comentarios', en: '/en/admin/comments' }, 'commentsQueue'],
+  ['takedowns', { pt: '/admin/remocoes', en: '/en/admin/takedowns' }, 'takedowns'],
 ];
+
+const CATALOGUE_LINKS: [AlertKind | null, Record<Lang, string>, StaffLabel][] = [
+  [null, { pt: '/admin/fotos', en: '/en/admin/photos' }, 'placePhotos'],
+  ['missing', { pt: '/admin/postos-fora-do-nap', en: '/en/admin/stations-missing' }, 'missingStations'],
+  [null, { pt: '/admin/locais-mudados', en: '/en/admin/changed-locations' }, 'changedLocations'],
+];
+
+function hubItem(lang: Lang, kind: AlertKind | null, href: string, label: StaffLabel, alerts?: AlertCounts): string {
+  const t = T[lang];
+  const n = kind ? (alerts?.[kind] ?? 0) : 0;
+  const badge = n ? `<span class="alert-badge">${t.alertsNew(n)}</span>` : '';
+  return `<a class="hub-item${n ? ' has-alert' : ''}" href="${href}">
+    <span class="hub-icon">${STAFF_ICONS[label]}</span>
+    <span class="hub-text">
+      <strong>${t[label]}</strong>
+      <span>${t.staffDesc[label] ?? ''}</span>
+    </span>
+    ${badge}
+    <span class="hub-chev" aria-hidden="true">›</span>
+  </a>`;
+}
 
 function staffLinks(lang: Lang, alerts?: AlertCounts): string {
   const t = T[lang];
-  const links = STAFF_LINKS.map(([kind, href, label]) => {
-    const n = alerts?.[kind] ?? 0;
-    const badge = n ? ` <span class="alert-badge">${t.alertsNew(n)}</span>` : '';
-    return `<p><a class="button secondary" href="${href[lang]}">${t[label]}${badge}</a></p>`;
-  });
-  // No bell for this one: every import can change a few locations.
-  links.push(`<p><a class="button secondary" href="${lang === 'pt' ? '/admin/locais-mudados' : '/en/admin/changed-locations'}">${t.changedLocations}</a></p>`);
-  links.push(`<p><a class="button secondary" href="${lang === 'pt' ? '/admin/fotos' : '/en/admin/photos'}">${t.placePhotos}</a></p>`);
-  links.push(`<p><a class="button secondary" href="${manualPath(lang)}">${t.manual}</a></p>`);
   const total = alerts ? Object.values(alerts).reduce((a, b) => a + b, 0) : 0;
+  const usersN = alerts?.users ?? 0;
+  const usersBadge = usersN ? ` <span class="alert-badge">${t.alertsNew(usersN)}</span>` : '';
+  const summary = total
+    ? `<span class="alerts-summary">${t.hubAlertsSummary(total)}</span>`
+    : '';
   const clear = total
-    ? `<form method="post" action="/conta/acao"><input type="hidden" name="lang" value="${lang}"><input type="hidden" name="action" value="clear_alerts">` +
-      `<p>${t.alertsSince(total)} <button type="submit" class="button secondary">${t.alertsClear}</button></p></form>`
-    : `<p class="muted">${t.alertsNone}</p>`;
-  return `<section id="alertas" aria-label="${esc(t.alertsLabel)}">\n${clear}\n${links.join('\n')}\n</section>`;
+    ? `<form method="post" action="/conta/acao" class="hub-clear"><input type="hidden" name="lang" value="${lang}"><input type="hidden" name="action" value="clear_alerts"><button type="submit" class="button secondary compact" title="${esc(t.alertsSince(total))}">${t.alertsClear}</button></form>`
+    : `<span class="hint">${t.alertsNone}</span>`;
+
+  return `<section id="alertas" class="card mod-hub" aria-labelledby="h-mod-hub">
+  <div class="mod-hub-head">
+    <div class="mod-hub-title">
+      <h2 id="h-mod-hub">${t.hubTitle}</h2>
+      ${summary}
+    </div>
+    ${clear}
+  </div>
+  <div class="mod-hub-body">
+    <h3 class="hub-group-label">${t.hubTriage}</h3>
+    <div class="hub-grid">
+      ${TRIAGE_LINKS.map(([kind, href, label]) => hubItem(lang, kind, href[lang], label, alerts)).join('\n      ')}
+    </div>
+    <h3 class="hub-group-label">${t.hubCatalogue}</h3>
+    <div class="hub-grid cols-3">
+      ${CATALOGUE_LINKS.map(([kind, href, label]) => hubItem(lang, kind, href[lang], label, alerts)).join('\n      ')}
+    </div>
+    <div class="hub-foot">
+      <a class="button secondary compact" href="${lang === 'pt' ? '/admin/utilizadores' : '/en/admin/users'}">${STAFF_ICONS.manageUsers}<span>${t.manageUsers}${usersBadge}</span></a>
+      <a class="button ghost compact" href="${manualPath(lang)}">${t.manual}</a>
+    </div>
+  </div>
+</section>`;
 }
 
 export interface AccountView {
@@ -984,21 +1068,46 @@ export function accountPage(
 ): string {
   const t = T[lang];
   const here = accountPath(lang);
-  const parts: string[] = [`<h1>${t.accountTitle}</h1>`];
   const err = p.error ? t.loginErrors[p.error] : undefined;
-  if (err) parts.push(`<p class="notice" role="alert">${esc(err)}</p>`);
+  const errHtml = err ? `<p class="notice" role="alert">${esc(err)}</p>` : '';
   if (p.user) {
-    // The OSM name is the person's own text, in whatever language they chose.
-    parts.push(
-      `<p>${t.signedIn} <strong lang="">${esc(p.user.name)}</strong>.</p>`,
-      `<p>${t.roleLabel} ${esc(t.roles[p.user.role] ?? p.user.role)}</p>`,
-      `<p><a class="button" href="${uploadPath(lang)}">${t.uploadLink}</a> <a class="button secondary" href="${lang === 'pt' ? '/conta/envios' : '/en/account/uploads'}">${lang === 'pt' ? 'Os meus envios' : 'My uploads'}</a> <a class="button secondary" href="${lang === 'pt' ? '/conta/comentarios' : '/en/account/comments'}">${lang === 'pt' ? 'Os meus comentários' : 'My comments'}</a></p>`,
-      ...(p.user.role === 'moderator' || p.user.role === 'admin' ? [staffLinks(lang, p.alerts)] : []),
-      ...(p.sections ? [p.sections] : []),
-      `<form method="post" action="/auth/logout?next=${encodeURIComponent(here)}">` +
-        `<button type="submit" class="button">${t.logout}</button></form>`,
-    );
-  } else if (p.enabled) {
+    const initial = esc(p.user.name.trim().charAt(0).toUpperCase() || '?');
+    const roleText = esc(t.roles[p.user.role] ?? p.user.role);
+    const body = `<div class="account-page">
+  <h1 class="sr-only">${t.accountTitle}</h1>
+  ${errHtml}
+  <section class="card account-hero" aria-label="${esc(t.accountTitle)}">
+    <div class="account-identity">
+      <div class="account-avatar" aria-hidden="true">${initial}</div>
+      <div class="account-who">
+        <div class="account-name"><strong lang="">${esc(p.user.name)}</strong> <span class="chip ok">${roleText}</span></div>
+        <p class="hint">${t.signedIn} <strong lang="">${esc(p.user.name)}</strong> · ${t.roleLabel} ${roleText}</p>
+      </div>
+    </div>
+    <div class="account-quick">
+      <a class="button compact" href="${uploadPath(lang)}">${ICON_PLUS}<span>${t.uploadLink}</span></a>
+      <a class="button secondary compact" href="${lang === 'pt' ? '/conta/envios' : '/en/account/uploads'}">${t.myUploads}</a>
+      <a class="button secondary compact" href="${lang === 'pt' ? '/conta/comentarios' : '/en/account/comments'}">${t.myComments}</a>
+    </div>
+  </section>
+  ${p.user.role === 'moderator' || p.user.role === 'admin' ? staffLinks(lang, p.alerts) : ''}
+  ${p.sections ?? ''}
+  <form method="post" action="/auth/logout?next=${encodeURIComponent(here)}" class="account-logout">
+    <button type="submit" class="button secondary">${t.logout}</button>
+  </form>
+</div>`;
+    return layout({
+      lang,
+      title: `${t.accountTitle} · ${BRAND}`,
+      description: t.accountDesc,
+      noindex: true,
+      switchTo: { pt: accountPath('pt'), en: accountPath('en') },
+      body,
+    });
+  }
+  const parts: string[] = [`<h1>${t.accountTitle}</h1>`];
+  if (errHtml) parts.push(errHtml);
+  if (p.enabled) {
     // A link, not a form: the CSP's form-action 'self' would block the
     // redirect to openstreetmap.org that follows a form submission.
     parts.push(

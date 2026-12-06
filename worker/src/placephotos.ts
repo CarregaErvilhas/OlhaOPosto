@@ -107,6 +107,9 @@ const T = {
   pt: {
     title: 'Fotos de um local ou posto',
     intro: 'As fotos publicadas deste sítio, numa coluna por categoria. Escolhe as que estão mal e move-as juntas: para outra categoria, outra tomada, outro posto do mesmo local ou outra parte do local.',
+    allTab: 'Todas',
+    emptyPlace: 'Ainda não há fotos publicadas neste local ou posto.',
+    selectedCount: (n: number) => (n === 1 ? '1 selecionada' : `${n} selecionadas`),
     of: (n: string) => `Fotos de ${n}`,
     lookup: 'Abrir', lookupLabel: 'Código de um posto (EZC-AMD-00051) ou de um local (HUB-w…, EST-w…)',
     notFound: 'Não há nenhum posto ou local ativo com esse código.',
@@ -131,6 +134,9 @@ const T = {
   en: {
     title: 'Photos of a location or station',
     intro: 'The published photos of this place, in a column per category. Pick the wrong ones and move them together: to another category, another socket, another station of the same location, or another part of the location.',
+    allTab: 'All',
+    emptyPlace: 'No published photos for this location or station yet.',
+    selectedCount: (n: number) => (n === 1 ? '1 selected' : `${n} selected`),
     of: (n: string) => `Photos of ${n}`,
     lookup: 'Open', lookupLabel: 'Code of a station (EZC-AMD-00051) or of a location (HUB-w…, EST-w…)',
     notFound: 'There is no active station or location with that code.',
@@ -158,8 +164,12 @@ const placeQuery = (p: { kind: string; id: string }) => `?${p.kind === 'local' ?
 
 function lookupForm(lang: Lang, value: string): string {
   const t = T[lang];
-  return `<form method="get" action="${placePhotosPath(lang)}" class="place-lookup">
-<p><label for="place-id">${t.lookupLabel}</label> <input id="place-id" name="id" value="${esc(value)}" autocomplete="off" spellcheck="false"> <button type="submit" class="button secondary">${t.lookup}</button></p>
+  return `<form method="get" action="${placePhotosPath(lang)}" class="card place-lookup">
+<label for="place-id">${t.lookupLabel}</label>
+<div class="place-lookup-row">
+  <input id="place-id" name="id" value="${esc(value)}" autocomplete="off" spellcheck="false" placeholder="EZC-AMD-00051 / EST-w…">
+  <button type="submit" class="button compact">${t.lookup}</button>
+</div>
 </form>`;
 }
 
@@ -172,26 +182,48 @@ export function placeBody(
     ? `<p class="notice" role="${q.principal === 'ok' ? 'status' : 'alert'}">${esc(t.mainDone[q.principal])}</p>` : '';
   const msg = mainMsg || (q.movidas ? `<p class="notice" role="status">${t.done(Number(q.movidas) || 0, Number(q.falhadas) || 0)}</p>`
     : q.erro && t.errors[q.erro] ? `<p class="notice" role="alert">${esc(t.errors[q.erro])}</p>` : '');
-  // Only an overview of the active location shown here, and not the one
-  // that is its main photo already. formaction: the button sends this
-  // photo to PLACE_MAIN_ACTION, inside the move form (no nested forms).
   const locationId = p.location?.id ?? null;
   const canPromote = (x: PlacePhoto) => locationId !== null && x.location_id === locationId
     && (x.part ?? 'overview') === 'overview' && !(p.mains.get(x.id) ?? []).includes(locationId);
   const here = p.kind === 'local' ? locationPath(lang, p.id) : stationPath(lang, p.id);
-  const col = (c: Movable) => {
-    const list = p.photos.filter((x) => categoryOf(x) === c);
-    const items = list.map((x) => {
-      const img = `${STAGING_PREFIX}${encodeURIComponent(x.id)}/`;
-      const where = c === 'tomada' ? x.evse_compact : c === 'local' && isPart(x.part) ? PART_NAME[x.part][lang] : null;
-      const main = (p.mains.get(x.id) ?? []).map((m) => `<span class="chip warn">${esc(t.main(m))}</span>`).join(' ');
-      return `<li><label class="choice"><input type="checkbox" name="photo" value="${esc(x.id)}">` +
-        `<img src="${img}thumb.jpg" alt="" loading="lazy" width="120"></label>` +
-        `<p class="hint">${p.stations.length > 1 ? `${esc(nameOf(x.station_id))} · ` : ''}${where ? `${esc(where)} · ` : ''}<a href="${img}main.jpg" target="_blank" rel="noopener">${t.sentBy} <span lang="">${esc(x.credit ?? BRAND)}</span></a></p>${main ? `\n<p>${main}</p>` : ''}` +
-        (canPromote(x) ? `\n<p><button type="submit" class="button secondary" formaction="${PLACE_MAIN_ACTION}" formnovalidate name="main" value="${esc(x.id)}">${t.makeMain}</button></p>` : '') + '</li>';
-    });
-    return `<section class="place-col"><h3>${CATEGORY[c].name[lang]} (${list.length})</h3>${items.length ? `<ul class="place-photos" role="list">${items.join('\n')}</ul>` : `<p class="muted">${t.none}</p>`}</section>`;
-  };
+
+  if (!p.photos.length) {
+    return [
+      `<section class="card place-panel">`,
+      `<div class="place-panel-head"><h2><a href="${here}">${esc(t.of(p.name ?? p.id))}</a></h2><span class="chip mono">${esc(p.id)}</span></div>`,
+      msg,
+      `<div class="place-empty"><p class="muted">${t.emptyPlace}</p></div>`,
+      `</section>`,
+    ].filter(Boolean).join('\n');
+  }
+
+  const counts = new Map<Movable, number>(MOVABLE.map((c) => [c, p.photos.filter((x) => categoryOf(x) === c).length]));
+  const tabs = [
+    `<button type="button" class="place-tab" data-place-tab="all" aria-pressed="true">${t.allTab} <span class="tab-n">${p.photos.length}</span></button>`,
+    ...MOVABLE.map((c) => `<button type="button" class="place-tab" data-place-tab="${c}" aria-pressed="false">${CATEGORY[c].name[lang]} <span class="tab-n">${counts.get(c) ?? 0}</span></button>`),
+  ];
+  const srHeadings = MOVABLE.map((c) => `<h3>${CATEGORY[c].name[lang]} (${counts.get(c) ?? 0})</h3>`).join('');
+
+  const cards = p.photos.map((x) => {
+    const c = categoryOf(x);
+    const img = `${STAGING_PREFIX}${encodeURIComponent(x.id)}/`;
+    const where = c === 'tomada' ? x.evse_compact : c === 'local' && isPart(x.part) ? PART_NAME[x.part][lang] : null;
+    const catLabel = `${CATEGORY[c].name[lang]}${where ? ` · ${where}` : ''}`;
+    const main = (p.mains.get(x.id) ?? []).map((m) => `<span class="chip warn">${esc(t.main(m))}</span>`).join(' ');
+    return `<li class="place-card" data-cat="${c}">
+<label class="place-card-media">
+  <input type="checkbox" name="photo" value="${esc(x.id)}">
+  <img src="${img}thumb.jpg" alt="" loading="lazy" width="240" height="180">
+  <span class="place-cat-pill">${esc(catLabel)}</span>
+</label>
+<div class="place-card-body">
+  <p class="hint">${p.stations.length > 1 ? `<strong>${esc(nameOf(x.station_id))}</strong> · ` : ''}<a href="${img}main.jpg" target="_blank" rel="noopener">${t.sentBy} <span lang="">${esc(x.credit ?? BRAND)}</span></a></p>
+  ${main ? `<p class="place-mains">${main}</p>` : ''}
+  ${canPromote(x) ? `<p class="place-promote"><button type="submit" class="button secondary compact" formaction="${PLACE_MAIN_ACTION}" formnovalidate name="main" value="${esc(x.id)}">${t.makeMain}</button></p>` : ''}
+</div>
+</li>`;
+  });
+
   const station = `<select name="station">${p.stations.map((s) => `<option value="${esc(s.id)}">${esc(s.name ?? s.id)} (${esc(s.id)})</option>`).join('')}</select>`;
   const sockets = p.stations.map((s) => {
     const of = p.sockets.filter((x) => x.station_id === s.id);
@@ -201,23 +233,30 @@ export function placeBody(
   const cats = MOVABLE.filter((c) => (c !== 'local' || p.location) && (c !== 'tomada' || sockets))
     .map((c) => `<option value="${c}">${CATEGORY[c].name[lang]}</option>`).join('');
   const parts = PARTS.map((x) => `<option value="${x}">${PART_NAME[x][lang]}</option>`).join('');
+
   return [
-    `<h2><a href="${here}">${esc(t.of(p.name ?? p.id))}</a> <span class="muted">${esc(p.id)}</span></h2>`,
+    `<section class="card place-panel">`,
+    `<div class="place-panel-head"><h2><a href="${here}">${esc(t.of(p.name ?? p.id))}</a></h2><span class="chip mono">${esc(p.id)}</span></div>`,
     msg,
-    `<form method="post" action="${PLACE_MOVE_ACTION}">`,
+    `<form method="post" action="${PLACE_MOVE_ACTION}" class="place-form">`,
     `<input type="hidden" name="lang" value="${lang}">`,
     `<input type="hidden" name="place" value="${esc(p.kind)}:${esc(p.id)}">`,
-    `<div class="place-cols">${MOVABLE.map(col).join('\n')}</div>`,
-    `<fieldset><legend>${t.moveTitle}</legend>`,
-    `<p><label>${t.to} <select name="category">${cats}</select></label></p>`,
-    p.stations.length > 1 ? `<p><label>${t.station} ${station}</label></p>` : `<input type="hidden" name="station" value="${esc(p.stations[0]?.id ?? '')}">`,
-    sockets ? `<p><label>${t.socket} <select name="socket">${sockets}</select></label></p>` : '',
-    p.location ? `<p><label>${t.part} <select name="part">${parts}</select></label> <span class="muted">${esc(p.location.name ?? p.location.id)}</span></p>` : '',
+    `<div class="place-tabs" role="toolbar" aria-label="${esc(t.title)}">${tabs.join('\n')}</div>`,
+    `<div class="sr-only">${srHeadings}</div>`,
+    `<ul class="place-grid" role="list">${cards.join('\n')}</ul>`,
+    `<fieldset class="place-move-bar"><legend>${t.moveTitle} <span class="place-selected-count chip ok" data-tpl="${esc(t.selectedCount(9).replace('9', '{n}'))}" hidden></span></legend>`,
+    `<div class="place-move-fields">`,
+    `<label class="place-field">${t.to} <select name="category" data-move-cat>${cats}</select></label>`,
+    p.stations.length > 1 ? `<label class="place-field" data-move-field="station">${t.station} ${station}</label>` : `<input type="hidden" name="station" value="${esc(p.stations[0]?.id ?? '')}">`,
+    sockets ? `<label class="place-field" data-move-field="socket">${t.socket} <select name="socket">${sockets}</select></label>` : '',
+    p.location ? `<label class="place-field" data-move-field="part">${t.part} <select name="part">${parts}</select> <span class="muted">${esc(p.location.name ?? p.location.id)}</span></label>` : '',
+    `<button type="submit" class="button compact">${t.move}</button>`,
+    `</div>`,
     p.mains.size ? `<p class="hint">${t.mainWarn}</p>` : '',
     `<p class="hint">${t.max(PLACE_MOVE_MAX)}</p>`,
-    `<button type="submit" class="button">${t.move}</button>`,
-    '</fieldset>',
-    '</form>',
+    `</fieldset>`,
+    `</form>`,
+    `</section>`,
   ].filter(Boolean).join('\n');
 }
 
@@ -228,7 +267,7 @@ export async function placePhotosHtml(lang: Lang, request: Request, env: PhotoEn
   const user = await currentUser(request, env).catch(() => null);
   if (!user) return new Response(null, { status: 302, headers: { location: `/auth/osm/login?next=${encodeURIComponent(placePhotosPath(lang) + url.search)}`, 'cache-control': 'no-store' } });
   const shell = (body: string) => layout({
-    lang, title: `${t.title} · ${BRAND}`, description: t.title, noindex: true,
+    lang, title: `${t.title} · ${BRAND}`, description: t.title, noindex: true, module: '/placephotos.js',
     switchTo: { pt: placePhotosPath('pt') + url.search, en: placePhotosPath('en') + url.search }, body,
   });
   if (!canModerate(user.role)) {

@@ -151,15 +151,22 @@ export async function uploadsHtml(lang: Lang, request: Request, env: AuthEnv, he
   const n = Number(new URL(request.url).searchParams.get('pagina'));
   const pageNo = Number.isInteger(n) && n >= 1 && n <= 10000 ? n : 1;
   // One row more than the page, to know whether there is a next page.
+  // Paginate `photos` first so the station join and correlated subqueries run
+  // only for the <=21 returned rows, never for every photo of the uploader.
   const { results } = await db(env).prepare(
-    `SELECT p.id, p.station_id, s.name AS station_name, p.evse_compact, p.status, p.created_at,
+    `WITH page AS (
+       SELECT id, station_id, evse_compact, status, created_at, refusal_reason, refusal_note, refused_by
+         FROM photos
+        WHERE uploader_id = ? AND status NOT IN ('uploading', 'failed')
+        ORDER BY created_at DESC, id
+        LIMIT ? OFFSET ?
+     )
+     SELECT p.id, p.station_id, s.name AS station_name, p.evse_compact, p.status, p.created_at,
             p.refusal_reason, p.refusal_note, p.refused_by,
             EXISTS (SELECT 1 FROM selections sel WHERE sel.photo_id = p.id) AS is_main,
             (SELECT m.to_category FROM photo_moves m WHERE m.photo_id = p.id ORDER BY m.moved_at DESC, m.id DESC LIMIT 1) AS moved_to
-       FROM photos p JOIN stations s ON s.id = p.station_id
-      WHERE p.uploader_id = ? AND p.status NOT IN ('uploading', 'failed')
-      ORDER BY p.created_at DESC, p.id
-      LIMIT ? OFFSET ?`,
+       FROM page p CROSS JOIN stations s ON s.id = p.station_id
+      ORDER BY p.created_at DESC, p.id`,
   ).bind(user.id, UPLOADS_PAGE_SIZE + 1, (pageNo - 1) * UPLOADS_PAGE_SIZE).all<UploadRow>();
   return page(lang, uploadsPage(lang, results.slice(0, UPLOADS_PAGE_SIZE), pageNo, results.length > UPLOADS_PAGE_SIZE), 200, headers);
 }

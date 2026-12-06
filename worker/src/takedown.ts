@@ -36,7 +36,7 @@ import { pictureUrls, publishMain, purgeUrls, type PublishEnv } from './publish.
 import { canModerate, STAGING_PREFIX } from './moderation.ts';
 import { lostSectionFor } from './mains.ts';
 import { allowed, clientIp, type RateLimiter } from './ratelimit.ts';
-import { MAIN_PHOTOS_MEMO, memoUrl } from './memo.ts';
+import { HOME_RECENT_MEMO, MAIN_PHOTOS_MEMO, memoUrl } from './memo.ts';
 import { SITEMAP, placeUrls, placesOfPhoto } from './placecache.ts';
 import { compactCode, STATION_ID } from './types.ts';
 
@@ -276,7 +276,12 @@ interface Found { id: string; panoramax_id: string | null; status: string }
 async function resolvePhoto(env: PhotoEnv, asked: { target?: string; picture?: string }): Promise<Found | null> {
   if (asked.picture) {
     return db(env).prepare(
-      `SELECT id, panoramax_id, status FROM photos WHERE (panoramax_id = ?1 OR id = ?1) AND status IN ('published', 'hidden') AND origin = 'olhaoposto' LIMIT 1`,
+      `SELECT id, panoramax_id, status FROM photos
+        WHERE id = ?1 AND status IN ('published', 'hidden') AND origin = 'olhaoposto'
+       UNION ALL
+       SELECT id, panoramax_id, status FROM photos
+        WHERE panoramax_id = ?1 AND panoramax_id IS NOT NULL AND status IN ('published', 'hidden') AND origin = 'olhaoposto'
+       LIMIT 1`,
     ).bind(asked.picture).first<Found>();
   }
   if (!asked.target) return null;
@@ -365,9 +370,14 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
   }
   // A main photo is also in the Worker's copy of /api/v1/main-photos (src/memo.ts).
   if (results.length) purge.push(memoUrl(SITE, MAIN_PHOTOS_MEMO));
-  // And the JSON of the places that show it (src/placecache.ts), and the
-  // sitemap only when this call hid it: a retry does not rebuild it again.
-  purge.push(...placeUrls(await placesOfPhoto(env, photoId).catch(() => ({}))), ...(hid ? [SITEMAP] : []));
+  // And the JSON of the places that show it (src/placecache.ts), plus the home
+  // page's recent list and sitemap when this call hid it: a retry does not
+  // rebuild the sitemap again.
+  purge.push(
+    ...placeUrls(await placesOfPhoto(env, photoId).catch(() => ({}))),
+    memoUrl(SITE, HOME_RECENT_MEMO),
+    ...(hid ? [SITEMAP] : []),
+  );
   if (!(await purgeUrls(env, purge, fetcher))) failed.push('purge');
   else if (!failed.includes('pictures') && !failed.includes('panoramax') && results.length) {
     await db(env).prepare(`UPDATE selections SET lost_at = ?, published_at = NULL WHERE photo_id = ? AND lost_at IS NULL`)
@@ -427,12 +437,12 @@ export async function reconcile(env: TakedownEnv, fetcher: Fetch, reports?: Repo
   for (const r of list ?? []) {
     if (!hides(r)) continue;
     const row = await db(env).prepare(
-      `SELECT id FROM photos WHERE panoramax_id = ? AND status = 'published'`,
+      `SELECT id FROM photos WHERE panoramax_id = ? AND panoramax_id IS NOT NULL AND status = 'published'`,
     ).bind(r.picture_id!.toLowerCase()).first<{ id: string }>();
     if (row) ids.add(row.id);
   }
   const { results } = await db(env).prepare(
-    `SELECT DISTINCT p.id FROM photos p JOIN selections s ON s.photo_id = p.id
+    `SELECT DISTINCT p.id FROM photos p CROSS JOIN selections s ON s.photo_id = p.id
       WHERE p.status IN ('hidden', 'removed') AND s.lost_at IS NULL`,
   ).all<{ id: string }>();
   for (const r of results) ids.add(r.id);
@@ -626,7 +636,7 @@ async function photoFor(env: PhotoEnv, pictureId: string): Promise<PanelItem['ph
     `SELECT p.id, p.station_id, s.name AS station_name, p.evse_compact, p.status,
             (SELECT COUNT(*) FROM selections sel WHERE sel.photo_id = p.id AND sel.lost_at IS NULL) AS uncleared
        FROM photos p LEFT JOIN stations s ON s.id = p.station_id
-      WHERE p.panoramax_id = ? AND p.status IN ('published', 'hidden')`,
+      WHERE p.panoramax_id = ? AND p.panoramax_id IS NOT NULL AND p.status IN ('published', 'hidden')`,
   ).bind(pictureId.toLowerCase()).first<NonNullable<PanelItem['photo']>>();
 }
 
@@ -678,7 +688,7 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
   if (!['open', 'open_autofix', 'waiting'].includes(report.status)) return back('erro=stale');
   if (!report.picture_id) return back('erro=bad');
   const photo = await db(env).prepare(
-    `SELECT id, panoramax_set, status FROM photos WHERE panoramax_id = ? AND status IN ('published', 'hidden')`,
+    `SELECT id, panoramax_set, status FROM photos WHERE panoramax_id = ? AND panoramax_id IS NOT NULL AND status IN ('published', 'hidden')`,
   ).bind(report.picture_id.toLowerCase()).first<{ id: string; panoramax_set: string | null; status: string }>();
   if (!photo) return back('erro=stale');
 

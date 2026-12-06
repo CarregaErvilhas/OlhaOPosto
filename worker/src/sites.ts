@@ -7,7 +7,7 @@
 // stations table. The hourly cron writes the JSON to R2, only when something it
 // depends on changed, and the route serves that copy, kept a few minutes in
 // this data centre's Cache API.
-import { hasMainOf, type Env } from './data.ts';
+import { buildNoPhotoFacets, hasMainOf, type Env } from './data.ts';
 import { memoUrl } from './memo.ts';
 import { PUBLIC_SQL } from './types.ts';
 
@@ -19,8 +19,9 @@ export const SITES_CRON = '17 * * * *';
 export const FORCED_HOUR = 4;
 // In the `pictures` bucket, which pictures.ocarroeletrico.com serves whole. A
 // static photo link is <target>.jpg and a target has no slash (STATION_ID), so
-// this key can never be one.
+// these keys can never be one.
 export const SITES_KEY = '_internal/map/sites.json';
+export const FACETS_KEY = '_internal/nophoto/facets.json';
 const TTL = 300;
 
 export type Site = [id: string, lat: number, lon: number, stations: number, photo: 0 | 1, name: string | null];
@@ -30,9 +31,10 @@ export type SitesEnv = Env & { PICTURES?: unknown };
 // Every public station (including those under construction, so visitors can
 // find them on the map and upload photos), and every active location, areas
 // included. Two scans grouped here: joining and grouping in SQL read about
-// twice the rows.
+// twice the rows. Also carries source/municipality/opc/operator so the "sem
+// foto" facets are built from the same pass with zero extra D1 reads.
 const STATIONS_SQL = `
-SELECT s.id, s.name, s.lat, s.lon, s.location_id, ${hasMainOf('s.id')} AS photo
+SELECT s.id, s.name, s.lat, s.lon, s.location_id, s.source, s.municipality, s.opc, s.operator, ${hasMainOf('s.id')} AS photo
   FROM stations s
  WHERE s.status IN ${PUBLIC_SQL}`;
 const LOCATIONS_SQL = `
@@ -63,7 +65,9 @@ const SITES_VERSION = 2;
 const fingerprintOf = (row: unknown) => JSON.stringify([SITES_VERSION, ...Object.values(row as object)]);
 
 interface Row { id: string; name: string | null; lat: number; lon: number; photo: number }
-type StationSiteRow = Row & { location_id: string | null };
+type StationSiteRow = Row & {
+  location_id: string | null; source: string; municipality: string | null; opc: string | null; operator: string | null;
+};
 type LocationSiteRow = Row & { hub_id: string | null };
 
 // About a metre.
@@ -76,7 +80,9 @@ const site = (r: Row, stations: number, photo: boolean): Site =>
 // map). photo: one of the site's stations, the location or one of its station
 // areas has a main photo. An unnamed location takes the first of its stations'
 // names.
-export async function buildSites(env: Env, now = new Date()): Promise<{ body: string; fingerprint: string }> {
+export async function buildSites(
+  env: Env, now = new Date(),
+): Promise<{ body: string; facetsBody: string; fingerprint: string }> {
   // One batch, one snapshot: the fingerprint is of the rows read here, so a
   // change made meanwhile is built by the next run.
   const [mark, stations, locations] = await env.DB.batch(
@@ -90,7 +96,11 @@ export async function buildSites(env: Env, now = new Date()): Promise<{ body: st
   }
   const sites = new Map<string, Site>();
   const stationNames = new Map<string, string>();
+  const noPhotoNap: { municipality: string | null; opc: string | null; operator: string | null }[] = [];
   for (const s of stations.results as StationSiteRow[]) {
+    if (s.source === 'nap' && !s.photo) {
+      noPhotoNap.push({ municipality: s.municipality, opc: s.opc, operator: s.operator });
+    }
     const l = s.location_id ? active.get(s.location_id) : undefined;
     if (!l) {
       sites.set(s.id, site(s, 1, !!s.photo));
@@ -105,27 +115,47 @@ export async function buildSites(env: Env, now = new Date()): Promise<{ body: st
   }
   for (const [id, name] of stationNames) sites.get(id)![5] ??= name;
   const sorted = [...sites.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
-  return { body: JSON.stringify({ generatedAt: now.toISOString(), sites: sorted }), fingerprint: fingerprintOf(mark.results[0]) };
+  return {
+    body: JSON.stringify({ generatedAt: now.toISOString(), sites: sorted }),
+    facetsBody: JSON.stringify(buildNoPhotoFacets(noPhotoNap)),
+    fingerprint: fingerprintOf(mark.results[0]),
+  };
 }
 
 const bucket = (env: SitesEnv) => env.PICTURES as R2Bucket;
 
-// Builds the file and keeps it in R2, with the fingerprint it was built from.
-export async function writeSites(env: SitesEnv, now = new Date()): Promise<{ body: string; etag: string }> {
-  const { body, fingerprint } = await buildSites(env, now);
+// Builds both files and keeps them in R2, with the fingerprint they were built from.
+// With `lenient` (a visitor's request) a failed facets write is logged, not thrown:
+// the map is already stored and is what the visitor asked for. The facets keep
+// the old fingerprint, so the next cron run builds again.
+export async function writeSites(env: SitesEnv, now = new Date(), lenient = false): Promise<{ body: string; etag: string }> {
+  const { body, facetsBody, fingerprint } = await buildSites(env, now);
   const stored = await bucket(env).put(SITES_KEY, body, {
     httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: `public, max-age=${TTL}` },
     customMetadata: { fingerprint },
   });
+  try {
+    await bucket(env).put(FACETS_KEY, facetsBody, {
+      httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: `public, max-age=${TTL}` },
+      customMetadata: { fingerprint },
+    });
+  } catch (err) {
+    if (!lenient) throw err;
+    console.error('writeSites: facets write failed:', err);
+  }
   return { body, etag: stored.httpEtag };
 }
 
-// The hourly cron: builds only when the file is missing, its fingerprint is no
-// longer the data's, or at FORCED_HOUR. Says whether it built.
+// The hourly cron: builds only when either file is missing, its fingerprint is
+// no longer the data's, or at FORCED_HOUR. Says whether it built.
 export async function refreshSites(env: SitesEnv, at: Date): Promise<boolean> {
   if (at.getUTCHours() !== FORCED_HOUR) {
-    const built = (await bucket(env).head(SITES_KEY))?.customMetadata?.fingerprint;
-    if (built && built === fingerprintOf(await env.DB.prepare(FINGERPRINT_SQL).first())) return false;
+    const [sitesMeta, facetsMeta] = await Promise.all([
+      bucket(env).head(SITES_KEY),
+      bucket(env).head(FACETS_KEY),
+    ]);
+    const built = sitesMeta?.customMetadata?.fingerprint;
+    if (built && facetsMeta?.customMetadata?.fingerprint === built && built === fingerprintOf(await env.DB.prepare(FINGERPRINT_SQL).first())) return false;
   }
   await writeSites(env);
   return true;
@@ -164,7 +194,7 @@ export async function sitesResponse(
         status: 503, headers: { ...headers, 'cache-control': 'no-store', 'retry-after': '60' },
       });
     }
-    const { body, etag } = stored ? { body: await stored.text(), etag: stored.httpEtag } : await writeSites(env);
+    const { body, etag } = stored ? { body: await stored.text(), etag: stored.httpEtag } : await writeSites(env, new Date(), true);
     res = new Response(body, { headers: { ...headers, 'cache-control': `public, max-age=${TTL}`, etag } });
     if (cache) ctx.waitUntil(cache.put(key, res.clone()).catch(() => {}));
   }

@@ -91,22 +91,29 @@ const json = (status: number, body: unknown, cookies: string[] = []) => {
   return new Response(body === null ? null : JSON.stringify(body), { status, headers: h });
 };
 
+// Memoized alert counts shared by /conta and /conta/alertas.json. The cache
+// key carries `alerts_seen_at`, so clearing the bell reflects immediately.
+export async function cachedAlertCounts(
+  origin: string, env: AuthEnv & PublishEnv, userId: string, now = new Date(), fetcher: typeof fetch = fetch,
+): Promise<AlertCounts> {
+  const db = env.DB as unknown as AlertsDb;
+  const seen = await db.prepare('SELECT alerts_seen_at FROM users WHERE id = ?').bind(userId)
+    .first<{ alerts_seen_at: string | null }>();
+  if (!seen?.alerts_seen_at) {
+    return alertCounts(db, userId, now, await alertReports(env, fetcher));
+  }
+  return memo(origin, `alerts-counts/${userId}/${seen.alerts_seen_at}`, ALERTS_TTL, async () =>
+    alertCounts(db, userId, now, await alertReports(env, fetcher)));
+}
+
 // GET /conta/alertas.json: { total } for moderators and admins. Anyone else
 // gets 403 and the hint cleared, so their pages stop asking.
 export async function alertsJson(request: Request, env: AuthEnv & PublishEnv, now = new Date(), fetcher: typeof fetch = fetch): Promise<Response> {
   if (!parseCookies(request.headers.get('cookie')).get(SESSION_COOKIE)) return json(403, null, [staffCookie(false)]);
   const user = await currentUser(request, env).catch(() => null);
   if (!user || !canModerate(user.role)) return json(403, null, [staffCookie(false)]);
-  const db = env.DB as unknown as AlertsDb;
-  // The counts read about 12k rows and every page a moderator opens asks for
-  // them: kept for a few minutes (src/memo.ts). The key carries the mark, so
-  // clearing the bell shows at once; what arrives meanwhile shows a bit later.
-  const seen = await db.prepare('SELECT alerts_seen_at FROM users WHERE id = ?').bind(user.id)
-    .first<{ alerts_seen_at: string | null }>().catch(() => null);
-  const total = await memo(new URL(request.url).origin, `alerts/${user.id}/${seen?.alerts_seen_at ?? ''}`, ALERTS_TTL, async () => {
-    const counts = await alertCounts(db, user.id, now, await alertReports(env, fetcher));
-    return alertTotal(counts);
-  }).catch(() => null);
+  const total = await cachedAlertCounts(new URL(request.url).origin, env, user.id, now, fetcher)
+    .then(alertTotal, () => null);
   if (total === null) return json(503, null);
   return json(200, { total });
 }

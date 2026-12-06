@@ -71,15 +71,17 @@ async function loadPhoto(db: PointsDb, photoId: string): Promise<PhotoTarget | n
 }
 
 // Has this person already earned points on this target in the last 30 days,
-// with another photo?
+// with another photo? Drives from `photos` (photos_station / photos_location,
+// a few rows per target) into `points_photo` instead of scanning all points of
+// a prolific uploader via `points_user`.
 async function recentOnTarget(db: PointsDb, p: PhotoTarget, now: Date): Promise<boolean> {
   const since = new Date(now.getTime() - SAME_TARGET_DAYS * DAY).toISOString();
   const t = sameTarget('ph', p);
   const row = await db.prepare(
-    `SELECT 1 AS hit FROM points pt JOIN photos ph ON ph.id = pt.photo_id
-      WHERE pt.user_id = ? AND ${t.sql} AND ph.id <> ? AND pt.created_at >= ?
+    `SELECT 1 AS hit FROM photos ph CROSS JOIN points pt ON pt.photo_id = ph.id
+      WHERE ${t.sql} AND ph.id <> ? AND +pt.user_id = ? AND pt.created_at >= ?
       LIMIT 1`,
-  ).bind(p.uploader_id, ...t.binds, p.id, since).first<{ hit: number }>();
+  ).bind(...t.binds, p.id, p.uploader_id, since).first<{ hit: number }>();
   return row !== null;
 }
 

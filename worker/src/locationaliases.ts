@@ -45,10 +45,11 @@ export interface Redrawn {
 
 // Dissolved locations whose stations all went to one active location of the
 // same level, with no alias yet. location_successors only has rows for
-// dissolved locations, a handful, and each location is read by primary key.
+// dissolved locations, a handful, and CROSS JOIN keeps SQLite from scanning
+// all of `locations` first.
 const REDRAWN_FROM = `
      FROM location_successors s
-     JOIN locations d ON d.id = s.location_id AND d.status = 'dissolved'
+     CROSS JOIN locations d ON d.id = s.location_id AND d.status = 'dissolved'
     WHERE NOT EXISTS (SELECT 1 FROM location_aliases a WHERE a.old_id = s.location_id)`;
 export const REDRAWN_SQL =
   `SELECT d.id AS old_id, d.name AS old_name, n.id AS new_id, n.name AS new_name, d.level

@@ -111,21 +111,37 @@ export async function decisionsHtml(lang: Lang, request: Request, env: AuthEnv, 
   const n = Number(new URL(request.url).searchParams.get('pagina'));
   const pageNo = Number.isInteger(n) && n >= 1 && n <= 10000 ? n : 1;
   const db = env.DB as unknown as { prepare(sql: string): Stmt };
+  const offset = (pageNo - 1) * DECISIONS_PAGE_SIZE;
+  const take = offset + DECISIONS_PAGE_SIZE + 1;
   const { results } = await db.prepare(
-    `SELECT * FROM (
-       SELECT 'photo' AS kind, p.id, p.station_id, s.name AS station_name,
-              CASE WHEN p.refused_by IS NOT NULL THEN 'refused' ELSE 'approved' END AS decision,
-              p.refusal_reason AS reason, p.refusal_note AS note, p.approved_at AS decided_at,
-              COALESCE(u.pseudonym, u.osm_name) AS moderator
-         FROM photos p JOIN stations s ON s.id = p.station_id LEFT JOIN users u ON u.id = p.approved_by
-        WHERE p.approved_by IS NOT NULL AND p.approved_at IS NOT NULL AND p.origin = 'olhaoposto'
+    `WITH items AS (
+       SELECT 'photo' AS kind, id, station_id,
+              CASE WHEN refused_by IS NOT NULL THEN 'refused' ELSE 'approved' END AS decision,
+              refusal_reason AS reason, refusal_note AS note, approved_at AS decided_at, approved_by AS mod_id
+         FROM (
+           SELECT id, station_id, refused_by, refusal_reason, refusal_note, approved_at, approved_by
+             FROM photos
+            WHERE approved_at > '' AND approved_by IS NOT NULL AND origin = 'olhaoposto'
+            ORDER BY approved_at DESC, id
+            LIMIT ?1
+         )
        UNION ALL
-       SELECT 'photo' AS kind, m.photo_id AS id, m.to_station AS station_id, s.name AS station_name, 'moved' AS decision,
-              m.from_category AS reason, m.to_category AS note, m.moved_at AS decided_at,
-              COALESCE(u.pseudonym, u.osm_name) AS moderator
-         FROM photo_moves m JOIN stations s ON s.id = m.to_station LEFT JOIN users u ON u.id = m.moved_by
-     ) ORDER BY decided_at DESC, id
-     LIMIT ? OFFSET ?`,
-  ).bind(DECISIONS_PAGE_SIZE + 1, (pageNo - 1) * DECISIONS_PAGE_SIZE).all<DecisionRow>();
+       SELECT 'photo' AS kind, photo_id AS id, to_station AS station_id, 'moved' AS decision,
+              from_category AS reason, to_category AS note, moved_at AS decided_at, moved_by AS mod_id
+         FROM (
+           SELECT photo_id, to_station, from_category, to_category, moved_at, moved_by
+             FROM photo_moves
+            WHERE moved_at > ''
+            ORDER BY moved_at DESC, photo_id
+            LIMIT ?1
+         )
+     ), page AS (
+       SELECT * FROM items ORDER BY decided_at DESC, id LIMIT ?2 OFFSET ?3
+     )
+     SELECT p.kind, p.id, p.station_id, s.name AS station_name, p.decision, p.reason, p.note, p.decided_at,
+            COALESCE(u.pseudonym, u.osm_name) AS moderator
+       FROM page p CROSS JOIN stations s ON s.id = p.station_id LEFT JOIN users u ON u.id = p.mod_id
+      ORDER BY p.decided_at DESC, p.id`,
+  ).bind(take, DECISIONS_PAGE_SIZE + 1, offset).all<DecisionRow>();
   return page(lang, decisionsPage(lang, results.slice(0, DECISIONS_PAGE_SIZE), pageNo, results.length > DECISIONS_PAGE_SIZE), 200, headers);
 }

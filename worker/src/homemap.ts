@@ -2,7 +2,7 @@
 // the strings public/homemap.js reads from the page, so the script holds no
 // translations and the page works without it (search and recent photos).
 import { locationPath } from './locations.ts';
-import { esc, photoPath, searchPath, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
+import { PICTURES, esc, photoPath, searchPath, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
 
 // Our own basemap on R2, the one the postos site uses: current.json names the
 // dated .pmtiles file; the glyphs and sprites live next to it.
@@ -34,6 +34,9 @@ const S = {
     zoomIn: 'Aproximar', zoomOut: 'Afastar', attribution: 'Atribuição',
     gestureCtrl: 'Ctrl + roda para aproximar o mapa', gestureCmd: '⌘ + roda para aproximar o mapa', gestureTouch: 'Usa dois dedos para mover o mapa',
     back: '← Recentes', panelLoading: 'A carregar…', panelFailed: 'Não foi possível ler este sítio.',
+    panelLight: 'Modo leve: a base de dados volta às 00:00 UTC. Os detalhes completos e o envio de fotos estão pausados até lá.',
+    panelDown: 'Modo leve: a base de dados está temporariamente indisponível. Os detalhes completos e o envio de fotos voltam logo que ela responder.',
+    staticPhoto: 'Abrir foto principal',
     station: 'Posto', underConstruction: 'Em construção (OSM)', hub: 'Hub', area: 'Estação de carregamento', unnamedStation: 'Posto sem nome', unnamedLocation: 'Local sem nome',
     noPhotos: 'Ainda sem fotos', noMain: 'Ainda sem foto principal', firstMain: 'A primeira passa a foto principal do posto',
     missingParts: 'Faltam:', parts: { overview: 'vista geral', entrance: 'entrada', signs: 'sinalética' },
@@ -66,6 +69,9 @@ const S = {
     zoomIn: 'Zoom in', zoomOut: 'Zoom out', attribution: 'Attribution',
     gestureCtrl: 'Ctrl + scroll to zoom the map', gestureCmd: '⌘ + scroll to zoom the map', gestureTouch: 'Use two fingers to move the map',
     back: '← Recent', panelLoading: 'Loading…', panelFailed: 'This site could not be read.',
+    panelLight: 'Light mode: the database returns at 00:00 UTC. Full details and photo uploads are paused until then.',
+    panelDown: 'Light mode: the database is temporarily unavailable. Full details and photo uploads return as soon as it responds.',
+    staticPhoto: 'Open main photo',
     station: 'Station', underConstruction: 'Under construction (OSM)', hub: 'Hub', area: 'Charging area', unnamedStation: 'Unnamed station', unnamedLocation: 'Unnamed location',
     noPhotos: 'No photos yet', noMain: 'No main photo yet', firstMain: 'The first one becomes the station’s main photo',
     missingParts: 'Missing:', parts: { overview: 'overview', entrance: 'entrance', signs: 'signs' },
@@ -92,6 +98,7 @@ export const searchNotice = (lang: Lang) => ` <span class="map-hint">${esc(S[lan
 export const mapConfig = (lang: Lang) => ({
   lang,
   tiles: MAPTILES,
+  pictures: PICTURES,
   paths: { station: stationPath(lang, ''), location: locationPath(lang, ''), photo: photoPath(lang, ''), upload: uploadPath(lang), search: searchPath(lang) },
   t: S[lang],
 });

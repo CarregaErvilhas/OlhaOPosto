@@ -275,18 +275,21 @@ export function readQuery(input) {
  * @param {number} n */
 export const foundText = (t, n) => (n >= LISTED ? fill(t.foundTop, { n }) : plural(t.found, n));
 
+/** The site id an OSM reference names (a link, `way/123`, `w123`), or null. */
+function osmSiteId(/** @type {string} */ s) {
+  const osm = s.trim().match(/^(?:https?:\/\/)?(?:www\.)?(?:openstreetmap|osm)\.org\/(node|way)\/(\d+)(?:[/?#].*)?$/i)
+    ?? s.trim().match(/^(?:osm[-:/\s]+)?(node|way|[nw])[-:/\s]?(\d+)$/i);
+  if (!osm) return null;
+  return `OSM-${osm[1].toLowerCase().startsWith('n') ? 'n' : 'w'}${osm[2]}`;
+}
+
 /** The id of the only result, when it is what was typed (in any case) or its OSM element. */
 export function exactStation(/** @type {{ id: string }[]} */ results, /** @type {string} */ q) {
   if (results.length !== 1) return null;
   const id = results[0].id;
   const s = q.trim();
   if (id.toUpperCase() === s.toUpperCase()) return id;
-  const osm = s.match(/^(?:https?:\/\/)?(?:www\.)?(?:openstreetmap|osm)\.org\/(node|way)\/(\d+)(?:[/?#].*)?$/i)
-    ?? s.match(/^(?:osm[-:/\s]+)?(node|way|[nw])[-:/\s]?(\d+)$/i);
-  if (osm && /^OSM-[nw]\d+$/.test(id)) {
-    const kind = osm[1].toLowerCase().startsWith('n') ? 'n' : 'w';
-    if (id === `OSM-${kind}${osm[2]}`) return id;
-  }
+  if (/^OSM-[nw]\d+$/.test(id) && id === osmSiteId(s)) return id;
   return null;
 }
 
@@ -336,3 +339,39 @@ export const placeBox = (/** @type {import('./nominatim.js').Box} */ b) => [[b.w
 export const openSite = (trail, site) => [...trail.filter((v) => v.kind !== 'site' && !v.busy), site];
 /** @template {View} V @param {V[]} trail */
 export const goBack = (trail) => trail.slice(0, -1);
+
+const foldText = (/** @type {string} */ s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+/**
+ * Light-mode client-side search over the R2 sites already loaded on the map,
+ * used when /api/v1/stations returns 503 (D1 daily quota exceeded). Matches
+ * every typed token against site id or name (case- and accent-insensitive).
+ * @param {Iterable<Site>} sites
+ * @param {string} raw
+ * @param {number} [limit]
+ */
+export function searchSites(sites, raw, limit = LISTED) {
+  const q = foldText(raw.trim());
+  // One pass over an iterator (Map.values()) is all there is: keep the rows.
+  const all = [...sites];
+  const osmId = osmSiteId(raw);
+  if (osmId) {
+    for (const s of all) {
+      if (s[0] === osmId) return [{ id: s[0], name: s[5], lat: s[1], lon: s[2], operator: null, municipality: null }];
+    }
+  }
+  const tokens = q.split(/\s+/).filter((w) => w.length >= 2);
+  if (!tokens.length) return [];
+  /** @type {{ rank: number, row: { id: string, name: string | null, lat: number, lon: number, operator: null, municipality: null } }[]} */
+  const hits = [];
+  for (const s of all) {
+    const id = foldText(s[0]);
+    const name = s[5] ? foldText(s[5]) : '';
+    const hay = name ? `${id} ${name}` : id;
+    if (!tokens.every((w) => hay.includes(w))) continue;
+    const rank = id === q ? 0 : id.startsWith(q) ? 1 : name.startsWith(q) ? 2 : 3;
+    hits.push({ rank, row: { id: s[0], name: s[5], lat: s[1], lon: s[2], operator: null, municipality: null } });
+  }
+  hits.sort((a, b) => a.rank - b.rank || (a.row.id < b.row.id ? -1 : 1));
+  return hits.slice(0, limit).map((h) => h.row);
+}

@@ -1,10 +1,22 @@
 // A D1 stand-in on node:sqlite with every migration applied, so the tests
 // run the real SQL. Only the calls the Worker uses.
+// Every SELECT/WITH/UPDATE/DELETE originating from worker/src/ is checked once
+// per process against EXPLAIN QUERY PLAN on a production-shaped DB (querybudget.ts).
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { assertQueryPlan } from './querybudget.ts';
 
 const DIR = join(import.meta.dirname, '..', 'migrations');
+
+function workerOrigin(): string | null {
+  const stack = new Error().stack ?? '';
+  for (const line of stack.split('\n')) {
+    const m = line.match(/[\\/]worker[\\/]src[\\/]([^)\s]+)/);
+    if (m) return m[1];
+  }
+  return null;
+}
 
 export function d1() {
   const sql = new DatabaseSync(':memory:');
@@ -12,6 +24,8 @@ export function d1() {
     sql.exec(readFileSync(join(DIR, f), 'utf8'));
   }
   const prepare = (query: string) => {
+    const origin = workerOrigin();
+    if (origin) assertQueryPlan(query, origin);
     let args: unknown[] = [];
     const s = {
       bind(...a: unknown[]) { args = a; return s; },

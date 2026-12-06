@@ -1,10 +1,11 @@
 // Stations without a photo: a page to pick one to photograph, searched by text
 // and filtered by town or operator. The same list is GET /api/v1/stations?has_photo=false. A
 // station counts as without a photo while its static link answers 404.
-import { filterStations, searchStations, withoutPhotoFacets, type Env, type Facet } from './data.ts';
+import { filterStations, searchStations, withoutPhotoFacets, type Env, type Facet, type NoPhotoFacets } from './data.ts';
 import { BRAND, esc, layout, nap, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
 import { ftsQuery, MAX_MUNICIPALITY, MAX_QUERY, type SearchRow, type StationFilters } from './types.ts';
 import { memo } from './memo.ts';
+import { FACETS_KEY, type SitesEnv } from './sites.ts';
 
 const FACETS_TTL = 600;
 
@@ -153,18 +154,35 @@ export function facetOf(facets: Facet[], typed: string): Facet | undefined {
   return some.length === 1 ? some[0] : undefined;
 }
 
+// Reads the precomputed facets from R2 (built alongside sites.json by the
+// hourly cron, zero D1 reads), falling back to D1 only when R2 is absent
+// (tests) or before the first cron run after deploy.
+async function loadFacets(env: SitesEnv): Promise<NoPhotoFacets> {
+  const r2 = env.PICTURES as { get(key: string): Promise<{ text(): Promise<string> } | null> } | undefined;
+  if (r2) {
+    const obj = await r2.get(FACETS_KEY).catch(() => null);
+    if (obj) {
+      try {
+        return JSON.parse(await obj.text()) as NoPhotoFacets;
+      } catch {
+        // Corrupt/unexpected payload: fall through to D1.
+      }
+    }
+  }
+  return withoutPhotoFacets(env);
+}
+
 // Reads the search and the filters in the page's own language, then the list
 // and the facets. With text typed, the list is the best matches (no paging).
-export async function noPhotoData(env: Env, lang: Lang, url: URL): Promise<NoPhotoView> {
+export async function noPhotoData(env: SitesEnv, lang: Lang, url: URL): Promise<NoPhotoView> {
   const p = PARAM[lang];
   const q = (url.searchParams.get(p.q) ?? '').trim().slice(0, MAX_QUERY);
   const town = (url.searchParams.get(p.town) ?? '').trim().slice(0, MAX_MUNICIPALITY);
   const typedOp = (url.searchParams.get(p.operator) ?? '').trim().slice(0, 80);
   const after = (url.searchParams.get(p.after) ?? '').slice(0, 64);
-  // One whole-table scan (about 18k rows read), the same for every URL of the
-  // page: shared for ten minutes, or crawlers paging through the list run it
-  // on each page (src/memo.ts).
-  const facets = await memo(url.origin, 'nophoto-facets', FACETS_TTL, () => withoutPhotoFacets(env));
+  // Shared across every URL of the page in this data centre (src/memo.ts);
+  // in production the value comes from R2 without reading D1 at all.
+  const facets = await memo(url.origin, 'nophoto-facets', FACETS_TTL, () => loadFacets(env));
   // Two codes under one name (it happens): the code tells them apart.
   const seen = new Map<string, number>();
   for (const f of facets.operators) seen.set(f.label, (seen.get(f.label) ?? 0) + 1);

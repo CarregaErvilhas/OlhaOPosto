@@ -179,6 +179,16 @@ const T = {
     choiceText: (code: string, n: number) => `O NAP publica o código ${code} em ${n} postos. Escolhe o certo:`,
     notFound: 'Não encontrado',
     notFoundDesc: 'Página não encontrada.',
+    unavailableQuotaTitle: 'Temporariamente em modo leve',
+    unavailableTitle: 'Base de dados indisponível',
+    unavailableDesc: `O ${BRAND} está temporariamente em modo leve.`,
+    unavailableQuota: `A base de dados do ${BRAND} atingiu o limite diário gratuito e volta a funcionar às 00:00 UTC. Até lá, as páginas de detalhe, o envio de fotos e a moderação estão pausados.`,
+    unavailableGeneric: 'Não foi possível ler a base de dados neste momento. Tenta novamente dentro de instantes.',
+    unavailableMapCta: 'Abrir o mapa (modo leve)',
+    unavailableMapHint: 'O mapa na página inicial (incluindo o filtro «Faltam fotos») e os links estáticos das fotos continuam a funcionar sem base de dados.',
+    unavailableStaticPhoto: 'Se este sítio já tiver foto principal, o link estático continua a funcionar:',
+    homeLightNotice: 'Modo leve: a base de dados atingiu o limite diário gratuito e volta às 00:00 UTC. O mapa, a pesquisa básica e as fotos principais continuam a funcionar.',
+    homeLightDown: 'Modo leve: a base de dados está temporariamente indisponível. O mapa, a pesquisa básica e as fotos principais continuam a funcionar. Tenta de novo daqui a pouco.',
     back: 'Voltar ao início',
     noStation: (id: string) => `Não há nenhum posto público com o código ${id}.`,
     noPublishedPhoto: (id: string) => `Não há nenhuma foto publicada com o código ${id}.`,
@@ -355,6 +365,16 @@ const T = {
     choiceText: (code: string, n: number) => `The NAP lists the code ${code} at ${n} stations. Pick the right one:`,
     notFound: 'Not found',
     notFoundDesc: 'Page not found.',
+    unavailableQuotaTitle: 'Temporarily in light mode',
+    unavailableTitle: 'Database unavailable',
+    unavailableDesc: `${BRAND} is temporarily in light mode.`,
+    unavailableQuota: `${BRAND}’s database reached its daily free-tier limit and returns at 00:00 UTC. Until then, detail pages, photo uploads and moderation are paused.`,
+    unavailableGeneric: 'The database could not be reached right now. Please try again in a moment.',
+    unavailableMapCta: 'Open the map (light mode)',
+    unavailableMapHint: 'The home page map (including the “Missing photos” filter) and static photo links keep working without the database.',
+    unavailableStaticPhoto: 'If this site already has a main photo, its static link still works:',
+    homeLightNotice: 'Light mode: the database reached its daily free-tier limit and returns at 00:00 UTC. The map, basic search and main photos still work.',
+    homeLightDown: 'Light mode: the database is temporarily unavailable. The map, basic search and main photos still work. Try again shortly.',
     back: 'Back to home',
     noStation: (id: string) => `There is no public station with the code ${id}.`,
     noPublishedPhoto: (id: string) => `There is no published photo with the code ${id}.`,
@@ -892,6 +912,32 @@ export function notFoundPage(lang: Lang, what: string): string {
   });
 }
 
+// Friendly branded 503 page shown instead of Cloudflare's Error 1101 when D1
+// hits its daily free-tier cap (or is briefly unreachable). Points visitors to
+// the D1-free map on the home page and, when a station/location code was asked,
+// links straight to its static R2 main photo.
+export function unavailablePage(lang: Lang, opts: { quota?: boolean; target?: string } = {}): string {
+  const t = T[lang];
+  const heading = opts.quota ? t.unavailableQuotaTitle : t.unavailableTitle;
+  const staticUrl = opts.target ? `${PICTURES}/${encodeURIComponent(opts.target)}.jpg` : null;
+  const staticPart = staticUrl
+    ? `<p>${t.unavailableStaticPhoto} <a class="mono" href="${staticUrl}">${esc(opts.target!)}</a></p>`
+    : '';
+  return layout({
+    lang,
+    title: `${heading} · ${BRAND}`,
+    description: t.unavailableDesc,
+    noindex: true,
+    body: `<div class="page-msg">
+<h1>${heading}</h1>
+<p class="notice" role="status">${opts.quota ? t.unavailableQuota : t.unavailableGeneric}</p>
+<p><a class="button" href="${homePath(lang)}">${t.unavailableMapCta}</a></p>
+<p class="hint">${t.unavailableMapHint}</p>
+${staticPart}
+</div>`,
+  });
+}
+
 // The admin lists, each with what came in since the bell was last cleared,
 // and the button that clears it (src/alerts.ts). #alertas is where the bell
 // in the header points.
@@ -1012,8 +1058,9 @@ ${stations.map((s) => {
 </section>`;
 }
 
-export function homePage(lang: Lang, recent: RecentStation[] = []): string {
+export function homePage(lang: Lang, recent: RecentStation[] = [], lightMode: false | 'quota' | 'down' = false): string {
   const t = T[lang];
+  const notice = lightMode ? `<p class="notice" role="status">${lightMode === 'quota' ? t.homeLightNotice : t.homeLightDown}</p>\n` : '';
   return layout({
     lang,
     title: t.homeTitle,
@@ -1023,7 +1070,7 @@ export function homePage(lang: Lang, recent: RecentStation[] = []): string {
     module: '/homemap.js',
     body: `<div class="page-msg">
 <h1>${t.homeH1}</h1>
-<p>${t.homeText}</p>
+${notice}<p>${t.homeText}</p>
 ${searchForm(lang, '', searchNotice(lang))}
 <p>${t.homeExample} <a href="${stationPath(lang, 'EZC-AMD-00051')}">${t.homeExampleLink}</a>.</p>
 </div>

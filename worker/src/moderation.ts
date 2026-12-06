@@ -790,7 +790,7 @@ export async function approvePhoto(
   // an approval that failed halfway, or (the same file sent twice before
   // uploads checked it) another photo's, which stays as it is.
   if (sent.existing) {
-    const other = await db(env).prepare('SELECT 1 AS x FROM photos WHERE panoramax_id = ? AND id <> ?')
+    const other = await db(env).prepare('SELECT 1 AS x FROM photos WHERE panoramax_id = ? AND panoramax_id IS NOT NULL AND id <> ?')
       .bind(sent.picture_id, id).first();
     if (other) return 'duplicate';
   }

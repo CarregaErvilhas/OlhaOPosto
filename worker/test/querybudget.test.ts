@@ -135,6 +135,52 @@ test('guardrail: rejects unindexed scans, correlated subquery scans and automati
   );
 });
 
+test('missingStationsWithPhotos: two trips to D1 however many stations from OSM have photos', async () => {
+  const { db } = buildAnalyzedDb();
+  const traced = tracedDb(db);
+  let trips = 0;
+  const env = {
+    DB: {
+      prepare(query: string) {
+        const s = traced.prepare(query);
+        const all = s.all;
+        s.all = async <T>() => { trips++; return all<T>(); };
+        return s;
+      },
+      batch(list: never[]) { trips++; return traced.batch(list); },
+    },
+  } as never;
+  const photo = db.prepare(
+    `INSERT INTO photos (id, origin, station_id, uploader_id, status, created_at, kind)
+     VALUES (?, 'olhaoposto', ?, 'u-0', 'published', '2026-12-06T00:00:00Z', 'photo')`,
+  );
+  // Each one is matched by element, by code or by distance, in turn.
+  const match = db.prepare('UPDATE stations SET osm_ref = ?, osm_stalls = ?, codes = ?, lat = ?, lon = ? WHERE id = ?');
+  const want: [string, string][] = [];
+  for (const total of [3, 90]) {
+    for (let i = want.length; i < total; i++) {
+      const id = `OSM-w${1850 + i}`;
+      const nap = db.prepare('SELECT id, code, osm_ref, lat, lon FROM stations WHERE id = ?')
+        .get(`EDP-LSB-${String(i).padStart(5, '0')}`) as { id: string; code: string; osm_ref: string; lat: number; lon: number };
+      const near = i % 3 === 2;
+      match.run(`way/${i}`, i % 3 === 0 ? nap.osm_ref : null, i % 3 === 1 ? nap.code : null, near ? nap.lat + 0.0001 : 41, near ? nap.lon : -8, id);
+      photo.run(`osm-photo-${i}`, id);
+      want.push([id, nap.id]);
+    }
+    trips = 0;
+    traced.ran.length = 0;
+    const rows = await missingStationsWithPhotos(env);
+    assert.deepEqual(rows.map((r) => [r.id, r.suggest]), want);
+    assert.equal(trips, 2);
+    assert.equal(traced.ran.length, 4);
+    const plans = traced.ran.map((r) => r.plan.join('\n'));
+    for (const [i, index] of ['stations_alert_candidates', 'stations_osm_ref', 'stations_code', 'stations_lat_lon'].entries()) {
+      assert.ok(plans[i].includes(index), plans[i]);
+    }
+    for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], r.plan.join('\n'));
+  }
+});
+
 test('hot-path and admin queries use their indexes on a 2,000-station analyzed DB', async () => {
   const { db } = buildAnalyzedDb();
   const traced = tracedDb(db);

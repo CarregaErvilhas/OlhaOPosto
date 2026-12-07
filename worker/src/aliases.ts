@@ -42,31 +42,54 @@ export interface MissingStation {
 export const SUGGEST_M = 60;
 const WITH_PHOTOS = `EXISTS (SELECT 1 FROM photos p WHERE p.station_id = s.id AND p.origin = 'olhaoposto' AND p.status IN ('pending', 'published', 'hidden'))`;
 
-// The NAP station a station under construction probably became, if any:
-// the same OSM element first, then one of its codes, then the nearest within
-// SUGGEST_M. Element and codes at any distance: some NAP stations have wrong
-// coordinates that only OSM has right. Each lookup is on an index.
-async function suggestion(env: Env, r: { osm_ref: string | null; osm_stalls?: string | null; codes: string | null; lat: number; lon: number }): Promise<string | null> {
-  const codes = (r.codes ?? '').split(' ').filter(Boolean).slice(0, 20);
-  const elements = osmElements(r).slice(0, 40);
-  type Nap = { id: string; code: string | null; osm_ref: string | null; lat: number; lon: number };
-  const pick = `SELECT id, code, osm_ref, lat, lon FROM stations`;
-  const live = `source = 'nap' AND status = 'active'`;
-  const byElement = elements.length
-    ? (await db(env).prepare(`${pick} WHERE osm_ref IN (${elements.map(() => '?').join(', ')}) AND ${live}`).bind(...elements).all<Nap>()).results
-    : [];
-  const byCode = codes.length
-    ? (await db(env).prepare(`${pick} WHERE code IN (${codes.map(() => '?').join(', ')}) AND ${live}`).bind(...codes).all<Nap>()).results
-    : [];
+type OsmRow = { id: string; osm_ref: string | null; osm_stalls: string | null; codes: string | null; lat: number; lon: number };
+type Nap = { id: string; code: string | null; osm_ref: string | null; lat: number; lon: number };
+
+const NAP_COLUMNS = `n.id, n.code, n.osm_ref, n.lat, n.lon`;
+const NAP_LIVE = `n.source = 'nap' AND n.status = 'active'`;
+const BY_ELEMENT = `SELECT ${NAP_COLUMNS} FROM stations n WHERE n.osm_ref IN (SELECT value FROM json_each(?1)) AND ${NAP_LIVE}`;
+const BY_CODE = `SELECT ${NAP_COLUMNS} FROM stations n WHERE n.code IN (SELECT value FROM json_each(?1)) AND ${NAP_LIVE}`;
+// One [lat min, lat max, lon min, lon max] per station from OSM; box is its
+// place in the list. CROSS JOIN: the boxes drive, each on stations_lat_lon.
+const BY_BOX = `SELECT b.key AS box, ${NAP_COLUMNS}
+  FROM json_each(?1) b CROSS JOIN stations n
+ WHERE n.lat BETWEEN json_extract(b.value, '$[0]') AND json_extract(b.value, '$[1]')
+   AND n.lon BETWEEN json_extract(b.value, '$[2]') AND json_extract(b.value, '$[3]')
+   AND ${NAP_LIVE}`;
+
+// The NAP station each station from OSM probably became, if any: the same OSM
+// element first, then one of its codes, then the nearest within SUGGEST_M.
+// Element and codes at any distance: some NAP stations have wrong coordinates
+// that only OSM has right. Three queries in one batch for the whole list, never
+// per station: each trip to D1 takes tens of milliseconds and they add up. The
+// lists go as one JSON parameter each, under D1's bound-parameter limit.
+async function suggestions(env: Env, rows: OsmRow[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (rows.length === 0) return out;
+  const wanted = rows.map((r) => ({ r, elements: osmElements(r), codes: (r.codes ?? '').split(' ').filter(Boolean) }));
   const d = 0.001;
-  const near = (await db(env).prepare(`${pick} WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND ${live}`)
-    .bind(r.lat - d, r.lat + d, r.lon - d * 1.3, r.lon + d * 1.3).all<Nap>()).results
-    .filter((n) => distanceM(r.lat, r.lon, n.lat, n.lon) <= SUGGEST_M);
-  const all = new Map<string, Nap>();
-  for (const n of [...byElement, ...byCode, ...near]) all.set(n.id, n);
-  const score = (n: Nap) => (n.osm_ref && elements.includes(n.osm_ref) ? 2 : 0) + (n.code && codes.includes(n.code) ? 1 : 0);
-  return [...all.values()]
-    .sort((a, b) => score(b) - score(a) || distanceM(r.lat, r.lon, a.lat, a.lon) - distanceM(r.lat, r.lon, b.lat, b.lon))[0]?.id ?? null;
+  const lists: [string, unknown[]][] = [
+    [BY_ELEMENT, [...new Set(wanted.flatMap((w) => w.elements))]],
+    [BY_CODE, [...new Set(wanted.flatMap((w) => w.codes))]],
+    [BY_BOX, rows.map((r) => [r.lat - d, r.lat + d, r.lon - d * 1.3, r.lon + d * 1.3])],
+  ];
+  const [byElement, byCode, byBox] = (await env.DB.batch(lists.map(([sql, list]) => env.DB.prepare(sql).bind(JSON.stringify(list)))))
+    .map((x) => x.results as unknown as (Nap & { box?: number })[]);
+  const elementOf = Map.groupBy(byElement, (n) => n.osm_ref);
+  const codeOf = Map.groupBy(byCode, (n) => n.code);
+  const boxOf = Map.groupBy(byBox, (n) => n.box);
+  wanted.forEach(({ r, elements, codes }, i) => {
+    const distance = (n: Nap) => distanceM(r.lat, r.lon, n.lat, n.lon);
+    const score = (n: Nap) => (n.osm_ref && elements.includes(n.osm_ref) ? 2 : 0) + (n.code && codes.includes(n.code) ? 1 : 0);
+    const found = [
+      ...elements.flatMap((e) => elementOf.get(e) ?? []),
+      ...codes.flatMap((c) => codeOf.get(c) ?? []),
+      ...(boxOf.get(i) ?? []).filter((n) => distance(n) <= SUGGEST_M),
+    ];
+    const best = found.sort((a, b) => score(b) - score(a) || distance(a) - distance(b))[0];
+    if (best) out.set(r.id, best.id);
+  });
+  return out;
 }
 
 // Stations gone from the NAP with photos, and stations under construction
@@ -86,10 +109,11 @@ export async function missingStationsWithPhotos(env: Env, since?: string): Promi
           AND p.status IN ('pending', 'published', 'hidden') AND p.created_at > ?1))`}
       ORDER BY s.id`,
   );
-  const { results } = await (since === undefined ? query : query.bind(since)).all<Omit<MissingStation, 'suggest'> & { osm_ref: string | null; osm_stalls: string | null; codes: string | null; lat: number; lon: number }>();
+  const { results } = await (since === undefined ? query : query.bind(since)).all<Omit<MissingStation, 'suggest'> & OsmRow>();
+  const suggested = await suggestions(env, results.filter((r) => r.source === 'osm'));
   const out: MissingStation[] = [];
   for (const r of results) {
-    const suggest = r.source === 'osm' ? await suggestion(env, r) : null;
+    const suggest = suggested.get(r.id) ?? null;
     // Still under construction and nothing in the NAP yet: nothing to do.
     if (r.source === 'osm' && r.status === 'active' && !suggest) continue;
     out.push({ id: r.id, name: r.name, operator: r.operator, photo_count: r.photo_count, alias: r.alias, source: r.source, status: r.status, lifecycle: r.lifecycle, suggest });

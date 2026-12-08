@@ -145,8 +145,9 @@ test('uploadPage: mobile upload controls, progress bars, near-me GPS button and 
     assert.match(out, /id="photo-strip"[^>]*hidden/);
     assert.match(out, /id="near-me"/);
     assert.match(out, /id="zone-list"[^>]*hidden/);
-    assert.match(out, /id="photo-progress"[^>]*hidden/);
-    assert.match(out, /id="send-progress"[^>]*hidden/);
+    assert.match(out, /id="photo-progress"[^>]*aria-label="[^"]+"[^>]*hidden/);
+    assert.match(out, /id="detect-progress"[^>]*aria-label="[^"]+"[^>]*hidden/);
+    assert.match(out, /id="send-progress"[^>]*aria-label="[^"]+"[^>]*hidden/);
     assert.match(out, /id="photo-error"[^>]*role="alert"/);
     assert.match(out, /id="send-error"[^>]*role="alert"/);
     assert.match(out, /id="install-bar"[^>]*data-install-defer/);

@@ -127,7 +127,7 @@ export function homeMap(lang: Lang, recent: string): string {
     <button type="button" class="map-contrast" aria-pressed="false">${CONTRAST_ICON} ${t.contrast}</button>
   </div>
 </div>
-<p class="map-near-status sr-only" role="status"></p>
+<p class="map-near-status hint" role="status"></p>
 <div class="map-cols">
   <div class="map-col">
     <div class="map-box">

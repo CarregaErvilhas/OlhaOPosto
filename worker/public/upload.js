@@ -284,7 +284,7 @@ function init(form, M) {
       const thumb = thumbUrl
         ? el('img', { className: 'photo-thumb', src: thumbUrl, alt: '', width: 40, height: 40 })
         : el('span', { className: 'photo-thumb empty', 'aria-hidden': 'true' });
-      const nameNode = i === current
+      const nameNode = i === current || sentFiles.has(file)
         ? el('span', { className: 'photo-name' }, file.name)
         : (() => {
             const openBtn = el('button', { type: 'button', className: 'photo-name photo-open', disabled: busy }, file.name);
@@ -307,7 +307,7 @@ function init(form, M) {
   }
 
   async function openAt(index) {
-    if (busy || index < 0 || index >= queue.length || index === current) return;
+    if (busy || index < 0 || index >= queue.length || index === current || sentFiles.has(queue[index])) return;
     current = index;
     reset();
     showQueue();
@@ -421,6 +421,8 @@ function init(form, M) {
     sendProgress.hidden = true;
     photoStrip.hidden = true;
     nearActions.hidden = true;
+    nearMeButton.disabled = false;
+    detectButton.disabled = false;
     submitButton.hidden = false;
     sayPhoto('');
     base = null;
@@ -493,11 +495,13 @@ function init(form, M) {
 
   nearMeButton.addEventListener('click', () => {
     if (!navigator.geolocation) return say(stationIntro, M.locateFailed);
+    const mine = openRun;
     nearMeButton.disabled = true;
     say(stationIntro, M.locating);
     navigator.geolocation.getCurrentPosition(
       async (p) => {
         nearMeButton.disabled = false;
+        if (mine !== openRun) return;
         const lat = p.coords.latitude.toFixed(3);
         const lon = p.coords.longitude.toFixed(3);
         const ok = await listStations(
@@ -505,10 +509,11 @@ function init(form, M) {
           M.nearMeFound,
           M.noneNear,
         );
-        if (ok) nearActions.hidden = true;
+        if (mine === openRun && ok) nearActions.hidden = true;
       },
       () => {
         nearMeButton.disabled = false;
+        if (mine !== openRun) return;
         say(stationIntro, M.locateFailed);
       },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
@@ -831,6 +836,7 @@ function init(form, M) {
         zones[i].on = !zones[i].on;
         render();
         renderZones();
+        zoneList.children[i]?.querySelector('button')?.focus();
       });
       const del = el('button', { type: 'button', className: 'button danger-ghost compact' }, M.zoneDelete);
       del.setAttribute('aria-label', fill(M.zoneDeleteName, { n: i + 1 }));
@@ -838,7 +844,8 @@ function init(form, M) {
         zones.splice(i, 1);
         render();
         renderZones();
-        if (!zones.length) addButton.focus();
+        if (zones.length) zoneList.children[Math.min(i, zones.length - 1)]?.querySelector('button')?.focus();
+        else addButton.focus();
       });
       return el('li', { className: 'zone-chip' }, [toggle, del]);
     }));

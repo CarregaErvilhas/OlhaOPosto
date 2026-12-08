@@ -1031,6 +1031,8 @@ ul.uploads > .queue-item { list-style: none; }
 .map-filter button[aria-pressed="true"] { color: var(--text); background: var(--surface); border-color: var(--control); }
 .map-contrast, .map-near { display: inline-flex; align-items: center; gap: 8px; color: var(--text); background: var(--surface); border: 1px solid var(--control); }
 .map-near:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
+.map-near-status { margin: 0 0 10px; }
+.map-near-status:empty { display: none; }
 .map-contrast[aria-pressed="true"] { color: var(--surface); background: var(--text); border-color: var(--text); }
 @media (forced-colors: active) {
   .map-filter button[aria-pressed="true"], .map-contrast[aria-pressed="true"] { border: 3px solid Highlight; }

@@ -48,6 +48,8 @@ let sites = new Map();
 let trail = [];
 /** A search typed while the map was still loading. */
 let queued = null;
+/** Coordinates from «Perto de mim» waiting for the map to finish loading. */
+let pendingNear = null;
 // Counts what the side column was asked to show: a late answer says nothing.
 let asked = 0;
 const top = () => trail.at(-1) ?? null;
@@ -238,7 +240,13 @@ function draw({ maplibregl, bm, url }, list) {
     applyContrast();
     state(null);
     mapState = 'ready';
-    centre();
+    if (pendingNear) {
+      const target = pendingNear;
+      pendingNear = null;
+      map.jumpTo({ center: target, zoom: NEAR_ZOOM });
+    } else {
+      centre();
+    }
     const q = queued;
     queued = null;
     if (q !== null) search(q);
@@ -284,6 +292,7 @@ function centre() {
  * for the map when it is not there. `opener` gets the focus back. */
 export function showSite(id, { center = false, opener = null } = {}) {
   queued = null;
+  pendingNear = null;
   trail = openSite(trail, { kind: 'site', id, center, opener, within: null, at: null });
   if (center && (mapState === 'idle' || mapState === 'failed')) load();
   render();
@@ -636,9 +645,13 @@ if (nearButton && navigator.geolocation) {
           return;
         }
         if (nearStatus) nearStatus.textContent = '';
-        if (mapState === 'idle' || mapState === 'failed') load();
         if (map && mapState === 'ready') {
+          pendingNear = null;
           map.jumpTo({ center: [lon, lat], zoom: NEAR_ZOOM });
+          showMap();
+        } else {
+          pendingNear = [lon, lat];
+          if (mapState === 'idle' || mapState === 'failed') load();
           showMap();
         }
       },

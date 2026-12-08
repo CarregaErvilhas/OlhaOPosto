@@ -29,6 +29,7 @@ const T = {
     noScript: 'Esta página precisa de JavaScript: a foto é tratada no teu dispositivo, não no servidor.',
     stepPhoto: '1 · Foto',
     photoLabel: 'Escolher a foto',
+    photoProgress: 'Progresso da leitura da foto',
     photoHint: 'JPEG ou HEIC. Podes escolher várias, de uma vez ou aos poucos: tratas uma de cada vez, e o posto da anterior fica sugerido para a seguinte.',
     dropHint: 'Ou arrasta as fotos para aqui.',
     stepCategory: '2 · Categoria',
@@ -56,6 +57,7 @@ const T = {
     draw: 'Desenhar zona',
     add: 'Acrescentar zona',
     detect: 'Procurar caras',
+    detectProgress: 'Progresso da procura de caras',
     zoneListLabel: 'Zonas desfocadas',
     blurHint: 'As caras são procuradas automaticamente no teu dispositivo; confirma cada zona. As matrículas tens de as marcar tu. Toca numa zona ou usa a lista abaixo para ligar, desligar ou apagar. Com o teclado: as setas movem a zona, Shift e setas mudam o tamanho, Delete apaga-a.',
     stepSend: '5 · Enviar',
@@ -67,6 +69,7 @@ const T = {
     okLicense: `Tirei esta foto, aceito as <a href="${termsPath('pt')}" target="_blank" rel="noopener">condições de utilização</a> e publico-a sob CC BY-SA 4.0, com autorização para dados derivados em ODbL.`,
     prepare: 'Preparar a foto',
     send: 'Enviar a foto',
+    sendProgress: 'Progresso do envio da foto',
     next: 'Foto seguinte',
     another: 'Enviar outra foto →',
     // Read by upload.js; {name} is replaced there.
@@ -192,6 +195,7 @@ const T = {
     noScript: 'This page needs JavaScript: the photo is handled on your device, not on the server.',
     stepPhoto: '1 · Photo',
     photoLabel: 'Choose the photo',
+    photoProgress: 'Photo loading progress',
     photoHint: 'JPEG or HEIC. You can pick several, all at once or a few at a time: you handle one at a time, and the previous photo’s station is suggested for the next.',
     dropHint: 'Or drag your photos here.',
     stepCategory: '2 · Category',
@@ -219,6 +223,7 @@ const T = {
     draw: 'Draw an area',
     add: 'Add an area',
     detect: 'Look for faces',
+    detectProgress: 'Face detection progress',
     zoneListLabel: 'Blurred areas',
     blurHint: 'Faces are looked for automatically on your device; check every area. Number plates you have to mark yourself. Tap an area or use the list below to turn it on, off or delete it. With a keyboard: the arrow keys move the area, Shift and arrows resize it, Delete removes it.',
     stepSend: '5 · Send',
@@ -230,6 +235,7 @@ const T = {
     okLicense: `I took this photo, accept the <a href="${termsPath('en')}" target="_blank" rel="noopener">terms of use</a> and publish it under CC BY-SA 4.0, with permission for derived data under ODbL.`,
     prepare: 'Prepare the photo',
     send: 'Send the photo',
+    sendProgress: 'Photo upload progress',
     next: 'Next photo',
     another: 'Send another photo →',
     js: {
@@ -409,7 +415,7 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
   <p id="drop-note" class="status" role="status"></p>
   <p id="photo-queue" class="hint" hidden></p>
   <ul id="photo-list" class="photo-list" role="list" hidden></ul>
-  <progress id="photo-progress" class="upload-progress" hidden></progress>
+  <progress id="photo-progress" class="upload-progress" aria-label="${esc(t.photoProgress)}" hidden></progress>
   <p id="photo-status" class="status" role="status"></p>
   <p id="photo-error" class="status error" role="alert"></p>
 </section>
@@ -505,7 +511,7 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
     <button type="button" id="add-zone" class="button secondary">${t.add}</button>
     <button type="button" id="detect" class="button secondary">${t.detect}</button>
   </div>
-  <progress id="detect-progress" class="upload-progress" hidden></progress>
+  <progress id="detect-progress" class="upload-progress" aria-label="${esc(t.detectProgress)}" hidden></progress>
   <p id="detect-status" class="status" role="status"></p>
   <p id="zone-summary" class="status" role="status"></p>
   <ul id="zone-list" class="zone-list" role="list" aria-label="${esc(t.zoneListLabel)}" hidden></ul>
@@ -524,7 +530,7 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
   ${sending && sitekey ? `<div class="cf-turnstile" data-sitekey="${esc(sitekey)}" data-action="${TURNSTILE_ACTION}" data-language="${lang === 'pt' ? 'pt-pt' : 'en'}" data-size="flexible" data-appearance="interaction-only"></div>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ''}
   <button type="submit" id="submit-photo" class="button">${sending ? t.send : t.prepare}</button>
-  <progress id="send-progress" class="upload-progress" max="100" value="0" hidden></progress>
+  <progress id="send-progress" class="upload-progress" aria-label="${esc(t.sendProgress)}" max="100" value="0" hidden></progress>
   <p id="send-status" class="status" role="status"></p>
   <p id="send-error" class="status error" role="alert"></p>
   <div id="result" class="result-photo" hidden></div>

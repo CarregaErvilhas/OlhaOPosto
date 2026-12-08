@@ -38,6 +38,8 @@ const T = {
     searchLabel: 'Procurar outro posto',
     searchHint: 'Código do posto, localidade, morada ou operador.',
     searchButton: 'Procurar',
+    nearMe: 'Usar a minha localização',
+    nearMeNote: 'Pede o GPS ao browser, arredonda a cerca de 100 m e lista os postos num raio de 500 m, sem abrir o mapa.',
     mapOpen: 'Escolher no mapa',
     mapNote: 'O mapa carrega os mosaicos do OpenStreetMap, que recebe o teu endereço IP, como qualquer site que os mostre. Só abre se tocares no botão.',
     locate: 'Ir para a minha localização',
@@ -54,7 +56,8 @@ const T = {
     draw: 'Desenhar zona',
     add: 'Acrescentar zona',
     detect: 'Procurar caras',
-    blurHint: 'As caras são procuradas automaticamente no teu dispositivo; confirma cada zona. As matrículas tens de as marcar tu. Toca numa zona para a ligar ou desligar. Com o teclado: as setas movem a zona, Shift e setas mudam o tamanho, Delete apaga-a.',
+    zoneListLabel: 'Zonas desfocadas',
+    blurHint: 'As caras são procuradas automaticamente no teu dispositivo; confirma cada zona. As matrículas tens de as marcar tu. Toca numa zona ou usa a lista abaixo para ligar, desligar ou apagar. Com o teclado: as setas movem a zona, Shift e setas mudam o tamanho, Delete apaga-a.',
     stepSend: '5 · Enviar',
     checklist: 'Antes de enviar',
     check1: 'Sai da imagem todo o EXIF: GPS, data, câmara e número de série.',
@@ -82,6 +85,16 @@ const T = {
       removed: '{name} saiu da lista.',
       itemOpen: 'aberta',
       itemSent: 'enviada',
+      openPhoto: 'Abrir {name}',
+      gpsBadge: 'GPS detetado',
+      noGpsBadge: 'Sem GPS',
+      nearMeFound: 'Localização arredondada a cerca de 100 m. Postos num raio de 500 m:',
+      socketHasPhoto: 'Já tem foto',
+      socketNeedsPhoto: 'Falta foto',
+      zoneDelete: 'Apagar',
+      zoneDeleteName: 'Apagar zona {n}',
+      zonesShort: '{on}/{all} zonas',
+      zonesShortZero: 'Sem zonas',
       previous: 'Posto da foto anterior:',
       detecting: 'A procurar caras na foto…',
       detected: '{n} caras encontradas e desfocadas. Confirma se não falta nenhuma, e marca as matrículas.',
@@ -188,6 +201,8 @@ const T = {
     searchLabel: 'Find another station',
     searchHint: 'Station code, town, address or operator.',
     searchButton: 'Search',
+    nearMe: 'Use my location',
+    nearMeNote: 'Asks the browser for your GPS, rounds it to about 100 m and lists stations within 500 m, without opening the map.',
     mapOpen: 'Choose on the map',
     mapNote: 'The map loads its tiles from OpenStreetMap, which receives your IP address, like any site that shows them. It only opens if you tap the button.',
     locate: 'Go to my location',
@@ -204,7 +219,8 @@ const T = {
     draw: 'Draw an area',
     add: 'Add an area',
     detect: 'Look for faces',
-    blurHint: 'Faces are looked for automatically on your device; check every area. Number plates you have to mark yourself. Tap an area to turn it on or off. With a keyboard: the arrow keys move the area, Shift and arrows resize it, Delete removes it.',
+    zoneListLabel: 'Blurred areas',
+    blurHint: 'Faces are looked for automatically on your device; check every area. Number plates you have to mark yourself. Tap an area or use the list below to turn it on, off or delete it. With a keyboard: the arrow keys move the area, Shift and arrows resize it, Delete removes it.',
     stepSend: '5 · Send',
     checklist: 'Before sending',
     check1: 'All EXIF leaves the image: GPS, date, camera and serial number.',
@@ -231,6 +247,16 @@ const T = {
       removed: '{name} was removed from the list.',
       itemOpen: 'open',
       itemSent: 'sent',
+      openPhoto: 'Open {name}',
+      gpsBadge: 'GPS found',
+      noGpsBadge: 'No GPS',
+      nearMeFound: 'Location rounded to about 100 m. Stations within 500 m:',
+      socketHasPhoto: 'Has photo',
+      socketNeedsPhoto: 'Needs photo',
+      zoneDelete: 'Delete',
+      zoneDeleteName: 'Delete area {n}',
+      zonesShort: '{on}/{all} areas',
+      zonesShortZero: 'No areas',
       previous: 'Station of the previous photo:',
       detecting: 'Looking for faces in the photo…',
       detected: '{n} faces found and blurred. Check that none is missing, and mark the number plates.',
@@ -361,7 +387,7 @@ function categoryCards(lang: Lang): string {
   return MOVABLE.map((c) => {
     const info = CATEGORY[c];
     return `<label class="choice cat-card"${c === 'local' ? ' hidden' : ''}><input type="radio" name="category" value="${c}" required>` +
-      `${categoryIcon(c, info.colour)}<span class="choice-text"><strong>${info.name[lang]}</strong><span class="meta">${info.hint[lang]}</span></span></label>`;
+      `${categoryIcon(c)}<span class="choice-text"><strong>${info.name[lang]}</strong><span class="meta">${info.hint[lang]}</span></span></label>`;
   }).join('\n    ');
 }
 
@@ -383,8 +409,20 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
   <p id="drop-note" class="status" role="status"></p>
   <p id="photo-queue" class="hint" hidden></p>
   <ul id="photo-list" class="photo-list" role="list" hidden></ul>
+  <progress id="photo-progress" class="upload-progress" hidden></progress>
   <p id="photo-status" class="status" role="status"></p>
+  <p id="photo-error" class="status error" role="alert"></p>
 </section>
+<div id="photo-strip" class="photo-strip" hidden>
+  <img id="strip-thumb" class="photo-thumb" src="" alt="" width="48" height="48">
+  <div class="photo-strip-info">
+    <strong id="strip-name"></strong>
+    <div class="photo-strip-meta">
+      <span id="strip-gps" class="chip"></span>
+      <span id="strip-zones" class="chip"></span>
+    </div>
+  </div>
+</div>
 <section class="card" id="step-category" aria-labelledby="h-category" hidden>
   <h2 id="h-category">${t.stepCategory}</h2>
   <fieldset id="categories">
@@ -403,6 +441,10 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
     <p class="hint">${t.js.localNote}</p>
   </div>
   <p id="station-intro" class="hint" role="status"></p>
+  <div id="near-actions" class="near-actions" hidden>
+    <button type="button" id="near-me" class="button secondary">${t.nearMe}</button>
+    <p class="hint">${t.nearMeNote}</p>
+  </div>
   <fieldset id="stations" hidden>
     <legend id="stations-legend">${t.stationsLegend}</legend>
     <div class="choices" id="station-list"></div>
@@ -463,8 +505,10 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
     <button type="button" id="add-zone" class="button secondary">${t.add}</button>
     <button type="button" id="detect" class="button secondary">${t.detect}</button>
   </div>
+  <progress id="detect-progress" class="upload-progress" hidden></progress>
   <p id="detect-status" class="status" role="status"></p>
   <p id="zone-summary" class="status" role="status"></p>
+  <ul id="zone-list" class="zone-list" role="list" aria-label="${esc(t.zoneListLabel)}" hidden></ul>
   <p class="hint">${t.blurHint}</p>
 </section>
 <section class="card" id="step-send" aria-labelledby="h-send" hidden>
@@ -479,8 +523,10 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
   <p class="check"><input type="checkbox" id="ok-license" name="ok_license" required> <label for="ok-license">${t.okLicense}</label></p>
   ${sending && sitekey ? `<div class="cf-turnstile" data-sitekey="${esc(sitekey)}" data-action="${TURNSTILE_ACTION}" data-language="${lang === 'pt' ? 'pt-pt' : 'en'}" data-size="flexible" data-appearance="interaction-only"></div>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ''}
-  <button type="submit" class="button">${sending ? t.send : t.prepare}</button>
+  <button type="submit" id="submit-photo" class="button">${sending ? t.send : t.prepare}</button>
+  <progress id="send-progress" class="upload-progress" max="100" value="0" hidden></progress>
   <p id="send-status" class="status" role="status"></p>
+  <p id="send-error" class="status error" role="alert"></p>
   <div id="result" class="result-photo" hidden></div>
   <p class="zone-tools"><button type="button" id="next-photo" class="button" hidden>${t.next}</button>
   <button type="button" id="skip-photo" class="button secondary" hidden>${t.js.skip}</button></p>

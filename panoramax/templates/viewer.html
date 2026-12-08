@@ -3,9 +3,10 @@
 <head>
 	<meta charset="utf-8" />
 	<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+	<meta name="color-scheme" content="light dark" />
 	<link rel="shortcut icon" href="/favicon.ico" />
 	<link rel="icon" type="image/svg+xml" href="/static/img/panoramax_favicon.svg" />
-	<title>Panoramax</title>
+	<title>Panoramax · olh'o'posto</title>
 	{#- geovisio's templates/viewer.html (copy in viewer.upstream.html), with our
 	    changes: the web viewer is pinned to the version in viewer/package.json
 	    instead of @~4, loaded from the v5 bundle path (v4's build/index.js is
@@ -13,9 +14,122 @@
 	    below. See panoramax/map_override.py. #}
 	<script src="https://cdn.jsdelivr.net/npm/@panoramax/web-viewer@{{ viewer_version }}/build/cjs/index.js" integrity="sha384-ZUWVzjTnvCnNzvYa1pFt/1KEP7LAAQjDtBehdIS0LUIL/iT4pCZGdxeqVV9lQVi5" crossorigin="anonymous"></script>
 	<style>
+		:root {
+			--oop-bg: #FFFFFF;
+			--oop-line: #DCE1E7;
+			--oop-text: #151B22;
+			--oop-muted: #5A6370;
+			--oop-accent: #2C4A6B;
+			--oop-on-accent: #FFFFFF;
+			--oop-brand: #F2B33D;
+			--oop-brand-border: #9A6309;
+			--oop-bar-h: 44px;
+		}
+		@media (prefers-color-scheme: dark) {
+			:root {
+				--oop-bg: #161B23;
+				--oop-line: #262D37;
+				--oop-text: #E6E9EE;
+				--oop-muted: #98A0AB;
+				--oop-accent: #93AAD6;
+				--oop-on-accent: #0F131A;
+				--oop-brand-border: #F2B33D;
+			}
+		}
+		html, body {
+			margin: 0;
+			height: 100%;
+			font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+		}
+		[hidden] { display: none !important; }
+		.oop-bar {
+			position: fixed;
+			top: 0;
+			left: 0;
+			right: 0;
+			z-index: 20;
+			height: var(--oop-bar-h);
+			box-sizing: border-box;
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 8px;
+			padding: 0 12px;
+			background: var(--oop-bg);
+			color: var(--oop-text);
+			border-bottom: 1px solid var(--oop-line);
+			font-size: 14px;
+		}
+		.oop-bar-id {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			min-width: 0;
+			overflow: hidden;
+		}
+		.oop-brand {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			font-weight: 700;
+			color: var(--oop-text);
+			text-decoration: none;
+			white-space: nowrap;
+		}
+		.oop-brand::before {
+			content: "";
+			width: 10px;
+			height: 10px;
+			border-radius: 50%;
+			background: var(--oop-brand);
+			border: 1px solid var(--oop-brand-border);
+			flex: none;
+		}
+		.oop-sep { color: var(--oop-muted); }
+		.oop-ctx {
+			color: var(--oop-muted);
+			font-weight: 500;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.oop-actions {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			flex: none;
+		}
+		.oop-back, .oop-upload {
+			display: inline-flex;
+			align-items: center;
+			min-height: 32px;
+			padding: 0 10px;
+			border-radius: 8px;
+			font-size: 13px;
+			font-weight: 600;
+			text-decoration: none;
+			white-space: nowrap;
+		}
+		.oop-back {
+			color: var(--oop-accent);
+			border: 1px solid var(--oop-line);
+		}
+		.oop-back:hover { border-color: var(--oop-accent); }
+		.oop-upload {
+			background: var(--oop-brand);
+			color: #151B22;
+			border: 1px solid var(--oop-brand-border);
+		}
+		.oop-bar a:focus-visible {
+			outline: 3px solid var(--oop-accent);
+			outline-offset: 2px;
+		}
+		@media (max-width: 480px) {
+			.oop-sep, .oop-ctx { display: none; }
+		}
 		#viewer {
 			position: absolute;
-			top: 0;
+			top: var(--oop-bar-h);
 			bottom: 0;
 			left: 0;
 			right: 0;
@@ -28,6 +142,17 @@
 	</style>
 </head>
 <body>
+	<header class="oop-bar" id="oop-bar">
+		<div class="oop-bar-id">
+			<a class="oop-brand" id="oop-home" href="https://olhaoposto.ocarroeletrico.com/">olh'o'posto</a>
+			<span class="oop-sep" aria-hidden="true">·</span>
+			<span class="oop-ctx" id="oop-ctx">Panoramax</span>
+		</div>
+		<nav class="oop-actions" aria-label="olh'o'posto">
+			<a class="oop-back" id="oop-back" href="https://olhaoposto.ocarroeletrico.com/" hidden></a>
+			<a class="oop-upload" id="oop-upload" href="https://olhaoposto.ocarroeletrico.com/enviar">Enviar foto</a>
+		</nav>
+	</header>
 	{#- Closed explicitly: upstream's `/>` does not close a custom element in
 	    HTML, and the script below would end up inside the viewer. #}
 	{#- v5 shows the public metacatalog by default; keep only our API. #}
@@ -104,7 +229,8 @@
 				}
 				viewer._showReportForm = function () {
 					var meta = this.psv && this.psv.getPictureMetadata();
-					var pt = /^pt\b/i.test(navigator.language || "");
+					var lp = new URLSearchParams(location.search).get("lang");
+					var pt = lp ? /^pt\b/i.test(lp) : /^pt\b/i.test(navigator.language || "");
 					var url = FORM + (pt ? "/report" : "/en/report") +
 						(meta && meta.id ? "?alvo=" + encodeURIComponent(meta.id) : "");
 					state.last = url;
@@ -132,8 +258,35 @@
 			var state = { hooked: false, site: null, links: [] };
 			window.oopLinks = state;
 			var viewer = document.getElementById("viewer");
-			var pt = /^pt\b/i.test(navigator.language || "");
+			var langParam = new URLSearchParams(location.search).get("lang");
+			var pt = langParam ? /^pt\b/i.test(langParam) : /^pt\b/i.test(navigator.language || "");
+			var barHome = document.getElementById("oop-home");
+			var barCtx = document.getElementById("oop-ctx");
+			var barBack = document.getElementById("oop-back");
+			var barUpload = document.getElementById("oop-upload");
+			if (barHome) barHome.href = OOP + (pt ? "/" : "/en/");
+			if (barUpload) {
+				barUpload.href = OOP + (pt ? "/enviar" : "/en/upload");
+				barUpload.textContent = pt ? "Enviar foto" : "Upload photo";
+			}
 			var box, oopBtn, postosBtn, seq = 0;
+
+			function syncBar(siteId) {
+				if (barCtx) barCtx.textContent = siteId ? "Panoramax · " + siteId : "Panoramax";
+				if (barBack) {
+					if (siteId) {
+						barBack.href = OOP + (pt ? "/postos/" : "/en/stations/") + encodeURIComponent(siteId);
+						barBack.textContent = pt ? "← Voltar ao posto" : "← Back to station";
+						barBack.hidden = false;
+					} else {
+						barBack.hidden = true;
+					}
+				}
+				if (barUpload) {
+					barUpload.href = OOP + (pt ? "/enviar" : "/en/upload") +
+						(siteId ? "?posto=" + encodeURIComponent(siteId) : "");
+				}
+			}
 
 			function button(label, title) {
 				var b = document.createElement("pnx-link-button");
@@ -168,6 +321,7 @@
 				state.site = site;
 				oopBtn.href = site ? OOP + (pt ? "/postos/" : "/en/stations/") + encodeURIComponent(site) : "";
 				postosBtn.href = "";
+				syncBar(site);
 				show();
 				if (!site) return Promise.resolve(state.links);
 				return fetch(OOP + "/api/v1/stations/" + encodeURIComponent(site))
@@ -178,6 +332,7 @@
 						if (s && s.id) {
 							// Merged or renamed stations answer with their current id.
 							oopBtn.href = OOP + (pt ? "/postos/" : "/en/stations/") + encodeURIComponent(s.id);
+							syncBar(s.id);
 						}
 						if (s && s.status === "active" && s.code && s.lifecycle !== "construction") {
 							postosBtn.href = POSTOS + "/?posto=" + encodeURIComponent(s.code);

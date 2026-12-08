@@ -229,7 +229,7 @@ test('stationPage: see also links to the NAP dashboard, and to Panoramax once th
     'EZC-AMD-00051': { credit: 'Ana', panoramax_id: '0f0e-"x"' },
   });
   assert.ok(withPhoto.includes(
-    'href="https://panoramax.ocarroeletrico.com/viewer?focus=map&amp;map=19/38.78791/-9.226767&amp;pic=0f0e-%22x%22"'));
+    'href="https://panoramax.ocarroeletrico.com/viewer?focus=map&amp;map=19/38.78791/-9.226767&amp;pic=0f0e-%22x%22&amp;lang=en"'));
   // Gone from the NAP: the dashboard has nothing to show, and no photo means no card at all.
   const gone = stationPage('pt', station({ status: 'missing_from_nap' }), []);
   assert.ok(!gone.includes('postos.ocarroeletrico.com/?posto='));

@@ -358,7 +358,7 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
       ? `<li><a target="_blank" rel="noopener" href="${NAP_DASHBOARD}/?q=${encodeURIComponent(l.name ?? first.code ?? '')}">${t.alsoNap}</a></li>`
       : '',
     f.main?.panoramax_id
-      ? `<li><a target="_blank" rel="noopener" href="${PANORAMAX_URL}/viewer?focus=map&amp;map=19/${l.lat}/${l.lon}&amp;pic=${encodeURIComponent(f.main.panoramax_id)}">${t.alsoPano}</a></li>`
+      ? `<li><a target="_blank" rel="noopener" href="${PANORAMAX_URL}/viewer?focus=map&amp;map=19/${l.lat}/${l.lon}&amp;pic=${encodeURIComponent(f.main.panoramax_id)}&amp;lang=${lang}">${t.alsoPano}</a></li>`
       : '',
   ].filter(Boolean);
   // The overview (static link), the other photos, and a way to send one.

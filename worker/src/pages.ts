@@ -868,7 +868,7 @@ export function stationPage(
       ? `<li><a target="_blank" rel="noopener" href="${NAP_DASHBOARD}/?posto=${encodeURIComponent(s.code)}">${t.alsoNap}</a></li>`
       : '',
     main?.panoramax_id
-      ? `<li><a target="_blank" rel="noopener" href="${PANORAMAX_URL}/viewer?focus=map&amp;map=19/${s.lat}/${s.lon}&amp;pic=${encodeURIComponent(main.panoramax_id)}">${t.alsoPano}</a></li>`
+      ? `<li><a target="_blank" rel="noopener" href="${PANORAMAX_URL}/viewer?focus=map&amp;map=19/${s.lat}/${s.lon}&amp;pic=${encodeURIComponent(main.panoramax_id)}&amp;lang=${lang}">${t.alsoPano}</a></li>`
       : '',
   ].filter(Boolean);
   // No photo of the station or its sockets yet, but its location has a main photo: its

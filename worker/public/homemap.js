@@ -578,7 +578,7 @@ function stationParts(s) {
     cta(upload('posto', s.id), n.photos ? t.sendMore : t.sendFirst),
     h('div', { class: 'panel-links' },
       h('a', { href: base }, t.viewStation),
-      n.panoramax ? h('a', { href: n.panoramax, target: '_blank', rel: 'noopener' }, t.viewPano) : null),
+      n.panoramax ? h('a', { href: `${n.panoramax}&lang=${cfg.lang}`, target: '_blank', rel: 'noopener' }, t.viewPano) : null),
   ];
 }
 

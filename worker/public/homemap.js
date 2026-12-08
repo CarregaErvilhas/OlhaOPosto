@@ -50,6 +50,8 @@ let trail = [];
 let queued = null;
 /** Coordinates from «Perto de mim» waiting for the map to finish loading. */
 let pendingNear = null;
+/** Increments on each map navigation intent so stale geolocation results are ignored. */
+let navGen = 0;
 // Counts what the side column was asked to show: a late answer says nothing.
 let asked = 0;
 const top = () => trail.at(-1) ?? null;
@@ -243,6 +245,8 @@ function draw({ maplibregl, bm, url }, list) {
     if (pendingNear) {
       const target = pendingNear;
       pendingNear = null;
+      const open = openedSite();
+      if (open) open.center = false;
       map.jumpTo({ center: target, zoom: NEAR_ZOOM });
     } else {
       centre();
@@ -293,6 +297,7 @@ function centre() {
 export function showSite(id, { center = false, opener = null } = {}) {
   queued = null;
   pendingNear = null;
+  navGen++;
   trail = openSite(trail, { kind: 'site', id, center, opener, within: null, at: null });
   if (center && (mapState === 'idle' || mapState === 'failed')) load();
   render();
@@ -418,6 +423,8 @@ function listStations(q, rows) {
 /** The home page search on the map: coordinates, then our stations, a
  * socket's code, and only then a place of that name (Nominatim). */
 async function search(input) {
+  pendingNear = null;
+  navGen++;
   const read = readQuery(input);
   const note = (text) => outcome({ kind: 'note', q: input, text });
   if (read.kind === 'coords') {
@@ -633,11 +640,13 @@ contrastButton.addEventListener('click', () => {
 if (nearButton && navigator.geolocation) {
   nearButton.hidden = false;
   nearButton.addEventListener('click', () => {
+    const gen = ++navGen;
     nearButton.disabled = true;
     if (nearStatus) nearStatus.textContent = t.locating;
     navigator.geolocation.getCurrentPosition(
       (p) => {
         nearButton.disabled = false;
+        if (gen !== navGen) return;
         const { latitude: lat, longitude: lon } = p.coords;
         const [[minLon, minLat], [maxLon, maxLat]] = LIMITS;
         if (lat < minLat || lat > maxLat || lon < minLon || lon > maxLon) {
@@ -645,6 +654,10 @@ if (nearButton && navigator.geolocation) {
           return;
         }
         if (nearStatus) nearStatus.textContent = '';
+        queued = null;
+        const open = openedSite();
+        if (open) open.center = false;
+        if (top()?.busy) asked++;
         if (map && mapState === 'ready') {
           pendingNear = null;
           map.jumpTo({ center: [lon, lat], zoom: NEAR_ZOOM });
@@ -657,6 +670,7 @@ if (nearButton && navigator.geolocation) {
       },
       () => {
         nearButton.disabled = false;
+        if (gen !== navGen) return;
         if (nearStatus) nearStatus.textContent = t.locateFailed;
       },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },

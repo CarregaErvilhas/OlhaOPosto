@@ -262,12 +262,23 @@ function init(form, M) {
     if (hasFiles(e)) e.preventDefault();
   });
 
+  function nextUnsentIndex() {
+    for (let i = Math.max(0, current + 1); i < queue.length; i++) {
+      if (!sentFiles.has(queue[i])) return i;
+    }
+    for (let i = 0; i < Math.min(current, queue.length); i++) {
+      if (!sentFiles.has(queue[i])) return i;
+    }
+    return -1;
+  }
+
   function showQueue() {
     queueEl.hidden = queue.length < 2;
-    say(queueEl, current < queue.length ? fill(M.queue, { n: current + 1, all: queue.length }) : M.queueDone);
-    const more = current + 1 < queue.length;
+    const more = nextUnsentIndex() >= 0;
+    const done = current >= queue.length || (sent && !more);
+    say(queueEl, done ? M.queueDone : fill(M.queue, { n: current + 1, all: queue.length }));
     nextButton.hidden = !(sent && more);
-    // Leaving the page drops the queue: only once no photo is left after this one.
+    // Leaving the page drops the queue: only once no unsent photo is left.
     anotherEl.hidden = !(sent && !more);
     skipButton.hidden = !(more && !sent);
     // Moving on mid-send would mark the wrong photo as sent.
@@ -337,13 +348,17 @@ function init(form, M) {
   skipButton.addEventListener('click', openNext);
 
   async function openNext() {
-    current++;
-    reset();
-    showQueue();
-    if (current >= queue.length) {
+    const nextIdx = nextUnsentIndex();
+    if (nextIdx < 0) {
+      current = queue.length;
+      reset();
+      showQueue();
       if (queue.length > 1) photo.focus();
       return;
     }
+    current = nextIdx;
+    reset();
+    showQueue();
     await openPhoto(queue[current]);
   }
 
@@ -496,12 +511,13 @@ function init(form, M) {
   nearMeButton.addEventListener('click', () => {
     if (!navigator.geolocation) return say(stationIntro, M.locateFailed);
     const mine = openRun;
+    const myLookup = lookup;
     nearMeButton.disabled = true;
     say(stationIntro, M.locating);
     navigator.geolocation.getCurrentPosition(
       async (p) => {
         nearMeButton.disabled = false;
-        if (mine !== openRun) return;
+        if (mine !== openRun || myLookup !== lookup) return;
         const lat = p.coords.latitude.toFixed(3);
         const lon = p.coords.longitude.toFixed(3);
         const ok = await listStations(
@@ -513,7 +529,7 @@ function init(form, M) {
       },
       () => {
         nearMeButton.disabled = false;
-        if (mine !== openRun) return;
+        if (mine !== openRun || myLookup !== lookup) return;
         say(stationIntro, M.locateFailed);
       },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },

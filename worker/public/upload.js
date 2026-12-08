@@ -432,6 +432,13 @@ function init(form, M) {
     if (!detected && !navigator.connection?.saveData) detect();
   }
 
+  // «No people» holds for what was on screen when ticked: anything that
+  // uncovers part of the photo asks for it again.
+  function unconfirm() {
+    const privacy = $('ok-privacy');
+    if (privacy) privacy.checked = false;
+  }
+
   function reset() {
     openRun++;
     sent = false;
@@ -447,6 +454,8 @@ function init(form, M) {
     sayPhoto('');
     base = null;
     meta = null;
+    // «No people» is said about one photo: never carried to the next.
+    unconfirm();
     if (openFile) edits.set(openFile, { zones, detected });
     openFile = null;
     detected = false;
@@ -519,6 +528,9 @@ function init(form, M) {
   nearMeButton.addEventListener('click', () => {
     if (!navigator.geolocation) return say(stationIntro, M.locateFailed);
     const mine = openRun;
+    // Newer than a search still under way; a station still loading is asked again.
+    if (station && !stationReady) pickStation(station);
+    else lookup++;
     const myLookup = lookup;
     nearMeButton.disabled = true;
     say(stationIntro, M.locating);
@@ -533,7 +545,7 @@ function init(form, M) {
           M.nearMeFound,
           M.noneNear,
         );
-        if (mine === openRun && ok) nearActions.hidden = true;
+        if (mine === openRun && ok === true) nearActions.hidden = true;
       },
       () => {
         nearMeButton.disabled = false;
@@ -600,10 +612,11 @@ function init(form, M) {
       body = await api(path);
     } catch {
       if (mine === lookup) say(stationIntro, M.failed);
-      return mine !== lookup;
+      return mine !== lookup && 'superseded';
     }
-    // A newer lookup took over: nothing left to do here.
-    if (mine !== lookup) return true;
+    // A newer lookup took over: nothing left to do here. Truthy, so callers
+    // start no fallback of their own.
+    if (mine !== lookup) return 'superseded';
     const found = one ? (body?.id ? [body] : []) : (body?.results ?? []);
     if (one && found.length === 0) return false;
     const rows = found.map((s) => ({
@@ -858,6 +871,7 @@ function init(form, M) {
       toggle.setAttribute('aria-pressed', String(z.on));
       toggle.addEventListener('click', () => {
         zones[i].on = !zones[i].on;
+        if (!zones[i].on) unconfirm();
         render();
         renderZones();
         zoneList.children[i]?.querySelector('button')?.focus();
@@ -865,6 +879,7 @@ function init(form, M) {
       const del = el('button', { type: 'button', className: 'button danger-ghost compact' }, M.zoneDelete);
       del.setAttribute('aria-label', fill(M.zoneDeleteName, { n: i + 1 }));
       del.addEventListener('click', () => {
+        if (zones[i].on) unconfirm();
         zones.splice(i, 1);
         render();
         renderZones();
@@ -884,6 +899,7 @@ function init(form, M) {
     if (!b || drawing) return;
     const i = Number(b.dataset.i);
     zones[i].on = !zones[i].on;
+    if (!zones[i].on) unconfirm();
     render();
     renderZones(i);
   });
@@ -895,6 +911,7 @@ function init(form, M) {
     const z = zones[i];
     if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
+      if (z.on) unconfirm();
       zones.splice(i, 1);
       render();
       renderZones(zones.length ? i : -1);
@@ -905,6 +922,7 @@ function init(form, M) {
     const dy = { ArrowUp: -STEP, ArrowDown: STEP }[e.key] ?? 0;
     if (!dx && !dy) return;
     e.preventDefault();
+    if (z.on) unconfirm();
     if (e.shiftKey) {
       z.w = clamp(z.w + dx, MIN_ZONE, 1 - z.x);
       z.h = clamp(z.h + dy, MIN_ZONE, 1 - z.y);
@@ -1010,6 +1028,16 @@ function init(form, M) {
       }
       return;
     }
+    // A lookup finishing while the sizes encode must not change where it goes.
+    const asked = {
+      station,
+      target,
+      kind,
+      location: category === 'local' ? stationLocation.id : null,
+      part: category === 'local' ? partValue() : null,
+      license: $('ok-license')?.checked ?? false,
+      no_people: $('ok-privacy')?.checked ?? false,
+    };
     const button = e.submitter ?? submitButton;
     if (button) button.disabled = true;
     busy = true;
@@ -1020,10 +1048,15 @@ function init(form, M) {
     saySend(M.preparing);
     try {
       render();
+      // One copy for every size: the zones stay editable while it encodes.
+      const shot = document.createElement('canvas');
+      shot.width = preview.width;
+      shot.height = preview.height;
+      shot.getContext('2d').drawImage(preview, 0, 0);
       const out = [];
       for (let i = 0; i < SIZES.length; i++) {
         const px = SIZES[i];
-        const c = scaled(preview, px);
+        const c = scaled(shot, px);
         // Canvas output carries no EXIF; strip anyway, then check, so a
         // browser that adds a segment never gets one past this point.
         const clean = stripMetadata(new Uint8Array(await (await toBlob(c)).arrayBuffer()));
@@ -1032,9 +1065,9 @@ function init(form, M) {
         sendProgress.value = 25 + (i + 1) * 20;
       }
       if (M.canSend) {
-        await send(out);
+        await send(out, asked);
       } else {
-        showResult(out, true);
+        showResult(out, asked.target);
         saySend(M.ready);
       }
     } catch (err) {
@@ -1049,23 +1082,17 @@ function init(form, M) {
     }
   });
 
-  async function send(out) {
+  async function send(out, asked) {
     sendProgress.removeAttribute('value');
     saySend(M.sending);
     const body = new FormData();
     out.forEach((o, i) => body.append(['full', 'main', 'thumb'][i], o.blob, `${o.px}.jpg`));
     // In the body, never the URL: the Worker logs keep URLs.
     body.append('meta', JSON.stringify({
-      station,
-      target,
-      kind,
-      location: category === 'local' ? stationLocation.id : null,
-      part: category === 'local' ? partValue() : null,
+      ...asked,
       taken_at: meta?.takenAt ?? null,
       exif_lat: meta?.lat ?? null,
       exif_lon: meta?.lon ?? null,
-      license: $('ok-license').checked,
-      no_people: $('ok-privacy').checked,
     }));
     // Turnstile puts its token in a hidden input inside the form. Tokens are
     // single use, so the widget is reset after every attempt.
@@ -1083,8 +1110,8 @@ function init(form, M) {
     if (r.ok) {
       sent = true;
       sentFiles.add(queue[current]);
-      if (stationPos && stationPos.id === station) lastStation = stationPos;
-      showResult(out, false);
+      if (stationPos && stationPos.id === asked.station) lastStation = stationPos;
+      showResult(out);
       const body = await r.json().catch(() => ({}));
       saySend(body.status === 'published' ? M.sentPublished : M.sent);
       return;
@@ -1093,6 +1120,7 @@ function init(form, M) {
     saySendError(M.errors[code] ?? M.errors.other);
   }
 
+  /** `download`: the name for saving the file, while sending is off. */
   function showResult(out, download) {
     const url = (b) => { const u = URL.createObjectURL(b); urls.push(u); return u; };
     const small = out[out.length - 1];
@@ -1101,7 +1129,7 @@ function init(form, M) {
       el('li', {}, fill(M.size, { px: o.px, w: o.w, h: o.h, kb: metres.format(o.blob.size / 1024) }))));
     result.replaceChildren(img, list);
     if (download) {
-      result.append(el('p', {}, [el('a', { href: url(out[0].blob), download: `${target}.jpg` }, M.download)]));
+      result.append(el('p', {}, [el('a', { href: url(out[0].blob), download: `${download}.jpg` }, M.download)]));
     }
     result.hidden = false;
   }

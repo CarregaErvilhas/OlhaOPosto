@@ -168,6 +168,8 @@ const T = {
     osmView: 'Ver no OpenStreetMap',
     osmNone: 'Ainda não está ligado a um elemento do OpenStreetMap.',
     osmMap: 'Ver o sítio no mapa',
+    gmapsTitle: 'No Google Maps',
+    gmapsView: 'Ver no Google Maps',
     osmAddTitle: 'Acrescentar a foto principal ao OSM',
     osmAddIntro: 'Copia a etiqueta e cola-a no elemento do posto, no editor. À mão: não há bots nem edições automáticas.',
     osmAddPlaceNote: 'O posto ainda não está ligado a um elemento: procura-o no mapa ou cria-o.',
@@ -377,6 +379,8 @@ const T = {
     osmView: 'View on OpenStreetMap',
     osmNone: 'Not linked to an OpenStreetMap element yet.',
     osmMap: 'Show on map',
+    gmapsTitle: 'On Google Maps',
+    gmapsView: 'View on Google Maps',
     osmAddTitle: 'Add the main photo to OSM',
     osmAddIntro: 'Copy the tag and paste it on the station’s element in the editor. By hand: no bots and no automatic edits.',
     osmAddPlaceNote: 'The station is not linked to an element yet: find it on the map or create it.',
@@ -855,6 +859,13 @@ export function stationPage(
         <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/${esc(s.osm_ref)}">${t.osmView}</a>`
     : `<p>${t.osmNone}</p>
         <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${s.lat}&amp;mlon=${s.lon}#map=19/${s.lat}/${s.lon}">${t.osmMap}</a>`;
+  const gmaps = Number.isFinite(s.lat) && Number.isFinite(s.lon)
+    ? `<section class="card" id="gmaps">
+      <h2>${t.gmapsTitle}</h2>
+      <a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&amp;query=${s.lat},${s.lon}">${t.gmapsView}</a>
+    </section>
+    `
+    : '';
   // Only the current main photo goes to OSM (Docs/plan.md, *OSM*): its tag and
   // the iD editor, by hand.
   const edit = osmEditUrl({ evse_compact: null, osm_ref: s.osm_ref, lat: s.lat, lon: s.lon });
@@ -949,7 +960,7 @@ ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t
       <h2>${t.osmTitle}</h2>
       ${osm}${osmAdd}
     </section>
-    ${also.length ? `<section class="card">
+    ${gmaps}${also.length ? `<section class="card">
       <h2>${t.alsoTitle}</h2>
       <ul class="also" role="list">
         ${also.join('\n        ')}

@@ -310,3 +310,13 @@ test('layout: skip link, distinct header/footer nav landmarks, and light/dark th
   assert.match(en, /<nav class="site-nav" aria-label="Main navigation">/);
   assert.match(en, /<nav class="footer-nav" aria-label="Footer">/);
 });
+
+test('stationPage: sockets appear before static links, main photo has LCP hints, and lightbox dialog is present', () => {
+  const page = stationPage('pt', station(), [point()], {
+    'EZC-AMD-00051': { credit: 'Ana', photo_id: 'ph1' },
+  });
+  assert.ok(page.indexOf('<h2>Tomadas</h2>') < page.indexOf('<h2>Links estáticos</h2>'));
+  assert.match(page, /<img src="https:\/\/pictures\.ocarroeletrico\.com\/EZC-AMD-00051\.jpg\?v=ph1"[^>]*width="1024" height="768" fetchpriority="high"/);
+  assert.match(page, /<dialog class="lightbox-dlg" id="photo-lightbox" closedby="any"/);
+  assert.match(page, /data-lb-src="https:\/\/pictures\.ocarroeletrico\.com\/EZC-AMD-00051\.jpg\?v=ph1"/);
+});

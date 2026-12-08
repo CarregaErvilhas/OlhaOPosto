@@ -1017,26 +1017,36 @@ ul.uploads > .queue-item { list-style: none; }
   .map-side {
     flex: 1 1 20rem; min-width: 0; max-width: 100%; padding: 16px 20px;
     background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    container: sidepanel / inline-size;
   }
 }
 @media (scripting: enabled) and (min-width: 960px) { .map-side { max-width: 25rem; } }
 .map-head h2 { margin: 0; font-size: 1.5rem; }
 .map-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .map-filter { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: var(--chip); border-radius: 12px; }
-.map-filter button, .map-contrast, .panel-back {
+.map-filter button, .map-contrast, .map-near, .panel-back {
   min-height: 44px; padding: 0 14px; font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer; border-radius: 8px;
 }
 .map-filter button { color: var(--text-2); background: transparent; border: 1px solid transparent; }
 .map-filter button[aria-pressed="true"] { color: var(--text); background: var(--surface); border-color: var(--control); }
-.map-contrast { display: inline-flex; align-items: center; gap: 8px; color: var(--text); background: var(--surface); border: 1px solid var(--control); }
+.map-contrast, .map-near { display: inline-flex; align-items: center; gap: 8px; color: var(--text); background: var(--surface); border: 1px solid var(--control); }
+.map-near:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
 .map-contrast[aria-pressed="true"] { color: var(--surface); background: var(--text); border-color: var(--text); }
 @media (forced-colors: active) {
   .map-filter button[aria-pressed="true"], .map-contrast[aria-pressed="true"] { border: 3px solid Highlight; }
 }
 .map-box {
-  position: relative; height: clamp(22rem, 70svh, 37.5rem); overflow: hidden;
+  position: relative; height: clamp(19rem, 52dvh, 36rem); overflow: hidden;
   background: var(--empty); border: 1px solid var(--line-strong); border-radius: 12px;
 }
+.map-peek {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+  padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--accent);
+}
+.map-peek-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.map-peek-info strong { font-size: 0.9375rem; overflow-wrap: anywhere; }
+.map-peek-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (min-width: 960px) { .map-peek { display: none; } }
 /* Two classes: MapLibre's .maplibregl-map would make the container relative,
    with no height. */
 .map-box .map-canvas { position: absolute; inset: 0; }
@@ -1095,3 +1105,38 @@ ul.uploads > .queue-item { list-style: none; }
 }
 .map-result:hover { background: var(--accent-soft); }
 .map-result .mono { font-size: 0.8125rem; }
+@container sidepanel (max-width: 22rem) {
+  .panel-head { flex-direction: column; align-items: stretch; }
+  .panel-back { align-self: flex-start; }
+}
+
+/* Progressive photo lightbox (public/site.js). */
+.lightbox-dlg {
+  width: min(1040px, calc(100vw - 24px)); max-height: calc(100dvh - 24px);
+  padding: 14px 16px 16px; border: 1px solid var(--line-strong); border-radius: 14px;
+  background: var(--surface); color: var(--text); overflow: auto;
+}
+.lightbox-dlg:modal { overscroll-behavior: contain; }
+.lightbox-dlg::backdrop { background: rgb(15 19 26 / .78); overflow: hidden; overscroll-behavior: contain; }
+.lb-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.lb-count { font-size: 0.875rem; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.lb-btn {
+  width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--control);
+  background: var(--surface); color: var(--text); font-size: 1.5rem; line-height: 1; cursor: pointer;
+}
+.lb-btn:hover { background: var(--chip); }
+.lb-stage { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.lb-stage img {
+  display: block; max-width: 100%; max-height: calc(100dvh - 210px);
+  width: auto; height: auto; border-radius: 8px; background: var(--empty);
+}
+.lb-caption { font-size: 0.875rem; color: var(--muted); text-align: center; }
+.lb-foot {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px;
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line);
+}
+.lb-nav, .lb-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 0.875rem; }
+@media (pointer: coarse) { .lb-nav .button.compact, .lb-links a { min-height: 44px; display: inline-flex; align-items: center; } }
+@media (prefers-reduced-motion: no-preference) {
+  .lightbox-dlg[open] { transition: opacity .18s ease-out; @starting-style { opacity: 0; } }
+}

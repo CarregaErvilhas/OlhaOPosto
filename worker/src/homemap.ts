@@ -24,6 +24,7 @@ const S = {
     title: 'Mapa das fotos',
     intro: 'Cada ponto é um sítio: um posto, ou um local com vários postos. Toca num para ver as fotos ou enviar a que falta.',
     filterLabel: 'Mostrar no mapa', all: 'Tudo', photo: 'Com fotos', missing: 'Faltam fotos', contrast: 'Alto contraste',
+    nearMe: 'Perto de mim', locating: 'A procurar a tua localização…', locateFailed: 'Não foi possível saber a tua localização.', seePanel: 'Ver ficha',
     legend: 'Legenda',
     legendItems: ['Posto com fotos', 'Posto sem fotos', 'Local com fotos', 'Local sem fotos (o número são os postos lá dentro)'],
     note: 'Os pontos do mapa escolhem-se com o rato ou o dedo. Os mesmos sítios estão na pesquisa e em', noteLink: 'Postos que ainda não têm foto',
@@ -59,6 +60,7 @@ const S = {
     title: 'Photo map',
     intro: 'Each point is a site: a station, or a location with several stations. Tap one to see its photos or send the missing one.',
     filterLabel: 'Show on the map', all: 'All', photo: 'With photos', missing: 'Missing photos', contrast: 'High contrast',
+    nearMe: 'Near me', locating: 'Finding your location…', locateFailed: 'Could not get your location.', seePanel: 'See details',
     legend: 'Legend',
     legendItems: ['Station with photos', 'Station without photos', 'Location with photos', 'Location without photos (the number is the stations inside)'],
     note: 'Points on the map are picked by mouse or touch. The same sites are in the search and in', noteLink: 'Stations that still have no photo',
@@ -104,6 +106,7 @@ export const mapConfig = (lang: Lang) => ({
 });
 
 const CONTRAST_ICON = '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>';
+const NEAR_ICON = '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7"/></svg>';
 
 // `recent` is the list of the latest photos (recentList, src/pages.ts): it sits
 // beside the map until a site is chosen, and is all there is without a script.
@@ -120,9 +123,11 @@ export function homeMap(lang: Lang, recent: string): string {
   </div>
   <div class="map-tools">
     <div class="map-filter" role="group" aria-label="${t.filterLabel}">${filter('all')}${filter('photo')}${filter('missing')}</div>
+    <button type="button" class="map-near" hidden>${NEAR_ICON} ${t.nearMe}</button>
     <button type="button" class="map-contrast" aria-pressed="false">${CONTRAST_ICON} ${t.contrast}</button>
   </div>
 </div>
+<p class="map-near-status sr-only" role="status"></p>
 <div class="map-cols">
   <div class="map-col">
     <div class="map-box">
@@ -132,6 +137,7 @@ export function homeMap(lang: Lang, recent: string): string {
         <button type="button" class="button map-load" hidden>${t.show}</button>
       </div>
     </div>
+    <div class="map-peek" hidden></div>
     <ul class="map-legend" role="list" aria-label="${t.legend}">
 ${t.legendItems.map((label, i) => `      <li><span class="pin ${swatch[i]}" aria-hidden="true">${i > 1 ? '5' : ''}</span>${label}</li>`).join('\n')}
     </ul>

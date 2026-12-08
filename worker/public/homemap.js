@@ -27,6 +27,9 @@ const loadButton = $('.map-load');
 const panel = $('.map-panel');
 const recent = $('.map-default');
 const contrastButton = $('.map-contrast');
+const nearButton = $('.map-near');
+const nearStatus = $('.map-near-status');
+const peek = $('.map-peek');
 
 // A private window may refuse storage: the choices then last this page.
 const store = {
@@ -329,10 +332,42 @@ function searchView({ q, text, rows }) {
   ].filter(Boolean));
 }
 
+function updatePeek(view) {
+  if (!peek) return;
+  if (!view || view.kind !== 'site') {
+    peek.hidden = true;
+    peek.replaceChildren();
+    return;
+  }
+  const site = sites.get(view.id);
+  const location = isLocationSite(view.id);
+  const title = site?.[5] ?? view.id;
+  const href = upload(location ? 'local' : 'posto', view.id);
+  const jump = h('button', {
+    type: 'button',
+    class: 'button secondary compact',
+    onClick: () => {
+      const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      panel.scrollIntoView({ behavior: still ? 'instant' : 'smooth', block: 'start' });
+      panel.querySelector('h3')?.focus({ preventScroll: true });
+    },
+  }, t.seePanel);
+  peek.replaceChildren(
+    h('div', { class: 'map-peek-info' },
+      h('strong', { lang: site?.[5] ? ptLang : null }, title),
+      h('span', { class: 'mono' }, view.id)),
+    h('div', { class: 'map-peek-actions' },
+      jump,
+      h('a', { class: 'button compact', href }, t.send)),
+  );
+  peek.hidden = false;
+}
+
 function render() {
   asked++;
   const view = top();
   recent.hidden = view !== null;
+  updatePeek(view);
   if (!view) panel.replaceChildren();
   else if (view.kind === 'site') siteView(view);
   else searchView(view);
@@ -586,6 +621,35 @@ contrastButton.addEventListener('click', () => {
   store.set('oop-map-contrast', contrast ? '1' : '0');
   applyContrast();
 });
+if (nearButton && navigator.geolocation) {
+  nearButton.hidden = false;
+  nearButton.addEventListener('click', () => {
+    nearButton.disabled = true;
+    if (nearStatus) nearStatus.textContent = t.locating;
+    navigator.geolocation.getCurrentPosition(
+      (p) => {
+        nearButton.disabled = false;
+        const { latitude: lat, longitude: lon } = p.coords;
+        const [[minLon, minLat], [maxLon, maxLat]] = LIMITS;
+        if (lat < minLat || lat > maxLat || lon < minLon || lon > maxLon) {
+          if (nearStatus) nearStatus.textContent = t.outsideMap;
+          return;
+        }
+        if (nearStatus) nearStatus.textContent = '';
+        if (mapState === 'idle' || mapState === 'failed') load();
+        if (map && mapState === 'ready') {
+          map.jumpTo({ center: [lon, lat], zoom: NEAR_ZOOM });
+          showMap();
+        }
+      },
+      () => {
+        nearButton.disabled = false;
+        if (nearStatus) nearStatus.textContent = t.locateFailed;
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
+    );
+  });
+}
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || e.defaultPrevented || !trail.length) return;
   // In a filled search field, Escape empties it.

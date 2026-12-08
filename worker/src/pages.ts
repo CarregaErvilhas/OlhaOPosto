@@ -130,6 +130,10 @@ const T = {
     photoBy: 'Foto:',
     creditAlt: (code: string) => `Foto da tomada ${code}: ver o crédito`,
     askRemoval: 'Pedir remoção',
+    lbPrev: 'Foto anterior',
+    lbNext: 'Foto seguinte',
+    lbClose: 'Fechar',
+    lbCredit: 'Ver crédito e OSM',
     photoAlt: (id: string) => `Foto principal do posto ${id}`,
     locationAlt: (name: string) => `Vista geral de ${name}`,
     hint: 'A foto principal é escolhida pela comunidade. O link estático continua o mesmo quando ela muda.',
@@ -335,6 +339,10 @@ const T = {
     photoBy: 'Photo:',
     creditAlt: (code: string) => `Photo of socket ${code}: see the credit`,
     askRemoval: 'Ask for removal',
+    lbPrev: 'Previous photo',
+    lbNext: 'Next photo',
+    lbClose: 'Close',
+    lbCredit: 'Credit and OSM',
     photoAlt: (id: string) => `Main photo of station ${id}`,
     locationAlt: (name: string) => `Overview of ${name}`,
     hint: 'The community picks the main photo. The static link stays the same when it changes.',
@@ -703,17 +711,53 @@ export function tagRow(id: string, text: string, label: string): string {
         </div>`;
 }
 
+// Progressive native <dialog> lightbox (public/site.js). Without JS, every
+// gallery link still opens its photo or credit page directly.
+export function lightboxMarkup(lang: Lang): string {
+  const t = T[lang];
+  const deed = `https://creativecommons.org/licenses/by-sa/4.0/deed.${lang === 'pt' ? 'pt' : 'en'}`;
+  return `<dialog class="lightbox-dlg" id="photo-lightbox" closedby="any" aria-labelledby="lb-caption" data-by="${esc(t.photoBy)}" data-deed="${deed}">
+  <div class="lb-head">
+    <span class="lb-count" id="lb-count"></span>
+    <button type="button" class="lb-btn" id="lb-close" aria-label="${esc(t.lbClose)}">×</button>
+  </div>
+  <figure class="lb-stage">
+    <img id="lb-img" src="" alt="">
+    <figcaption id="lb-caption" class="lb-caption"></figcaption>
+  </figure>
+  <div class="lb-foot">
+    <div class="lb-nav">
+      <button type="button" class="button secondary compact" id="lb-prev">${t.lbPrev}</button>
+      <button type="button" class="button secondary compact" id="lb-next">${t.lbNext}</button>
+    </div>
+    <div class="lb-links">
+      <a id="lb-page" href="" hidden>${t.lbCredit}</a>
+      <a id="lb-report" href="" rel="nofollow" hidden>${t.askRemoval}</a>
+    </div>
+  </div>
+</dialog>`;
+}
+
 // The thumbnail of a socket's main photo, linked to its credit page.
 function thumb(lang: Lang, compact: string, main: MainPhotos[string]): string {
-  const img = `<img class="thumb" src="${shownPicture(compact, '.thumb', main.photo_id)}" alt="${esc(T[lang].creditAlt(compact))}" loading="lazy">`;
-  return main.photo_id ? `<a href="${photoPath(lang, main.photo_id)}">${img}</a>` : img;
+  const page = main.photo_id ? photoPath(lang, main.photo_id) : '';
+  const report = `${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(compact)}`;
+  const lb = main.photo_id
+    ? ` data-lb-src="${shownPicture(compact, '', main.photo_id)}" data-lb-credit="${esc(main.credit ?? BRAND)}" data-lb-page="${page}" data-lb-report="${report}"`
+    : '';
+  const img = `<img class="thumb" src="${shownPicture(compact, '.thumb', main.photo_id)}" alt="${esc(T[lang].creditAlt(compact))}" width="64" height="48" loading="lazy"${lb}>`;
+  return page ? `<a href="${page}">${img}</a>` : img;
 }
 
 function socketItem(lang: Lang, stationId: string, p: PointRow, i: number, main?: MainPhotos[string], others: OwnPhoto[] = []): string {
   const t = T[lang];
   // Its other photos, small, each linked to its credit page.
   const more = others.length
-    ? `\n        <ul class="socket-more" role="list" aria-label="${esc(t.socketMore)}">${others.map((o, k) => `<li><a href="${photoPath(lang, o.id)}"><img src="${PANORAMAX_URL}/api/pictures/${encodeURIComponent(o.panoramax_id)}/thumb.jpg" alt="${esc(t.ownAlt(p.evse_id ?? p.point_id, k + 2))}" loading="lazy" referrerpolicy="no-referrer"></a></li>`).join('')}</ul>`
+    ? `\n        <ul class="socket-more" role="list" aria-label="${esc(t.socketMore)}">${others.map((o, k) => {
+        const page = photoPath(lang, o.id);
+        const report = `${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(o.id)}`;
+        return `<li><a href="${page}"><img src="${PANORAMAX_URL}/api/pictures/${encodeURIComponent(o.panoramax_id)}/thumb.jpg" alt="${esc(t.ownAlt(p.evse_id ?? p.point_id, k + 2))}" width="64" height="64" loading="lazy" referrerpolicy="no-referrer" data-lb-src="${PANORAMAX_URL}/api/pictures/${encodeURIComponent(o.panoramax_id)}/sd.jpg" data-lb-credit="${esc(o.credit ?? BRAND)}" data-lb-page="${page}" data-lb-report="${report}"></a></li>`;
+      }).join('')}</ul>`
     : '';
   const anchor = p.evse_compact ? ` id="t-${esc(p.evse_compact)}"` : '';
   const meta = [plug(lang, p.connector), kw(lang, p.max_kw), p.dc ? 'DC' : 'AC'];
@@ -748,12 +792,16 @@ export function photoList<P extends { id: string; credit: string | null; panoram
 ): string {
   const t = T[lang];
   return `<ul class="external-list" role="list">
-        ${photos.map((p, i) => `<li>
+        ${photos.map((p, i) => {
+          const page = photoPath(lang, p.id);
+          const report = `${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(p.id)}`;
+          return `<li>
           <figure class="external-photo">
-            <a href="${photoPath(lang, p.id)}"><img src="${PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}/thumb.jpg" alt="${esc(alt(p, i))}" loading="lazy" referrerpolicy="no-referrer"></a>
-            <figcaption><span>${t.photoBy} <a href="${photoPath(lang, p.id)}"><span lang="">${esc(p.credit ?? BRAND)}</span></a> · ${ccBySa(lang)}</span></figcaption>
+            <a href="${page}"><img src="${PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}/thumb.jpg" alt="${esc(alt(p, i))}" width="400" height="300" loading="lazy" referrerpolicy="no-referrer" data-lb-src="${PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}/sd.jpg" data-lb-credit="${esc(p.credit ?? BRAND)}" data-lb-page="${page}" data-lb-report="${report}"></a>
+            <figcaption><span>${t.photoBy} <a href="${page}"><span lang="">${esc(p.credit ?? BRAND)}</span></a> · ${ccBySa(lang)}</span></figcaption>
           </figure>
-        </li>`).join('\n        ')}
+        </li>`;
+        }).join('\n        ')}
       </ul>`;
 }
 
@@ -854,7 +902,7 @@ ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t
     <h2 class="sr-only">${t.photosHeading}</h2>
     ${building && pics.length ? ownGallery(lang, s.id, pics) : main
       ? `<figure class="main-photo">
-      <a href="${shownPicture(s.id, '.full', main.photo_id)}" target="_blank" rel="noopener"><img src="${shownPicture(s.id, '', main.photo_id)}" alt="${esc(t.photoAlt(s.id))}"></a>
+      <a href="${shownPicture(s.id, '.full', main.photo_id)}" target="_blank" rel="noopener"><img src="${shownPicture(s.id, '', main.photo_id)}" alt="${esc(t.photoAlt(s.id))}" width="1024" height="768" fetchpriority="high" data-lb-src="${shownPicture(s.id, '', main.photo_id)}" data-lb-credit="${esc(main.credit ?? BRAND)}" data-lb-page="${main.photo_id ? photoPath(lang, main.photo_id) : ''}" data-lb-report="${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(s.id)}"></a>
       <figcaption>${t.photoBy} ${main.photo_id ? `<a href="${photoPath(lang, main.photo_id)}">` : ''}<span lang="">${esc(main.credit ?? BRAND)}</span>${main.photo_id ? '</a>' : ''} · <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.${lang === 'pt' ? 'pt' : 'en'}" rel="license noopener" target="_blank">CC BY-SA 4.0</a> · <a href="${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(s.id)}" rel="nofollow">${t.askRemoval}</a></figcaption>
     </figure>`
       : `<div class="empty-photo">
@@ -869,6 +917,13 @@ ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t
   </section>
   <div class="side">
     ${building ? '' : `<section class="card">
+      <h2>${t.socketsTitle}</h2>
+      <p>${t.socketsIntro}</p>
+      <ul class="sockets" role="list">
+    ${points.map((p, i) => socketItem(lang, s.id, p, i, p.evse_compact ? mains[p.evse_compact] : undefined, pics.filter((o) => p.evse_compact && o.evse_compact === p.evse_compact))).join('\n    ')}
+      </ul>
+    </section>
+    <section class="card">
       <h2>${t.linksTitle}</h2>
       <p>${t.linksIntro}</p>
       <div class="sizes" role="group" aria-label="${t.size}">
@@ -883,13 +938,6 @@ ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t
         </div>
       </div>
       <p id="copy-status" class="sr-only" role="status" data-copied="${esc(t.copied)}" data-failed="${esc(t.copyFailed)}"></p>
-    </section>
-    <section class="card">
-      <h2>${t.socketsTitle}</h2>
-      <p>${t.socketsIntro}</p>
-      <ul class="sockets" role="list">
-    ${points.map((p, i) => socketItem(lang, s.id, p, i, p.evse_compact ? mains[p.evse_compact] : undefined, pics.filter((o) => p.evse_compact && o.evse_compact === p.evse_compact))).join('\n    ')}
-      </ul>
     </section>`}
     <section class="card" id="osm">
       <h2>${t.osmTitle}</h2>
@@ -907,7 +955,7 @@ ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t
       <a target="_blank" rel="noopener" href="/api/v1/stations/${encodeURIComponent(s.id)}">${t.dataJson}</a>
     </section>
   </div>
-</div>${comments ? `\n${comments}` : ''}`;
+</div>${comments ? `\n${comments}` : ''}\n${lightboxMarkup(lang)}`;
   return layout({
     lang,
     title: `${s.id}${s.name ? ` · ${s.name}` : ''} · ${BRAND}`,

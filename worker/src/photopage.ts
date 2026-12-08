@@ -196,7 +196,7 @@ export function creditPage(lang: Lang, r: CreditRow): string {
   <div class="columns">
     <section class="photos">
       ${image
-        ? `<figure class="main-photo"><img src="${esc(image)}" alt="${esc(t.alt(target))}"></figure>`
+        ? `<figure class="main-photo"><img src="${esc(image)}" alt="${esc(t.alt(target))}" width="1024" height="768" fetchpriority="high"></figure>`
         : ''}
     </section>
     <div class="side">

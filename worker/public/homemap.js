@@ -4,7 +4,7 @@
 // node_modules, scripts/vendor.ts). The basemap is ours, on maptiles; the only
 // third party is Nominatim, asked when a search matches no station.
 import {
-  FULL_Z, LIMITS, LISTED, NEAR_ZOOM, circlePaint, evseStations, exactStation, fill, fitBox, foundText, goBack, isLocationSite, layerFilter,
+  FULL_Z, LIMITS, LISTED, NEAR_ZOOM, circlePaint, evseStations, exactStation, fill, fitBox, foundText, goBack, isLocationSite, knownTiles, layerFilter,
   locationSummary, nearest, openSite, pins, placeBox, placed, plural, readContrast, readFilter, readQuery, readSites, ringRadius,
   searchSites, shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary, withinView,
 } from './mapsites.js';
@@ -130,7 +130,8 @@ async function libraries() {
   ]);
   if (!/^[\w.-]+\.pmtiles$/.test(current?.pmtiles ?? '')) throw new Error('current.json');
   const maplibregl = ml.default ?? ml;
-  maplibregl.addProtocol('pmtiles', new window.pmtiles.Protocol().tile);
+  maplibregl.addProtocol('pmtiles', knownTiles(new window.pmtiles.Protocol().tile,
+    (tile) => new maplibregl.AJAXError(404, 'Not Found', tile, new Blob())));
   return { maplibregl, bm, url: `pmtiles://${cfg.tiles}/${current.pmtiles}` };
 }
 
@@ -195,6 +196,11 @@ function draw({ maplibregl, bm, url }, list) {
         protomaps: {
           type: 'vector',
           url,
+          // The file only has the tiles that touch Portugal. The others are
+          // drawn from a wider tile it does have (knownTiles), in all of the
+          // map's area and not just the file's own bounds.
+          sparse: true,
+          bounds: LIMITS.flat(),
           attribution: '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> · <a href="https://protomaps.com" target="_blank" rel="noopener">Protomaps</a>',
         },
       },

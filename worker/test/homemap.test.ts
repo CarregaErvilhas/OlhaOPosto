@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  FULL_Z, SQUARE, SQUARE_BUFFER, byPhoto, circlePaint, evseStations, exactStation, fitBox, foundText, goBack, placed, isLocationSite,
+  FULL_Z, SQUARE, SQUARE_BUFFER, byPhoto, circlePaint, evseStations, exactStation, fitBox, foundText, goBack, placed, isLocationSite, knownTiles,
   layerFilter, locationSummary, nearest, openSite, pins, placeBox, plural, readContrast, readFilter, readQuery, readSites,
   ringRadius, shownPhoto, siteFeatures, squareImage, squareLayout, stationSummary, withinView,
 } from '../public/mapsites.js';
@@ -56,6 +56,17 @@ test('home page CSP: the basemap host, Nominatim and our own worker, only there'
     const csp = (await get(path)).headers.get('content-security-policy')!;
     assert.ok(!csp.includes('maptiles') && !csp.includes('worker-src') && !csp.includes('data:'));
   }
+});
+
+test('basemap: a tile the file does not have is an error, not an empty tile', async () => {
+  const read = (data: unknown) => knownTiles(async () => ({ data }), (url) => Object.assign(new Error(url), { status: 404 }));
+  const tile = { type: 'arrayBuffer', url: 'pmtiles://x/4/6/5' };
+  const abort = new AbortController();
+  for (const none of [new Uint8Array(), null]) await assert.rejects(read(none)(tile, abort), { status: 404, message: tile.url });
+  const bytes = new Uint8Array([1]);
+  assert.equal((await read(bytes)(tile, abort)).data, bytes);
+  // The file's own description is an object, with no length.
+  assert.deepEqual(await read({ minzoom: 0 })({ type: 'json', url: 'pmtiles://x' }, abort), { data: { minzoom: 0 } });
 });
 
 const SITES: [string, number, number, number, 0 | 1, string | null][] = [

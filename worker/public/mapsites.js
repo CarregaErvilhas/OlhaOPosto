@@ -8,6 +8,18 @@ import { parseCoords } from './coords.js';
 
 /** The country with its islands: the map does not leave it. */
 export const LIMITS = [[-34, 28], [-3.5, 44.5]];
+/**
+ * A PMTiles protocol whose missing tiles are errors. The reader answers them
+ * with no bytes, which MapLibre draws as an empty tile (the grey background);
+ * on a 404 a sparse source looks for a wider tile instead.
+ * @param {(request: any, abort: AbortController) => Promise<any>} read
+ * @param {(url: string) => Error} missing MapLibre's own 404: only its class keeps the status on the way to the worker.
+ */
+export const knownTiles = (read, missing) => async (/** @type {any} */ request, /** @type {AbortController} */ abort) => {
+  const answer = await read(request, abort);
+  if (request.type !== 'json' && !answer.data?.byteLength) throw missing(request.url);
+  return answer;
+};
 /** The zoom of one place: coordinates typed, one result, a station opened. */
 export const NEAR_ZOOM = 15;
 /** The most results the home search asks for, and lists beside the map. */

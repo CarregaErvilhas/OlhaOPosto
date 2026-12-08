@@ -325,3 +325,18 @@ test('stationPage: sockets appear before static links, main photo has LCP hints,
   assert.match(page, /data-lb-src="https:\/\/pictures\.ocarroeletrico\.com\/EZC-AMD-00051\.full\.jpg\?v=ph1"/);
   assert.match(page, /data-lb-report="\/report\?alvo=ph1"/);
 });
+
+test('stationPage: Google Maps card links to the station coordinates in both languages', () => {
+  const pt = stationPage('pt', station(), [point()]);
+  assert.ok(pt.includes('<section class="card" id="gmaps">'));
+  assert.ok(pt.includes('<h2>No Google Maps</h2>'));
+  assert.ok(pt.includes('<a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&amp;query=38.78791,-9.226767">Ver no Google Maps</a>'));
+  assert.ok(pt.indexOf('id="osm"') < pt.indexOf('id="gmaps"') && pt.indexOf('id="gmaps"') < pt.indexOf('Ver também'));
+
+  const en = stationPage('en', station(), [point()]);
+  assert.ok(en.includes('<h2>On Google Maps</h2>'));
+  assert.ok(en.includes('<a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&amp;query=38.78791,-9.226767">View on Google Maps</a>'));
+
+  const noCoords = stationPage('pt', station({ lat: Number.NaN, lon: Number.NaN }), [point()]);
+  assert.ok(!noCoords.includes('id="gmaps"'));
+});

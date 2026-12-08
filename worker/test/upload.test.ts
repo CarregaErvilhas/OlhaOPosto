@@ -138,3 +138,19 @@ test('uploadPage: ?local= reaches the script, the sign-in link and the language 
   assert.equal(msg(uploadPage('en', { user, enabled: true, location: 'HUB-w100' })).location, 'HUB-w100');
   assert.equal(msg(uploadPage('en', { user, enabled: true })).location, null);
 });
+
+test('uploadPage: mobile upload controls, progress bars, near-me GPS button and role=alert error regions', () => {
+  for (const lang of ['pt', 'en'] as const) {
+    const out = uploadPage(lang, { user, enabled: true, sending: true });
+    assert.match(out, /id="photo-strip"[^>]*hidden/);
+    assert.match(out, /id="near-me"/);
+    assert.match(out, /id="zone-list"[^>]*hidden/);
+    assert.match(out, /id="photo-progress"[^>]*aria-label="[^"]+"[^>]*hidden/);
+    assert.match(out, /id="detect-progress"[^>]*aria-label="[^"]+"[^>]*hidden/);
+    assert.match(out, /id="send-progress"[^>]*aria-label="[^"]+"[^>]*hidden/);
+    assert.match(out, /id="photo-error"[^>]*role="alert"/);
+    assert.match(out, /id="send-error"[^>]*role="alert"/);
+    assert.match(out, /id="install-bar"[^>]*data-install-defer/);
+    assert.match(out, /class="cat-icon cat-posto"[^>]*stroke="currentColor"/);
+  }
+});

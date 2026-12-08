@@ -210,9 +210,9 @@ function locationHtml(lang: Lang) {
     const alias = found.location.status === 'dissolved' ? await getLocationAlias(env, id) : null;
     if (alias) return new Response(null, { status: 301, headers: { location: locationPath(lang, alias), 'cache-control': 'no-store' } });
     const res = html(lang, locationPage(lang, found));
-    // Panoramax only on a page that shows its thumbnails (the location's
-    // photos other than the main one), as on the station page.
-    if (found.photos.length) {
+    // Panoramax only on a page that loads from it (thumbnails of the other
+    // photos, or the main one in the lightbox), as on the station page.
+    if (found.photos.length || found.main?.panoramax_id) {
       res.headers.set('content-security-policy',
         HTML_HEADERS['content-security-policy'].replace("img-src 'self'", `img-src 'self' ${PANORAMAX_IMAGES}`));
     }
@@ -324,12 +324,13 @@ function stationHtml(lang: Lang) {
     if (alias) return new Response(null, { status: 301, headers: { location: stationPath(lang, alias), 'cache-control': 'no-store' } });
     const found = await getStation(env, id);
     if (!found) return pageNotFound(lang, messages(lang).noStation(id));
-    // Panoramax only on a page that shows a gallery of our other photos.
+    // Panoramax only on a page that loads from it: a gallery of our other
+    // photos, or a main photo in the lightbox.
     // connect-src 'self' (in HTML_HEADERS) also lets site.js ask /api/v1/me whether to show «Moderar fotos».
     const csp = HTML_HEADERS['content-security-policy'];
     const headers = {
       ...HTML_HEADERS,
-      'content-security-policy': found.own.length ? csp.replace("img-src 'self'", `img-src 'self' ${PANORAMAX_IMAGES}`) : csp,
+      'content-security-policy': found.own.length || Object.values(found.mains).some((m) => m.panoramax_id) ? csp.replace("img-src 'self'", `img-src 'self' ${PANORAMAX_IMAGES}`) : csp,
     };
     // Comments only on NAP stations (src/comments.ts): one under construction merges away.
     const comments = found.station.source === 'nap'

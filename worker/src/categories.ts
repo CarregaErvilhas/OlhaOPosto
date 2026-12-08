@@ -82,9 +82,9 @@ export const CATEGORY: Record<Category, CategoryInfo> = {
   },
 };
 
-// The icons, inline (24 × 24): the pages load no icon font or sprite. The
-// colour goes in the SVG's stroke attribute, which the CSP allows (a style
-// attribute it would block).
+// The icons, inline (24 × 24): the pages load no icon font or sprite. Colour
+// defaults to currentColor so CSS classes (.cat-local, .cat-posto, .cat-tomada,
+// .cat-chapa) adapt to light and dark themes without inline style attributes.
 const ICON_PATHS: Record<Category, string> = {
   local: '<path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/>',
   posto: '<rect x="5" y="3" width="9" height="18" rx="1.5"/><path d="M8 7h3M14 9h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0V8l-2-2"/>',
@@ -93,7 +93,7 @@ const ICON_PATHS: Record<Category, string> = {
 };
 
 export const categoryIcon = (c: Category, colour = 'currentColor') =>
-  `<svg class="cat-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="${colour}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[c]}</svg>`;
+  `<svg class="cat-icon cat-${c}" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="${colour}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[c]}</svg>`;
 
 // The columns that place a photo.
 export interface Placement {

@@ -327,7 +327,7 @@ function approveForm(lang: Lang, r: QueueRow, sockets: QueueSocket[], siblings: 
   const cards = MOVABLE.map((c, i) => {
     const off = (c === 'tomada' && options.length === 0) || (c === 'local' && !where);
     return `<label class="choice cat-card"><input type="radio" name="category" value="${c}"${c === cur ? ' checked' : ''}${off ? ' disabled' : ''}>` +
-      `${categoryIcon(c, CATEGORY[c].colour)}<span class="choice-text"><strong>${CATEGORY[c].name[lang]}</strong> <kbd>${i + 1}</kbd></span></label>`;
+      `${categoryIcon(c)}<span class="choice-text"><strong>${CATEGORY[c].name[lang]}</strong> <kbd>${i + 1}</kbd></span></label>`;
   }).join('');
   const part = r.part ?? 'overview';
   const parts = PARTS.map((x) => `<option value="${x}"${x === part ? ' selected' : ''}>${PART_NAME[x][lang]}</option>`).join('');
@@ -367,7 +367,7 @@ function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = [], siblings: Qu
 <div>
 ${pick}${why}
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.station_id)}" target="_blank" rel="noopener">${esc(r.station_name ?? r.station_id)}</a> <span class="muted">${esc(r.station_id)}${r.operator ? ` · ${esc(r.operator)}` : ''}</span> · <a href="${lang === 'pt' ? '/admin/fotos' : '/en/admin/photos'}?${r.st_location ? `local=${encodeURIComponent(r.st_location)}` : `posto=${encodeURIComponent(r.station_id)}`}" target="_blank" rel="noopener">${t.allPhotos}</a></p>
-<p><span class="chip">${categoryIcon(cat, CATEGORY[cat].colour)} ${CATEGORY[cat].name[lang]}${isPart(r.part) ? ` · ${PART_NAME[r.part][lang]}` : ''}</span>${r.evse_compact ? ` <strong>${t.socket}:</strong> ${esc(r.evse_compact)}` : ''}${r.location_id ? ` <strong>${t.location}:</strong> <a href="${locationPath(lang, r.location_id)}" target="_blank" rel="noopener">${esc(r.location_name ?? r.location_id)}</a>` : ''}</p>
+<p><span class="chip">${categoryIcon(cat)} ${CATEGORY[cat].name[lang]}${isPart(r.part) ? ` · ${PART_NAME[r.part][lang]}` : ''}</span>${r.evse_compact ? ` <strong>${t.socket}:</strong> ${esc(r.evse_compact)}` : ''}${r.location_id ? ` <strong>${t.location}:</strong> <a href="${locationPath(lang, r.location_id)}" target="_blank" rel="noopener">${esc(r.location_name ?? r.location_id)}</a>` : ''}</p>
 <p><strong>${t.sentBy}:</strong> <span lang="">${esc(r.credit ?? '—')}</span> · <strong>${t.sentAt}:</strong> ${esc(r.created_at.slice(0, 16).replace('T', ' '))}</p>
 <p><strong>${t.takenAt}:</strong> ${esc(r.taken_at ? r.taken_at.slice(0, 16).replace('T', ' ') : t.unknown)} · <strong>${t.gps}:</strong> ${gps}</p>
 ${warn}

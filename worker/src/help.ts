@@ -78,7 +78,7 @@ ${toc(PT_TOC)}
 <h2 id="encontrar">Encontrar o posto</h2>
 <p>Há quatro maneiras:</p>
 <ul>
-<li><strong>Pela foto:</strong> se a foto tiver GPS, a página de envio lê-o (arredondado a cerca de 100 m) e mostra os postos num raio de ${NEAR_DEFAULT_M} m. Escolhe o teu.</li>
+<li><strong>Pela foto ou localização:</strong> se a foto tiver GPS, a página de envio lê-o (arredondado a cerca de 100 m) e mostra os postos num raio de ${NEAR_DEFAULT_M} m. Se não tiver, podes carregar em «Usar a minha localização» para listar os postos perto de ti sem abrir o mapa.</li>
 <li><strong>Pesquisa:</strong> escreve o código do posto (por exemplo EZC-AMD-00051) ou da tomada, a referência OSM (<code>way/…</code>, <code>node/…</code>, <code>OSM-w…</code> ou o número), a localidade, a morada ou o operador, em «Procurar outro posto» na página de envio ou na <a href="${searchPath('pt')}">pesquisa</a>. Um código completo vai direto ao posto.</li>
 <li><strong>Mapa:</strong> na página de envio, «Escolher no mapa» abre o mapa do OpenStreetMap. Aproxima, carrega em «Ir para a minha localização» ou escreve uma morada, localidade ou coordenadas GPS em «Ir para um local», e toca no posto. O mapa só abre se carregares no botão.</li>
 <li><strong>Pela página do posto:</strong> «Envia a primeira», «Enviar outra foto» e «Enviar foto desta tomada» (numa tomada) abrem o envio com o posto já escolhido. Na página de um local, «Enviar uma foto do local» e «Enviar uma foto desta zona» (em cada zona de um hub) abrem-no com o local e a categoria já escolhidos.</li>
@@ -91,7 +91,7 @@ ${toc(PT_TOC)}
 <li><strong>1 · Foto:</strong> «Escolher a foto» ou, num computador, arrasta as fotos para a caixa à volta do botão. JPEG ou HEIC, até 40 MB. Podes escolher várias, de uma vez ou aos poucos: o botão e a caixa juntam as novas à lista, sem repetir a mesma foto, e «Remover» tira uma da lista. Tratas uma de cada vez, e o posto da anterior fica sugerido para a seguinte.</li>
 <li><strong>2 · Categoria:</strong> «O que mostra esta foto?». Escolhe um dos cartões (abaixo, <a href="#categorias">as categorias</a>).</li>
 <li><strong>3 · Ligar a:</strong> escolhe o posto. Com ${cat('pt', 'tomada')}, escolhe também a tomada, pelo código EVSE do autocolante. Com ${cat('pt', 'local')}, o passo chama-se «3 · Local» e mostra o local, os operadores e os postos que tem; o posto escolhido só diz junto a qual foi tirada a foto. Escolhe a parte. Uma linha diz o que acontece à foto e o link estático que pode ganhar.</li>
-<li><strong>4 · Privacidade:</strong> as caras são procuradas automaticamente e desfocadas. Confirma cada zona e acrescenta as que faltarem com «Desenhar zona». As <strong>matrículas tens de as marcar tu</strong>: a procura automática só encontra caras. Toca numa zona para a ligar ou desligar.</li>
+<li><strong>4 · Privacidade:</strong> as caras são procuradas automaticamente e desfocadas. Confirma cada zona e acrescenta as que faltarem com «Desenhar zona». As <strong>matrículas tens de as marcar tu</strong>: a procura automática só encontra caras. Toca numa zona ou usa a lista abaixo para ligar, desligar ou apagar.</li>
 <li><strong>5 · Enviar:</strong> marca as duas confirmações (<a href="#consentimentos">abaixo</a>), carrega em «Enviar a foto». «Foto seguinte» passa à próxima; depois da última, «Enviar outra foto» volta à página principal.</li>
 </ol>
 <p>Limites: ${contributorLimit} fotos por dia para contribuidores, ${DAILY_LIMIT_OTHERS} para as outras contas. Se enviares muito depressa, a página pede para esperares um minuto.</p>
@@ -193,7 +193,7 @@ ${toc(EN_TOC).replace('aria-label="Índice"', 'aria-label="Contents"')}
 <h2 id="find">Finding the station</h2>
 <p>There are four ways:</p>
 <ul>
-<li><strong>From the photo:</strong> if the photo has GPS, the upload page reads it (rounded to about 100 m) and lists the stations within ${NEAR_DEFAULT_M} m. Pick yours.</li>
+<li><strong>From the photo or your location:</strong> if the photo has GPS, the upload page reads it (rounded to about 100 m) and lists the stations within ${NEAR_DEFAULT_M} m. If not, press “Use my location” to list stations near you without opening the map.</li>
 <li><strong>Search:</strong> type the station code (for example EZC-AMD-00051) or the socket code, the OSM reference (<code>way/…</code>, <code>node/…</code>, <code>OSM-w…</code> or the number), the town, the address or the operator, in “Find another station” on the upload page or in the <a href="${searchPath('en')}">search</a>. A full code goes straight to the station.</li>
 <li><strong>Map:</strong> on the upload page, “Choose on the map” opens the OpenStreetMap map. Zoom in, press “Go to my location” or type an address, town or GPS coordinates in “Go to a place”, and tap the station. The map only opens if you press the button.</li>
 <li><strong>From the station page:</strong> “Send the first one”, “Send another photo” and “Send a photo of this socket” (on a socket) open the upload page with the station already chosen. On a location page, “Send a photo of the location” and “Send a photo of this zone” (on each zone of a hub) open it with the location and the category already chosen.</li>
@@ -206,7 +206,7 @@ ${toc(EN_TOC).replace('aria-label="Índice"', 'aria-label="Contents"')}
 <li><strong>1 · Photo:</strong> “Choose the photo” or, on a computer, drag the photos onto the box around the button. JPEG or HEIC, up to 40 MB. You can choose several, all at once or a few at a time: the button and the box add the new ones to the list, never the same photo twice, and “Remove” takes one off. You handle one at a time, and the previous photo’s station is suggested for the next.</li>
 <li><strong>2 · Category:</strong> “What does this photo show?”. Pick one of the cards (see <a href="#categories">the categories</a>).</li>
 <li><strong>3 · Attach to:</strong> pick the station. With ${cat('en', 'tomada')}, pick the socket too, by the EVSE code on its sticker. With ${cat('en', 'local')}, the step is called «3 · Location» and shows the location, its operators and its stations; the chosen station only says which one the photo was taken next to. Pick the part. A line says what happens to the photo and which static link it can get.</li>
-<li><strong>4 · Privacy:</strong> faces are found and blurred automatically. Check each area and add any missing one with “Draw an area”. <strong>You must mark number plates yourself</strong>: the automatic search only finds faces. Tap an area to switch it on or off.</li>
+<li><strong>4 · Privacy:</strong> faces are found and blurred automatically. Check each area and add any missing one with “Draw an area”. <strong>You must mark number plates yourself</strong>: the automatic search only finds faces. Tap an area or use the list below to turn it on, off or delete it.</li>
 <li><strong>5 · Send:</strong> tick both confirmations (<a href="#consents">below</a>), press “Send the photo”. “Next photo” moves on; after the last one, “Send another photo” goes back to the home page.</li>
 </ol>
 <p>Limits: ${contributorLimit} photos a day for contributors, ${DAILY_LIMIT_OTHERS} for other accounts. If you send too fast, the page asks you to wait a minute.</p>

@@ -57,4 +57,86 @@
       .then((me) => { if (me && me.moderator) mod.hidden = false; })
       .catch(() => {});
   }
+
+  // Progressive native <dialog> lightbox for station and location galleries.
+  const dlg = document.getElementById('photo-lightbox');
+  const items = [...document.querySelectorAll('a img[data-lb-src]')].map((el) => ({ el, link: el.closest('a') })).filter((x) => x.link);
+  // Without showModal the links keep working as plain links.
+  if (dlg && typeof dlg.showModal === 'function' && items.length) {
+    const img = document.getElementById('lb-img');
+    const caption = document.getElementById('lb-caption');
+    const count = document.getElementById('lb-count');
+    const prev = document.getElementById('lb-prev');
+    const next = document.getElementById('lb-next');
+    const closeBtn = document.getElementById('lb-close');
+    const pageLink = document.getElementById('lb-page');
+    const reportLink = document.getElementById('lb-report');
+    let index = 0;
+
+    const show = (i) => {
+      index = (i + items.length) % items.length;
+      const { el, link } = items[index];
+      const src = el.dataset.lbSrc || link.href;
+      const alt = el.alt ?? '';
+      const credit = el.dataset.lbCredit ?? '';
+      img.referrerPolicy = src.includes('panoramax.') ? 'no-referrer' : '';
+      img.src = src;
+      img.alt = alt;
+      caption.replaceChildren();
+      if (credit) {
+        const cc = document.createElement('a');
+        cc.href = dlg.dataset.deed || 'https://creativecommons.org/licenses/by-sa/4.0/';
+        cc.rel = 'license noopener';
+        cc.target = '_blank';
+        cc.textContent = 'CC BY-SA 4.0';
+        caption.append(`${dlg.dataset.by || ''} ${credit} · `, cc);
+      } else {
+        caption.textContent = alt;
+      }
+      count.textContent = items.length > 1 ? `${index + 1} / ${items.length}` : '';
+      prev.hidden = items.length < 2;
+      next.hidden = items.length < 2;
+      const page = el.dataset.lbPage || '';
+      pageLink.hidden = !page;
+      if (page) pageLink.href = page;
+      const report = el.dataset.lbReport || '';
+      reportLink.hidden = !report;
+      if (report) reportLink.href = report;
+    };
+
+    items.forEach(({ link }, i) => {
+      link.addEventListener('click', (e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        show(i);
+        if (!dlg.open) dlg.showModal();
+      });
+    });
+
+    prev.addEventListener('click', () => show(index - 1));
+    next.addEventListener('click', () => show(index + 1));
+    closeBtn.addEventListener('click', () => dlg.close());
+    dlg.addEventListener('keydown', (e) => {
+      if (items.length < 2) return;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); show(index - 1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); show(index + 1); }
+    });
+
+    // Light-dismiss fallback for browsers without closedby="any" (Safari).
+    if (typeof HTMLDialogElement === 'undefined' || !('closedBy' in HTMLDialogElement.prototype)) {
+      const outside = (ev) => {
+        const r = dlg.getBoundingClientRect();
+        return ev.clientY < r.top || ev.clientY > r.bottom || ev.clientX < r.left || ev.clientX > r.right;
+      };
+      let downOutside = false;
+      dlg.addEventListener('pointerdown', (ev) => {
+        downOutside = (ev.pointerType !== 'mouse' || ev.button === 0) && outside(ev);
+      });
+      dlg.addEventListener('pointerup', (ev) => {
+        if (downOutside && outside(ev)) dlg.close();
+        downOutside = false;
+      });
+      dlg.addEventListener('pointercancel', () => { downOutside = false; });
+    }
+  }
 })();

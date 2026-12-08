@@ -27,6 +27,9 @@ const loadButton = $('.map-load');
 const panel = $('.map-panel');
 const recent = $('.map-default');
 const contrastButton = $('.map-contrast');
+const nearButton = $('.map-near');
+const nearStatus = $('.map-near-status');
+const peek = $('.map-peek');
 
 // A private window may refuse storage: the choices then last this page.
 const store = {
@@ -45,6 +48,10 @@ let sites = new Map();
 let trail = [];
 /** A search typed while the map was still loading. */
 let queued = null;
+/** Coordinates from «Perto de mim» waiting for the map to finish loading. */
+let pendingNear = null;
+/** Increments on each map navigation intent so stale geolocation results are ignored. */
+let navGen = 0;
 // Counts what the side column was asked to show: a late answer says nothing.
 let asked = 0;
 const top = () => trail.at(-1) ?? null;
@@ -235,7 +242,15 @@ function draw({ maplibregl, bm, url }, list) {
     applyContrast();
     state(null);
     mapState = 'ready';
-    centre();
+    if (pendingNear) {
+      const target = pendingNear;
+      pendingNear = null;
+      const open = openedSite();
+      if (open) open.center = false;
+      map.jumpTo({ center: target, zoom: NEAR_ZOOM });
+    } else {
+      centre();
+    }
     const q = queued;
     queued = null;
     if (q !== null) search(q);
@@ -281,6 +296,8 @@ function centre() {
  * for the map when it is not there. `opener` gets the focus back. */
 export function showSite(id, { center = false, opener = null } = {}) {
   queued = null;
+  pendingNear = null;
+  navGen++;
   trail = openSite(trail, { kind: 'site', id, center, opener, within: null, at: null });
   if (center && (mapState === 'idle' || mapState === 'failed')) load();
   render();
@@ -329,10 +346,42 @@ function searchView({ q, text, rows }) {
   ].filter(Boolean));
 }
 
+function updatePeek(view) {
+  if (!peek) return;
+  if (!view || view.kind !== 'site') {
+    peek.hidden = true;
+    peek.replaceChildren();
+    return;
+  }
+  const site = sites.get(view.id);
+  const location = isLocationSite(view.id);
+  const title = site?.[5] ?? view.id;
+  const href = upload(location ? 'local' : 'posto', view.id);
+  const jump = h('button', {
+    type: 'button',
+    class: 'button secondary compact',
+    onClick: () => {
+      const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      panel.scrollIntoView({ behavior: still ? 'instant' : 'smooth', block: 'start' });
+      panel.querySelector('h3')?.focus({ preventScroll: true });
+    },
+  }, t.seePanel);
+  peek.replaceChildren(
+    h('div', { class: 'map-peek-info' },
+      h('strong', { lang: site?.[5] ? ptLang : null }, title),
+      h('span', { class: 'mono' }, view.id)),
+    h('div', { class: 'map-peek-actions' },
+      jump,
+      h('a', { class: 'button compact', href }, t.send)),
+  );
+  peek.hidden = false;
+}
+
 function render() {
   asked++;
   const view = top();
   recent.hidden = view !== null;
+  updatePeek(view);
   if (!view) panel.replaceChildren();
   else if (view.kind === 'site') siteView(view);
   else searchView(view);
@@ -374,6 +423,8 @@ function listStations(q, rows) {
 /** The home page search on the map: coordinates, then our stations, a
  * socket's code, and only then a place of that name (Nominatim). */
 async function search(input) {
+  pendingNear = null;
+  navGen++;
   const read = readQuery(input);
   const note = (text) => outcome({ kind: 'note', q: input, text });
   if (read.kind === 'coords') {
@@ -543,7 +594,7 @@ function stationParts(s) {
     cta(upload('posto', s.id), n.photos ? t.sendMore : t.sendFirst),
     h('div', { class: 'panel-links' },
       h('a', { href: base }, t.viewStation),
-      n.panoramax ? h('a', { href: n.panoramax, target: '_blank', rel: 'noopener' }, t.viewPano) : null),
+      n.panoramax ? h('a', { href: `${n.panoramax}&lang=${cfg.lang}`, target: '_blank', rel: 'noopener' }, t.viewPano) : null),
   ];
 }
 
@@ -586,6 +637,52 @@ contrastButton.addEventListener('click', () => {
   store.set('oop-map-contrast', contrast ? '1' : '0');
   applyContrast();
 });
+if (nearButton && navigator.geolocation) {
+  nearButton.hidden = false;
+  nearButton.addEventListener('click', () => {
+    const gen = ++navGen;
+    nearButton.disabled = true;
+    if (nearStatus) nearStatus.textContent = t.locating;
+    // Given up now, not when the position arrives: an older search answering
+    // first would open its station and cancel this one.
+    queued = null;
+    if (top()?.busy) {
+      trail = [];
+      render();
+      drawRing();
+    }
+    navigator.geolocation.getCurrentPosition(
+      (p) => {
+        nearButton.disabled = false;
+        if (gen !== navGen) return;
+        const { latitude: lat, longitude: lon } = p.coords;
+        const [[minLon, minLat], [maxLon, maxLat]] = LIMITS;
+        if (lat < minLat || lat > maxLat || lon < minLon || lon > maxLon) {
+          if (nearStatus) nearStatus.textContent = t.outsideMap;
+          return;
+        }
+        if (nearStatus) nearStatus.textContent = '';
+        const open = openedSite();
+        if (open) open.center = false;
+        if (map && mapState === 'ready') {
+          pendingNear = null;
+          map.jumpTo({ center: [lon, lat], zoom: NEAR_ZOOM });
+          showMap();
+        } else {
+          pendingNear = [lon, lat];
+          if (mapState === 'idle' || mapState === 'failed') load();
+          showMap();
+        }
+      },
+      () => {
+        nearButton.disabled = false;
+        if (gen !== navGen) return;
+        if (nearStatus) nearStatus.textContent = t.locateFailed;
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
+    );
+  });
+}
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || e.defaultPrevented || !trail.length) return;
   // In a filled search field, Escape empties it.
@@ -611,6 +708,9 @@ function searchOnMap() {
   form.addEventListener('submit', (e) => {
     if (mapState !== 'loading' && mapState !== 'ready') return;
     e.preventDefault();
+    // Newer than a «near me» still locating, even while the map loads.
+    navGen++;
+    pendingNear = null;
     const q = form.elements.q.value.trim();
     if (mapState === 'ready') return search(q);
     outcome({ kind: 'note', q, text: t.searching, busy: true });

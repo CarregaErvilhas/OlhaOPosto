@@ -13,7 +13,7 @@ import { isHeic, readHeicExif } from './heif.js';
 import { groupCodes, locationPreset, offeredLocation, operatorCounts } from './codes.js';
 import { parseCoords } from './coords.js';
 import { findPlace, mayAsk } from './nominatim.js';
-import { addPhotos, opensAdded, removePhoto } from './queue.js';
+import { addPhotos, nextUnsent, opensAdded, removePhoto } from './queue.js';
 
 const MAX_BYTES = 40 * 1024 * 1024;
 // Below this, the map shows no stations (the nearby API caps at 5 km).
@@ -37,11 +37,20 @@ function init(form, M) {
 
   const photo = $('photo');
   const photoStatus = $('photo-status');
+  const photoError = $('photo-error');
+  const photoProgress = $('photo-progress');
+  const photoStrip = $('photo-strip');
+  const stripThumb = $('strip-thumb');
+  const stripName = $('strip-name');
+  const stripGps = $('strip-gps');
+  const stripZones = $('strip-zones');
   const dropZone = $('photo-drop');
   const dropNote = $('drop-note');
   const sections = ['step-category', 'step-station', 'step-blur', 'step-send'].map($);
   const categoryList = $('category-list');
   const stationIntro = $('station-intro');
+  const nearActions = $('near-actions');
+  const nearMeButton = $('near-me');
   const stationsBox = $('stations');
   const stationList = $('station-list');
   const searchInput = $('station-q');
@@ -63,10 +72,14 @@ function init(form, M) {
   const targetEffect = $('target-effect');
   const preview = $('preview');
   const zonesEl = $('zones');
+  const zoneList = $('zone-list');
   const drawButton = $('draw');
   const addButton = $('add-zone');
   const zoneSummary = $('zone-summary');
+  const submitButton = $('submit-photo');
+  const sendProgress = $('send-progress');
   const sendStatus = $('send-status');
+  const sendError = $('send-error');
   const result = $('result');
   const queueEl = $('photo-queue');
   const listEl = $('photo-list');
@@ -74,17 +87,79 @@ function init(form, M) {
   const anotherEl = $('send-another');
   const skipButton = $('skip-photo');
   const detectButton = $('detect');
+  const detectProgress = $('detect-progress');
   const detectStatus = $('detect-status');
   const mapOpen = $('map-open');
   const mapBox = $('map-box');
   const mapStatus = $('map-status');
   const locateButton = $('locate');
 
+  const saySend = (text) => { say(sendError, ''); say(sendStatus, text); };
+  const saySendError = (text) => { say(sendStatus, ''); say(sendError, text); };
+  const sayPhoto = (text) => { say(photoError, ''); say(photoStatus, text); };
+  const sayPhotoError = (text) => { say(photoStatus, ''); say(photoError, text); };
+  // Preview of each queued File: a blob: URL for a JPEG not opened yet, then a
+  // small canvas (the page's CSP allows no data: images).
+  const thumbs = new Map();
+  const isJpegFile = (f) => /^image\/jpe?g$/i.test(f.type) || /\.jpe?g$/i.test(f.name);
+  function thumbFor(file) {
+    let t = thumbs.get(file);
+    if (!t && isJpegFile(file)) {
+      t = URL.createObjectURL(file);
+      thumbs.set(file, t);
+    }
+    return t;
+  }
+  function dropThumb(file) {
+    const prev = thumbs.get(file);
+    if (typeof prev === 'string') URL.revokeObjectURL(prev);
+    thumbs.delete(file);
+  }
+  function setThumbFromCanvas(file, canvas) {
+    dropThumb(file);
+    const s = Math.min(1, 96 / Math.max(canvas.width, canvas.height));
+    const c = document.createElement('canvas');
+    c.className = 'photo-thumb';
+    c.setAttribute('aria-hidden', 'true');
+    c.width = Math.max(1, Math.round(canvas.width * s));
+    c.height = Math.max(1, Math.round(canvas.height * s));
+    c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height);
+    thumbs.set(file, c);
+  }
+  function updateStrip() {
+    const file = queue[current];
+    if (!base || !file) {
+      photoStrip.hidden = true;
+      return;
+    }
+    const ctx = stripThumb.getContext('2d');
+    const size = Math.min(base.width, base.height);
+    const sx = (base.width - size) / 2;
+    const sy = (base.height - size) / 2;
+    ctx.clearRect(0, 0, stripThumb.width, stripThumb.height);
+    ctx.drawImage(base, sx, sy, size, size, 0, 0, stripThumb.width, stripThumb.height);
+    stripName.textContent = queue.length > 1
+      ? `${file.name} · ${fill(M.queue, { n: current + 1, all: queue.length })}`
+      : file.name;
+    const hasGps = meta?.lat != null;
+    stripGps.textContent = hasGps ? M.gpsBadge : M.noGpsBadge;
+    stripGps.className = `chip${hasGps ? ' ok' : ''}`;
+    const on = zones.filter((z) => z.on).length;
+    stripZones.textContent = zones.length === 0 ? M.zonesShortZero : fill(M.zonesShort, { on, all: zones.length });
+    stripZones.className = `chip${on > 0 ? ' ok' : ''}`;
+    photoStrip.hidden = false;
+  }
+
   /** The photo scaled to the largest size, with EXIF orientation applied. */
   let base = null;
   let meta = null;
   /** Areas to blur, as fractions of the image: { x, y, w, h, on }. */
   let zones = [];
+  // The photo `zones` belong to, and whether its faces were already looked for.
+  let openFile = null;
+  let detected = false;
+  // Kept for a photo left unsent: coming back must not drop a blurred area.
+  const edits = new WeakMap();
   let station = null;
   // The station's details are in: its sockets are listed.
   let stationReady = false;
@@ -197,12 +272,15 @@ function init(form, M) {
     if (hasFiles(e)) e.preventDefault();
   });
 
+  const nextUnsentIndex = (withCurrent = false) => nextUnsent(queue, current, (f) => sentFiles.has(f), withCurrent);
+
   function showQueue() {
     queueEl.hidden = queue.length < 2;
-    say(queueEl, current < queue.length ? fill(M.queue, { n: current + 1, all: queue.length }) : M.queueDone);
-    const more = current + 1 < queue.length;
+    const more = nextUnsentIndex() >= 0;
+    const done = current >= queue.length || (sent && !more);
+    say(queueEl, done ? M.queueDone : fill(M.queue, { n: current + 1, all: queue.length }));
     nextButton.hidden = !(sent && more);
-    // Leaving the page drops the queue: only once no photo is left after this one.
+    // Leaving the page drops the queue: only once no unsent photo is left.
     anotherEl.hidden = !(sent && !more);
     skipButton.hidden = !(more && !sent);
     // Moving on mid-send would mark the wrong photo as sent.
@@ -215,12 +293,25 @@ function init(form, M) {
     listEl.hidden = !queue.length;
     listEl.replaceChildren(...queue.map((file, i) => {
       const state = sentFiles.has(file) ? M.itemSent : i === current ? M.itemOpen : '';
+      const shot = thumbFor(file);
+      const thumb = typeof shot === 'string'
+        ? el('img', { className: 'photo-thumb', src: shot, alt: '', width: 40, height: 40 })
+        : shot ?? el('span', { className: 'photo-thumb empty', 'aria-hidden': 'true' });
+      const nameNode = i === current || sentFiles.has(file)
+        ? el('span', { className: 'photo-name' }, file.name)
+        : (() => {
+            const openBtn = el('button', { type: 'button', className: 'photo-name photo-open', disabled: busy }, file.name);
+            openBtn.setAttribute('aria-label', fill(M.openPhoto, { name: file.name }));
+            openBtn.addEventListener('click', () => openAt(i));
+            return openBtn;
+          })();
       const button = el('button', { type: 'button', className: 'linkbtn', disabled: busy && i === current }, M.remove);
       button.setAttribute('aria-label', fill(M.removeName, { name: file.name }));
       button.addEventListener('click', () => remove(file));
       const item = el('li', {}, [
-        el('span', { className: 'photo-name' }, file.name),
-        ...(state ? [el('span', { className: 'meta' }, state)] : []),
+        thumb,
+        nameNode,
+        ...(state ? [el('span', { className: `chip${sentFiles.has(file) ? ' ok' : ''}` }, state)] : []),
         button,
       ]);
       if (i === current) item.setAttribute('aria-current', 'true');
@@ -228,9 +319,18 @@ function init(form, M) {
     }));
   }
 
+  async function openAt(index) {
+    if (busy || index < 0 || index >= queue.length || index === current || sentFiles.has(queue[index])) return;
+    current = index;
+    reset();
+    showQueue();
+    await openPhoto(queue[current]);
+  }
+
   function remove(file) {
     const index = queue.indexOf(file);
     if (index < 0 || (busy && index === current)) return;
+    dropThumb(file);
     const next = removePhoto(queue, current, index);
     queue = next.queue;
     current = next.current;
@@ -238,7 +338,7 @@ function init(form, M) {
     say(dropNote, fill(M.removed, { name: file.name }));
     if (next.reopen) {
       current--;
-      openNext();
+      openNext(true);
     } else {
       showQueue();
     }
@@ -246,17 +346,21 @@ function init(form, M) {
     (buttons[Math.min(index, buttons.length - 1)] ?? photo).focus();
   }
 
-  nextButton.addEventListener('click', openNext);
-  skipButton.addEventListener('click', openNext);
+  nextButton.addEventListener('click', () => openNext());
+  skipButton.addEventListener('click', () => openNext());
 
-  async function openNext() {
-    current++;
-    reset();
-    showQueue();
-    if (current >= queue.length) {
+  async function openNext(withCurrent = false) {
+    const nextIdx = nextUnsentIndex(withCurrent);
+    if (nextIdx < 0) {
+      current = queue.length;
+      reset();
+      showQueue();
       if (queue.length > 1) photo.focus();
       return;
     }
+    current = nextIdx;
+    reset();
+    showQueue();
     await openPhoto(queue[current]);
   }
 
@@ -269,7 +373,7 @@ function init(form, M) {
       try {
         return { image: await decode(file), meta: m };
       } catch {
-        if (mine === openRun) say(photoStatus, M.heic);
+        if (mine === openRun) sayPhoto(M.heic);
         const { decodeHeic } = await import('./heic.js');
         return { image: await decodeHeic(bytes), meta: m };
       }
@@ -279,13 +383,16 @@ function init(form, M) {
 
   function fail(text) {
     failed = true;
-    say(photoStatus, text);
+    photoProgress.hidden = true;
+    sayPhotoError(text);
   }
 
   async function openPhoto(file) {
     const mine = openRun;
     if (file.size > MAX_BYTES) return fail(M.tooBig);
-    say(photoStatus, M.reading);
+    photoProgress.removeAttribute('value');
+    photoProgress.hidden = false;
+    sayPhoto(M.reading);
     let opened;
     try {
       opened = await open(file, mine);
@@ -304,27 +411,54 @@ function init(form, M) {
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(image, 0, 0, base.width, base.height);
     image.close?.();
+    setThumbFromCanvas(file, base);
+    openFile = file;
+    const kept = edits.get(file);
+    if (kept) ({ zones, detected } = kept);
     preview.width = base.width;
     preview.height = base.height;
-    say(photoStatus, '');
+    photoProgress.hidden = true;
+    sayPhoto('');
     for (const s of sections) s.hidden = false;
     render();
     renderZones();
+    showList();
+    updateStrip();
     const keep = lastStation && (meta?.lat == null || distance(meta.lat, meta.lon, lastStation.lat, lastStation.lon) < RADIUS);
     if (keep) preset(lastStation.id, M.previous);
     else if (M.location && current === 0) presetFromLocation(M.location);
     else presetFromStation();
     // Saving data: no 15 MB download unless the person asks for it.
-    if (!navigator.connection?.saveData) detect();
+    if (!detected && !navigator.connection?.saveData) detect();
+  }
+
+  // «No people» holds for what was on screen when ticked: anything that
+  // uncovers part of the photo asks for it again.
+  function unconfirm() {
+    const privacy = $('ok-privacy');
+    if (privacy) privacy.checked = false;
   }
 
   function reset() {
     openRun++;
     sent = false;
     failed = false;
-    say(photoStatus, '');
+    photoProgress.hidden = true;
+    detectProgress.hidden = true;
+    sendProgress.hidden = true;
+    photoStrip.hidden = true;
+    nearActions.hidden = true;
+    nearMeButton.disabled = false;
+    detectButton.disabled = false;
+    submitButton.hidden = false;
+    sayPhoto('');
     base = null;
     meta = null;
+    // «No people» is said about one photo: never carried to the next.
+    unconfirm();
+    if (openFile) edits.set(openFile, { zones, detected });
+    openFile = null;
+    detected = false;
     zones = [];
     station = null;
     stationReady = false;
@@ -351,8 +485,10 @@ function init(form, M) {
     targetSummary.hidden = true;
     say(targetNote, '');
     zonesEl.replaceChildren();
+    zoneList.replaceChildren();
+    zoneList.hidden = true;
     say(stationIntro, '');
-    say(sendStatus, '');
+    saySend('');
     clearResult();
   }
 
@@ -378,14 +514,47 @@ function init(form, M) {
   async function findNear() {
     if (meta?.lat == null) {
       say(stationIntro, M.noGps);
-      searchInput.focus();
+      nearActions.hidden = !navigator.geolocation;
       return;
     }
+    nearActions.hidden = true;
     // About 100 m: enough to list the stations, and all the URL gives away.
     const lat = meta.lat.toFixed(3);
     const lon = meta.lon.toFixed(3);
-    await listStations(`/api/v1/stations?lat=${lat}&lon=${lon}&radius=${RADIUS}&limit=10`, M.gps, M.noneNear);
+    const found = await listStations(`/api/v1/stations?lat=${lat}&lon=${lon}&radius=${RADIUS}&limit=10`, M.gps, M.noneNear);
+    if (!found && navigator.geolocation) nearActions.hidden = false;
   }
+
+  nearMeButton.addEventListener('click', () => {
+    if (!navigator.geolocation) return say(stationIntro, M.locateFailed);
+    const mine = openRun;
+    // Newer than a search still under way; a station still loading is asked again.
+    if (station && !stationReady) pickStation(station);
+    else lookup++;
+    const myLookup = lookup;
+    nearMeButton.disabled = true;
+    say(stationIntro, M.locating);
+    navigator.geolocation.getCurrentPosition(
+      async (p) => {
+        nearMeButton.disabled = false;
+        if (mine !== openRun || myLookup !== lookup) return;
+        const lat = p.coords.latitude.toFixed(3);
+        const lon = p.coords.longitude.toFixed(3);
+        const ok = await listStations(
+          `/api/v1/stations?lat=${lat}&lon=${lon}&radius=${RADIUS}&limit=10`,
+          M.nearMeFound,
+          M.noneNear,
+        );
+        if (mine === openRun && ok === true) nearActions.hidden = true;
+      },
+      () => {
+        nearMeButton.disabled = false;
+        if (mine !== openRun || myLookup !== lookup) return;
+        say(stationIntro, M.locateFailed);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
+    );
+  });
 
   // ?posto=<id>: the station the link came from goes first; the search and
   // the photo's GPS stay there to pick another. Unknown id: as if absent.
@@ -443,10 +612,11 @@ function init(form, M) {
       body = await api(path);
     } catch {
       if (mine === lookup) say(stationIntro, M.failed);
-      return mine !== lookup;
+      return mine !== lookup && 'superseded';
     }
-    // A newer lookup took over: nothing left to do here.
-    if (mine !== lookup) return true;
+    // A newer lookup took over: nothing left to do here. Truthy, so callers
+    // start no fallback of their own.
+    if (mine !== lookup) return 'superseded';
     const found = one ? (body?.id ? [body] : []) : (body?.results ?? []);
     if (one && found.length === 0) return false;
     const rows = found.map((s) => ({
@@ -511,7 +681,7 @@ function init(form, M) {
       el('span', {}, fill(M.socket, { n: p.n })),
       el('span', { className: 'meta' }, [p.connector, p.kw ? `${km.format(p.kw)} kW` : null].filter(Boolean).join(' · ')),
       el('span', { className: 'meta mono' }, p.evse),
-    ])));
+    ], el('span', { className: `chip${p.photo ? ' ok' : ' warn'}` }, p.photo ? M.socketHasPhoto : M.socketNeedsPhoto))));
     noSockets = sockets.length === 0 && points.length > 0;
     // A link from a socket (?tomada=) picks that socket, and so the category.
     const wanted = wantSocket && sockets.find((p) => p.compact === wantSocket);
@@ -639,7 +809,7 @@ function init(form, M) {
     const input = el('input', { type: 'radio', name, value, required: true });
     const text = el('span', { className: 'choice-text' }, content);
     const label = el('label', { className: 'choice' }, [input, text]);
-    if (aside) label.append(el('span', { className: 'dist' }, aside));
+    if (aside) label.append(typeof aside === 'string' ? el('span', { className: 'dist' }, aside) : aside);
     return label;
   }
 
@@ -687,7 +857,7 @@ function init(form, M) {
 
   function renderZones(focus = -1) {
     zonesEl.replaceChildren(...zones.map((z, i) => {
-      const b = el('button', { type: 'button', className: 'zone' }, [
+      const b = el('button', { type: 'button', className: `zone${z.y < 0.12 ? ' inside-top' : ''}` }, [
         el('span', { className: 'tag' }, `${fill(M.zone, { n: i + 1 })} · ${z.on ? M.zoneOn : M.zoneOff}`),
       ]);
       b.setAttribute('aria-pressed', String(z.on));
@@ -695,8 +865,32 @@ function init(form, M) {
       placeZone(b, z);
       return b;
     }));
+    zoneList.hidden = zones.length === 0;
+    zoneList.replaceChildren(...zones.map((z, i) => {
+      const toggle = el('button', { type: 'button', className: 'button secondary compact' }, `${fill(M.zone, { n: i + 1 })} · ${z.on ? M.zoneOn : M.zoneOff}`);
+      toggle.setAttribute('aria-pressed', String(z.on));
+      toggle.addEventListener('click', () => {
+        zones[i].on = !zones[i].on;
+        if (!zones[i].on) unconfirm();
+        render();
+        renderZones();
+        zoneList.children[i]?.querySelector('button')?.focus();
+      });
+      const del = el('button', { type: 'button', className: 'button danger-ghost compact' }, M.zoneDelete);
+      del.setAttribute('aria-label', fill(M.zoneDeleteName, { n: i + 1 }));
+      del.addEventListener('click', () => {
+        if (zones[i].on) unconfirm();
+        zones.splice(i, 1);
+        render();
+        renderZones();
+        if (zones.length) zoneList.children[Math.min(i, zones.length - 1)]?.querySelector('button')?.focus();
+        else addButton.focus();
+      });
+      return el('li', { className: 'zone-chip' }, [toggle, del]);
+    }));
     const on = zones.filter((z) => z.on).length;
     say(zoneSummary, zones.length === 0 ? M.zonesNone : fill(M.zonesCount, { on, all: zones.length }));
+    updateStrip();
     if (focus >= 0) zonesEl.children[Math.min(focus, zones.length - 1)]?.focus();
   }
 
@@ -705,6 +899,7 @@ function init(form, M) {
     if (!b || drawing) return;
     const i = Number(b.dataset.i);
     zones[i].on = !zones[i].on;
+    if (!zones[i].on) unconfirm();
     render();
     renderZones(i);
   });
@@ -716,6 +911,7 @@ function init(form, M) {
     const z = zones[i];
     if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
+      if (z.on) unconfirm();
       zones.splice(i, 1);
       render();
       renderZones(zones.length ? i : -1);
@@ -726,6 +922,7 @@ function init(form, M) {
     const dy = { ArrowUp: -STEP, ArrowDown: STEP }[e.key] ?? 0;
     if (!dx && !dy) return;
     e.preventDefault();
+    if (z.on) unconfirm();
     if (e.shiftKey) {
       z.w = clamp(z.w + dx, MIN_ZONE, 1 - z.x);
       z.h = clamp(z.h + dy, MIN_ZONE, 1 - z.y);
@@ -734,6 +931,7 @@ function init(form, M) {
       z.y = clamp(z.y + dy, 0, 1 - z.h);
     }
     placeZone(b, z);
+    b.classList.toggle('inside-top', z.y < 0.12);
     render();
   });
 
@@ -816,96 +1014,113 @@ function init(form, M) {
     e.preventDefault();
     if (!base) return;
     // One photo, one upload: a second click would send a re-encoded copy.
-    if (sent) return say(sendStatus, M.sent);
+    if (sent) return saySend(M.sent);
     if (!target) {
       if (!category) {
-        say(sendStatus, M.chooseTarget);
+        saySendError(M.chooseTarget);
         categoryList.querySelector('input')?.focus();
       } else if (!station) {
-        say(sendStatus, M.chooseStation);
+        saySendError(M.chooseStation);
         searchInput.focus();
       } else {
-        say(sendStatus, M.chooseSocket);
+        saySendError(M.chooseSocket);
         targetList.querySelector('input')?.focus();
       }
       return;
     }
-    const button = e.submitter;
+    // A lookup finishing while the sizes encode must not change where it goes.
+    const asked = {
+      station,
+      target,
+      kind,
+      location: category === 'local' ? stationLocation.id : null,
+      part: category === 'local' ? partValue() : null,
+      license: $('ok-license')?.checked ?? false,
+      no_people: $('ok-privacy')?.checked ?? false,
+    };
+    const button = e.submitter ?? submitButton;
     if (button) button.disabled = true;
     busy = true;
     showQueue();
     clearResult();
-    say(sendStatus, M.preparing);
+    sendProgress.value = 10;
+    sendProgress.hidden = false;
+    saySend(M.preparing);
     try {
       render();
+      // One copy for every size: the zones stay editable while it encodes.
+      const shot = document.createElement('canvas');
+      shot.width = preview.width;
+      shot.height = preview.height;
+      shot.getContext('2d').drawImage(preview, 0, 0);
       const out = [];
-      for (const px of SIZES) {
-        const c = scaled(preview, px);
+      for (let i = 0; i < SIZES.length; i++) {
+        const px = SIZES[i];
+        const c = scaled(shot, px);
         // Canvas output carries no EXIF; strip anyway, then check, so a
         // browser that adds a segment never gets one past this point.
         const clean = stripMetadata(new Uint8Array(await (await toBlob(c)).arrayBuffer()));
         if (!clean || !isCleanJpeg(clean)) throw new Error('metadata');
         out.push({ px, w: c.width, h: c.height, blob: new Blob([clean], { type: 'image/jpeg' }) });
+        sendProgress.value = 25 + (i + 1) * 20;
       }
       if (M.canSend) {
-        await send(out);
+        await send(out, asked);
       } else {
-        showResult(out, true);
-        say(sendStatus, M.ready);
+        showResult(out, asked.target);
+        saySend(M.ready);
       }
     } catch (err) {
-      say(sendStatus, err.message === 'metadata' ? M.notClean : M.failed);
+      saySendError(err.message === 'metadata' ? M.notClean : M.failed);
     } finally {
+      sendProgress.hidden = true;
       if (button) button.disabled = false;
+      submitButton.hidden = sent;
       busy = false;
       showQueue();
       if (sent) (nextButton.hidden ? anotherEl.querySelector('a') : nextButton).focus();
     }
   });
 
-  async function send(out) {
-    say(sendStatus, M.sending);
+  async function send(out, asked) {
+    sendProgress.removeAttribute('value');
+    saySend(M.sending);
     const body = new FormData();
     out.forEach((o, i) => body.append(['full', 'main', 'thumb'][i], o.blob, `${o.px}.jpg`));
     // In the body, never the URL: the Worker logs keep URLs.
     body.append('meta', JSON.stringify({
-      station,
-      target,
-      kind,
-      location: category === 'local' ? stationLocation.id : null,
-      part: category === 'local' ? partValue() : null,
+      ...asked,
       taken_at: meta?.takenAt ?? null,
       exif_lat: meta?.lat ?? null,
       exif_lon: meta?.lon ?? null,
-      license: $('ok-license').checked,
-      no_people: $('ok-privacy').checked,
     }));
     // Turnstile puts its token in a hidden input inside the form. Tokens are
     // single use, so the widget is reset after every attempt.
     const token = form.querySelector('[name="cf-turnstile-response"]')?.value ?? '';
-    if (!token) return say(sendStatus, M.errors.turnstile);
+    if (!token) return saySendError(M.errors.turnstile);
     body.append('turnstile', token);
     let r;
     try {
       r = await fetch('/api/v1/photos', { method: 'POST', body });
     } catch {
-      return say(sendStatus, M.errors.upload_failed);
+      return saySendError(M.errors.upload_failed);
     } finally {
       window.turnstile?.reset();
     }
     if (r.ok) {
       sent = true;
       sentFiles.add(queue[current]);
-      if (stationPos && stationPos.id === station) lastStation = stationPos;
-      showResult(out, false);
+      if (stationPos && stationPos.id === asked.station) lastStation = stationPos;
+      showResult(out);
       const body = await r.json().catch(() => ({}));
-      say(sendStatus, body.status === 'published' ? M.sentPublished : M.sent);
+      saySend(body.status === 'published' ? M.sentPublished : M.sent);
       return;
     }
     const code = await r.json().then((j) => j.error).catch(() => null);
-    say(sendStatus, M.errors[code] ?? M.errors.other);
+    saySendError(M.errors[code] ?? M.errors.other);
   }
 
+  /** `download`: the name for saving the file, while sending is off. */
   function showResult(out, download) {
     const url = (b) => { const u = URL.createObjectURL(b); urls.push(u); return u; };
     const small = out[out.length - 1];
@@ -914,7 +1129,7 @@ function init(form, M) {
       el('li', {}, fill(M.size, { px: o.px, w: o.w, h: o.h, kb: metres.format(o.blob.size / 1024) }))));
     result.replaceChildren(img, list);
     if (download) {
-      result.append(el('p', {}, [el('a', { href: url(out[0].blob), download: `${target}.jpg` }, M.download)]));
+      result.append(el('p', {}, [el('a', { href: url(out[0].blob), download: `${download}.jpg` }, M.download)]));
     }
     result.hidden = false;
   }
@@ -927,6 +1142,8 @@ function init(form, M) {
     if (!base) return;
     const mine = ++detectRun;
     detectButton.disabled = true;
+    detectProgress.removeAttribute('value');
+    detectProgress.hidden = false;
     say(detectStatus, M.detecting);
     try {
       const { detectFaces } = await import('./detect.js');
@@ -934,13 +1151,17 @@ function init(form, M) {
       if (mine !== detectRun) return;
       // Replace the earlier suggestions, keep what the person drew.
       zones = zones.filter((z) => !z.auto).concat(faces.map((f) => ({ ...f, on: true, auto: true })));
+      detected = true;
       render();
       renderZones();
       say(detectStatus, faces.length === 0 ? M.detectedNone : faces.length === 1 ? M.detectedOne : fill(M.detected, { n: faces.length }));
     } catch {
       if (mine === detectRun) say(detectStatus, M.detectFailed);
     } finally {
-      if (mine === detectRun) detectButton.disabled = false;
+      if (mine === detectRun) {
+        detectButton.disabled = false;
+        detectProgress.hidden = true;
+      }
     }
   }
   detectButton.addEventListener('click', detect);

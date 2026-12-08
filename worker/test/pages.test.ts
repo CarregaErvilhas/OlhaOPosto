@@ -229,7 +229,7 @@ test('stationPage: see also links to the NAP dashboard, and to Panoramax once th
     'EZC-AMD-00051': { credit: 'Ana', panoramax_id: '0f0e-"x"' },
   });
   assert.ok(withPhoto.includes(
-    'href="https://panoramax.ocarroeletrico.com/viewer?focus=map&amp;map=19/38.78791/-9.226767&amp;pic=0f0e-%22x%22"'));
+    'href="https://panoramax.ocarroeletrico.com/viewer?focus=map&amp;map=19/38.78791/-9.226767&amp;pic=0f0e-%22x%22&amp;lang=en"'));
   // Gone from the NAP: the dashboard has nothing to show, and no photo means no card at all.
   const gone = stationPage('pt', station({ status: 'missing_from_nap' }), []);
   assert.ok(!gone.includes('postos.ocarroeletrico.com/?posto='));
@@ -295,4 +295,33 @@ test('every page has the back-to-top link, labelled in its language', () => {
   assert.match(homePage('pt'), /<header class="site-header" id="top">/);
   assert.match(homePage('pt'), /<a class="to-top" href="#top" aria-label="Voltar ao topo">/);
   assert.match(homePage('en'), /<a class="to-top" href="#top" aria-label="Back to top">/);
+});
+
+test('layout: skip link, distinct header/footer nav landmarks, and light/dark theme-color', () => {
+  const pt = homePage('pt');
+  assert.match(pt, /<a class="skip" href="#main">Saltar para o conteúdo principal<\/a>/);
+  assert.match(pt, /<main id="main">/);
+  assert.match(pt, /<nav class="site-nav" aria-label="Navegação principal">/);
+  assert.match(pt, /<nav class="footer-nav" aria-label="Rodapé">/);
+  assert.match(pt, /<meta name="theme-color" content="#F2B33D" media="\(prefers-color-scheme: light\)">/);
+  assert.match(pt, /<meta name="theme-color" content="#0F131A" media="\(prefers-color-scheme: dark\)">/);
+  const en = homePage('en');
+  assert.match(en, /<a class="skip" href="#main">Skip to main content<\/a>/);
+  assert.match(en, /<nav class="site-nav" aria-label="Main navigation">/);
+  assert.match(en, /<nav class="footer-nav" aria-label="Footer">/);
+});
+
+test('stationPage: sockets appear before static links, main photo has LCP hints, and lightbox dialog is present', () => {
+  const page = stationPage('pt', station(), [point()], {
+    'EZC-AMD-00051': { credit: 'Ana', photo_id: 'ph1' },
+  });
+  assert.ok(page.indexOf('<h2>Tomadas</h2>') < page.indexOf('<h2>Links estáticos</h2>'));
+  assert.match(page, /<img src="https:\/\/pictures\.ocarroeletrico\.com\/EZC-AMD-00051\.jpg\?v=ph1"[^>]*width="1024" height="768" fetchpriority="high"/);
+  assert.match(page, /<dialog class="lightbox-dlg" id="photo-lightbox" closedby="any"/);
+  // The lightbox keeps the full size, and reports the photo shown, not whichever is main later.
+  // With a Panoramax copy it shows that photo's own file, which a new main photo does not replace.
+  const own = stationPage('pt', station(), [point()], { 'EZC-AMD-00051': { credit: 'Ana', photo_id: 'ph1', panoramax_id: 'pic1' } });
+  assert.match(own, /data-lb-src="https:\/\/panoramax\.ocarroeletrico\.com\/api\/pictures\/pic1\/hd\.jpg"/);
+  assert.match(page, /data-lb-src="https:\/\/pictures\.ocarroeletrico\.com\/EZC-AMD-00051\.full\.jpg\?v=ph1"/);
+  assert.match(page, /data-lb-report="\/report\?alvo=ph1"/);
 });

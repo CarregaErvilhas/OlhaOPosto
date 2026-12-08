@@ -25,6 +25,12 @@ export const PICTURES = 'https://pictures.ocarroeletrico.com';
 export const shownPicture = (target: string, suffix: '' | '.thumb' | '.full', photoId?: string | null) =>
   `${PICTURES}/${encodeURIComponent(target)}${suffix}.jpg${photoId ? `?v=${encodeURIComponent(photoId.slice(0, 8))}` : ''}`;
 export const PANORAMAX_URL = 'https://panoramax.ocarroeletrico.com';
+// The lightbox names a photo (credit, page, removal request), so it shows that
+// photo's own file at full size: the static link may by then be another one.
+export const lightboxPicture = (target: string, photo: { photo_id?: string | null; panoramax_id?: string | null }) =>
+  photo.panoramax_id
+    ? `${PANORAMAX_URL}/api/pictures/${encodeURIComponent(photo.panoramax_id)}/hd.jpg`
+    : shownPicture(target, '.full', photo.photo_id);
 export const NAP_DASHBOARD = 'https://postos.ocarroeletrico.com';
 
 export type Lang = 'pt' | 'en';
@@ -130,6 +136,10 @@ const T = {
     photoBy: 'Foto:',
     creditAlt: (code: string) => `Foto da tomada ${code}: ver o crédito`,
     askRemoval: 'Pedir remoção',
+    lbPrev: 'Foto anterior',
+    lbNext: 'Foto seguinte',
+    lbClose: 'Fechar',
+    lbCredit: 'Ver crédito e OSM',
     photoAlt: (id: string) => `Foto principal do posto ${id}`,
     locationAlt: (name: string) => `Vista geral de ${name}`,
     hint: 'A foto principal é escolhida pela comunidade. O link estático continua o mesmo quando ela muda.',
@@ -251,6 +261,8 @@ const T = {
     alertsClear: 'Limpar novidades',
     alertsNone: 'Sem novidades desde a última vez que limpaste.',
     navLabel: 'Navegação principal',
+    footerNavLabel: 'Rodapé',
+    skipToContent: 'Saltar para o conteúdo principal',
     myUploads: 'Os meus envios',
     myComments: 'Os meus comentários',
     hubTitle: 'Moderação e gestão',
@@ -333,6 +345,10 @@ const T = {
     photoBy: 'Photo:',
     creditAlt: (code: string) => `Photo of socket ${code}: see the credit`,
     askRemoval: 'Ask for removal',
+    lbPrev: 'Previous photo',
+    lbNext: 'Next photo',
+    lbClose: 'Close',
+    lbCredit: 'Credit and OSM',
     photoAlt: (id: string) => `Main photo of station ${id}`,
     locationAlt: (name: string) => `Overview of ${name}`,
     hint: 'The community picks the main photo. The static link stays the same when it changes.',
@@ -454,6 +470,8 @@ const T = {
     alertsClear: 'Clear news',
     alertsNone: 'Nothing new since you last cleared.',
     navLabel: 'Main navigation',
+    footerNavLabel: 'Footer',
+    skipToContent: 'Skip to main content',
     myUploads: 'My uploads',
     myComments: 'My comments',
     hubTitle: 'Moderation and admin',
@@ -556,11 +574,13 @@ interface Layout {
   jsonld?: string;
   // The page's photo for link previews (Open Graph): the mascot when absent.
   image?: { url: string; alt: string };
+  // Keep #install-bar hidden on load on active-task pages like /enviar.
+  installDefer?: boolean;
 }
 
 // "Instalar app" (public/install.js shows what fits): a footer button, a banner
 // for phones and the dialog with the steps for each kind of browser.
-function installMarkup(t: typeof T.pt): string {
+function installMarkup(t: typeof T.pt, defer = false): string {
   const blocks = Object.entries(t.installSteps).map(([hint, b]) => {
     const tag = hint === 'desktop' ? 'ul' : 'ol';
     const list = `<${tag} class="${hint === 'desktop' ? 'install-list' : 'install-steps'}">${b.steps.map((x) => `<li>${x}</li>`).join('')}</${tag}>`;
@@ -571,7 +591,7 @@ function installMarkup(t: typeof T.pt): string {
       : '';
     return `  <div data-install-hint="${hint}" hidden>${before}${list}${after}${copy}</div>`;
   });
-  return `<div class="install-bar" id="install-bar" data-install-key="oop-install" hidden>
+  return `<div class="install-bar" id="install-bar" data-install-key="oop-install"${defer ? ' data-install-defer' : ''} hidden>
   <img src="/icon-192.png" alt="" width="44" height="44">
   <p><strong>${t.installBarTitle}</strong> <span>${t.installBarText}</span></p>
   <button class="install-btn primary" type="button" data-install-open>${t.installBarAdd}</button>
@@ -583,6 +603,7 @@ function installMarkup(t: typeof T.pt): string {
   <h2 id="install-title">${t.installTitle}</h2>
   <p class="install-lede">${t.installLede}</p>
 ${blocks.join('\n')}
+  <p class="sr-only" role="status" data-install-status></p>
   <p class="install-actions"><button class="install-btn" type="button" data-install-close>${t.installClose}</button></p>
 </dialog>`;
 }
@@ -628,29 +649,35 @@ ${head.join('\n')}
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
 <meta name="apple-mobile-web-app-title" content="${BRAND}">
-<meta name="theme-color" content="#F2B33D">
+<meta name="theme-color" content="#F2B33D" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0F131A" media="(prefers-color-scheme: dark)">
 <script src="/theme.js"></script>
 <script src="/install.js" defer></script>
 <script src="/alerts.js" defer></script>
 ${p.script ? '<script src="/site.js" defer></script>\n' : ''}${p.module ? `<script type="module" src="${esc(p.module)}"></script>\n` : ''}</head>
 <body>
+<a class="skip" href="#main">${t.skipToContent}</a>
 <header class="site-header" id="top">
   <div class="wrap">
     <a class="brand" href="${homePath(p.lang)}">
       <img src="/pic-icon.svg" alt="" width="34" height="34">
       <span class="brand-name"><span aria-hidden="true">${BRAND}</span><span class="sr-only" lang="pt-PT">${BRAND_SPOKEN}</span></span>
     </a>
-    <nav class="site-nav" aria-label="${esc(t.navLabel)}">
-      <a class="header-cta" href="${uploadPath(p.lang)}">${ICON_PLUS}<span>${t.uploadLink}</span></a>
-      <a class="header-link" href="${accountPath(p.lang)}">${t.accountTitle}</a>
+    <div class="header-right">
+      <nav class="site-nav" aria-label="${esc(t.navLabel)}">
+        <a class="header-cta" href="${uploadPath(p.lang)}">${ICON_PLUS}<span>${t.uploadLink}</span></a>
+        <a class="header-link" href="${accountPath(p.lang)}">${t.accountTitle}</a>
+      </nav>
       <span class="nav-sep" aria-hidden="true"></span>
-      <a class="alerts-bell" href="${accountPath(p.lang)}#alertas" hidden data-one="${esc(t.alertsBell(1))}" data-many="${esc(t.alertsBell(2).replace('2', '{n}'))}">${ICON_BELL}<span class="alerts-n" aria-hidden="true"></span></a>
-      <button type="button" class="theme-btn" id="theme" hidden data-auto="${esc(t.theme)}: ${esc(t.themeAuto)}" data-light="${esc(t.theme)}: ${esc(t.themeLight)}" data-dark="${esc(t.theme)}: ${esc(t.themeDark)}">${ICON_THEME_AUTO}${ICON_THEME_LIGHT}${ICON_THEME_DARK}</button>
-      <a class="lang-switch" href="${esc(otherHref)}" hreflang="${HTML_LANG[other]}" lang="${HTML_LANG[other]}">${t.other}</a>
-    </nav>
+      <div class="header-controls">
+        <a class="alerts-bell" href="${accountPath(p.lang)}#alertas" hidden data-one="${esc(t.alertsBell(1))}" data-many="${esc(t.alertsBell(2).replace('2', '{n}'))}">${ICON_BELL}<span class="alerts-n" aria-hidden="true"></span></a>
+        <button type="button" class="theme-btn" id="theme" hidden data-auto="${esc(t.theme)}: ${esc(t.themeAuto)}" data-light="${esc(t.theme)}: ${esc(t.themeLight)}" data-dark="${esc(t.theme)}: ${esc(t.themeDark)}">${ICON_THEME_AUTO}${ICON_THEME_LIGHT}${ICON_THEME_DARK}</button>
+        <a class="lang-switch" href="${esc(otherHref)}" hreflang="${HTML_LANG[other]}" lang="${HTML_LANG[other]}">${t.other}</a>
+      </div>
+    </div>
   </div>
 </header>
-<main>
+<main id="main">
 <div class="wrap">
 ${p.body}
 </div>
@@ -658,16 +685,18 @@ ${p.body}
 <footer class="site-footer">
   <div class="wrap">
     <span>${t.footerData}</span>
-    <a href="${helpPath(p.lang)}">${t.footerHelp}</a>
-    <a href="${privacyPath(p.lang)}">${t.footerPrivacy}</a>
-    <a href="${termsPath(p.lang)}">${t.footerTerms}</a>
-    <a href="${groupPath(p.lang)}">${t.footerGroup}</a>
-    <a target="_blank" rel="noopener" href="https://github.com/CarregaErvilhas/OlhaOPosto">${t.footerCode}</a>
+    <nav class="footer-nav" aria-label="${esc(t.footerNavLabel)}">
+      <a href="${helpPath(p.lang)}">${t.footerHelp}</a>
+      <a href="${privacyPath(p.lang)}">${t.footerPrivacy}</a>
+      <a href="${termsPath(p.lang)}">${t.footerTerms}</a>
+      <a href="${groupPath(p.lang)}">${t.footerGroup}</a>
+      <a target="_blank" rel="noopener" href="https://github.com/CarregaErvilhas/OlhaOPosto">${t.footerCode}</a>
+    </nav>
     <button class="linkbtn" type="button" data-install-open>${t.installOpen}</button>
   </div>
 </footer>
 <a class="to-top" href="#top" aria-label="${esc(t.toTop)}">${ICON_UP}</a>
-${installMarkup(t)}
+${installMarkup(t, p.installDefer)}
 </body>
 </html>
 `;
@@ -688,17 +717,53 @@ export function tagRow(id: string, text: string, label: string): string {
         </div>`;
 }
 
+// Progressive native <dialog> lightbox (public/site.js). Without JS, every
+// gallery link still opens its photo or credit page directly.
+export function lightboxMarkup(lang: Lang): string {
+  const t = T[lang];
+  const deed = `https://creativecommons.org/licenses/by-sa/4.0/deed.${lang === 'pt' ? 'pt' : 'en'}`;
+  return `<dialog class="lightbox-dlg" id="photo-lightbox" closedby="any" aria-labelledby="lb-caption" data-by="${esc(t.photoBy)}" data-deed="${deed}">
+  <div class="lb-head">
+    <span class="lb-count" id="lb-count"></span>
+    <button type="button" class="lb-btn" id="lb-close" aria-label="${esc(t.lbClose)}">×</button>
+  </div>
+  <figure class="lb-stage">
+    <img id="lb-img" src="" alt="">
+    <figcaption id="lb-caption" class="lb-caption"></figcaption>
+  </figure>
+  <div class="lb-foot">
+    <div class="lb-nav">
+      <button type="button" class="button secondary compact" id="lb-prev">${t.lbPrev}</button>
+      <button type="button" class="button secondary compact" id="lb-next">${t.lbNext}</button>
+    </div>
+    <div class="lb-links">
+      <a id="lb-page" href="" hidden>${t.lbCredit}</a>
+      <a id="lb-report" href="" rel="nofollow" hidden>${t.askRemoval}</a>
+    </div>
+  </div>
+</dialog>`;
+}
+
 // The thumbnail of a socket's main photo, linked to its credit page.
 function thumb(lang: Lang, compact: string, main: MainPhotos[string]): string {
-  const img = `<img class="thumb" src="${shownPicture(compact, '.thumb', main.photo_id)}" alt="${esc(T[lang].creditAlt(compact))}" loading="lazy">`;
-  return main.photo_id ? `<a href="${photoPath(lang, main.photo_id)}">${img}</a>` : img;
+  const page = main.photo_id ? photoPath(lang, main.photo_id) : '';
+  const report = `${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(main.photo_id ?? compact)}`;
+  const lb = main.photo_id
+    ? ` data-lb-src="${lightboxPicture(compact, main)}" data-lb-credit="${esc(main.credit ?? BRAND)}" data-lb-page="${page}" data-lb-report="${report}"`
+    : '';
+  const img = `<img class="thumb" src="${shownPicture(compact, '.thumb', main.photo_id)}" alt="${esc(T[lang].creditAlt(compact))}" width="64" height="48" loading="lazy"${lb}>`;
+  return page ? `<a href="${page}">${img}</a>` : img;
 }
 
 function socketItem(lang: Lang, stationId: string, p: PointRow, i: number, main?: MainPhotos[string], others: OwnPhoto[] = []): string {
   const t = T[lang];
   // Its other photos, small, each linked to its credit page.
   const more = others.length
-    ? `\n        <ul class="socket-more" role="list" aria-label="${esc(t.socketMore)}">${others.map((o, k) => `<li><a href="${photoPath(lang, o.id)}"><img src="${PANORAMAX_URL}/api/pictures/${encodeURIComponent(o.panoramax_id)}/thumb.jpg" alt="${esc(t.ownAlt(p.evse_id ?? p.point_id, k + 2))}" loading="lazy" referrerpolicy="no-referrer"></a></li>`).join('')}</ul>`
+    ? `\n        <ul class="socket-more" role="list" aria-label="${esc(t.socketMore)}">${others.map((o, k) => {
+        const page = photoPath(lang, o.id);
+        const report = `${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(o.id)}`;
+        return `<li><a href="${page}"><img src="${PANORAMAX_URL}/api/pictures/${encodeURIComponent(o.panoramax_id)}/thumb.jpg" alt="${esc(t.ownAlt(p.evse_id ?? p.point_id, k + 2))}" width="64" height="64" loading="lazy" referrerpolicy="no-referrer" data-lb-src="${PANORAMAX_URL}/api/pictures/${encodeURIComponent(o.panoramax_id)}/sd.jpg" data-lb-credit="${esc(o.credit ?? BRAND)}" data-lb-page="${page}" data-lb-report="${report}"></a></li>`;
+      }).join('')}</ul>`
     : '';
   const anchor = p.evse_compact ? ` id="t-${esc(p.evse_compact)}"` : '';
   const meta = [plug(lang, p.connector), kw(lang, p.max_kw), p.dc ? 'DC' : 'AC'];
@@ -733,12 +798,16 @@ export function photoList<P extends { id: string; credit: string | null; panoram
 ): string {
   const t = T[lang];
   return `<ul class="external-list" role="list">
-        ${photos.map((p, i) => `<li>
+        ${photos.map((p, i) => {
+          const page = photoPath(lang, p.id);
+          const report = `${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(p.id)}`;
+          return `<li>
           <figure class="external-photo">
-            <a href="${photoPath(lang, p.id)}"><img src="${PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}/thumb.jpg" alt="${esc(alt(p, i))}" loading="lazy" referrerpolicy="no-referrer"></a>
-            <figcaption><span>${t.photoBy} <a href="${photoPath(lang, p.id)}"><span lang="">${esc(p.credit ?? BRAND)}</span></a> · ${ccBySa(lang)}</span></figcaption>
+            <a href="${page}"><img src="${PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}/thumb.jpg" alt="${esc(alt(p, i))}" width="400" height="300" loading="lazy" referrerpolicy="no-referrer" data-lb-src="${PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}/sd.jpg" data-lb-credit="${esc(p.credit ?? BRAND)}" data-lb-page="${page}" data-lb-report="${report}"></a>
+            <figcaption><span>${t.photoBy} <a href="${page}"><span lang="">${esc(p.credit ?? BRAND)}</span></a> · ${ccBySa(lang)}</span></figcaption>
           </figure>
-        </li>`).join('\n        ')}
+        </li>`;
+        }).join('\n        ')}
       </ul>`;
 }
 
@@ -805,7 +874,7 @@ export function stationPage(
       ? `<li><a target="_blank" rel="noopener" href="${NAP_DASHBOARD}/?posto=${encodeURIComponent(s.code)}">${t.alsoNap}</a></li>`
       : '',
     main?.panoramax_id
-      ? `<li><a target="_blank" rel="noopener" href="${PANORAMAX_URL}/viewer?focus=map&amp;map=19/${s.lat}/${s.lon}&amp;pic=${encodeURIComponent(main.panoramax_id)}">${t.alsoPano}</a></li>`
+      ? `<li><a target="_blank" rel="noopener" href="${PANORAMAX_URL}/viewer?focus=map&amp;map=19/${s.lat}/${s.lon}&amp;pic=${encodeURIComponent(main.panoramax_id)}&amp;lang=${lang}">${t.alsoPano}</a></li>`
       : '',
   ].filter(Boolean);
   // No photo of the station or its sockets yet, but its location has a main photo: its
@@ -839,7 +908,7 @@ ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t
     <h2 class="sr-only">${t.photosHeading}</h2>
     ${building && pics.length ? ownGallery(lang, s.id, pics) : main
       ? `<figure class="main-photo">
-      <a href="${shownPicture(s.id, '.full', main.photo_id)}" target="_blank" rel="noopener"><img src="${shownPicture(s.id, '', main.photo_id)}" alt="${esc(t.photoAlt(s.id))}"></a>
+      <a href="${shownPicture(s.id, '.full', main.photo_id)}" target="_blank" rel="noopener"><img src="${shownPicture(s.id, '', main.photo_id)}" alt="${esc(t.photoAlt(s.id))}" width="1024" height="768" fetchpriority="high" data-lb-src="${lightboxPicture(s.id, main)}" data-lb-credit="${esc(main.credit ?? BRAND)}" data-lb-page="${main.photo_id ? photoPath(lang, main.photo_id) : ''}" data-lb-report="${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(main.photo_id ?? s.id)}"></a>
       <figcaption>${t.photoBy} ${main.photo_id ? `<a href="${photoPath(lang, main.photo_id)}">` : ''}<span lang="">${esc(main.credit ?? BRAND)}</span>${main.photo_id ? '</a>' : ''} · <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.${lang === 'pt' ? 'pt' : 'en'}" rel="license noopener" target="_blank">CC BY-SA 4.0</a> · <a href="${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(s.id)}" rel="nofollow">${t.askRemoval}</a></figcaption>
     </figure>`
       : `<div class="empty-photo">
@@ -854,6 +923,13 @@ ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t
   </section>
   <div class="side">
     ${building ? '' : `<section class="card">
+      <h2>${t.socketsTitle}</h2>
+      <p>${t.socketsIntro}</p>
+      <ul class="sockets" role="list">
+    ${points.map((p, i) => socketItem(lang, s.id, p, i, p.evse_compact ? mains[p.evse_compact] : undefined, pics.filter((o) => p.evse_compact && o.evse_compact === p.evse_compact))).join('\n    ')}
+      </ul>
+    </section>
+    <section class="card">
       <h2>${t.linksTitle}</h2>
       <p>${t.linksIntro}</p>
       <div class="sizes" role="group" aria-label="${t.size}">
@@ -868,13 +944,6 @@ ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t
         </div>
       </div>
       <p id="copy-status" class="sr-only" role="status" data-copied="${esc(t.copied)}" data-failed="${esc(t.copyFailed)}"></p>
-    </section>
-    <section class="card">
-      <h2>${t.socketsTitle}</h2>
-      <p>${t.socketsIntro}</p>
-      <ul class="sockets" role="list">
-    ${points.map((p, i) => socketItem(lang, s.id, p, i, p.evse_compact ? mains[p.evse_compact] : undefined, pics.filter((o) => p.evse_compact && o.evse_compact === p.evse_compact))).join('\n    ')}
-      </ul>
     </section>`}
     <section class="card" id="osm">
       <h2>${t.osmTitle}</h2>
@@ -892,7 +961,7 @@ ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t
       <a target="_blank" rel="noopener" href="/api/v1/stations/${encodeURIComponent(s.id)}">${t.dataJson}</a>
     </section>
   </div>
-</div>${comments ? `\n${comments}` : ''}`;
+</div>${comments ? `\n${comments}` : ''}\n${lightboxMarkup(lang)}`;
   return layout({
     lang,
     title: `${s.id}${s.name ? ` · ${s.name}` : ''} · ${BRAND}`,

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addPhotos, opensAdded, removePhoto } from '../public/queue.js';
+import { addPhotos, nextUnsent, opensAdded, removePhoto } from '../public/queue.js';
 
 const f = (name: string, size = 1, lastModified = 1) => ({ name, size, lastModified });
 
@@ -34,4 +34,14 @@ test('removePhoto: the open photo stays open unless it is the one removed', () =
   assert.deepEqual(removePhoto(q, 1, 1), { queue: ['a', 'c'], current: 1, reopen: true });
   assert.deepEqual(removePhoto(q, 3, 2), { queue: ['a', 'b'], current: 2, reopen: false });
   assert.deepEqual(removePhoto(['a'], 0, 0), { queue: [], current: 0, reopen: true });
+});
+
+test('nextUnsent: after a removal the photo before the removed one counts', () => {
+  const sent = (f: string) => f === 'c';
+  // [a, b, c] with b open and removed: [a, c], and `current` steps back to a.
+  assert.equal(nextUnsent(['a', 'c'], 0, sent, true), 0);
+  // Moving on never picks the open photo again.
+  assert.equal(nextUnsent(['a', 'c'], 0, sent), -1);
+  assert.equal(nextUnsent(['a', 'b', 'c'], 2, sent), 0);
+  assert.equal(nextUnsent(['a'], -1, sent, true), 0);
 });

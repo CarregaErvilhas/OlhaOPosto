@@ -323,7 +323,7 @@ test('the overview\'s OSM tag goes on the location\'s area, not on a station', a
   const page = await (await get(db, '/locais/EST-w200')).text();
   assert.match(page, /<code id="osm-tag">panoramax=pano-loc<\/code>/);
   assert.match(page, /id="copy-status"/);
-  assert.match(page, /href="https:\/\/panoramax\.ocarroeletrico\.com\/viewer\?focus=map&amp;map=19\/[-\d.]+\/[-\d.]+&amp;pic=pano-loc">A foto principal no mapa do Panoramax/);
+  assert.match(page, /href="https:\/\/panoramax\.ocarroeletrico\.com\/viewer\?focus=map&amp;map=19\/[-\d.]+\/[-\d.]+&amp;pic=pano-loc&amp;lang=pt">A foto principal no mapa do Panoramax/);
   assert.match(page, /href="https:\/\/www\.openstreetmap\.org\/edit\?editor=id&amp;way=200">Abrir a área no editor iD/);
   // The credit page of the same photo: the area's element, never the station's node.
   const credit = await (await get(db, `/p/${PHOTO}`)).text();

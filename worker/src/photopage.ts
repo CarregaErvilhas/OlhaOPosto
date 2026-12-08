@@ -172,7 +172,7 @@ export function creditPage(lang: Lang, r: CreditRow): string {
   const deed = `https://creativecommons.org/licenses/by-sa/4.0/deed.${lang}`;
   const attribution = `© ${credit}, CC BY-SA 4.0, via ${BRAND}`;
   const pano = r.panoramax_id
-    ? `${PANORAMAX_URL}/viewer?focus=map&map=19/${r.lat}/${r.lon}&pic=${encodeURIComponent(r.panoramax_id)}`
+    ? `${PANORAMAX_URL}/viewer?focus=map&map=19/${r.lat}/${r.lon}&pic=${encodeURIComponent(r.panoramax_id)}&lang=${lang}`
     : null;
   let osm = '';
   if (r.is_main && r.panoramax_id && r.location_status !== 'dissolved') {
@@ -196,7 +196,7 @@ export function creditPage(lang: Lang, r: CreditRow): string {
   <div class="columns">
     <section class="photos">
       ${image
-        ? `<figure class="main-photo"><img src="${esc(image)}" alt="${esc(t.alt(target))}"></figure>`
+        ? `<figure class="main-photo"><img src="${esc(image)}" alt="${esc(t.alt(target))}" width="1024" height="768" fetchpriority="high"></figure>`
         : ''}
     </section>
     <div class="side">

@@ -41,6 +41,22 @@
     }
   });
 
+  let syncButton = null;
+  const applyRoot = (value) => {
+    if (valid(value)) root.dataset.theme = value;
+    else delete root.dataset.theme;
+    if (syncButton) syncButton();
+  };
+
+  window.addEventListener('storage', (e) => {
+    if (e.key !== KEY && e.key !== null) return;
+    let next = e.key === KEY ? e.newValue : null;
+    if (e.key === null) {
+      try { next = localStorage.getItem(KEY); } catch { next = null; }
+    }
+    applyRoot(next);
+  });
+
   document.addEventListener('DOMContentLoaded', () => {
     const btn = document.getElementById('theme');
     if (!btn) return;
@@ -52,6 +68,7 @@
       btn.setAttribute('title', label);
     };
     const current = () => (valid(root.dataset.theme) ? root.dataset.theme : 'auto');
+    syncButton = () => apply(current());
     apply(current());
     btn.hidden = false;
     btn.addEventListener('click', () => {
@@ -60,9 +77,7 @@
         if (valid(next)) localStorage.setItem(KEY, next);
         else localStorage.removeItem(KEY);
       } catch { /* the choice still holds for this page */ }
-      if (valid(next)) root.dataset.theme = next;
-      else delete root.dataset.theme;
-      apply(next);
+      applyRoot(next);
     });
   });
 })();

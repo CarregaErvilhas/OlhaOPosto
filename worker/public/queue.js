@@ -44,6 +44,27 @@ export function opensAdded(length, current, finished) {
 }
 
 /**
+ * The next photo still to send, after `current` and then from the start, or -1.
+ * `withCurrent`: after a removal, `current` is the photo before the removed
+ * one, not the open one, so it counts too.
+ * @template T
+ * @param {T[]} queue
+ * @param {number} current
+ * @param {(file: T) => boolean} isSent
+ * @param {boolean} [withCurrent]
+ */
+export function nextUnsent(queue, current, isSent, withCurrent = false) {
+  for (let i = Math.max(0, current + 1); i < queue.length; i++) {
+    if (!isSent(queue[i])) return i;
+  }
+  const end = Math.min(withCurrent ? current + 1 : current, queue.length);
+  for (let i = 0; i < end; i++) {
+    if (!isSent(queue[i])) return i;
+  }
+  return -1;
+}
+
+/**
  * The list without the photo at `index`. `reopen`: it was the open one, so the
  * photo now at `current` has to be opened.
  * @template T

@@ -61,7 +61,8 @@
   // Progressive native <dialog> lightbox for station and location galleries.
   const dlg = document.getElementById('photo-lightbox');
   const items = [...document.querySelectorAll('a img[data-lb-src]')].map((el) => ({ el, link: el.closest('a') })).filter((x) => x.link);
-  if (dlg && items.length) {
+  // Without showModal the links keep working as plain links.
+  if (dlg && typeof dlg.showModal === 'function' && items.length) {
     const img = document.getElementById('lb-img');
     const caption = document.getElementById('lb-caption');
     const count = document.getElementById('lb-count');

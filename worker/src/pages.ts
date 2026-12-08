@@ -741,7 +741,7 @@ export function lightboxMarkup(lang: Lang): string {
 // The thumbnail of a socket's main photo, linked to its credit page.
 function thumb(lang: Lang, compact: string, main: MainPhotos[string]): string {
   const page = main.photo_id ? photoPath(lang, main.photo_id) : '';
-  const report = `${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(compact)}`;
+  const report = `${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(main.photo_id ?? compact)}`;
   const lb = main.photo_id
     ? ` data-lb-src="${shownPicture(compact, '', main.photo_id)}" data-lb-credit="${esc(main.credit ?? BRAND)}" data-lb-page="${page}" data-lb-report="${report}"`
     : '';
@@ -902,7 +902,7 @@ ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t
     <h2 class="sr-only">${t.photosHeading}</h2>
     ${building && pics.length ? ownGallery(lang, s.id, pics) : main
       ? `<figure class="main-photo">
-      <a href="${shownPicture(s.id, '.full', main.photo_id)}" target="_blank" rel="noopener"><img src="${shownPicture(s.id, '', main.photo_id)}" alt="${esc(t.photoAlt(s.id))}" width="1024" height="768" fetchpriority="high" data-lb-src="${shownPicture(s.id, '', main.photo_id)}" data-lb-credit="${esc(main.credit ?? BRAND)}" data-lb-page="${main.photo_id ? photoPath(lang, main.photo_id) : ''}" data-lb-report="${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(s.id)}"></a>
+      <a href="${shownPicture(s.id, '.full', main.photo_id)}" target="_blank" rel="noopener"><img src="${shownPicture(s.id, '', main.photo_id)}" alt="${esc(t.photoAlt(s.id))}" width="1024" height="768" fetchpriority="high" data-lb-src="${shownPicture(s.id, '.full', main.photo_id)}" data-lb-credit="${esc(main.credit ?? BRAND)}" data-lb-page="${main.photo_id ? photoPath(lang, main.photo_id) : ''}" data-lb-report="${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(main.photo_id ?? s.id)}"></a>
       <figcaption>${t.photoBy} ${main.photo_id ? `<a href="${photoPath(lang, main.photo_id)}">` : ''}<span lang="">${esc(main.credit ?? BRAND)}</span>${main.photo_id ? '</a>' : ''} · <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.${lang === 'pt' ? 'pt' : 'en'}" rel="license noopener" target="_blank">CC BY-SA 4.0</a> · <a href="${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(s.id)}" rel="nofollow">${t.askRemoval}</a></figcaption>
     </figure>`
       : `<div class="empty-photo">

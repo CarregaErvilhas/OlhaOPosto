@@ -318,5 +318,7 @@ test('stationPage: sockets appear before static links, main photo has LCP hints,
   assert.ok(page.indexOf('<h2>Tomadas</h2>') < page.indexOf('<h2>Links estáticos</h2>'));
   assert.match(page, /<img src="https:\/\/pictures\.ocarroeletrico\.com\/EZC-AMD-00051\.jpg\?v=ph1"[^>]*width="1024" height="768" fetchpriority="high"/);
   assert.match(page, /<dialog class="lightbox-dlg" id="photo-lightbox" closedby="any"/);
-  assert.match(page, /data-lb-src="https:\/\/pictures\.ocarroeletrico\.com\/EZC-AMD-00051\.jpg\?v=ph1"/);
+  // The lightbox keeps the full size, and reports the photo shown, not whichever is main later.
+  assert.match(page, /data-lb-src="https:\/\/pictures\.ocarroeletrico\.com\/EZC-AMD-00051\.full\.jpg\?v=ph1"/);
+  assert.match(page, /data-lb-report="\/report\?alvo=ph1"/);
 });

@@ -657,7 +657,12 @@ if (nearButton && navigator.geolocation) {
         queued = null;
         const open = openedSite();
         if (open) open.center = false;
-        if (top()?.busy) asked++;
+        // A search still under way is given up, and its «searching» with it.
+        if (top()?.busy) {
+          trail = [];
+          render();
+          drawRing();
+        }
         if (map && mapState === 'ready') {
           pendingNear = null;
           map.jumpTo({ center: [lon, lat], zoom: NEAR_ZOOM });
@@ -702,6 +707,9 @@ function searchOnMap() {
   form.addEventListener('submit', (e) => {
     if (mapState !== 'loading' && mapState !== 'ready') return;
     e.preventDefault();
+    // Newer than a «near me» still locating, even while the map loads.
+    navGen++;
+    pendingNear = null;
     const q = form.elements.q.value.trim();
     if (mapState === 'ready') return search(q);
     outcome({ kind: 'note', q, text: t.searching, busy: true });

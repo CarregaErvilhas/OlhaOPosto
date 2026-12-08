@@ -13,7 +13,7 @@ import { isHeic, readHeicExif } from './heif.js';
 import { groupCodes, locationPreset, offeredLocation, operatorCounts } from './codes.js';
 import { parseCoords } from './coords.js';
 import { findPlace, mayAsk } from './nominatim.js';
-import { addPhotos, opensAdded, removePhoto } from './queue.js';
+import { addPhotos, nextUnsent, opensAdded, removePhoto } from './queue.js';
 
 const MAX_BYTES = 40 * 1024 * 1024;
 // Below this, the map shows no stations (the nearby API caps at 5 km).
@@ -98,31 +98,33 @@ function init(form, M) {
   const saySendError = (text) => { say(sendStatus, ''); say(sendError, text); };
   const sayPhoto = (text) => { say(photoError, ''); say(photoStatus, text); };
   const sayPhotoError = (text) => { say(photoStatus, ''); say(photoError, text); };
-  /** Thumbnail previews per queued File: { url, blob }. */
+  // Preview of each queued File: a blob: URL for a JPEG not opened yet, then a
+  // small canvas (the page's CSP allows no data: images).
   const thumbs = new Map();
   const isJpegFile = (f) => /^image\/jpe?g$/i.test(f.type) || /\.jpe?g$/i.test(f.name);
   function thumbFor(file) {
     let t = thumbs.get(file);
     if (!t && isJpegFile(file)) {
-      t = { url: URL.createObjectURL(file), blob: true };
+      t = URL.createObjectURL(file);
       thumbs.set(file, t);
     }
-    return t?.url ?? '';
-  }
-  function setThumbFromCanvas(file, canvas) {
-    const prev = thumbs.get(file);
-    if (prev?.blob) URL.revokeObjectURL(prev.url);
-    const s = Math.min(1, 96 / Math.max(canvas.width, canvas.height));
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(canvas.width * s));
-    c.height = Math.max(1, Math.round(canvas.height * s));
-    c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height);
-    thumbs.set(file, { url: c.toDataURL('image/jpeg', 0.72), blob: false });
+    return t;
   }
   function dropThumb(file) {
     const prev = thumbs.get(file);
-    if (prev?.blob) URL.revokeObjectURL(prev.url);
+    if (typeof prev === 'string') URL.revokeObjectURL(prev);
     thumbs.delete(file);
+  }
+  function setThumbFromCanvas(file, canvas) {
+    dropThumb(file);
+    const s = Math.min(1, 96 / Math.max(canvas.width, canvas.height));
+    const c = document.createElement('canvas');
+    c.className = 'photo-thumb';
+    c.setAttribute('aria-hidden', 'true');
+    c.width = Math.max(1, Math.round(canvas.width * s));
+    c.height = Math.max(1, Math.round(canvas.height * s));
+    c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height);
+    thumbs.set(file, c);
   }
   function updateStrip() {
     const file = queue[current];
@@ -153,6 +155,11 @@ function init(form, M) {
   let meta = null;
   /** Areas to blur, as fractions of the image: { x, y, w, h, on }. */
   let zones = [];
+  // The photo `zones` belong to, and whether its faces were already looked for.
+  let openFile = null;
+  let detected = false;
+  // Kept for a photo left unsent: coming back must not drop a blurred area.
+  const edits = new WeakMap();
   let station = null;
   // The station's details are in: its sockets are listed.
   let stationReady = false;
@@ -265,15 +272,7 @@ function init(form, M) {
     if (hasFiles(e)) e.preventDefault();
   });
 
-  function nextUnsentIndex() {
-    for (let i = Math.max(0, current + 1); i < queue.length; i++) {
-      if (!sentFiles.has(queue[i])) return i;
-    }
-    for (let i = 0; i < Math.min(current, queue.length); i++) {
-      if (!sentFiles.has(queue[i])) return i;
-    }
-    return -1;
-  }
+  const nextUnsentIndex = (withCurrent = false) => nextUnsent(queue, current, (f) => sentFiles.has(f), withCurrent);
 
   function showQueue() {
     queueEl.hidden = queue.length < 2;
@@ -294,10 +293,10 @@ function init(form, M) {
     listEl.hidden = !queue.length;
     listEl.replaceChildren(...queue.map((file, i) => {
       const state = sentFiles.has(file) ? M.itemSent : i === current ? M.itemOpen : '';
-      const thumbUrl = thumbFor(file);
-      const thumb = thumbUrl
-        ? el('img', { className: 'photo-thumb', src: thumbUrl, alt: '', width: 40, height: 40 })
-        : el('span', { className: 'photo-thumb empty', 'aria-hidden': 'true' });
+      const shot = thumbFor(file);
+      const thumb = typeof shot === 'string'
+        ? el('img', { className: 'photo-thumb', src: shot, alt: '', width: 40, height: 40 })
+        : shot ?? el('span', { className: 'photo-thumb empty', 'aria-hidden': 'true' });
       const nameNode = i === current || sentFiles.has(file)
         ? el('span', { className: 'photo-name' }, file.name)
         : (() => {
@@ -339,7 +338,7 @@ function init(form, M) {
     say(dropNote, fill(M.removed, { name: file.name }));
     if (next.reopen) {
       current--;
-      openNext();
+      openNext(true);
     } else {
       showQueue();
     }
@@ -347,11 +346,11 @@ function init(form, M) {
     (buttons[Math.min(index, buttons.length - 1)] ?? photo).focus();
   }
 
-  nextButton.addEventListener('click', openNext);
-  skipButton.addEventListener('click', openNext);
+  nextButton.addEventListener('click', () => openNext());
+  skipButton.addEventListener('click', () => openNext());
 
-  async function openNext() {
-    const nextIdx = nextUnsentIndex();
+  async function openNext(withCurrent = false) {
+    const nextIdx = nextUnsentIndex(withCurrent);
     if (nextIdx < 0) {
       current = queue.length;
       reset();
@@ -413,6 +412,9 @@ function init(form, M) {
     ctx.drawImage(image, 0, 0, base.width, base.height);
     image.close?.();
     setThumbFromCanvas(file, base);
+    openFile = file;
+    const kept = edits.get(file);
+    if (kept) ({ zones, detected } = kept);
     preview.width = base.width;
     preview.height = base.height;
     photoProgress.hidden = true;
@@ -427,7 +429,7 @@ function init(form, M) {
     else if (M.location && current === 0) presetFromLocation(M.location);
     else presetFromStation();
     // Saving data: no 15 MB download unless the person asks for it.
-    if (!navigator.connection?.saveData) detect();
+    if (!detected && !navigator.connection?.saveData) detect();
   }
 
   function reset() {
@@ -445,6 +447,9 @@ function init(form, M) {
     sayPhoto('');
     base = null;
     meta = null;
+    if (openFile) edits.set(openFile, { zones, detected });
+    openFile = null;
+    detected = false;
     zones = [];
     station = null;
     stationReady = false;
@@ -1118,6 +1123,7 @@ function init(form, M) {
       if (mine !== detectRun) return;
       // Replace the earlier suggestions, keep what the person drew.
       zones = zones.filter((z) => !z.auto).concat(faces.map((f) => ({ ...f, on: true, auto: true })));
+      detected = true;
       render();
       renderZones();
       say(detectStatus, faces.length === 0 ? M.detectedNone : faces.length === 1 ? M.detectedOne : fill(M.detected, { n: faces.length }));

@@ -365,7 +365,7 @@ export function locationPage(lang: Lang, f: FoundLocation): string {
   const send = sendLink(l.id, t.send, f.stations);
   const mainPhoto = f.main
     ? `<figure class="main-photo">
-      <a href="${shownPicture(l.id, '.full', f.main.photo_id)}" target="_blank" rel="noopener"><img src="${shownPicture(l.id, '', f.main.photo_id)}" alt="${esc(t.mainAlt(name))}" width="1024" height="768" fetchpriority="high" data-lb-src="${shownPicture(l.id, '', f.main.photo_id)}" data-lb-credit="${esc(f.main.credit ?? BRAND)}" data-lb-page="${photoPath(lang, f.main.photo_id)}" data-lb-report="${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(l.id)}"></a>
+      <a href="${shownPicture(l.id, '.full', f.main.photo_id)}" target="_blank" rel="noopener"><img src="${shownPicture(l.id, '', f.main.photo_id)}" alt="${esc(t.mainAlt(name))}" width="1024" height="768" fetchpriority="high" data-lb-src="${shownPicture(l.id, '.full', f.main.photo_id)}" data-lb-credit="${esc(f.main.credit ?? BRAND)}" data-lb-page="${photoPath(lang, f.main.photo_id)}" data-lb-report="${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(f.main.photo_id)}"></a>
       <figcaption>${t.photoBy} <a href="${photoPath(lang, f.main.photo_id)}"><span lang="">${esc(f.main.credit ?? BRAND)}</span></a> · ${cc}</figcaption>
     </figure>
     <p class="hint">${t.link} <code>${esc(PICTURES.replace('https://', ''))}/${esc(l.id)}.jpg</code></p>`

@@ -278,6 +278,24 @@ test('stationPage: each socket with an EVSE code links to the upload page with t
   assert.ok(en.includes('tomada=PTEZCEAMD000511">Send another photo of this socket</a>'));
 });
 
+test('stationPage: one link to send a photo of the station, with or without photos', () => {
+  const links = (page: string) => [...page.matchAll(/<a href="([^"]*\?posto=[^"&]*)">([^<]*)<\/a>/g)].map((m) => [m[1], m[2]]);
+  const mains = { 'EZC-AMD-00051': { credit: 'Ana' } };
+  const own = [{ id: 'ph1', credit: 'Ana', panoramax_id: 'pano-1' }];
+  const first = [['/enviar?posto=EZC-AMD-00051', 'Envia a primeira']];
+  const more = [['/enviar?posto=EZC-AMD-00051', 'Enviar outra foto']];
+  assert.deepEqual(links(stationPage('pt', station(), [point()])), first);
+  assert.deepEqual(links(stationPage('pt', station(), [point()], mains)), more);
+  assert.deepEqual(links(stationPage('pt', station(), [point()], mains, own)), more);
+  assert.deepEqual(links(stationPage('en', station(), [point()], mains)), [['/en/upload?posto=EZC-AMD-00051', 'Send another photo']]);
+  // Only a socket has a photo: the station still asks for its first.
+  assert.deepEqual(links(stationPage('pt', station(), [point()], { PTEZCEAMD000511: { credit: 'Ana' } })), first);
+  // Under construction: no main photo, only the gallery.
+  const building = station({ id: 'OSM-w1', source: 'osm', osm_ref: 'way/1' });
+  assert.deepEqual(links(stationPage('pt', building, [])), [['/enviar?posto=OSM-w1', 'Envia a primeira']]);
+  assert.deepEqual(links(stationPage('pt', building, [], {}, own)), [['/enviar?posto=OSM-w1', 'Enviar outra foto']]);
+});
+
 test('stationPage: link previews show the main photo with its credit, else the mascot', () => {
   const withPhoto = stationPage('pt', station(), [point()], { 'EZC-AMD-00051': { credit: '<b>Ana</b>' } });
   assert.ok(withPhoto.includes('<meta property="og:image" content="https://pictures.ocarroeletrico.com/EZC-AMD-00051.jpg">'));

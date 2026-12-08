@@ -643,6 +643,14 @@ if (nearButton && navigator.geolocation) {
     const gen = ++navGen;
     nearButton.disabled = true;
     if (nearStatus) nearStatus.textContent = t.locating;
+    // Given up now, not when the position arrives: an older search answering
+    // first would open its station and cancel this one.
+    queued = null;
+    if (top()?.busy) {
+      trail = [];
+      render();
+      drawRing();
+    }
     navigator.geolocation.getCurrentPosition(
       (p) => {
         nearButton.disabled = false;
@@ -654,15 +662,8 @@ if (nearButton && navigator.geolocation) {
           return;
         }
         if (nearStatus) nearStatus.textContent = '';
-        queued = null;
         const open = openedSite();
         if (open) open.center = false;
-        // A search still under way is given up, and its «searching» with it.
-        if (top()?.busy) {
-          trail = [];
-          render();
-          drawRing();
-        }
         if (map && mapState === 'ready') {
           pendingNear = null;
           map.jumpTo({ center: [lon, lat], zoom: NEAR_ZOOM });

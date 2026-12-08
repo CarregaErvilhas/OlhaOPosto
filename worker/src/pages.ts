@@ -25,6 +25,12 @@ export const PICTURES = 'https://pictures.ocarroeletrico.com';
 export const shownPicture = (target: string, suffix: '' | '.thumb' | '.full', photoId?: string | null) =>
   `${PICTURES}/${encodeURIComponent(target)}${suffix}.jpg${photoId ? `?v=${encodeURIComponent(photoId.slice(0, 8))}` : ''}`;
 export const PANORAMAX_URL = 'https://panoramax.ocarroeletrico.com';
+// The lightbox names a photo (credit, page, removal request), so it shows that
+// photo's own file at full size: the static link may by then be another one.
+export const lightboxPicture = (target: string, photo: { photo_id?: string | null; panoramax_id?: string | null }) =>
+  photo.panoramax_id
+    ? `${PANORAMAX_URL}/api/pictures/${encodeURIComponent(photo.panoramax_id)}/hd.jpg`
+    : shownPicture(target, '.full', photo.photo_id);
 export const NAP_DASHBOARD = 'https://postos.ocarroeletrico.com';
 
 export type Lang = 'pt' | 'en';
@@ -743,7 +749,7 @@ function thumb(lang: Lang, compact: string, main: MainPhotos[string]): string {
   const page = main.photo_id ? photoPath(lang, main.photo_id) : '';
   const report = `${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(main.photo_id ?? compact)}`;
   const lb = main.photo_id
-    ? ` data-lb-src="${shownPicture(compact, '', main.photo_id)}" data-lb-credit="${esc(main.credit ?? BRAND)}" data-lb-page="${page}" data-lb-report="${report}"`
+    ? ` data-lb-src="${lightboxPicture(compact, main)}" data-lb-credit="${esc(main.credit ?? BRAND)}" data-lb-page="${page}" data-lb-report="${report}"`
     : '';
   const img = `<img class="thumb" src="${shownPicture(compact, '.thumb', main.photo_id)}" alt="${esc(T[lang].creditAlt(compact))}" width="64" height="48" loading="lazy"${lb}>`;
   return page ? `<a href="${page}">${img}</a>` : img;
@@ -902,7 +908,7 @@ ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t
     <h2 class="sr-only">${t.photosHeading}</h2>
     ${building && pics.length ? ownGallery(lang, s.id, pics) : main
       ? `<figure class="main-photo">
-      <a href="${shownPicture(s.id, '.full', main.photo_id)}" target="_blank" rel="noopener"><img src="${shownPicture(s.id, '', main.photo_id)}" alt="${esc(t.photoAlt(s.id))}" width="1024" height="768" fetchpriority="high" data-lb-src="${shownPicture(s.id, '.full', main.photo_id)}" data-lb-credit="${esc(main.credit ?? BRAND)}" data-lb-page="${main.photo_id ? photoPath(lang, main.photo_id) : ''}" data-lb-report="${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(main.photo_id ?? s.id)}"></a>
+      <a href="${shownPicture(s.id, '.full', main.photo_id)}" target="_blank" rel="noopener"><img src="${shownPicture(s.id, '', main.photo_id)}" alt="${esc(t.photoAlt(s.id))}" width="1024" height="768" fetchpriority="high" data-lb-src="${lightboxPicture(s.id, main)}" data-lb-credit="${esc(main.credit ?? BRAND)}" data-lb-page="${main.photo_id ? photoPath(lang, main.photo_id) : ''}" data-lb-report="${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(main.photo_id ?? s.id)}"></a>
       <figcaption>${t.photoBy} ${main.photo_id ? `<a href="${photoPath(lang, main.photo_id)}">` : ''}<span lang="">${esc(main.credit ?? BRAND)}</span>${main.photo_id ? '</a>' : ''} · <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.${lang === 'pt' ? 'pt' : 'en'}" rel="license noopener" target="_blank">CC BY-SA 4.0</a> · <a href="${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(s.id)}" rel="nofollow">${t.askRemoval}</a></figcaption>
     </figure>`
       : `<div class="empty-photo">

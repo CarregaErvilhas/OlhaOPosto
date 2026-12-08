@@ -157,7 +157,7 @@ test('a location that lost its main photo offers its other overviews', async () 
   assert.deepEqual(lost.map((l) => [l.target, l.photos.map((p) => p.id)]), [[HUB, ['44444444-5555-6666-7777-888888888888']]]);
 });
 
-test('the location page: its photos, the static link, and Panoramax allowed only when it shows thumbnails', async () => {
+test('the location page: its photos, the static link, and Panoramax allowed only when it loads from it', async () => {
   const w = world();
   await publishMain(w.env, OVERVIEW, 'mod', w.fetcher, NOW);
   const get = async () => worker.fetch(new Request(`https://olhaoposto.ocarroeletrico.com/locais/${HUB}`), { DB: w.db } as never, {} as never);
@@ -166,7 +166,11 @@ test('the location page: its photos, the static link, and Panoramax allowed only
   assert.ok(page.includes(`pictures.ocarroeletrico.com/${HUB}.jpg`));
   assert.ok(page.includes('/api/pictures/pic-2/thumb.jpg'));
   assert.match(res.headers.get('content-security-policy') ?? '', /img-src 'self' https:\/\/panoramax\.ocarroeletrico\.com/);
+  // The lightbox shows the main photo's own file, so it alone needs Panoramax.
+  assert.match(page, /data-lb-src="https:\/\/panoramax\.ocarroeletrico\.com\/api\/pictures\/[^"/]+\/hd\.jpg"/);
   w.db.sql.exec(`UPDATE photos SET status = 'hidden' WHERE id = '${ENTRANCE}'`);
+  assert.match((await get()).headers.get('content-security-policy') ?? '', /img-src 'self' https:\/\/panoramax\.ocarroeletrico\.com/);
+  w.db.sql.exec(`UPDATE photos SET status = 'hidden' WHERE id = '${OVERVIEW}'`);
   assert.doesNotMatch((await get()).headers.get('content-security-policy') ?? '', /panoramax/);
 });
 

@@ -447,6 +447,9 @@ function init(form, M) {
     sayPhoto('');
     base = null;
     meta = null;
+    // «No people» is said about one photo: never carried to the next.
+    const privacy = $('ok-privacy');
+    if (privacy) privacy.checked = false;
     if (openFile) edits.set(openFile, { zones, detected });
     openFile = null;
     detected = false;
@@ -533,7 +536,7 @@ function init(form, M) {
           M.nearMeFound,
           M.noneNear,
         );
-        if (mine === openRun && ok) nearActions.hidden = true;
+        if (mine === openRun && ok === true) nearActions.hidden = true;
       },
       () => {
         nearMeButton.disabled = false;
@@ -600,10 +603,11 @@ function init(form, M) {
       body = await api(path);
     } catch {
       if (mine === lookup) say(stationIntro, M.failed);
-      return mine !== lookup;
+      return mine !== lookup && 'superseded';
     }
-    // A newer lookup took over: nothing left to do here.
-    if (mine !== lookup) return true;
+    // A newer lookup took over: nothing left to do here. Truthy, so callers
+    // start no fallback of their own.
+    if (mine !== lookup) return 'superseded';
     const found = one ? (body?.id ? [body] : []) : (body?.results ?? []);
     if (one && found.length === 0) return false;
     const rows = found.map((s) => ({
@@ -1020,10 +1024,15 @@ function init(form, M) {
     saySend(M.preparing);
     try {
       render();
+      // One copy for every size: the zones stay editable while it encodes.
+      const shot = document.createElement('canvas');
+      shot.width = preview.width;
+      shot.height = preview.height;
+      shot.getContext('2d').drawImage(preview, 0, 0);
       const out = [];
       for (let i = 0; i < SIZES.length; i++) {
         const px = SIZES[i];
-        const c = scaled(preview, px);
+        const c = scaled(shot, px);
         // Canvas output carries no EXIF; strip anyway, then check, so a
         // browser that adds a segment never gets one past this point.
         const clean = stripMetadata(new Uint8Array(await (await toBlob(c)).arrayBuffer()));

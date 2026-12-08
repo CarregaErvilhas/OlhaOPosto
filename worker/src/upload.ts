@@ -420,7 +420,7 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
   <p id="photo-error" class="status error" role="alert"></p>
 </section>
 <div id="photo-strip" class="photo-strip" hidden>
-  <img id="strip-thumb" class="photo-thumb" src="" alt="" width="48" height="48">
+  <canvas id="strip-thumb" class="photo-thumb" width="48" height="48" aria-hidden="true"></canvas>
   <div class="photo-strip-info">
     <strong id="strip-name"></strong>
     <div class="photo-strip-meta">

@@ -130,9 +130,12 @@ function init(form, M) {
       photoStrip.hidden = true;
       return;
     }
-    const url = thumbFor(file);
-    if (url) stripThumb.src = url;
-    stripThumb.hidden = !url;
+    const ctx = stripThumb.getContext('2d');
+    const size = Math.min(base.width, base.height);
+    const sx = (base.width - size) / 2;
+    const sy = (base.height - size) / 2;
+    ctx.clearRect(0, 0, stripThumb.width, stripThumb.height);
+    ctx.drawImage(base, sx, sy, size, size, 0, 0, stripThumb.width, stripThumb.height);
     stripName.textContent = queue.length > 1
       ? `${file.name} · ${fill(M.queue, { n: current + 1, all: queue.length })}`
       : file.name;

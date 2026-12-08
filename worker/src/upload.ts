@@ -523,6 +523,7 @@ export function uploadPage(lang: Lang, p: UploadView): string {
     noindex: true,
     switchTo: { pt: uploadPath('pt') + q, en: uploadPath('en') + q },
     module,
+    installDefer: true,
     body: `<div class="upload-page">\n${parts.join('\n')}\n</div>`,
   });
 }

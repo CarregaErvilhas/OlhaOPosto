@@ -41,5 +41,9 @@ test('install: every page has a block of steps for every answer, in both languag
     const html = layout({ lang, title: 't', description: 'd', body: '' });
     for (const hint of new Set(CASES.map((c) => c[0]))) assert.match(html, new RegExp(`data-install-hint="${hint}"`), `${lang} ${hint}`);
     assert.match(html, /data-install-key="oop-install"/);
+    assert.match(html, /role="status" data-install-status/);
+    assert.doesNotMatch(html, /data-install-defer/);
   }
+  const deferred = layout({ lang: 'pt', title: 't', description: 'd', body: '', installDefer: true });
+  assert.match(deferred, /id="install-bar"[^>]*data-install-defer/);
 });

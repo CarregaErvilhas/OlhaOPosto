@@ -296,3 +296,17 @@ test('every page has the back-to-top link, labelled in its language', () => {
   assert.match(homePage('pt'), /<a class="to-top" href="#top" aria-label="Voltar ao topo">/);
   assert.match(homePage('en'), /<a class="to-top" href="#top" aria-label="Back to top">/);
 });
+
+test('layout: skip link, distinct header/footer nav landmarks, and light/dark theme-color', () => {
+  const pt = homePage('pt');
+  assert.match(pt, /<a class="skip" href="#main">Saltar para o conteúdo principal<\/a>/);
+  assert.match(pt, /<main id="main">/);
+  assert.match(pt, /<nav class="site-nav" aria-label="Navegação principal">/);
+  assert.match(pt, /<nav class="footer-nav" aria-label="Rodapé">/);
+  assert.match(pt, /<meta name="theme-color" content="#F2B33D" media="\(prefers-color-scheme: light\)">/);
+  assert.match(pt, /<meta name="theme-color" content="#0F131A" media="\(prefers-color-scheme: dark\)">/);
+  const en = homePage('en');
+  assert.match(en, /<a class="skip" href="#main">Skip to main content<\/a>/);
+  assert.match(en, /<nav class="site-nav" aria-label="Main navigation">/);
+  assert.match(en, /<nav class="footer-nav" aria-label="Footer">/);
+});

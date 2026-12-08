@@ -251,6 +251,8 @@ const T = {
     alertsClear: 'Limpar novidades',
     alertsNone: 'Sem novidades desde a última vez que limpaste.',
     navLabel: 'Navegação principal',
+    footerNavLabel: 'Rodapé',
+    skipToContent: 'Saltar para o conteúdo principal',
     myUploads: 'Os meus envios',
     myComments: 'Os meus comentários',
     hubTitle: 'Moderação e gestão',
@@ -454,6 +456,8 @@ const T = {
     alertsClear: 'Clear news',
     alertsNone: 'Nothing new since you last cleared.',
     navLabel: 'Main navigation',
+    footerNavLabel: 'Footer',
+    skipToContent: 'Skip to main content',
     myUploads: 'My uploads',
     myComments: 'My comments',
     hubTitle: 'Moderation and admin',
@@ -556,11 +560,13 @@ interface Layout {
   jsonld?: string;
   // The page's photo for link previews (Open Graph): the mascot when absent.
   image?: { url: string; alt: string };
+  // Keep #install-bar hidden on load on active-task pages like /enviar.
+  installDefer?: boolean;
 }
 
 // "Instalar app" (public/install.js shows what fits): a footer button, a banner
 // for phones and the dialog with the steps for each kind of browser.
-function installMarkup(t: typeof T.pt): string {
+function installMarkup(t: typeof T.pt, defer = false): string {
   const blocks = Object.entries(t.installSteps).map(([hint, b]) => {
     const tag = hint === 'desktop' ? 'ul' : 'ol';
     const list = `<${tag} class="${hint === 'desktop' ? 'install-list' : 'install-steps'}">${b.steps.map((x) => `<li>${x}</li>`).join('')}</${tag}>`;
@@ -571,7 +577,7 @@ function installMarkup(t: typeof T.pt): string {
       : '';
     return `  <div data-install-hint="${hint}" hidden>${before}${list}${after}${copy}</div>`;
   });
-  return `<div class="install-bar" id="install-bar" data-install-key="oop-install" hidden>
+  return `<div class="install-bar" id="install-bar" data-install-key="oop-install"${defer ? ' data-install-defer' : ''} hidden>
   <img src="/icon-192.png" alt="" width="44" height="44">
   <p><strong>${t.installBarTitle}</strong> <span>${t.installBarText}</span></p>
   <button class="install-btn primary" type="button" data-install-open>${t.installBarAdd}</button>
@@ -583,6 +589,7 @@ function installMarkup(t: typeof T.pt): string {
   <h2 id="install-title">${t.installTitle}</h2>
   <p class="install-lede">${t.installLede}</p>
 ${blocks.join('\n')}
+  <p class="sr-only" role="status" data-install-status></p>
   <p class="install-actions"><button class="install-btn" type="button" data-install-close>${t.installClose}</button></p>
 </dialog>`;
 }
@@ -628,29 +635,35 @@ ${head.join('\n')}
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
 <meta name="apple-mobile-web-app-title" content="${BRAND}">
-<meta name="theme-color" content="#F2B33D">
+<meta name="theme-color" content="#F2B33D" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0F131A" media="(prefers-color-scheme: dark)">
 <script src="/theme.js"></script>
 <script src="/install.js" defer></script>
 <script src="/alerts.js" defer></script>
 ${p.script ? '<script src="/site.js" defer></script>\n' : ''}${p.module ? `<script type="module" src="${esc(p.module)}"></script>\n` : ''}</head>
 <body>
+<a class="skip" href="#main">${t.skipToContent}</a>
 <header class="site-header" id="top">
   <div class="wrap">
     <a class="brand" href="${homePath(p.lang)}">
       <img src="/pic-icon.svg" alt="" width="34" height="34">
       <span class="brand-name"><span aria-hidden="true">${BRAND}</span><span class="sr-only" lang="pt-PT">${BRAND_SPOKEN}</span></span>
     </a>
-    <nav class="site-nav" aria-label="${esc(t.navLabel)}">
-      <a class="header-cta" href="${uploadPath(p.lang)}">${ICON_PLUS}<span>${t.uploadLink}</span></a>
-      <a class="header-link" href="${accountPath(p.lang)}">${t.accountTitle}</a>
+    <div class="header-right">
+      <nav class="site-nav" aria-label="${esc(t.navLabel)}">
+        <a class="header-cta" href="${uploadPath(p.lang)}">${ICON_PLUS}<span>${t.uploadLink}</span></a>
+        <a class="header-link" href="${accountPath(p.lang)}">${t.accountTitle}</a>
+      </nav>
       <span class="nav-sep" aria-hidden="true"></span>
-      <a class="alerts-bell" href="${accountPath(p.lang)}#alertas" hidden data-one="${esc(t.alertsBell(1))}" data-many="${esc(t.alertsBell(2).replace('2', '{n}'))}">${ICON_BELL}<span class="alerts-n" aria-hidden="true"></span></a>
-      <button type="button" class="theme-btn" id="theme" hidden data-auto="${esc(t.theme)}: ${esc(t.themeAuto)}" data-light="${esc(t.theme)}: ${esc(t.themeLight)}" data-dark="${esc(t.theme)}: ${esc(t.themeDark)}">${ICON_THEME_AUTO}${ICON_THEME_LIGHT}${ICON_THEME_DARK}</button>
-      <a class="lang-switch" href="${esc(otherHref)}" hreflang="${HTML_LANG[other]}" lang="${HTML_LANG[other]}">${t.other}</a>
-    </nav>
+      <div class="header-controls">
+        <a class="alerts-bell" href="${accountPath(p.lang)}#alertas" hidden data-one="${esc(t.alertsBell(1))}" data-many="${esc(t.alertsBell(2).replace('2', '{n}'))}">${ICON_BELL}<span class="alerts-n" aria-hidden="true"></span></a>
+        <button type="button" class="theme-btn" id="theme" hidden data-auto="${esc(t.theme)}: ${esc(t.themeAuto)}" data-light="${esc(t.theme)}: ${esc(t.themeLight)}" data-dark="${esc(t.theme)}: ${esc(t.themeDark)}">${ICON_THEME_AUTO}${ICON_THEME_LIGHT}${ICON_THEME_DARK}</button>
+        <a class="lang-switch" href="${esc(otherHref)}" hreflang="${HTML_LANG[other]}" lang="${HTML_LANG[other]}">${t.other}</a>
+      </div>
+    </div>
   </div>
 </header>
-<main>
+<main id="main">
 <div class="wrap">
 ${p.body}
 </div>
@@ -658,16 +671,18 @@ ${p.body}
 <footer class="site-footer">
   <div class="wrap">
     <span>${t.footerData}</span>
-    <a href="${helpPath(p.lang)}">${t.footerHelp}</a>
-    <a href="${privacyPath(p.lang)}">${t.footerPrivacy}</a>
-    <a href="${termsPath(p.lang)}">${t.footerTerms}</a>
-    <a href="${groupPath(p.lang)}">${t.footerGroup}</a>
-    <a target="_blank" rel="noopener" href="https://github.com/CarregaErvilhas/OlhaOPosto">${t.footerCode}</a>
+    <nav class="footer-nav" aria-label="${esc(t.footerNavLabel)}">
+      <a href="${helpPath(p.lang)}">${t.footerHelp}</a>
+      <a href="${privacyPath(p.lang)}">${t.footerPrivacy}</a>
+      <a href="${termsPath(p.lang)}">${t.footerTerms}</a>
+      <a href="${groupPath(p.lang)}">${t.footerGroup}</a>
+      <a target="_blank" rel="noopener" href="https://github.com/CarregaErvilhas/OlhaOPosto">${t.footerCode}</a>
+    </nav>
     <button class="linkbtn" type="button" data-install-open>${t.installOpen}</button>
   </div>
 </footer>
 <a class="to-top" href="#top" aria-label="${esc(t.toTop)}">${ICON_UP}</a>
-${installMarkup(t)}
+${installMarkup(t, p.installDefer)}
 </body>
 </html>
 `;

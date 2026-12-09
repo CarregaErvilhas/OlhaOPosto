@@ -366,10 +366,11 @@ export function presetStation(raw: string | null): string | null {
 }
 
 // A socket's EVSE code, in either form (PT*EZC*E*AMD*00051*1 or
-// PTEZCEAMD000511), as the compact code the targets use. Anything else: null.
+// PTEZCEAMD000511), as the compact code the targets use. A few operators use
+// dashes (PT*VIA*EMOBI-CSC-00189-3, see compactCode). Anything else: null.
 export function presetSocket(raw: string | null): string | null {
   const v = (raw ?? '').trim().replace(/\*/g, '').toUpperCase();
-  return /^[A-Z]{2}[A-Z0-9]{3,60}$/.test(v) ? v : null;
+  return /^[A-Z]{2}[A-Z0-9-]{3,62}$/.test(v) ? v : null;
 }
 
 // A hub or station area id as `?local=` carries it. Anything else: null. The

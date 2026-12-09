@@ -104,6 +104,8 @@ test('uploadPage: ?posto= reaches the script, the sign-in link and the language 
 test('presetSocket: either EVSE form becomes the compact code, anything else is dropped', () => {
   assert.equal(presetSocket('PT*EZC*E*AMD*00051*1'), 'PTEZCEAMD000511');
   assert.equal(presetSocket('ptezceamd000511'), 'PTEZCEAMD000511');
+  // Dashes, as some operators use (src/types.ts compactCode).
+  assert.equal(presetSocket('PT*VIA*EMOBI-CSC-00189-3'), 'PTVIAEMOBI-CSC-00189-3');
   assert.equal(presetSocket('<script>'), null);
   assert.equal(presetSocket(null), null);
 });

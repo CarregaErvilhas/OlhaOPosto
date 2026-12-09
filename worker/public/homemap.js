@@ -454,7 +454,10 @@ async function search(input) {
   }
   const { q, code } = read;
   const locId = locationIdOf(q);
-  if (locId && sites.has(locId)) {
+  if (locId) {
+    // A station area inside a hub has no point of its own: its page, through
+    // the search page's redirect.
+    if (!sites.has(locId)) return leave(q);
     trail = [];
     return showSite(locId, { center: true });
   }

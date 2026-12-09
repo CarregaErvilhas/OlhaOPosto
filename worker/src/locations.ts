@@ -203,10 +203,17 @@ export async function searchLocations(env: { DB: D1Database }, raw: string, limi
           LIMIT ?`,
       ).bind(q.match, fetch);
     const rows = (await stmt.all<LocationHit>()).results;
-    // A station area inside a hub found too would repeat the hub (their names
-    // are often the same): the hub's page lists its zones.
-    const found = new Set(rows.map((r) => r.id));
-    return rows.filter((r) => !r.hub_id || !found.has(r.hub_id)).slice(0, limit);
+    // A station area inside a hub listed above it would repeat the hub (their
+    // names are often the same): the hub's page lists its zones. Only a hub
+    // already kept counts, so the cut below never drops both.
+    const kept: LocationHit[] = [];
+    const ids = new Set<string>();
+    for (const r of rows) {
+      if (r.hub_id && ids.has(r.hub_id)) continue;
+      kept.push(r);
+      ids.add(r.id);
+    }
+    return kept.slice(0, limit);
   } catch (err) {
     // As in searchStations: an outage or the quota is a 503, a syntax quirk
     // no results.

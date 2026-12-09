@@ -106,9 +106,22 @@ test('searchLocations: the areas left out do not cut the list short', async () =
   // Hub HUB-w100 and its area match "colombo"; add more hubs that match too.
   for (let i = 0; i < 4; i++) db.sql.exec(`INSERT INTO locations (id, level, name, lat, lon, updated_at) VALUES ('HUB-w9${i}', 'hub', 'Colombo ${i}', 38, -9, 'x')`);
   db.sql.exec(`INSERT INTO locations (id, level, name, hub_id, lat, lon, updated_at) VALUES ('EST-w99', 'estacao', 'Colombo Zona', 'HUB-w100', 38, -9, 'x')`);
-  const got = (await searchLocations(env, 'colombo', 5)).map((r) => r.id);
+  const got = await searchLocations(env, 'colombo', 5);
   assert.equal(got.length, 5);
-  assert.ok(!got.some((id) => id.startsWith('EST-')));
+  // No area comes after its own hub.
+  got.forEach((r, i) => assert.ok(!r.hub_id || !got.slice(0, i).some((h) => h.id === r.hub_id), r.id));
+});
+
+test('searchLocations: an area is only left out under a hub that is listed', async () => {
+  const { db, env } = seeded();
+  // The area ranks above ten other hubs and its own: with a limit of 2 the
+  // hub is cut, so the area must stay.
+  db.sql.exec(`UPDATE locations SET name = 'Zona Norte Norte Norte' WHERE id = 'EST-w101'`);
+  db.sql.exec(`UPDATE locations SET name = 'Hub Norte' WHERE id = 'HUB-w100'`);
+  for (let i = 0; i < 3; i++) db.sql.exec(`INSERT INTO locations (id, level, name, lat, lon, updated_at) VALUES ('HUB-w8${i}', 'hub', 'Norte Norte ${i}', 38, -9, 'x')`);
+  const got = (await searchLocations(env, 'norte', 2)).map((r) => r.id);
+  assert.equal(got[0], 'EST-w101');
+  assert.equal(got.length, 2);
 });
 
 test('locations_fts: the triggers follow the import, and 0037 can be re-run', async () => {

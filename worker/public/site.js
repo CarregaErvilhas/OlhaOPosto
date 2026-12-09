@@ -77,7 +77,8 @@
       index = (i + items.length) % items.length;
       const { el, link } = items[index];
       const src = el.dataset.lbSrc || link.href;
-      const alt = el.alt ?? '';
+      // A thumbnail's alt names its link, not the photo shown here.
+      const alt = el.dataset.lbAlt || el.alt || '';
       const credit = el.dataset.lbCredit ?? '';
       img.referrerPolicy = src.includes('panoramax.') ? 'no-referrer' : '';
       img.src = src;
@@ -94,6 +95,13 @@
         caption.textContent = alt;
       }
       count.textContent = items.length > 1 ? `${index + 1} / ${items.length}` : '';
+      if (items.length > 1) {
+        // Read with the count, so a screen reader hears that the photo changed.
+        const said = document.createElement('span');
+        said.className = 'sr-only';
+        said.textContent = `: ${alt}`;
+        count.append(said);
+      }
       prev.hidden = items.length < 2;
       next.hidden = items.length < 2;
       const page = el.dataset.lbPage || '';

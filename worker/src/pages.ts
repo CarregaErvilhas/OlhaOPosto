@@ -135,6 +135,7 @@ const T = {
     hasPhoto: 'Com foto',
     photoBy: 'Foto:',
     creditAlt: (code: string) => `Foto da tomada ${code}: ver o crédito`,
+    socketAlt: (code: string) => `Foto da tomada ${code}`,
     askRemoval: 'Pedir remoção',
     lbPrev: 'Foto anterior',
     lbNext: 'Foto seguinte',
@@ -351,6 +352,7 @@ const T = {
     hasPhoto: 'Has a photo',
     photoBy: 'Photo:',
     creditAlt: (code: string) => `Photo of socket ${code}: see the credit`,
+    socketAlt: (code: string) => `Photo of socket ${code}`,
     askRemoval: 'Ask for removal',
     lbPrev: 'Previous photo',
     lbNext: 'Next photo',
@@ -741,7 +743,7 @@ export function lightboxMarkup(lang: Lang): string {
   const deed = `https://creativecommons.org/licenses/by-sa/4.0/deed.${lang === 'pt' ? 'pt' : 'en'}`;
   return `<dialog class="lightbox-dlg" id="photo-lightbox" closedby="any" aria-labelledby="lb-caption" data-by="${esc(t.photoBy)}" data-deed="${deed}">
   <div class="lb-head">
-    <span class="lb-count" id="lb-count"></span>
+    <span class="lb-count" id="lb-count" aria-live="polite" aria-atomic="true"></span>
     <button type="button" class="lb-btn" id="lb-close" aria-label="${esc(t.lbClose)}">×</button>
   </div>
   <figure class="lb-stage">
@@ -766,7 +768,7 @@ function thumb(lang: Lang, compact: string, main: MainPhotos[string]): string {
   const page = main.photo_id ? photoPath(lang, main.photo_id) : '';
   const report = `${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(main.photo_id ?? compact)}`;
   const lb = main.photo_id
-    ? ` data-lb-src="${lightboxPicture(compact, main)}" data-lb-credit="${esc(main.credit ?? BRAND)}" data-lb-page="${page}" data-lb-report="${report}"`
+    ? ` data-lb-src="${lightboxPicture(compact, main)}" data-lb-credit="${esc(main.credit ?? BRAND)}" data-lb-page="${page}" data-lb-report="${report}" data-lb-alt="${esc(T[lang].socketAlt(compact))}"`
     : '';
   const img = `<img class="thumb" src="${shownPicture(compact, '.thumb', main.photo_id)}" alt="${esc(T[lang].creditAlt(compact))}" width="64" height="48" loading="lazy"${lb}>`;
   return page ? `<a href="${page}">${img}</a>` : img;

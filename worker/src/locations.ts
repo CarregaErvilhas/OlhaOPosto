@@ -5,7 +5,8 @@
 // tool get_location share getLocation and locationBody.
 import { BRAND, NAP_DASHBOARD, PANORAMAX_URL, PICTURES, SITE, esc, layout, lightboxMarkup, lightboxPicture, nap, osmEditUrl, photoList, photoPath, shownPicture, stationPath, tagRow, uploadPath, type Lang } from './pages.ts';
 import { PARTS, PART_NAME, isPart } from './categories.ts';
-import { isPublic } from './types.ts';
+import { isD1Error } from './data.ts';
+import { isPublic, locationQuery } from './types.ts';
 
 export const LOCATION_ID = /^(HUB|EST)-[wr]\d{1,15}$/;
 
@@ -153,6 +154,62 @@ async function areaPhotos(
     out[id] = { main: m, photos: others(got[2 * i + 1].results, m) };
   });
   return out;
+}
+
+// A location found by the word search (/pesquisa): what its result line shows.
+export interface LocationHit {
+  id: string;
+  level: 'hub' | 'estacao';
+  name: string | null;
+  address: string | null;
+  municipality: string | null;
+  hub_id: string | null;
+  hub_name: string | null;
+}
+
+// The id a typed location code names (hub-W123 -> HUB-w123), or null.
+export function locationIdOf(raw: string): string | null {
+  const m = /^(hub|est)-([wr])(\d{1,15})$/i.exec(raw.trim());
+  return m ? `${m[1].toUpperCase()}-${m[2].toLowerCase()}${m[3]}` : null;
+}
+
+// Active locations whose id, name, address, town or OSM element match every
+// word typed, best match first (FTS5 bm25 on locations_fts, migration 0037).
+// Like the station search, it reads the index entries that match plus one
+// locations row per result, and a station area's hub by primary key. An OSM
+// element written in full is a primary key lookup instead.
+export async function searchLocations(env: { DB: D1Database }, raw: string, limit: number): Promise<LocationHit[]> {
+  const q = locationQuery(raw);
+  if (!q) return [];
+  const cols = `l.id, l.level, l.name, l.address, l.municipality, l.hub_id,
+         (SELECT h.name FROM locations h WHERE h.id = l.hub_id) AS hub_name`;
+  try {
+    const stmt = 'ids' in q
+      ? env.DB.prepare(
+        `SELECT ${cols}
+           FROM locations l
+          WHERE l.id IN (SELECT value FROM json_each(?)) AND l.status = 'active'
+          ORDER BY l.id
+          LIMIT ?`,
+      ).bind(JSON.stringify(q.ids), limit)
+      : env.DB.prepare(
+        `SELECT ${cols}
+           FROM locations_fts f JOIN locations l ON l.rowid = f.rowid
+          WHERE locations_fts MATCH ? AND l.status = 'active'
+          ORDER BY f.rank
+          LIMIT ?`,
+      ).bind(q.match, limit);
+    const rows = (await stmt.all<LocationHit>()).results;
+    // A station area inside a hub found too would repeat the hub (their names
+    // are often the same): the hub's page lists its zones.
+    const found = new Set(rows.map((r) => r.id));
+    return rows.filter((r) => !r.hub_id || !found.has(r.hub_id));
+  } catch (err) {
+    // As in searchStations: an outage or the quota is a 503, a syntax quirk
+    // no results.
+    if (isD1Error(err)) throw err;
+    return [];
+  }
 }
 
 // GET /api/v1/locations/{id}, and the MCP tool get_location.

@@ -287,6 +287,60 @@ export function readQuery(input) {
  * @param {number} n */
 export const foundText = (t, n) => (n >= LISTED ? fill(t.foundTop, { n }) : plural(t.found, n));
 
+/** The heading when locations were found too (k of them, n stations).
+ * @param {{ found: readonly string[], foundTop: string, foundLocations: readonly string[], locationsN: readonly string[], foundBoth: string }} t
+ * @param {number} n @param {number} k */
+export const foundAllText = (t, n, k) => (!k ? foundText(t, n)
+  : !n ? plural(t.foundLocations, k)
+    : fill(t.foundBoth, { k: plural(t.locationsN, k), s: foundText(t, n).replace(/^./, (c) => c.toLowerCase()) }));
+
+/** At most this many locations listed next to the stations, as on /pesquisa. */
+export const LOCATIONS_LISTED = 10;
+
+/** The id a typed location code names (hub-W123 -> HUB-w123), or null. */
+export function locationIdOf(/** @type {string} */ raw) {
+  const m = /^(hub|est)-([wr])(\d{1,15})$/i.exec(raw.trim());
+  return m ? `${m[1].toUpperCase()}-${m[2].toLowerCase()}${m[3]}` : null;
+}
+
+/**
+ * The locations among the loaded map sites that match what was typed, the way
+ * /pesquisa finds them (src/locations.ts): a location code or an OSM way or
+ * relation is that location; otherwise every word (two letters or digits at
+ * least, «Portugal» dropped next to others) must start a word of its name or
+ * id, without accents. No request: the sites are already on the map. Only the
+ * top level is there (a hub, or a station area outside one).
+ * @param {Iterable<Site>} sites
+ * @param {string} raw
+ * @param {number} [limit]
+ */
+export function findLocations(sites, raw, limit = LOCATIONS_LISTED) {
+  const all = [...sites].filter((s) => isLocationSite(s[0]));
+  const row = (/** @type {Site} */ s) => ({ id: s[0], name: s[5], lat: s[1], lon: s[2], stations: s[3], location: true });
+  const code = locationIdOf(raw);
+  const osm = raw.trim().match(/^(?:https?:\/\/)?(?:www\.)?(?:openstreetmap|osm)\.org\/(way|relation)\/(\d+)(?:[/?#].*)?$/i)
+    ?? raw.trim().match(/^(?:osm[-:/\s]+)?(way|relation|rel|w|r)[-:/\s]?(\d+)$/i);
+  const ids = code ? [code]
+    : osm ? (osm[1].toLowerCase().startsWith('w') ? [`HUB-w${osm[2]}`, `EST-w${osm[2]}`] : [`HUB-r${osm[2]}`])
+      : null;
+  if (ids) return all.filter((s) => ids.includes(s[0])).map(row);
+  const words = foldText(raw).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 2);
+  const places = words.filter((w) => w !== 'portugal');
+  const tokens = (places.length ? places : words).slice(0, 6);
+  if (!tokens.length) return [];
+  const q = tokens.join(' ');
+  /** @type {{ rank: number, name: string, s: Site }[]} */
+  const hits = [];
+  for (const s of all) {
+    const name = s[5] ? foldText(s[5]) : '';
+    const hay = `${name} ${foldText(s[0])}`.split(/[^\p{L}\p{N}]+/u);
+    if (!tokens.every((w) => hay.some((h) => h.startsWith(w)))) continue;
+    hits.push({ rank: name.startsWith(q) ? 0 : 1, name, s });
+  }
+  hits.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name) || (a.s[0] < b.s[0] ? -1 : 1));
+  return hits.slice(0, limit).map((h) => row(h.s));
+}
+
 /** The site id an OSM reference names (a link, `way/123`, `w123`), or null. */
 function osmSiteId(/** @type {string} */ s) {
   const osm = s.trim().match(/^(?:https?:\/\/)?(?:www\.)?(?:openstreetmap|osm)\.org\/(node|way)\/(\d+)(?:[/?#].*)?$/i)

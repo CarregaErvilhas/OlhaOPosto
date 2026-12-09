@@ -171,7 +171,7 @@ test('search page: escapes the query, links each language, is not indexed', () =
   assert.ok(page.includes('href="/en/search?q=%3Cscript%3E%22x%22"'));
   assert.ok(page.includes('href="/postos/EZC-AMD-00051"') && page.includes('Fora do NAP'));
   const en = searchPage('en', 'nada', [], 20);
-  assert.ok(en.includes('No stations found for “nada”.') && en.includes('action="/en/search"'));
+  assert.ok(en.includes('No stations or locations found for “nada”.') && en.includes('action="/en/search"'));
   assert.ok(searchPage('pt', 'a', null, 20).includes('pelo menos duas'));
   assert.ok(searchPage('pt', 'x', Array(20).fill(r), 20).includes('Primeiros 20 postos'));
 });
@@ -179,7 +179,7 @@ test('search page: escapes the query, links each language, is not indexed', () =
 test('home page has a search form with a visible label', () => {
   const home = homePage('pt');
   assert.ok(home.includes('<form class="search" action="/pesquisa" method="get" role="search">'));
-  assert.ok(home.includes('<label for="q">Procurar um posto</label>'));
+  assert.ok(home.includes('<label for="q">Procurar um posto ou local</label>'));
 });
 
 test('every page has the theme picker, hidden until theme.js shows it', () => {

@@ -212,12 +212,36 @@ export function ftsQuery(raw: string): string | null {
         : `{osm_ref osm_stalls} : "${osm.type}"`;
     }
   }
+  return wordsQuery(raw);
+}
+
+// The plain-words part of ftsQuery: every word (two letters or digits at
+// least) as a quoted prefix, never FTS syntax and never a column filter, so it
+// fits any FTS5 table.
+export function wordsQuery(raw: string): string | null {
   const words = raw.normalize('NFC').slice(0, MAX_QUERY).split(/[^\p{L}\p{N}]+/u)
     .filter((t) => t.length >= 2);
   const places = words.filter((t) => !COUNTRY.has(t.toLowerCase()));
   const terms = (places.length ? places : words).slice(0, MAX_TERMS);
   return terms.length ? terms.map((t) => `"${t}"*`).join(' AND ') : null;
 }
+
+// How to look for locations (locations_fts, migration 0037): an OSM element
+// written in full (way/123, w123, a link) is a location id lookup, since a
+// location id is its element with the level's prefix; anything else, the plain
+// words. ftsQuery's OSM column filters name stations_fts columns and must
+// never reach locations_fts.
+export function locationQuery(raw: string): { ids: string[] } | { match: string } | null {
+  const osm = parseOsmRef(raw);
+  if (osm?.type && osm.digits) {
+    if (osm.type === 'way') return { ids: [`HUB-w${osm.digits}`, `EST-w${osm.digits}`] };
+    if (osm.type === 'relation') return { ids: [`HUB-r${osm.digits}`] };
+    return osm.ambiguous ? wordMatch(raw) : null;
+  }
+  if (osm) return null;
+  return wordMatch(raw);
+}
+const wordMatch = (raw: string) => { const m = wordsQuery(raw); return m ? { match: m } : null; };
 
 // Nearby search (GET /api/v1/stations?lat=&lon=&radius=). Strict parsing:
 // Number('') is 0, and a blank lat must not search the Gulf of Guinea.

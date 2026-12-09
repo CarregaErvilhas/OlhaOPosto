@@ -489,6 +489,7 @@ function init(form, M) {
     nextButton.hidden = true;
     skipButton.hidden = true;
     anotherEl.hidden = true;
+    $('sent-links').hidden = true;
     lookup++;
     for (const s of sections) s.hidden = true;
     stationsBox.hidden = true;
@@ -1126,6 +1127,7 @@ function init(form, M) {
       if (stationPos && stationPos.id === asked.station) lastStation = stationPos;
       // Another photo of what was just sent, not the home page (issue #185).
       anotherEl.querySelector('a').href = anotherHref(location.pathname, asked);
+      $('sent-links').hidden = false;
       showResult(out);
       const body = await r.json().catch(() => ({}));
       saySend(body.status === 'published' ? M.sentPublished : M.sent);

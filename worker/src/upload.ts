@@ -3,6 +3,7 @@
 // file only renders the form and the messages the script needs. Until uploads
 // open (src/photos.ts), the page prepares the photo and stops there.
 import { BRAND, accountPath, esc, helpPath, layout, privacyPath, termsPath, uploadPath, withoutPhotoPath, type AccountView, type Lang } from './pages.ts';
+import { uploadsPath } from './uploads.ts';
 import { CATEGORY, MOVABLE, PARTS, PART_HINT, PART_NAME, categoryIcon } from './categories.ts';
 import { LOCATION_ID } from './locations.ts';
 
@@ -74,6 +75,7 @@ const T = {
     sendProgress: 'Progresso do envio da foto',
     next: 'Foto seguinte',
     another: 'Enviar outra foto →',
+    mine: 'Ver os meus envios',
     // Read by upload.js; {name} is replaced there.
     js: {
       reading: 'A abrir a foto…',
@@ -243,6 +245,7 @@ const T = {
     sendProgress: 'Photo upload progress',
     next: 'Next photo',
     another: 'Send another photo →',
+    mine: 'See my uploads',
     js: {
       reading: 'Opening the photo…',
       notJpeg: 'Couldn’t open this photo. Choose a JPEG or a HEIC.',
@@ -544,6 +547,7 @@ function form(lang: Lang, here: string, sending: boolean, sitekey?: string, stat
   <progress id="send-progress" class="upload-progress" aria-label="${esc(t.sendProgress)}" max="100" value="0" hidden></progress>
   <p id="send-status" class="status" role="status"></p>
   <p id="send-error" class="status error" role="alert"></p>
+  <p id="sent-links" hidden><a href="${uploadsPath(lang)}">${t.mine}</a></p>
   <div id="result" class="result-photo" hidden></div>
   <p class="zone-tools"><button type="button" id="next-photo" class="button" hidden>${t.next}</button>
   <button type="button" id="skip-photo" class="button secondary" hidden>${t.js.skip}</button></p>

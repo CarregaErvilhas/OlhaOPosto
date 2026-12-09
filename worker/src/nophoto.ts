@@ -21,7 +21,7 @@ const T = {
   pt: {
     title: 'Postos sem foto',
     desc: `Postos de carregamento em Portugal que ainda não têm foto no ${BRAND}.`,
-    intro: (n: number) => `${n === 1 ? 'Há 1 posto' : `Há ${n} postos`} sem foto. Escolhe um perto de ti, fotografa-o e envia a foto: se for aprovada, passa a ser a foto principal do posto.`,
+    intro: (n: number) => `${n === 1 ? 'Há 1 posto' : `Há ${n} postos`} sem foto. Procura os da tua zona por localidade ou concelho, fotografa um e envia a foto: se for aprovada, passa a ser a foto principal do posto.`,
     introAll: 'Todos os postos têm foto. Obrigado!',
     search: 'Pesquisar',
     searchHint: 'Código, nome, morada ou localidade.',
@@ -41,7 +41,7 @@ const T = {
   en: {
     title: 'Stations without a photo',
     desc: `Charging stations in Portugal that have no photo on ${BRAND} yet.`,
-    intro: (n: number) => `${n === 1 ? '1 station has' : `${n} stations have`} no photo. Pick one near you, photograph it and send the photo: once approved, it becomes the station's main photo.`,
+    intro: (n: number) => `${n === 1 ? '1 station has' : `${n} stations have`} no photo. Look for the ones in your area by town or municipality, photograph one and send the photo: once approved, it becomes the station's main photo.`,
     introAll: 'Every station has a photo. Thank you!',
     search: 'Search',
     searchHint: 'Code, name, address or place.',

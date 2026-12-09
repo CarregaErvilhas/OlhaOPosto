@@ -2,7 +2,7 @@
 // (public/upload.js): the original and its EXIF never reach the server. This
 // file only renders the form and the messages the script needs. Until uploads
 // open (src/photos.ts), the page prepares the photo and stops there.
-import { BRAND, accountPath, esc, helpPath, layout, privacyPath, termsPath, uploadPath, withoutPhotoPath, type AccountView, type Lang } from './pages.ts';
+import { BRAND, CONNECTORS, accountPath, esc, helpPath, layout, privacyPath, termsPath, uploadPath, withoutPhotoPath, type AccountView, type Lang } from './pages.ts';
 import { uploadsPath } from './uploads.ts';
 import { CATEGORY, MOVABLE, PARTS, PART_HINT, PART_NAME, categoryIcon } from './categories.ts';
 import { LOCATION_ID } from './locations.ts';
@@ -414,7 +414,7 @@ function form(lang: Lang, here: string, sending: boolean, sitekey?: string, stat
   const effects = Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].effect[lang]]));
   return `${sending ? `<p class="hint">${t.moderated}</p>` : `<p class="notice">${t.building}</p>`}
 <noscript><p class="notice">${t.noScript}</p></noscript>
-<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, effects, stepStation: t.stepStation, stationsLegend: t.stationsLegend, ...t.js })}</script>
+<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, effects, connectors: CONNECTORS[lang], stepStation: t.stepStation, stationsLegend: t.stationsLegend, ...t.js })}</script>
 <div id="upload-failed" class="notice" role="alert" hidden><p>${t.loadFailed}</p><p><a class="button" href="${esc(here)}">${t.retry}</a></p></div>
 <script src="/upload-guard.js"></script>
 <form id="upload" class="upload" hidden>

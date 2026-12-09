@@ -516,7 +516,7 @@ const T = {
 export type Messages = typeof T.pt;
 export const messages = (lang: Lang): Messages => T[lang];
 
-const CONNECTORS: Record<Lang, Record<string, string>> = {
+export const CONNECTORS: Record<Lang, Record<string, string>> = {
   pt: {
     T2: 'Tipo 2',
     CCS: 'CCS',

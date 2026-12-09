@@ -693,7 +693,7 @@ function init(form, M) {
     const sockets = points.map((p, i) => ({ ...p, n: i + 1 })).filter((p) => p.compact);
     targetList.replaceChildren(...sockets.map((p) => choice('target', p.compact, [
       el('span', {}, fill(M.socket, { n: p.n })),
-      el('span', { className: 'meta' }, [p.connector, p.kw ? `${km.format(p.kw)} kW` : null].filter(Boolean).join(' · ')),
+      el('span', { className: 'meta' }, [M.connectors[p.connector] ?? p.connector, p.kw ? `${km.format(p.kw)} kW` : null].filter(Boolean).join(' · ')),
       el('span', { className: 'meta mono' }, p.evse),
     ], el('span', { className: `chip${p.photo ? ' ok' : ' warn'}` }, p.photo ? M.socketHasPhoto : M.socketNeedsPhoto))));
     noSockets = sockets.length === 0 && points.length > 0;

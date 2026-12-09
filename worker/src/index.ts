@@ -3,7 +3,7 @@
 // served before this code runs. Static photo links are served by the R2
 // bucket on pictures.ocarroeletrico.com, never by this Worker (Docs/arquitetura.md).
 import { homeCsp } from './homemap.ts';
-import { LOCATION_ID, getLocation, locationBody, locationMessages, locationPage, locationPath } from './locations.ts';
+import { LOCATION_ID, getLocation, locationBody, locationIdOf, locationMessages, locationPage, locationPath, searchLocations } from './locations.ts';
 import { ROLE_ACTION, setRole, usersHtml } from './admin.ts';
 import { decisionsHtml } from './decisions.ts';
 import { OWN_THUMB_PREFIX, ownThumbnail, uploadsHtml } from './uploads.ts';
@@ -408,6 +408,7 @@ async function sitemap(request: Request, env: Env & RateEnv, ctx: ExecutionConte
 }
 
 const PAGE_RESULTS = 20;
+const PAGE_LOCATIONS = 10;
 const queryOf = (url: URL) => (url.searchParams.get('q') ?? '').trim().slice(0, MAX_QUERY);
 
 
@@ -459,6 +460,10 @@ async function searchJson(env: Env, url: URL): Promise<Response> {
 // a word search. Both lookups are on primary keys or indexes.
 async function searchHtml(lang: Lang, env: Env, url: URL): Promise<Response> {
   const q = queryOf(url);
+  // A location code (HUB-w…, EST-w…) goes to its page, which answers 404 or
+  // the 301 of a redrawn location: no D1 read here.
+  const loc = locationIdOf(q);
+  if (loc) return new Response(null, { status: 302, headers: { location: locationPath(lang, loc), 'cache-control': 'no-store' } });
   // Most codes are upper case (EZC-AMD-00051), Tesla's are lower case hex,
   // and OSM references may arrive as way/123 or URLs: try each.
   for (const id of new Set([q, q.toUpperCase(), osmStationId(q)].filter((v): v is string => !!v))) {
@@ -476,8 +481,10 @@ async function searchHtml(lang: Lang, env: Env, url: URL): Promise<Response> {
       });
     }
   }
-  const results = ftsQuery(q) ? await searchStations(env, q, PAGE_RESULTS) : null;
-  return html(lang, searchPage(lang, q, results, PAGE_RESULTS), 200, 'no-store');
+  if (!ftsQuery(q)) return html(lang, searchPage(lang, q, null, PAGE_RESULTS), 200, 'no-store');
+  // Both in parallel: two index reads, not two trips one after the other.
+  const [results, locations] = await Promise.all([searchStations(env, q, PAGE_RESULTS), searchLocations(env, q, PAGE_LOCATIONS)]);
+  return html(lang, searchPage(lang, q, results, PAGE_RESULTS, locations, PAGE_LOCATIONS), 200, 'no-store');
 }
 
 type Handler = (env: Env, value: string, url: URL) => Promise<Response>;

@@ -2,10 +2,10 @@
 // Nothing here loads before the page's own load event, and MapLibre, the
 // basemap style and the PMTiles reader come from public/vendor/ (copied from
 // node_modules, scripts/vendor.ts). The basemap is ours, on maptiles; the only
-// third party is Nominatim, asked when a search matches no station.
+// third party is Nominatim, asked when a search matches no station or location.
 import {
-  FULL_Z, LIMITS, LISTED, NEAR_ZOOM, circlePaint, evseStations, exactStation, fill, fitBox, foundText, goBack, isLocationSite, knownTiles, layerFilter,
-  locationSummary, nearest, openSite, pins, placeBox, placed, plural, readContrast, readFilter, readQuery, readSites, ringRadius,
+  FULL_Z, LIMITS, LISTED, NEAR_ZOOM, circlePaint, evseStations, exactStation, fill, findLocations, fitBox, foundAllText, goBack, isLocationSite, knownTiles, layerFilter,
+  locationIdOf, locationSummary, nearest, openSite, pins, placeBox, placed, plural, readContrast, readFilter, readQuery, readSites, ringRadius,
   searchSites, shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary, withinView,
 } from './mapsites.js';
 import { findPlace } from './nominatim.js';
@@ -333,9 +333,18 @@ function siteView({ id }) {
 const searchPage = (q) => `${cfg.paths.search}?q=${encodeURIComponent(q)}`;
 const searchLink = (q, text) => h('div', { class: 'panel-links' }, h('a', { href: searchPage(q) }, text));
 
-/** What a search found: the stations listed, or a line about the place. */
-function searchView({ q, text, rows }) {
+/** What a search found: the locations and stations listed, or a line about the place. */
+function searchView({ q, text, rows, places = [] }) {
   const title = h('h3', { tabindex: '-1' }, text);
+  // A location says so first, with its level and how many stations it has.
+  const place = (r) => {
+    const kicker = [t.locationResult, r.id.startsWith('HUB-') ? t.hub : t.area, plural(t.stations, r.stations)].join(' · ');
+    const button = h('button', { type: 'button', class: 'map-result', 'data-id': r.id, onClick: () => showSite(r.id, { center: true }) },
+      h('span', { class: 'panel-kicker' }, kicker),
+      h('strong', { lang: r.name ? ptLang : null }, r.name ?? t.unnamedLocation),
+      h('span', { class: 'mono' }, r.id));
+    return h('li', {}, button);
+  };
   const row = (r) => {
     const meta = [r.operator?.name, r.municipality].filter(Boolean).join(' · ');
     const button = h('button', { type: 'button', class: 'map-result', 'data-id': r.id, onClick: () => showSite(r.id, { center: true }) },
@@ -347,7 +356,7 @@ function searchView({ q, text, rows }) {
   };
   panel.replaceChildren(...[
     head(null, title, null),
-    rows ? h('ul', { class: 'map-results', role: 'list' }, ...rows.map(row)) : null,
+    rows ? h('ul', { class: 'map-results', role: 'list' }, ...places.map(place), ...rows.map(row)) : null,
     searchLink(q, rows ? t.allResults : t.openSearch),
   ].filter(Boolean));
 }
@@ -420,14 +429,15 @@ function outcome(view) {
   showMap();
 }
 
-function listStations(q, rows) {
-  const box = fitBox(rows);
+function listStations(q, rows, places = []) {
+  const box = fitBox([...places, ...rows]);
   if (box) map.fitBounds(box, { padding: 40, maxZoom: NEAR_ZOOM, animate: false });
-  outcome({ kind: 'results', q, rows, text: foundText(t, rows.length) });
+  outcome({ kind: 'results', q, rows, places, text: foundAllText(t, rows.length, places.length) });
 }
 
-/** The home page search on the map: coordinates, then our stations, a
- * socket's code, and only then a place of that name (Nominatim). */
+/** The home page search on the map: coordinates, then a location's code,
+ * our stations and the locations on the map, a socket's code, and only then a
+ * place of that name (Nominatim). */
 async function search(input) {
   pendingNear = null;
   navGen++;
@@ -443,6 +453,14 @@ async function search(input) {
     return showMap();
   }
   const { q, code } = read;
+  const locId = locationIdOf(q);
+  if (locId) {
+    // A station area inside a hub has no point of its own: its page, through
+    // the search page's redirect.
+    if (!sites.has(locId)) return leave(q);
+    trail = [];
+    return showSite(locId, { center: true });
+  }
   outcome({ kind: 'note', q, text: t.searching, busy: true });
   const turn = asked;
   const get = (path) => fetch(path, { signal: AbortSignal.timeout(FETCH_MS) });
@@ -452,23 +470,27 @@ async function search(input) {
       // D1 unavailable (light mode): search loaded R2 map sites client-side,
       // and fall through to Nominatim if nothing matches.
       if (turn !== asked) return;
-      const local = searchSites(sites.values(), q, LISTED);
-      const exact = exactStation(local, q);
+      // Locations as in the normal search, apart and marked; stations from the rest.
+      const places = findLocations(sites.values(), q);
+      const local = searchSites([...sites.values()].filter((s) => !isLocationSite(s[0])), q, LISTED);
+      const exact = places.length ? null : exactStation(local, q);
       if (exact) {
         trail = [];
         return showSite(exact, { center: true });
       }
-      if (local.length) return listStations(q, local);
+      if (local.length || places.length) return listStations(q, local, places);
     } else {
       if (!res.ok) throw new Error('search ' + res.status);
       const { results } = await res.json();
       if (turn !== asked) return;
-      const exact = exactStation(results, q);
+      // Locations from the sites already loaded: no request, no D1 read.
+      const places = findLocations(sites.values(), q);
+      const exact = places.length ? null : exactStation(results, q);
       if (exact) {
         trail = [];
         return showSite(exact, { center: true });
       }
-      if (results.length) return listStations(q, results);
+      if (results.length || places.length) return listStations(q, results, places);
       if (code) {
         const evse = await get(`/api/v1/evses/${encodeURIComponent(q)}`);
         // 300: the same code on several sockets.

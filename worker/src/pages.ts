@@ -5,6 +5,7 @@
 // Portuguese whatever the page language, and English pages mark it as such
 // (lang="pt-PT") so screen readers read it with the right voice.
 import { homeMap, searchNotice } from './homemap.ts';
+import { locationPath, type LocationHit } from './locations.ts';
 import { MAX_QUERY, fromOsm, goneButInService, osmInService, type EvseMatch, type MainPhotos, type OwnPhoto, type PointRow, type RecentStation, type SearchRow, type StationRow } from './types.ts';
 import type { AlertCounts, AlertKind } from './alerts.ts';
 import { MEDALS, POINTS, SAME_TARGET_DAYS, type Medal, type RankingRow } from './points.ts';
@@ -219,16 +220,22 @@ const T = {
     homeNoPhoto: 'Postos que ainda não têm foto',
     homeRecent: 'Últimos postos com fotos novas',
     and: 'e',
-    searchLabel: 'Procurar um posto',
-    searchHint: 'Código do posto ou da tomada, referência OSM (way/…, node/…), localidade, morada ou operador.',
+    searchLabel: 'Procurar um posto ou local',
+    searchHint: 'Código do posto ou da tomada, referência OSM (way/…, node/…), nome do local (centro comercial, área de serviço), localidade, morada ou operador.',
     searchButton: 'Procurar',
-    searchH1: 'Pesquisar postos',
+    searchH1: 'Pesquisar postos e locais',
     searchTitle: (q: string) => `Pesquisa: ${q}`,
-    searchDesc: 'Pesquisa de postos de carregamento em Portugal por código, localidade, morada ou operador.',
+    searchDesc: 'Pesquisa de postos de carregamento e locais em Portugal por código, nome, localidade, morada ou operador.',
     results: (n: number, q: string) => (n === 1 ? `1 posto para «${q}»` : `${n} postos para «${q}»`),
     resultsTop: (n: number, q: string) => `Primeiros ${n} postos para «${q}»`,
     resultsCapped: () => `Há mais resultados. Acrescenta palavras para afinar.`,
-    noResults: (q: string) => `Nenhum posto encontrado para «${q}».`,
+    noResults: (q: string) => `Nenhum posto nem local encontrado para «${q}».`,
+    locationsH2: 'Locais', stationsH2: 'Postos',
+    locationsFound: (n: number, q: string) => (n === 1 ? `1 local para «${q}»` : `${n} locais para «${q}»`),
+    locationsTop: (n: number, q: string) => `Primeiros ${n} locais para «${q}»`,
+    noStations: (q: string) => `Nenhum posto encontrado para «${q}».`,
+    locationHub: 'Local · hub', locationArea: 'Local · estação de carregamento',
+    locationPartOf: 'Faz parte de', locationUnnamed: 'Local sem nome',
     noResultsTip: 'Experimenta o código do posto (EZC-AMD-00051), a localidade ou o operador.',
     tooShort: 'Escreve pelo menos duas letras ou dois números.',
     accountTitle: 'Conta',
@@ -430,16 +437,22 @@ const T = {
     homeNoPhoto: 'Stations that still have no photo',
     homeRecent: 'Latest stations with new photos',
     and: 'and',
-    searchLabel: 'Find a station',
-    searchHint: 'Station or socket code, OSM reference (way/…, node/…), town, address or operator.',
+    searchLabel: 'Find a station or location',
+    searchHint: 'Station or socket code, OSM reference (way/…, node/…), location name (shopping centre, service area), town, address or operator.',
     searchButton: 'Search',
-    searchH1: 'Search stations',
+    searchH1: 'Search stations and locations',
     searchTitle: (q: string) => `Search: ${q}`,
-    searchDesc: 'Search EV charging stations in Portugal by code, town, address or operator.',
+    searchDesc: 'Search EV charging stations and locations in Portugal by code, name, town, address or operator.',
     results: (n: number, q: string) => (n === 1 ? `1 station for “${q}”` : `${n} stations for “${q}”`),
     resultsTop: (n: number, q: string) => `First ${n} stations for “${q}”`,
     resultsCapped: () => `There are more results. Add words to narrow it down.`,
-    noResults: (q: string) => `No stations found for “${q}”.`,
+    noResults: (q: string) => `No stations or locations found for “${q}”.`,
+    locationsH2: 'Locations', stationsH2: 'Stations',
+    locationsFound: (n: number, q: string) => (n === 1 ? `1 location for “${q}”` : `${n} locations for “${q}”`),
+    locationsTop: (n: number, q: string) => `First ${n} locations for “${q}”`,
+    noStations: (q: string) => `No stations found for “${q}”.`,
+    locationHub: 'Location · hub', locationArea: 'Location · charging station',
+    locationPartOf: 'Part of', locationUnnamed: 'Unnamed location',
     noResultsTip: 'Try the station code (EZC-AMD-00051), the town or the operator.',
     tooShort: 'Type at least two letters or numbers.',
     accountTitle: 'Account',
@@ -1283,22 +1296,61 @@ function resultItem(lang: Lang, r: SearchRow): string {
   </li>`;
 }
 
+// A location (hub or station area) in the results: its name links to its
+// page, the kicker says it is a location and not a station, and the id is
+// there for whoever looks for the code.
+function locationItem(lang: Lang, l: LocationHit): string {
+  const t = T[lang];
+  const place = [l.address, l.municipality].filter(Boolean).join(', ');
+  const name = l.name ? nap(lang, l.name) : place ? nap(lang, place) : t.locationUnnamed;
+  const line = l.name && place ? `<div>${nap(lang, place)}</div>` : '';
+  const hub = l.hub_id ? ` · ${t.locationPartOf} <a href="${locationPath(lang, l.hub_id)}">${l.hub_name ? nap(lang, l.hub_name) : esc(l.hub_id)}</a>` : '';
+  return `<li class="result result-location">
+    <span class="chip">${l.level === 'hub' ? t.locationHub : t.locationArea}</span>
+    <a href="${locationPath(lang, l.id)}">${name}</a>
+    ${line}
+    <div class="meta"><span class="mono">${esc(l.id)}</span>${hub}</div>
+  </li>`;
+}
+
 // q is what the person typed (already trimmed); results is null when q had no
-// searchable word. Not indexed: a search page is a list of links to the real ones.
-export function searchPage(lang: Lang, q: string, results: SearchRow[] | null, limit: number): string {
+// searchable word. Locations, when any match, come first in their own list.
+// Not indexed: a search page is a list of links to the real ones.
+export function searchPage(
+  lang: Lang, q: string, results: SearchRow[] | null, limit: number,
+  locations: LocationHit[] = [], locationLimit = limit,
+): string {
   const t = T[lang];
   const query = (l: Lang) => (q ? `${searchPath(l)}?q=${encodeURIComponent(q)}` : searchPath(l));
   let body: string;
   if (results === null) {
     body = q ? `<p>${t.tooShort}</p>` : '';
-  } else if (results.length === 0) {
+  } else if (results.length === 0 && locations.length === 0) {
     body = `<p>${t.noResults(esc(q))}</p>\n<p>${t.noResultsTip}</p>`;
   } else {
     const capped = results.length >= limit;
-    body = `<p>${capped ? t.resultsTop(limit, esc(q)) : t.results(results.length, esc(q))}</p>
+    const stations = results.length
+      ? `<p>${capped ? t.resultsTop(limit, esc(q)) : t.results(results.length, esc(q))}</p>
 <ul class="results" role="list">
   ${results.map((r) => resultItem(lang, r)).join('\n  ')}
-</ul>${capped ? `\n<p class="hint">${t.resultsCapped()}</p>` : ''}`;
+</ul>${capped ? `\n<p class="hint">${t.resultsCapped()}</p>` : ''}`
+      : `<p>${t.noStations(esc(q))}</p>`;
+    if (!locations.length) {
+      body = stations;
+    } else {
+      const locCapped = locations.length >= locationLimit;
+      body = `<section aria-labelledby="loc-h">
+<h2 id="loc-h">${t.locationsH2}</h2>
+<p>${locCapped ? t.locationsTop(locationLimit, esc(q)) : t.locationsFound(locations.length, esc(q))}</p>
+<ul class="results" role="list">
+  ${locations.map((l) => locationItem(lang, l)).join('\n  ')}
+</ul>
+</section>
+<section aria-labelledby="st-h">
+<h2 id="st-h">${t.stationsH2}</h2>
+${stations}
+</section>`;
+    }
   }
   return layout({
     lang,

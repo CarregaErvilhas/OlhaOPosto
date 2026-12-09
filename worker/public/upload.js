@@ -377,8 +377,13 @@ function init(form, M) {
         return { image: await decode(file), meta: m };
       } catch {
         if (mine === openRun) sayPhoto(M.heic);
-        const { decodeHeic } = await import('./heic.js');
-        return { image: await decodeHeic(bytes), meta: m };
+        try {
+          const { decodeHeic } = await import('./heic.js');
+          return { image: await decodeHeic(bytes), meta: m };
+        } catch (cause) {
+          // Not the wrong format: say that the conversion is what failed.
+          throw Object.assign(new Error('heic', { cause }), { heic: true });
+        }
       }
     }
     return { image: await decode(file), meta: readExif(bytes) };
@@ -399,8 +404,8 @@ function init(form, M) {
     let opened;
     try {
       opened = await open(file, mine);
-    } catch {
-      if (mine === openRun) fail(M.notJpeg);
+    } catch (err) {
+      if (mine === openRun) fail(err?.heic ? M.heicFailed : M.notJpeg);
       return;
     }
     const { image } = opened;

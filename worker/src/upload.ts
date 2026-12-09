@@ -78,6 +78,7 @@ const T = {
     js: {
       reading: 'A abrir a foto…',
       notJpeg: 'Não foi possível abrir esta foto. Escolhe um JPEG ou um HEIC.',
+      heicFailed: 'Não foi possível converter esta foto HEIC. Recarrega a página para tentar de novo, ou escolhe um JPEG.',
       dropSkipped: 'Alguns ficheiros ficaram de fora: só JPEG ou HEIC.',
       dropNone: 'Nenhum dos ficheiros largados é JPEG ou HEIC.',
       heic: 'A converter a foto HEIC no teu dispositivo…',
@@ -245,6 +246,7 @@ const T = {
     js: {
       reading: 'Opening the photo…',
       notJpeg: 'Couldn’t open this photo. Choose a JPEG or a HEIC.',
+      heicFailed: 'Couldn’t convert this HEIC photo. Reload the page to try again, or choose a JPEG.',
       dropSkipped: 'Some files were left out: JPEG or HEIC only.',
       dropNone: 'None of the dropped files is a JPEG or HEIC.',
       heic: 'Converting the HEIC photo on your device…',

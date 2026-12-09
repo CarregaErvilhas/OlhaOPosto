@@ -264,6 +264,11 @@ main { flex: 1 0 auto; padding: 24px 0 64px; }
   .footer-nav a, .site-footer .linkbtn { min-height: 44px; }
   .link-button { min-height: 44px; display: inline-flex; align-items: center; }
 }
+/* Stand-alone links that are easy to miss with a finger; set after their own
+   display rules below, hence the extra class. */
+@media (pointer: coarse) {
+  .socket a.send-socket, .result a.result-send { display: inline-flex; align-items: center; min-height: 44px; }
+}
 
 /* «Voltar ao topo» (theme.js adds .show after a screenful of scroll). */
 .to-top {

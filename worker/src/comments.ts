@@ -168,7 +168,7 @@ const T = {
   },
 };
 
-const day = (lang: Lang, iso: string) =>
+export const day = (lang: Lang, iso: string) =>
   new Date(iso).toLocaleDateString(lang === 'pt' ? 'pt-PT' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Lisbon' });
 
 // --- station page ---

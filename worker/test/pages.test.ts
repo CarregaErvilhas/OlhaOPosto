@@ -97,6 +97,7 @@ test('pages that should not be indexed have no canonical', () => {
   assert.ok(choice.includes('<meta name="robots" content="noindex">') && !choice.includes('rel="canonical"'));
   assert.ok(choice.includes('href="/en/stations/A-1#t-PTXE1"'));
   assert.ok(!notFoundPage('pt', 'x').includes('rel="canonical"'));
+  assert.ok(notFoundPage('pt', 'x').includes('<meta name="robots" content="noindex">'));
 });
 
 test('sitemap lists both languages and escapes ids', () => {

@@ -1032,6 +1032,7 @@ export function notFoundPage(lang: Lang, what: string): string {
     lang,
     title: `${t.notFound} · ${BRAND}`,
     description: t.notFoundDesc,
+    noindex: true,
     body: `<div class="page-msg">
 <h1>${t.notFound}</h1>
 <p>${esc(what)}</p>

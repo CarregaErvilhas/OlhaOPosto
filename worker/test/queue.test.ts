@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addPhotos, nextUnsent, opensAdded, removePhoto } from '../public/queue.js';
+import { addPhotos, anotherHref, nextUnsent, opensAdded, removePhoto } from '../public/queue.js';
 
 const f = (name: string, size = 1, lastModified = 1) => ({ name, size, lastModified });
 
@@ -44,4 +44,17 @@ test('nextUnsent: after a removal the photo before the removed one counts', () =
   assert.equal(nextUnsent(['a', 'c'], 0, sent), -1);
   assert.equal(nextUnsent(['a', 'b', 'c'], 2, sent), 0);
   assert.equal(nextUnsent(['a'], -1, sent, true), 0);
+});
+
+test('anotherHref: the next photo starts from the target just sent (issue #185)', () => {
+  const sent = (station: string | null, target: string | null, location: string | null = null) => ({ station, target, location });
+  // Station, rating plate and a station under construction: the station.
+  assert.equal(anotherHref('/enviar', sent('OPC-1', 'OPC-1')), '/enviar?posto=OPC-1');
+  assert.equal(anotherHref('/en/upload', sent('OSM-w1', 'OSM-w1')), '/en/upload?posto=OSM-w1');
+  // A socket: its station and the socket.
+  assert.equal(anotherHref('/enviar', sent('OPC-1', 'PTOPCE1')), '/enviar?posto=OPC-1&tomada=PTOPCE1');
+  // A location: the location, and the station it was sent with as a fallback.
+  assert.equal(anotherHref('/enviar', sent('OPC-1', 'OPC-1', 'HUB-1')), '/enviar?local=HUB-1&posto=OPC-1');
+  // Nothing known: the upload page as it is.
+  assert.equal(anotherHref('/enviar', sent(null, null)), '/enviar');
 });

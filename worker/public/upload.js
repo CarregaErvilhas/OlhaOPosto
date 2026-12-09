@@ -13,7 +13,7 @@ import { isHeic, readHeicExif } from './heif.js';
 import { groupCodes, locationPreset, offeredLocation, operatorCounts } from './codes.js';
 import { parseCoords } from './coords.js';
 import { findPlace, mayAsk } from './nominatim.js';
-import { addPhotos, nextUnsent, opensAdded, removePhoto } from './queue.js';
+import { addPhotos, anotherHref, nextUnsent, opensAdded, removePhoto } from './queue.js';
 
 const MAX_BYTES = 40 * 1024 * 1024;
 // Below this, the map shows no stations (the nearby API caps at 5 km).
@@ -1111,6 +1111,8 @@ function init(form, M) {
       sent = true;
       sentFiles.add(queue[current]);
       if (stationPos && stationPos.id === asked.station) lastStation = stationPos;
+      // Another photo of what was just sent, not the home page (issue #185).
+      anotherEl.querySelector('a').href = anotherHref(location.pathname, asked);
       showResult(out);
       const body = await r.json().catch(() => ({}));
       saySend(body.status === 'published' ? M.sentPublished : M.sent);

@@ -198,6 +198,9 @@ function init(form, M) {
   let lastStation = null;
 
   form.hidden = false;
+  // The guard (upload-guard.js) may have given up on a slow load.
+  const loadFailed = $('upload-failed');
+  if (loadFailed) loadFailed.hidden = true;
 
   // ---- 1. Photo ----
 

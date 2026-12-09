@@ -27,6 +27,8 @@ const T = {
     building: 'Ainda em construção: a página prepara a foto, mas o envio ainda não está ligado. Nada sai do teu dispositivo.',
     moderated: 'Cada foto passa pela moderação antes de aparecer.',
     noScript: 'Esta página precisa de JavaScript: a foto é tratada no teu dispositivo, não no servidor.',
+    loadFailed: 'Não foi possível abrir o formulário de envio. Verifica a ligação, ou experimenta um browser mais recente.',
+    retry: 'Tentar de novo',
     stepPhoto: '1 · Foto',
     photoLabel: 'Escolher a foto',
     photoProgress: 'Progresso da leitura da foto',
@@ -193,6 +195,8 @@ const T = {
     building: 'Still being built: the page prepares the photo, but sending is not wired up yet. Nothing leaves your device.',
     moderated: 'Every photo is moderated before it appears.',
     noScript: 'This page needs JavaScript: the photo is handled on your device, not on the server.',
+    loadFailed: 'Couldn’t open the upload form. Check your connection, or try a newer browser.',
+    retry: 'Try again',
     stepPhoto: '1 · Photo',
     photoLabel: 'Choose the photo',
     photoProgress: 'Photo loading progress',
@@ -406,6 +410,8 @@ function form(lang: Lang, here: string, sending: boolean, sitekey?: string, stat
   return `${sending ? `<p class="hint">${t.moderated}</p>` : `<p class="notice">${t.building}</p>`}
 <noscript><p class="notice">${t.noScript}</p></noscript>
 <script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, effects, stepStation: t.stepStation, stationsLegend: t.stationsLegend, ...t.js })}</script>
+<div id="upload-failed" class="notice" role="alert" hidden><p>${t.loadFailed}</p><p><a class="button" href="${esc(here)}">${t.retry}</a></p></div>
+<script src="/upload-guard.js"></script>
 <form id="upload" class="upload" hidden>
 <section class="card" aria-labelledby="h-photo">
   <h2 id="h-photo">${t.stepPhoto}</h2>

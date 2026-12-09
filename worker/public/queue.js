@@ -79,3 +79,20 @@ export function removePhoto(queue, current, index) {
     reopen: index === current,
   };
 }
+
+/**
+ * Where «Send another photo» goes after a send: the upload page again, with
+ * the target of the last photo sent chosen, as the links of a station or
+ * location page do. A socket keeps its station; a location keeps the station
+ * it was sent with, for when the location is gone by the next visit. With
+ * photos of several targets in one visit, the last one wins.
+ * @param {string} path the upload page (pt or en)
+ * @param {{ station: string | null, target: string | null, location: string | null }} sent
+ */
+export function anotherHref(path, sent) {
+  const params = new URLSearchParams();
+  if (sent.location) params.set('local', sent.location);
+  if (sent.station) params.set('posto', sent.station);
+  if (sent.station && sent.target && sent.target !== sent.station && !sent.location) params.set('tomada', sent.target);
+  return params.size ? `${path}?${params}` : path;
+}

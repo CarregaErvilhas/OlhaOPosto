@@ -49,10 +49,12 @@ test('uploadPage: pt and en carry the same script messages', () => {
   assert.deepEqual(keys('pt'), keys('en'));
 });
 
-test('uploadPage: the link to send another photo goes home and starts hidden', () => {
-  for (const [lang, home] of [['pt', '/'], ['en', '/en/']] as const) {
+test('uploadPage: the link to send another photo reopens the upload with the same target and starts hidden', () => {
+  for (const [lang, path] of [['pt', '/enviar'], ['en', '/en/upload']] as const) {
     const out = uploadPage(lang, { user, enabled: true, sending: true });
-    assert.ok(out.includes(`<p id="send-another" class="zone-tools" hidden><a class="button" href="${home}">`));
+    assert.ok(out.includes(`<p id="send-another" class="zone-tools" hidden><a class="button" href="${path}">`));
+    const socket = uploadPage(lang, { user, enabled: true, sending: true, station: 'OPC-1', socket: 'PTOPCE1' });
+    assert.ok(socket.includes(`<p id="send-another" class="zone-tools" hidden><a class="button" href="${path}?posto=OPC-1&amp;tomada=PTOPCE1">`));
   }
 });
 
@@ -102,6 +104,8 @@ test('uploadPage: ?posto= reaches the script, the sign-in link and the language 
 test('presetSocket: either EVSE form becomes the compact code, anything else is dropped', () => {
   assert.equal(presetSocket('PT*EZC*E*AMD*00051*1'), 'PTEZCEAMD000511');
   assert.equal(presetSocket('ptezceamd000511'), 'PTEZCEAMD000511');
+  // Dashes, as some operators use (src/types.ts compactCode).
+  assert.equal(presetSocket('PT*VIA*EMOBI-CSC-00189-3'), 'PTVIAEMOBI-CSC-00189-3');
   assert.equal(presetSocket('<script>'), null);
   assert.equal(presetSocket(null), null);
 });

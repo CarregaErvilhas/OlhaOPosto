@@ -2,7 +2,7 @@
 // (public/upload.js): the original and its EXIF never reach the server. This
 // file only renders the form and the messages the script needs. Until uploads
 // open (src/photos.ts), the page prepares the photo and stops there.
-import { BRAND, accountPath, esc, helpPath, layout, privacyPath, termsPath, uploadPath, withoutPhotoPath, homePath, type AccountView, type Lang } from './pages.ts';
+import { BRAND, accountPath, esc, helpPath, layout, privacyPath, termsPath, uploadPath, withoutPhotoPath, type AccountView, type Lang } from './pages.ts';
 import { CATEGORY, MOVABLE, PARTS, PART_HINT, PART_NAME, categoryIcon } from './categories.ts';
 import { LOCATION_ID } from './locations.ts';
 
@@ -366,10 +366,11 @@ export function presetStation(raw: string | null): string | null {
 }
 
 // A socket's EVSE code, in either form (PT*EZC*E*AMD*00051*1 or
-// PTEZCEAMD000511), as the compact code the targets use. Anything else: null.
+// PTEZCEAMD000511), as the compact code the targets use. A few operators use
+// dashes (PT*VIA*EMOBI-CSC-00189-3, see compactCode). Anything else: null.
 export function presetSocket(raw: string | null): string | null {
   const v = (raw ?? '').trim().replace(/\*/g, '').toUpperCase();
-  return /^[A-Z]{2}[A-Z0-9]{3,60}$/.test(v) ? v : null;
+  return /^[A-Z]{2}[A-Z0-9-]{3,62}$/.test(v) ? v : null;
 }
 
 // A hub or station area id as `?local=` carries it. Anything else: null. The
@@ -397,7 +398,9 @@ function categoryCards(lang: Lang): string {
   }).join('\n    ');
 }
 
-function form(lang: Lang, sending: boolean, sitekey?: string, station?: string | null, socket?: string | null, location?: string | null): string {
+// `here`: this page with its link's target, where «Send another photo» goes
+// until a send sets the target of the photo sent (public/upload.js).
+function form(lang: Lang, here: string, sending: boolean, sitekey?: string, station?: string | null, socket?: string | null, location?: string | null): string {
   const t = T[lang];
   const effects = Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].effect[lang]]));
   return `${sending ? `<p class="hint">${t.moderated}</p>` : `<p class="notice">${t.building}</p>`}
@@ -536,7 +539,7 @@ function form(lang: Lang, sending: boolean, sitekey?: string, station?: string |
   <div id="result" class="result-photo" hidden></div>
   <p class="zone-tools"><button type="button" id="next-photo" class="button" hidden>${t.next}</button>
   <button type="button" id="skip-photo" class="button secondary" hidden>${t.js.skip}</button></p>
-  <p id="send-another" class="zone-tools" hidden><a class="button" href="${homePath(lang)}">${t.another}</a></p>
+  <p id="send-another" class="zone-tools" hidden><a class="button" href="${esc(here)}">${t.another}</a></p>
 </section>
 </form>`;
 }
@@ -564,7 +567,7 @@ export function uploadPage(lang: Lang, p: UploadView): string {
     // The OSM name is the person's own text, in whatever language they chose.
     parts.push(
       `<p class="hint">${t.signedIn} <strong lang="">${esc(p.user.name)}</strong> · <a href="${accountPath(lang)}">${t.account}</a></p>`,
-      form(lang, Boolean(p.sending), p.sitekey, p.station, p.socket, p.location),
+      form(lang, here, Boolean(p.sending), p.sitekey, p.station, p.socket, p.location),
     );
     module = '/upload.js';
   }

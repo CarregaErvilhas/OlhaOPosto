@@ -467,13 +467,15 @@ async function search(input) {
       // D1 unavailable (light mode): search loaded R2 map sites client-side,
       // and fall through to Nominatim if nothing matches.
       if (turn !== asked) return;
-      const local = searchSites(sites.values(), q, LISTED);
-      const exact = exactStation(local, q);
+      // Locations as in the normal search, apart and marked; stations from the rest.
+      const places = findLocations(sites.values(), q);
+      const local = searchSites([...sites.values()].filter((s) => !isLocationSite(s[0])), q, LISTED);
+      const exact = places.length ? null : exactStation(local, q);
       if (exact) {
         trail = [];
         return showSite(exact, { center: true });
       }
-      if (local.length) return listStations(q, local);
+      if (local.length || places.length) return listStations(q, local, places);
     } else {
       if (!res.ok) throw new Error('search ' + res.status);
       const { results } = await res.json();

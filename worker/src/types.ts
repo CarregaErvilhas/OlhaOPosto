@@ -234,9 +234,13 @@ export function wordsQuery(raw: string): string | null {
 export function locationQuery(raw: string): { ids: string[] } | { match: string } | null {
   const osm = parseOsmRef(raw);
   if (osm?.type && osm.digits) {
+    // w123 or r125 alone may be a word too (a road, a name): the whole token,
+    // without the prefix star, matches the id's own token (HUB-w123 is "hub"
+    // and "w123") and the same word in a name, in one index read.
+    if (osm.ambiguous) return osm.type === 'node' ? wordMatch(raw) : { match: `"${OSM_SHORT_MAP[osm.type]}${osm.digits}"` };
     if (osm.type === 'way') return { ids: [`HUB-w${osm.digits}`, `EST-w${osm.digits}`] };
     if (osm.type === 'relation') return { ids: [`HUB-r${osm.digits}`] };
-    return osm.ambiguous ? wordMatch(raw) : null;
+    return null;
   }
   if (osm) return null;
   return wordMatch(raw);

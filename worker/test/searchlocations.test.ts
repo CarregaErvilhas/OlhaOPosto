@@ -42,6 +42,9 @@ test('searchLocations: names, towns, codes and OSM elements; never a dissolved l
   assert.deepEqual(await ids('HUB-w100'), ['HUB-w100']);
   for (const q of ['way/100', 'w100', 'https://www.openstreetmap.org/way/100', 'osm-w100']) assert.deepEqual(await ids(q), ['HUB-w100'], q);
   assert.deepEqual(await ids('relation/200'), ['HUB-r200']);
+  // r200 alone is also a word: the location of that id, and a name with it.
+  assert.deepEqual(await ids('r200'), ['HUB-r200']);
+  assert.deepEqual(await ids('w1'), []);
   assert.deepEqual(await ids('way/300'), []);
   assert.deepEqual(await ids('node/100'), []);
   assert.deepEqual(await ids('a'), []);
@@ -96,6 +99,16 @@ test('/pesquisa: locations first, marked and linked to their page, in pt and en'
     assert.equal(res.headers.get('location'), to);
   }
   assert.equal((await get('/en/search?q=HUB-r200')).headers.get('location'), '/en/locations/HUB-r200');
+});
+
+test('searchLocations: the areas left out do not cut the list short', async () => {
+  const { db, env } = seeded();
+  // Hub HUB-w100 and its area match "colombo"; add more hubs that match too.
+  for (let i = 0; i < 4; i++) db.sql.exec(`INSERT INTO locations (id, level, name, lat, lon, updated_at) VALUES ('HUB-w9${i}', 'hub', 'Colombo ${i}', 38, -9, 'x')`);
+  db.sql.exec(`INSERT INTO locations (id, level, name, hub_id, lat, lon, updated_at) VALUES ('EST-w99', 'estacao', 'Colombo Zona', 'HUB-w100', 38, -9, 'x')`);
+  const got = (await searchLocations(env, 'colombo', 5)).map((r) => r.id);
+  assert.equal(got.length, 5);
+  assert.ok(!got.some((id) => id.startsWith('EST-')));
 });
 
 test('locations_fts: the triggers follow the import, and 0037 can be re-run', async () => {

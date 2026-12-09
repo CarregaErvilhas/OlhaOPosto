@@ -181,6 +181,9 @@ export function locationIdOf(raw: string): string | null {
 export async function searchLocations(env: { DB: D1Database }, raw: string, limit: number): Promise<LocationHit[]> {
   const q = locationQuery(raw);
   if (!q) return [];
+  // Twice the limit: the areas left out below must not cut the list short of
+  // it, nor hide that there are more (the page says «Primeiros 10» then).
+  const fetch = limit * 2;
   const cols = `l.id, l.level, l.name, l.address, l.municipality, l.hub_id,
          (SELECT h.name FROM locations h WHERE h.id = l.hub_id) AS hub_name`;
   try {
@@ -191,19 +194,19 @@ export async function searchLocations(env: { DB: D1Database }, raw: string, limi
           WHERE l.id IN (SELECT value FROM json_each(?)) AND l.status = 'active'
           ORDER BY l.id
           LIMIT ?`,
-      ).bind(JSON.stringify(q.ids), limit)
+      ).bind(JSON.stringify(q.ids), fetch)
       : env.DB.prepare(
         `SELECT ${cols}
            FROM locations_fts f JOIN locations l ON l.rowid = f.rowid
           WHERE locations_fts MATCH ? AND l.status = 'active'
           ORDER BY f.rank
           LIMIT ?`,
-      ).bind(q.match, limit);
+      ).bind(q.match, fetch);
     const rows = (await stmt.all<LocationHit>()).results;
     // A station area inside a hub found too would repeat the hub (their names
     // are often the same): the hub's page lists its zones.
     const found = new Set(rows.map((r) => r.id));
-    return rows.filter((r) => !r.hub_id || !found.has(r.hub_id));
+    return rows.filter((r) => !r.hub_id || !found.has(r.hub_id)).slice(0, limit);
   } catch (err) {
     // As in searchStations: an outage or the quota is a 503, a syntax quirk
     // no results.

@@ -439,7 +439,7 @@ function form(lang: Lang, here: string, sending: boolean, sitekey?: string, stat
   </div>
 </div>
 <section class="card" id="step-category" aria-labelledby="h-category" hidden>
-  <h2 id="h-category">${t.stepCategory}</h2>
+  <h2 id="h-category" tabindex="-1">${t.stepCategory}</h2>
   <fieldset id="categories">
     <legend>${t.categoryLegend}</legend>
     <div class="choices cat-cards" id="category-list">

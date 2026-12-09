@@ -549,6 +549,7 @@ label[for="photo"], .station-search label, .place-search label { font-weight: 60
 .takedown textarea { resize: vertical; }
 .takedown .hint { margin-top: -8px; }
 .takedown button[type="submit"] { width: 100%; }
+#h-category { scroll-margin-top: 5rem; }
 .result-photo { margin-top: 16px; }
 .result-photo img { display: block; max-width: 100%; height: auto; border-radius: 8px; }
 .result-photo .plain-list { margin-top: 8px; font-size: 0.875rem; }

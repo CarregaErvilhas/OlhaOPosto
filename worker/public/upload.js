@@ -427,6 +427,8 @@ function init(form, M) {
     renderZones();
     showList();
     updateStrip();
+    // The five steps appear at once: take the reader to the next one.
+    $('h-category').focus();
     const keep = lastStation && (meta?.lat == null || distance(meta.lat, meta.lon, lastStation.lat, lastStation.lon) < RADIUS);
     if (keep) preset(lastStation.id, M.previous);
     else if (M.location && current === 0) presetFromLocation(M.location);

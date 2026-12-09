@@ -454,8 +454,11 @@ function init(form, M) {
     sayPhoto('');
     base = null;
     meta = null;
-    // «No people» is said about one photo: never carried to the next.
+    // «No people» and «I took this photo» are said about one photo: never
+    // carried to the next.
     unconfirm();
+    const license = $('ok-license');
+    if (license) license.checked = false;
     if (openFile) edits.set(openFile, { zones, detected });
     openFile = null;
     detected = false;

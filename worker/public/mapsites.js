@@ -318,7 +318,10 @@ export function findLocations(sites, raw, limit = LOCATIONS_LISTED) {
   const all = [...sites].filter((s) => isLocationSite(s[0]));
   const row = (/** @type {Site} */ s) => ({ id: s[0], name: s[5], lat: s[1], lon: s[2], stations: s[3], location: true });
   const code = locationIdOf(raw);
-  const osm = raw.trim().match(/^(?:https?:\/\/)?(?:www\.)?(?:openstreetmap|osm)\.org\/(way|relation)\/(\d+)(?:[/?#].*)?$/i)
+  // A bare w123 or r125 may also be a word, so it goes on to the words
+  // below as a whole token, like locationQuery (src/types.ts).
+  const bare = /^[wr]\d+$/i.test(raw.trim());
+  const osm = bare ? null : raw.trim().match(/^(?:https?:\/\/)?(?:www\.)?(?:openstreetmap|osm)\.org\/(way|relation)\/(\d+)(?:[/?#].*)?$/i)
     ?? raw.trim().match(/^(?:osm[-:/\s]+)?(way|relation|rel|w|r)[-:/\s]?(\d+)$/i);
   const ids = code ? [code]
     : osm ? (osm[1].toLowerCase().startsWith('w') ? [`HUB-w${osm[2]}`, `EST-w${osm[2]}`] : [`HUB-r${osm[2]}`])
@@ -334,7 +337,7 @@ export function findLocations(sites, raw, limit = LOCATIONS_LISTED) {
   for (const s of all) {
     const name = s[5] ? foldText(s[5]) : '';
     const hay = `${name} ${foldText(s[0])}`.split(/[^\p{L}\p{N}]+/u);
-    if (!tokens.every((w) => hay.some((h) => h.startsWith(w)))) continue;
+    if (!tokens.every((w) => hay.some((h) => (bare ? h === w : h.startsWith(w))))) continue;
     hits.push({ rank: name.startsWith(q) ? 0 : 1, name, s });
   }
   hits.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name) || (a.s[0] < b.s[0] ? -1 : 1));

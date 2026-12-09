@@ -144,6 +144,8 @@ test('findLocations: the home map finds locations among its sites, by word prefi
   assert.deepEqual(ids('hub-W100'), ['HUB-w100']);
   assert.deepEqual(ids('way/400'), ['EST-w400']);
   assert.deepEqual(ids('relation/200'), ['HUB-r200']);
+  assert.deepEqual(ids('r200'), ['HUB-r200']);
+  assert.deepEqual(ids('w1'), []);
   assert.deepEqual(ids('a'), []);
   assert.deepEqual(findLocations(sites, 'colombo')[0], { id: 'HUB-w100', name: 'Centro Comercial Colombo', lat: 38.75, lon: -9.19, stations: 12, location: true });
   assert.equal(locationIdOf(' est-W101 '), 'EST-w101');

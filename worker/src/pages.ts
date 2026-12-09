@@ -1290,8 +1290,7 @@ function resultItem(lang: Lang, r: SearchRow): string {
   const place = [r.address, r.municipality].filter(Boolean).join(', ');
   const line = [r.name, place].filter(Boolean).join(' · ');
   return `<li class="result">
-    <a class="mono" href="${stationPath(lang, r.id)}">${esc(r.id)}</a>
-    ${line ? `<div>${nap(lang, line)}</div>` : ''}
+    <a class="result-link" href="${stationPath(lang, r.id)}"><span class="mono">${esc(r.id)}</span>${line ? `<span class="result-name">${nap(lang, line)}</span>` : ''}</a>
     <div class="meta">${r.operator ? nap(lang, r.operator) : t.unknownOperator}${r.status === 'missing_from_nap' ? ` · ${t.outNap}` : ''}${fromOsm(r) ? ` · ${osmChip(t, r)}` : ''}</div>
   </li>`;
 }

@@ -380,6 +380,8 @@ a.button { display: inline-flex; align-items: center; text-decoration: none; }
 .results { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .result { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .result a { font-weight: 500; overflow-wrap: anywhere; }
+.result .result-link { display: block; }
+.result-name { display: block; font-weight: 400; color: var(--text); }
 .result .meta { font-size: 0.8125rem; color: var(--muted); }
 .result-location .chip { display: inline-block; margin-right: 6px; padding: 2px 8px; font-size: 0.75rem; }
 

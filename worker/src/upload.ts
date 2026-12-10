@@ -72,6 +72,7 @@ const T = {
     sendProgress: 'Progresso do envio da foto',
     next: 'Foto seguinte',
     another: 'Enviar outra foto →',
+    stationPage: 'Ver a página do posto →',
     // Read by upload.js; {name} is replaced there.
     js: {
       reading: 'A abrir a foto…',
@@ -238,6 +239,7 @@ const T = {
     sendProgress: 'Photo upload progress',
     next: 'Next photo',
     another: 'Send another photo →',
+    stationPage: 'See the station page →',
     js: {
       reading: 'Opening the photo…',
       notJpeg: 'Couldn’t open this photo. Choose a JPEG or a HEIC.',
@@ -539,7 +541,7 @@ function form(lang: Lang, here: string, sending: boolean, sitekey?: string, stat
   <div id="result" class="result-photo" hidden></div>
   <p class="zone-tools"><button type="button" id="next-photo" class="button" hidden>${t.next}</button>
   <button type="button" id="skip-photo" class="button secondary" hidden>${t.js.skip}</button></p>
-  <p id="send-another" class="zone-tools" hidden><a class="button" href="${esc(here)}">${t.another}</a></p>
+  <p id="send-another" class="zone-tools" hidden><a id="station-page" class="button secondary" href="#">${t.stationPage}</a> <a id="another-photo" class="button" href="${esc(here)}">${t.another}</a></p>
 </section>
 </form>`;
 }

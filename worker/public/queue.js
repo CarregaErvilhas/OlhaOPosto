@@ -96,3 +96,17 @@ export function anotherHref(path, sent) {
   if (sent.station && sent.target && sent.target !== sent.station && !sent.location) params.set('tomada', sent.target);
   return params.size ? `${path}?${params}` : path;
 }
+
+/**
+ * The page of the station a photo was sent for, to look at it after sending
+ * (issue #190): `/postos/<id>` in Portuguese, `/en/stations/<id>` in English,
+ * told apart by the upload page's own path (`/enviar` or `/en/upload`).
+ * null when no station is known.
+ * @param {string} path the upload page (pt or en)
+ * @param {string | null} station
+ */
+export function stationPageHref(path, station) {
+  if (!station) return null;
+  const base = path.startsWith('/en/') ? '/en/stations/' : '/postos/';
+  return base + encodeURIComponent(station);
+}

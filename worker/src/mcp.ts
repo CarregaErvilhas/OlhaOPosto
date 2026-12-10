@@ -479,7 +479,7 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
     if (!t) return fail('bad_target', ERROR_DETAIL.bad_target);
     try {
       const { targets, cachePending, cacheError, stale } = await chooseMain(env, t, photo, who.user.id, fetcher, now());
-      if (stale) return fail('stale', 'Another main photo was chosen for this target at the same moment, and it stayed. Check the target and choose again if needed.');
+      if (stale) return fail('stale', 'Another photo is being published for that target; verify and retry.');
       if (!targets.length) return fail('bad_photo', 'The photo is not published, or is not of that station or socket (for a location: not one of its overviews, or the location is dissolved).');
       return ok(cachePending
         ? { targets, cachePending, cacheError, note: 'The cache purge failed: the static links keep serving the old photo until a retry succeeds (every 6 hours).' }

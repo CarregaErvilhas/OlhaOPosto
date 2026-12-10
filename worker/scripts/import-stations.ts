@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import {
-  checkMissing, diff, toRows, toSql, validateFeed,
+  checkMissing, diff, sqlValue, toRows, toSql, validateFeed,
   type CurrentEvse, type CurrentStation, EVSE_COLUMNS, STATION_COLUMNS,
 } from './lib/stations.ts';
 import {
@@ -117,6 +117,8 @@ d1(target, (db) => {
   let locSql: string[] = [];
   if (loc === null) {
     console.log('locations: no stationAreas/hubs in the feed; nothing touched');
+  } else if (loc === 'invalid') {
+    console.log('::warning::locations: one without finite coordinates or with a non-integer stall count; nothing touched, and the feed is retried next run');
   } else {
     const locCurrent = db.query<CurrentLocation>(`SELECT ${LOCATION_COLUMNS.join(', ')}, status FROM locations`);
     const memCurrent = allStations.filter((s) => s.location_id !== null || s.area_id !== null);
@@ -132,9 +134,26 @@ d1(target, (db) => {
 
   // The stations come first: the merges point at the NAP stations. The
   // generated_at marker goes last, so a failed run is rerun.
+  // Locations refused: everything else is written, but not the marker; the
+  // stations_applied key tells the map's hourly refresh (src/sites.ts) that
+  // the stations changed all the same. Its value is the feed's generatedAt
+  // plus when it was written: a rerun of the same feed that corrects a station
+  // still changes it, so the map rebuilds.
   const marker = toSql(d, feed.generatedAt);
-  const statements = [...marker.slice(0, -1), ...constructionSql(cd, feed.generatedAt),
-    ...locSql, marker[marker.length - 1]];
+  const applied = `INSERT INTO import_state (key, value) VALUES ('stations_applied', ${sqlValue(`${feed.generatedAt} ${new Date().toISOString()}`)}) ` +
+    `ON CONFLICT (key) DO UPDATE SET value = excluded.value;`;
+  const changes = [...marker.slice(0, -1), ...constructionSql(cd, feed.generatedAt), ...locSql];
+  // Locations refused and nothing else changed: the next hourly runs see the
+  // same feed again (no marker). Once its stations are applied, skip the
+  // remote write, which makes D1 unavailable for a few seconds.
+  if (loc === 'invalid' && changes.length === 0 && !values.force) {
+    const done = db.query<{ value: string }>(`SELECT value FROM import_state WHERE key = 'stations_applied'`)[0]?.value;
+    if (done?.split(' ')[0] === feed.generatedAt) {
+      console.log('locations still refused and nothing else changed since the last run; nothing written');
+      return;
+    }
+  }
+  const statements = [...changes, loc === 'invalid' ? applied : marker[marker.length - 1]];
   if (values['dry-run']) {
     console.log(`dry run: ${statements.length} statements, nothing written`);
     return;

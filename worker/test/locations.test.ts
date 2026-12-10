@@ -44,7 +44,7 @@ function world() {
 const IDS = new Set(['EDP-LSB-00001', 'EDP-LSB-00002', 'CPW-LSB-00005', 'EDP-PRT-00001']);
 
 function importInto(db: ReturnType<typeof d1>, f = feed(), at = AT) {
-  const rows = toLocationRows(f)!;
+  const rows = rowsOf(f);
   const current = db.sql.prepare('SELECT * FROM locations').all() as unknown as CurrentLocation[];
   const members = db.sql.prepare('SELECT id, location_id, area_id FROM stations WHERE location_id IS NOT NULL OR area_id IS NOT NULL')
     .all() as never;
@@ -53,13 +53,20 @@ function importInto(db: ReturnType<typeof d1>, f = feed(), at = AT) {
   return d;
 }
 
+// The rows of a feed that has valid locations (throws on null or 'invalid').
+const rowsOf = (f: Parameters<typeof toLocationRows>[0]) => {
+  const r = toLocationRows(f);
+  if (r === null || r === 'invalid') throw new Error(`no rows: ${r}`);
+  return r;
+};
+
 test('a feed without locations touches nothing', () => {
   assert.equal(toLocationRows({}), null);
   assert.equal(toLocationRows({ hubs: [] }), null);
 });
 
 test('a station takes the hub as its location and keeps its station area', () => {
-  const r = toLocationRows(feed())!;
+  const r = rowsOf(feed());
   const by = new Map(r.members.map((m) => [m.id, m]));
   assert.deepEqual(by.get('EDP-LSB-00001'), { id: 'EDP-LSB-00001', location_id: 'HUB-w100', area_id: 'EST-w200' });
   assert.deepEqual(by.get('CPW-LSB-00005'), { id: 'CPW-LSB-00005', location_id: 'HUB-w100', area_id: null });
@@ -67,7 +74,7 @@ test('a station takes the hub as its location and keeps its station area', () =>
   assert.equal(a.hub_id, 'HUB-w100');
   assert.equal(a.floor, '-1');
   // Without a hub, the station area is the location.
-  const alone = toLocationRows(feed([], [{ ...area, hub: null }]))!;
+  const alone = rowsOf(feed([], [{ ...area, hub: null }]));
   assert.equal(alone.members[0].location_id, 'EST-w200');
 });
 
@@ -433,4 +440,12 @@ test('?local= on the upload page: the API body gives the location, its stations 
   assert.equal(locationPreset(null), null);
   importInto(db, feed([], []));
   assert.equal(locationPreset(await body('/api/v1/locations/EST-w200')), null);
+});
+
+test('a location without finite coordinates or an integer stall count: the feed touches no location', () => {
+  // Dropping only that row would read as the location gone and dissolve it.
+  assert.equal(toLocationRows(feed([hub, { ...hub, id: 'HUB-w101', lat: Number.NaN }])), 'invalid');
+  assert.equal(toLocationRows(feed([hub, { ...hub, id: 'HUB-w102', stalls: '<b>' as never }])), 'invalid');
+  assert.equal(toLocationRows(feed([hub], [area, { ...area, id: 'EST-w201', lon: '1' as never }])), 'invalid');
+  assert.deepEqual(rowsOf(feed()).locations.map((l) => l.id).sort(), ['EST-w200', 'HUB-w100']);
 });

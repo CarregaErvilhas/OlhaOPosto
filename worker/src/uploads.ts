@@ -3,6 +3,7 @@
 // the reason. Only the author's rows are read (WHERE uploader_id = them).
 // The thumbnail comes from the private staging bucket through a route that
 // checks the photo is the viewer's own.
+import { day } from './comments.ts';
 import { CATEGORY, isCategory } from './categories.ts';
 import { currentUser, page, type AuthEnv } from './auth.ts';
 import { BRAND, accountPath, esc, layout, stationPath, uploadPath, type Lang } from './pages.ts';
@@ -118,7 +119,7 @@ export function uploadsPage(lang: Lang, rows: UploadRow[], pageNo: number, more:
 <div>
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.station_id)}">${esc(r.station_name ?? r.station_id)}</a> <span class="muted">${esc(r.station_id)}</span></p>
 ${r.evse_compact ? `<p><strong>${t.socket}:</strong> ${esc(r.evse_compact)}</p>` : ''}
-<p><strong>${t.sent}:</strong> ${esc(r.created_at.slice(0, 10))} · <strong>${t.state}:</strong> ${t.states[state]}</p>
+<p><strong>${t.sent}:</strong> <time datetime="${esc(r.created_at)}">${esc(day(lang, r.created_at))}</time> · <strong>${t.state}:</strong> ${t.states[state]}</p>
 ${isCategory(r.moved_to) ? `<p>${t.moved} ${esc(CATEGORY[r.moved_to].name[lang])}.</p>` : ''}
 ${why}
 </div></li>`;

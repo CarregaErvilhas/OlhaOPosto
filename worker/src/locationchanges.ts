@@ -83,7 +83,7 @@ export function changesBody(lang: Lang, rows: LocationChangeRow[]): string {
       const of = list.filter((r) => r.change === kind).sort((a, b) => (a.name ?? a.id).localeCompare(b.name ?? b.id, 'pt'));
       if (!of.length) continue;
       out.push(`<h3>${t.change[kind]} (${of.length})</h3>`, '<ul>', ...of.map((r) =>
-        `<li><a href="${locationPath(lang, r.id)}">${esc(r.name ?? r.id)}</a> <span class="muted">${t.level[r.level] ?? esc(r.level)} · ${esc(r.id)}</span></li>`), '</ul>');
+        `<li><a href="${locationPath(lang, r.id)}">${esc(r.name ?? r.id)}</a> <span class="muted">${Object.hasOwn(t.level, r.level) ? t.level[r.level] : esc(r.level)} · ${esc(r.id)}</span></li>`), '</ul>');
     }
   }
   if (rows.length >= CHANGES_LIMIT) out.push(`<p class="muted">${t.more(CHANGES_LIMIT)}</p>`);

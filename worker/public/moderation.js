@@ -7,8 +7,75 @@
 // Also the bulk approve: shows the checkboxes and the bar, keeps the count
 // and «pick the first N» in step, never lets more than the limit be ticked
 // (the server refuses more anyway), and asks before sending.
+// Also checks that the three sizes of each photo are the same picture
+// (public/samepicture.js): only the thumb shows on the card, but all three
+// are published.
+import { GRID, verdict } from './samepicture.js';
+
+// Before init: the bulk boxes start held (data-hold) and only become
+// selectable once their photo's sizes are checked.
+const checking = sizes();
 const msgEl = document.getElementById('queue-msg');
 if (msgEl) init(JSON.parse(msgEl.textContent));
+checking();
+
+// Each card's sizes, compared one card at a time from the top, without
+// waiting for a scroll. Until a card passes, its bulk box stays held: a
+// mismatch shows the warning, and a size that does not load shows its own
+// notice and keeps it out of the bulk approval too (it can still be approved
+// on its own card).
+function sizes() {
+  const cards = [...document.querySelectorAll('.queue-item[data-staged]')];
+  const boxOf = (card) => card.querySelector('input[form="bulk-approve"][name="photo"]');
+  for (const c of cards) {
+    const box = boxOf(c);
+    if (box) box.dataset.hold = '';
+  }
+  return async () => {
+    if (!cards.length) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = GRID;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    // A size that never answers counts as not loaded after 15 s, so one stuck
+    // request holds only its own card, never the ones below it.
+    const grid = (src) => new Promise((resolve) => {
+      const img = new Image();
+      let settled = false;
+      const timer = setTimeout(() => { settled = true; img.src = ''; resolve(null); }, 15000);
+      img.decoding = 'async';
+      img.onload = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        ctx.clearRect(0, 0, GRID, GRID);
+        ctx.drawImage(img, 0, 0, GRID, GRID);
+        resolve(ctx.getImageData(0, 0, GRID, GRID).data);
+      };
+      img.onerror = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(null);
+      };
+      img.src = src;
+    });
+    for (const card of cards) {
+      const base = card.dataset.staged;
+      const grids = [];
+      // One at a time: the canvas is shared.
+      for (const size of ['full', 'main', 'thumb']) grids.push(await grid(`${base}${size}.jpg`));
+      const box = boxOf(card);
+      const v = verdict(grids);
+      if (v === 'same') {
+        if (box) delete box.dataset.hold;
+      } else {
+        card.querySelector(v === 'mismatch' ? '[data-mismatch]' : '[data-unverified]')?.removeAttribute('hidden');
+      }
+      if (box) box.dispatchEvent(new Event('change'));
+    }
+  };
+}
 
 function init(M) {
   const fill = (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ''));
@@ -67,14 +134,14 @@ function bulk(B, fill) {
   const all = form.querySelector('[data-bulk-all]');
   const open = form.querySelector('[data-bulk-open]');
   const confirm = form.querySelector('[data-bulk-confirm]');
-  const room = Math.min(B.limit, boxes.length);
+  const room = () => Math.min(B.limit, boxes.filter((b) => !('hold' in b.dataset)).length);
 
   function sync() {
     const n = boxes.filter((b) => b.checked).length;
     // At the limit, the rest cannot be ticked.
-    for (const b of boxes) b.disabled = !b.checked && n >= B.limit;
-    all.checked = n > 0 && n >= room;
-    all.indeterminate = n > 0 && n < room;
+    for (const b of boxes) b.disabled = 'hold' in b.dataset || (!b.checked && n >= B.limit);
+    all.checked = n > 0 && n >= room();
+    all.indeterminate = n > 0 && n < room();
     open.disabled = n === 0;
     open.textContent = fill(B.button, { n });
     return n;
@@ -86,7 +153,7 @@ function bulk(B, fill) {
     let n = on ? boxes.filter((b) => b.checked).length : 0;
     for (const b of boxes) {
       if (!on) b.checked = false;
-      else if (!b.checked && n < B.limit) { b.checked = true; n++; }
+      else if (!b.checked && !('hold' in b.dataset) && n < B.limit) { b.checked = true; n++; }
     }
     sync();
   });

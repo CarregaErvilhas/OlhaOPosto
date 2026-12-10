@@ -13,7 +13,7 @@ import { isHeic, readHeicExif } from './heif.js';
 import { groupCodes, locationPreset, offeredLocation, operatorCounts } from './codes.js';
 import { parseCoords } from './coords.js';
 import { findPlace, mayAsk } from './nominatim.js';
-import { addPhotos, anotherHref, nextUnsent, opensAdded, removePhoto } from './queue.js';
+import { addPhotos, anotherHref, nextUnsent, opensAdded, removePhoto, stationPageHref } from './queue.js';
 
 const MAX_BYTES = 40 * 1024 * 1024;
 // Below this, the map shows no stations (the nearby API caps at 5 km).
@@ -85,6 +85,8 @@ function init(form, M) {
   const listEl = $('photo-list');
   const nextButton = $('next-photo');
   const anotherEl = $('send-another');
+  const anotherLink = $('another-photo');
+  const stationPageLink = $('station-page');
   const skipButton = $('skip-photo');
   const detectButton = $('detect');
   const detectProgress = $('detect-progress');
@@ -198,6 +200,9 @@ function init(form, M) {
   let lastStation = null;
 
   form.hidden = false;
+  // The guard (upload-guard.js) may have given up on a slow load.
+  const loadFailed = $('upload-failed');
+  if (loadFailed) loadFailed.hidden = true;
 
   // ---- 1. Photo ----
 
@@ -374,8 +379,13 @@ function init(form, M) {
         return { image: await decode(file), meta: m };
       } catch {
         if (mine === openRun) sayPhoto(M.heic);
-        const { decodeHeic } = await import('./heic.js');
-        return { image: await decodeHeic(bytes), meta: m };
+        try {
+          const { decodeHeic } = await import('./heic.js');
+          return { image: await decodeHeic(bytes), meta: m };
+        } catch (cause) {
+          // Not the wrong format: say that the conversion is what failed.
+          throw Object.assign(new Error('heic', { cause }), { heic: true });
+        }
       }
     }
     return { image: await decode(file), meta: readExif(bytes) };
@@ -396,8 +406,8 @@ function init(form, M) {
     let opened;
     try {
       opened = await open(file, mine);
-    } catch {
-      if (mine === openRun) fail(M.notJpeg);
+    } catch (err) {
+      if (mine === openRun) fail(err?.heic ? M.heicFailed : M.notJpeg);
       return;
     }
     const { image } = opened;
@@ -424,6 +434,8 @@ function init(form, M) {
     renderZones();
     showList();
     updateStrip();
+    // The five steps appear at once: take the reader to the next one.
+    $('h-category').focus();
     const keep = lastStation && (meta?.lat == null || distance(meta.lat, meta.lon, lastStation.lat, lastStation.lon) < RADIUS);
     if (keep) preset(lastStation.id, M.previous);
     else if (M.location && current === 0) presetFromLocation(M.location);
@@ -454,8 +466,11 @@ function init(form, M) {
     sayPhoto('');
     base = null;
     meta = null;
-    // «No people» is said about one photo: never carried to the next.
+    // «No people» and «I took this photo» are said about one photo: never
+    // carried to the next.
     unconfirm();
+    const license = $('ok-license');
+    if (license) license.checked = false;
     if (openFile) edits.set(openFile, { zones, detected });
     openFile = null;
     detected = false;
@@ -476,6 +491,7 @@ function init(form, M) {
     nextButton.hidden = true;
     skipButton.hidden = true;
     anotherEl.hidden = true;
+    $('sent-links').hidden = true;
     lookup++;
     for (const s of sections) s.hidden = true;
     stationsBox.hidden = true;
@@ -679,7 +695,7 @@ function init(form, M) {
     const sockets = points.map((p, i) => ({ ...p, n: i + 1 })).filter((p) => p.compact);
     targetList.replaceChildren(...sockets.map((p) => choice('target', p.compact, [
       el('span', {}, fill(M.socket, { n: p.n })),
-      el('span', { className: 'meta' }, [p.connector, p.kw ? `${km.format(p.kw)} kW` : null].filter(Boolean).join(' · ')),
+      el('span', { className: 'meta' }, [M.connectors[p.connector] ?? p.connector, p.kw ? `${km.format(p.kw)} kW` : null].filter(Boolean).join(' · ')),
       el('span', { className: 'meta mono' }, p.evse),
     ], el('span', { className: `chip${p.photo ? ' ok' : ' warn'}` }, p.photo ? M.socketHasPhoto : M.socketNeedsPhoto))));
     noSockets = sockets.length === 0 && points.length > 0;
@@ -1078,7 +1094,7 @@ function init(form, M) {
       submitButton.hidden = sent;
       busy = false;
       showQueue();
-      if (sent) (nextButton.hidden ? anotherEl.querySelector('a') : nextButton).focus();
+      if (sent) (nextButton.hidden ? anotherLink : nextButton).focus();
     }
   });
 
@@ -1112,7 +1128,12 @@ function init(form, M) {
       sentFiles.add(queue[current]);
       if (stationPos && stationPos.id === asked.station) lastStation = stationPos;
       // Another photo of what was just sent, not the home page (issue #185).
-      anotherEl.querySelector('a').href = anotherHref(location.pathname, asked);
+      anotherLink.href = anotherHref(location.pathname, asked);
+      // And the station's page, to see how the photo landed (issue #190).
+      const stationHref = stationPageHref(location.pathname, asked.station);
+      stationPageLink.href = stationHref ?? '#';
+      stationPageLink.hidden = !stationHref;
+      $('sent-links').hidden = false;
       showResult(out);
       const body = await r.json().catch(() => ({}));
       saySend(body.status === 'published' ? M.sentPublished : M.sent);

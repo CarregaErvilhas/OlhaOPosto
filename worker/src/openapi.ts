@@ -291,7 +291,7 @@ export function openApiSpec() {
               },
             }, 'The targets published (empty if the photo does not fit that target).'),
             400: err('`bad_body` or `bad_photo`.'),
-            409: err('`stale`: another main photo was chosen for the target at the same moment, and it stayed.'),
+            409: err('`stale`: another photo is being published for that target; verify and retry.'),
             502: err('`publish_failed`.'),
             ...FORBIDDEN_TOKEN,
           },

@@ -193,10 +193,13 @@ export async function movePhoto(
          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1`,
       ).bind(id, fromCategory, photo.station_id, photo.evse_compact, photo.location_id,
         category, to.station_id, to.evse_compact, to.location_id, user.id, nowIso),
-      ...lost.map((t) => db(env).prepare(
-        `UPDATE selections SET lost_at = ?, published_at = NULL WHERE target = ? AND photo_id = ? AND lost_at IS NULL
-           AND EXISTS (SELECT 1 FROM photo_moves WHERE photo_id = ? AND moved_at = ? AND moved_by = ?)`,
-      ).bind(nowIso, t, id, id, nowIso, user.id)),
+      // Right after the history row, in one statement: changes() is still the
+      // INSERT's, so the selections go only with this move, never with a
+      // concurrent one that has the same photo, moderator and timestamp.
+      ...(lost.length ? [db(env).prepare(
+        `UPDATE selections SET lost_at = ?, published_at = NULL
+          WHERE photo_id = ? AND lost_at IS NULL AND target IN (${lost.map(() => '?').join(', ')}) AND changes() = 1`,
+      ).bind(nowIso, id, ...lost)] : []),
     ]);
     moved = (res as { meta?: { changes?: number } }[])[0]?.meta?.changes ?? 0;
   } catch {
@@ -206,19 +209,15 @@ export async function movePhoto(
   // Then the copies. If R2 fails, the target is already in «Sem foto
   // principal» while its old copies still show this (real) photo, until a
   // moderator chooses the next main photo, which writes over the same keys.
-  // The rows are already marked lost, so no cron comes back for these keys:
-  // a passing R2 error gets a second try before the copies are left behind.
+  // One try only: by now the target may have a new main photo on the same
+  // keys, and a later retry would delete it.
   let storageError = false;
   if (lost.length && env.PICTURES) {
     const keys = urls.map((u) => decodeURIComponent(u.slice(u.lastIndexOf('/') + 1)));
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        await (env.PICTURES as Buckets).delete(keys);
-        storageError = false;
-        break;
-      } catch {
-        storageError = true;
-      }
+    try {
+      await (env.PICTURES as Buckets).delete(keys);
+    } catch {
+      storageError = true;
     }
   }
   // The edge keeps a 200 for 30 days: a purge that fails goes to the queue.

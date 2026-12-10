@@ -71,6 +71,7 @@ function world(db: ReturnType<typeof d1>, opts: { panoramax?: number; purge?: nu
       put(key, bytes);
       return {};
     },
+    async delete(keys: string[]) { for (const k of keys) r2.delete(k); },
   };
   const patches: { url: string; body: unknown }[] = [];
   const purges: string[][] = [];
@@ -285,4 +286,22 @@ test('account page: the name form, the change and its waitUntil', async () => {
   assert.ok(html.includes('id="credit-name"') && /id="credit-name"[^>]* disabled/.test(html));
   assert.ok(html.includes('Ana Carrega</strong>'));
   assert.ok((await page('en')).includes('Go back to the OSM name'));
+});
+
+test('syncCredits: a copy that is not a JPEG retires that main photo instead of blocking the queue', async () => {
+  const db = setup();
+  const w = world(db);
+  await changeCredit(db, 'ana', 'Ana Carrega', NOW);
+  w.r2.set('S1.thumb.jpg', { bytes: new TextEncoder().encode('not a jpeg'), etag: 'bad' });
+  await syncCredits(w.env, w.fetcher);
+  // Lost, so «Sem foto principal» lists it; no copy left with the old name.
+  const s1 = row<{ lost: string | null; pub: string | null; c: number }>(
+    db, `SELECT lost_at AS lost, published_at AS pub, credit_pending AS c FROM selections WHERE target = 'S1'`,
+  );
+  assert.ok(s1.lost);
+  assert.equal(s1.pub, null);
+  assert.equal(s1.c, 0);
+  for (const size of ['', '.thumb', '.full']) assert.ok(!w.r2.has(`S1${size}.jpg`), size);
+  assert.ok(w.purges.flat().includes('https://pictures.ocarroeletrico.com/S1.thumb.jpg'));
+  assert.equal(row<{ n: number }>(db, `SELECT COUNT(*) AS n FROM selections WHERE credit_pending = 1`).n, 0);
 });

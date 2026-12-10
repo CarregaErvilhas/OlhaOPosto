@@ -21,7 +21,7 @@ function world(opts: { role?: string | null; status?: string; set?: string | nul
   const w: World = {
     env: {} as PhotoEnv,
     photo: { status: opts.status ?? 'pending', panoramax_set: opts.set === undefined ? 'set-1' : opts.set },
-    r2: new Set([`${ID}/main.jpg`, `${ID}/thumb.jpg`]),
+    r2: new Set([`${ID}/main.jpg`, `${ID}/thumb.jpg`, `${ID}/full.jpg`]),
     calls: [],
   };
   const role = opts.role === undefined ? 'moderator' : opts.role;
@@ -241,7 +241,10 @@ test('staging images: moderators only, strict paths', async () => {
   assert.equal(ok.headers.get('content-type'), 'image/jpeg');
   assert.match(ok.headers.get('cache-control')!, /no-store/);
   assert.equal((await stagingImage(req, world({ role: 'contributor' }).env, `${ID}/thumb.jpg`)).status, 403);
-  assert.equal((await stagingImage(req, world().env, `${ID}/full.jpg`)).status, 404);
+  // The full size is published too (src/publish.ts), so moderators can open it.
+  assert.equal((await stagingImage(req, world().env, `${ID}/full.jpg`)).status, 200);
+  assert.equal((await stagingImage(req, world({ role: 'contributor' }).env, `${ID}/full.jpg`)).status, 403);
+  assert.equal((await stagingImage(req, world().env, `${ID}/original.jpg`)).status, 404);
   assert.equal((await stagingImage(req, world().env, `../${ID}/main.jpg`)).status, 404);
 });
 
@@ -257,6 +260,12 @@ test('queuePage: escapes, warns on no GPS and far photos', () => {
   assert.ok(html.includes('Sem GPS'));
   assert.ok(html.includes('A 1200 m do posto: pode ser de outro.'));
   assert.ok(html.includes('A 40 m do posto.'));
+  // The click opens the size that goes to Panoramax, and the page checks all three.
+  assert.ok(html.includes(`href="/admin/staging/${ID}/full.jpg"`));
+  assert.ok(html.includes(`data-staged="/admin/staging/${ID}/"`));
+  assert.match(html, /data-mismatch hidden/);
+  assert.match(html, /data-unverified hidden>Não foi possível verificar/);
+  assert.match(queuePage('en', [row({})], {}), /data-unverified hidden>Could not check/);
   assert.equal(html.match(/action="\/admin\/decidir"/g)?.length, 6);
   assert.ok(queuePage('en', [], {}).includes('No photos waiting.'));
 });
@@ -380,4 +389,36 @@ test('reject: stopped by a gallery Panoramax cannot read, it still puts back a p
   assert.equal(row.status, 'published');
   assert.notEqual(row.panoramax_id, 'fresh');
   assert.ok(w.pano.pictures.has(row.panoramax_id!));
+});
+
+test('staging images: the 2048 px of a pending photo from before the galleries comes from Panoramax, never kept', async () => {
+  const req = new Request('https://olhaoposto.ocarroeletrico.com/x', { headers: { cookie: '__Host-oop_session=t' } });
+  const w = world();
+  w.r2.delete(`${ID}/full.jpg`);
+  const seg = (m: number, p: number[]) => [0xff, m, (p.length + 2) >> 8, (p.length + 2) & 0xff, ...p];
+  const hd = Uint8Array.from([
+    0xff, 0xd8, ...seg(0xe0, [74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]), ...seg(0xdb, new Array(65).fill(1)),
+    ...seg(0xc0, [8, 0, 10, 0, 10, 1, 1, 0x11, 0]), 0xff, 0xda, 0, 8, 1, 1, 0, 0, 0x3f, 0, 0x12, 0x34, 0xff, 0xd9,
+  ]);
+  const env = w.env as unknown as { DB: { prepare(q: string): unknown }; STAGING: Record<string, unknown> };
+  const prepare = env.DB.prepare;
+  let pending = true;
+  env.DB.prepare = (q: string) => q.startsWith('SELECT panoramax_id')
+    ? { bind: () => ({ first: async () => (pending && q.includes(`status = 'pending'`) ? { panoramax_id: 'pic-1' } : null) }) }
+    : prepare(q);
+  const kept: string[] = [];
+  env.STAGING.put = async (k: string) => { kept.push(k); };
+  const asked: string[] = [];
+  const fetcher = async (url: string) => { asked.push(url); return new Response(hd); };
+  const r = await stagingImage(req, w.env, `${ID}/full.jpg`, fetcher);
+  assert.equal(r.status, 200);
+  assert.ok(asked.some((u) => u.endsWith('/api/pictures/pic-1/hd.jpg')), asked.join());
+  // Never written back: a refusal during the download would find it restored.
+  assert.deepEqual(kept, []);
+  // Only while it waits for moderation.
+  pending = false;
+  assert.equal((await stagingImage(req, w.env, `${ID}/full.jpg`, fetcher)).status, 404);
+  // The other sizes have no such fallback.
+  w.r2.delete(`${ID}/main.jpg`);
+  assert.equal((await stagingImage(req, w.env, `${ID}/main.jpg`, fetcher)).status, 404);
 });

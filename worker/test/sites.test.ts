@@ -302,6 +302,7 @@ test('each thing the file depends on makes the next run build, once', async () =
   const later = '2000-02-01T00:00:00.000Z';
   const changes: [string, (db: ReturnType<typeof d1>) => void][] = [
     ['the first import marker', (db) => db.sql.exec(`INSERT INTO import_state (key, value) VALUES ('generated_at', 'a')`)],
+    ['stations written, locations refused', (db) => db.sql.exec(`INSERT INTO import_state (key, value) VALUES ('stations_applied', 'a')`)],
     ['a merge or re-key', (db) => db.sql.exec(`INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('EDP-PRT-00009', 'EDP-PRT-00001', 'x')`)],
     ['a new main photo', (db) => main(db, 'EDP-CBR-00001', 'EDP-CBR-00001', { published: later })],
     ['a main replaced', (db) => db.sql.prepare('UPDATE selections SET published_at = ?').run(later)],
@@ -358,7 +359,7 @@ test('the file a request builds on first deploy carries its fingerprint', async 
 test('the check searches an index for every part, it never scans a table', () => {
   const plan = world().sql.prepare(`EXPLAIN QUERY PLAN ${FINGERPRINT_SQL}`).all() as { detail: string }[];
   const reads = plan.map((p) => p.detail).filter((d) => /^(SCAN|SEARCH) /.test(d) && d !== 'SCAN CONSTANT ROW');
-  assert.equal(reads.length, 5, reads.join('\n'));
+  assert.equal(reads.length, 6, reads.join('\n'));
   assert.ok(reads.every((d) => d.startsWith('SEARCH ')), reads.join('\n'));
   assert.ok(reads.some((d) => d.includes('selections_published')), reads.join('\n'));
 });

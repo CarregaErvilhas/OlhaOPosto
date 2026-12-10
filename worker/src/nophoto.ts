@@ -21,7 +21,7 @@ const T = {
   pt: {
     title: 'Postos sem foto',
     desc: `Postos de carregamento em Portugal que ainda não têm foto no ${BRAND}.`,
-    intro: (n: number) => `${n === 1 ? 'Há 1 posto' : `Há ${n} postos`} sem foto. Escolhe um perto de ti, fotografa-o e envia a foto: se for aprovada, passa a ser a foto principal do posto.`,
+    intro: (n: number) => `${n === 1 ? 'Há 1 posto' : `Há ${n} postos`} sem foto. Procura os da tua zona por localidade ou concelho, fotografa um e envia a foto: se for aprovada, passa a ser a foto principal do posto.`,
     introAll: 'Todos os postos têm foto. Obrigado!',
     search: 'Pesquisar',
     searchHint: 'Código, nome, morada ou localidade.',
@@ -41,7 +41,7 @@ const T = {
   en: {
     title: 'Stations without a photo',
     desc: `Charging stations in Portugal that have no photo on ${BRAND} yet.`,
-    intro: (n: number) => `${n === 1 ? '1 station has' : `${n} stations have`} no photo. Pick one near you, photograph it and send the photo: once approved, it becomes the station's main photo.`,
+    intro: (n: number) => `${n === 1 ? '1 station has' : `${n} stations have`} no photo. Look for the ones in your area by town or municipality, photograph one and send the photo: once approved, it becomes the station's main photo.`,
     introAll: 'Every station has a photo. Thank you!',
     search: 'Search',
     searchHint: 'Code, name, address or place.',
@@ -93,9 +93,8 @@ function item(lang: Lang, r: SearchRow): string {
   const place = [r.address, r.municipality].filter(Boolean).join(', ');
   const line = [r.name, place].filter(Boolean).join(' · ');
   return `<li class="result">
-    <a class="mono" href="${stationPath(lang, r.id)}">${esc(r.id)}</a>
-    ${line ? `<div>${nap(lang, line)}</div>` : ''}
-    <div class="meta">${r.operator ? nap(lang, r.operator) : t.unknownOperator}${r.status === 'missing_from_nap' ? ` · ${t.outNap}` : ''} · <a href="${uploadPath(lang)}?posto=${encodeURIComponent(r.id)}">${t.send}</a></div>
+    <a class="result-link" href="${stationPath(lang, r.id)}"><span class="mono">${esc(r.id)}</span>${line ? `<span class="result-name">${nap(lang, line)}</span>` : ''}</a>
+    <div class="meta">${r.operator ? nap(lang, r.operator) : t.unknownOperator}${r.status === 'missing_from_nap' ? ` · ${t.outNap}` : ''} · <a class="result-send" href="${uploadPath(lang)}?posto=${encodeURIComponent(r.id)}">${t.send}</a></div>
   </li>`;
 }
 

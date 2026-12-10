@@ -291,7 +291,7 @@ async function resolvePhoto(env: PhotoEnv, asked: { target?: string; picture?: s
   for (const target of targets) {
     const row = await db(env).prepare(
       `SELECT p.id, p.panoramax_id, p.status FROM selections sel JOIN photos p ON p.id = sel.photo_id
-        WHERE sel.target = ? AND sel.lost_at IS NULL AND p.status = 'published' LIMIT 1`,
+        WHERE sel.target = ? AND sel.lost_at IS NULL AND sel.published_at IS NOT NULL AND p.status = 'published' LIMIT 1`,
     ).bind(target).first<Found>();
     if (row) return row;
   }
@@ -350,8 +350,8 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
     if (!r || (!r.ok && r.status !== 404)) failed.push('panoramax');
   }
 
-  const { results } = await db(env).prepare(`SELECT target, chosen_at FROM selections WHERE photo_id = ? AND lost_at IS NULL`)
-    .bind(photoId).all<{ target: string; chosen_at: string }>();
+  const { results } = await db(env).prepare(`SELECT target FROM selections WHERE photo_id = ? AND lost_at IS NULL`)
+    .bind(photoId).all<{ target: string }>();
   const purge: string[] = [];
   try {
     for (const { target } of results) {
@@ -381,14 +381,11 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
   );
   if (!(await purgeUrls(env, purge, fetcher))) failed.push('purge');
   else if (!failed.includes('pictures') && !failed.includes('panoramax') && results.length) {
-    // Only the rows whose copies were just deleted, as they were read: a main
-    // photo chosen for one of these targets in the meantime (src/publish.ts
-    // chooseMain) wrote fresh copies and a new chosen_at, and stays published.
-    const D = env.DB as D1Database;
-    await D.batch(results.map(({ target, chosen_at }) => D.prepare(
-      `UPDATE selections SET lost_at = ?, published_at = NULL
-        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL`,
-    ).bind(now.toISOString(), target, photoId, chosen_at)));
+    // Every live row of this photo, also one chosen again while the copies
+    // were being deleted (a Keep that republished it): its files are gone
+    // too, and a lost row is what lands in «Sem foto principal».
+    await db(env).prepare(`UPDATE selections SET lost_at = ?, published_at = NULL WHERE photo_id = ? AND lost_at IS NULL`)
+      .bind(now.toISOString(), photoId).run();
   }
   return failed;
 }
@@ -458,14 +455,6 @@ const rotate = <T>(xs: T[], now: Date) => {
 
 export async function reconcile(env: TakedownEnv, fetcher: Fetch, reports?: Report[] | null, now = new Date()): Promise<void> {
   const list = reports === undefined ? await openReports(env, fetcher) : reports;
-  const ids = new Set<string>();
-  for (const r of rotate((list ?? []).filter(hides), now)) {
-    if (ids.size >= RECONCILE_BATCH) break;
-    const row = await db(env).prepare(
-      `SELECT id FROM photos WHERE panoramax_id = ? AND panoramax_id IS NOT NULL AND status = 'published'`,
-    ).bind(r.picture_id!.toLowerCase()).first<{ id: string }>();
-    if (row) ids.add(row.id);
-  }
   const from = pivot(now);
   const stuck = (cmp: string) => db(env).prepare(
     `SELECT DISTINCT p.id FROM photos p CROSS JOIN selections s ON s.photo_id = p.id
@@ -474,7 +463,20 @@ export async function reconcile(env: TakedownEnv, fetcher: Fetch, reports?: Repo
   ).bind(from, RECONCILE_BATCH).all<{ id: string }>();
   const after = (await stuck('>=')).results;
   const before = after.length < RECONCILE_BATCH ? (await stuck('<')).results : [];
-  for (const r of [...after, ...before]) if (ids.size < RECONCILE_BATCH) ids.add(r.id);
+  const unfinished = [...after, ...before].map((r) => r.id).slice(0, RECONCILE_BATCH);
+  // New auto-hides never take every slot: photos already hidden or removed
+  // whose copies are still out keep at least half, and the reports get what
+  // they leave.
+  const reportSlots = Math.max(RECONCILE_BATCH / 2, RECONCILE_BATCH - unfinished.length);
+  const ids = new Set<string>();
+  for (const r of rotate((list ?? []).filter(hides), now)) {
+    if (ids.size >= reportSlots) break;
+    const row = await db(env).prepare(
+      `SELECT id FROM photos WHERE panoramax_id = ? AND panoramax_id IS NOT NULL AND status = 'published'`,
+    ).bind(r.picture_id!.toLowerCase()).first<{ id: string }>();
+    if (row) ids.add(row.id);
+  }
+  for (const id of unfinished) if (ids.size < RECONCILE_BATCH) ids.add(id);
   let failures = 0;
   for (const id of ids) if ((await hideCopies(env, id, fetcher).catch(() => ['threw'])).length) failures++;
   if (failures) console.warn(`reconcile: hiding the copies failed for ${failures} of ${ids.size} photos; next run retries`);

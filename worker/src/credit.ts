@@ -41,6 +41,7 @@ interface PicturesBucket {
     httpMetadata: { contentType: string; cacheControl: string };
     onlyIf?: { etagMatches: string };
   }): Promise<unknown | null>;
+  delete(keys: string[]): Promise<void>;
 }
 
 const db = (env: PublishEnv) => env.DB as unknown as CreditDb;
@@ -196,22 +197,26 @@ export const TAG_BATCH = 10;
 interface PendingCopy {
   target: string;
   photo_id: string;
+  chosen_at: string;
   station_id: string;
   credit: string | null;
   status: string;
 }
 
+class NotJpeg extends Error {}
+
 // Rewrites the XMP of the copies whose credit changed, and purges them.
 async function syncCopies(env: PublishEnv, fetcher: Fetch): Promise<number> {
   const d = db(env);
   const { results } = await d.prepare(
-    `SELECT s.target, s.photo_id, p.station_id, p.credit, p.status
+    `SELECT s.target, s.photo_id, s.chosen_at, p.station_id, p.credit, p.status
      FROM selections s JOIN photos p ON p.id = s.photo_id
-     WHERE s.credit_pending = 1 AND s.lost_at IS NULL ORDER BY s.chosen_at LIMIT ?`,
+     WHERE s.credit_pending = 1 AND s.lost_at IS NULL AND s.published_at IS NOT NULL ORDER BY s.chosen_at LIMIT ?`,
   ).bind(COPY_BATCH).all<PendingCopy>();
   if (!results.length) return 0;
   const pictures = env.PICTURES as PicturesBucket | undefined;
   const done: PendingCopy[] = [];
+  const retired: PendingCopy[] = [];
   const purge: string[] = [];
   for (const row of results) {
     // A photo being hidden (src/takedown.ts) keeps its copies out of reach:
@@ -230,8 +235,9 @@ async function syncCopies(env: PublishEnv, fetcher: Fetch): Promise<number> {
         const clean = stripMetadata(new Uint8Array(await obj.arrayBuffer()));
         // A copy that is not a clean JPEG never will be on a retry: left
         // marked, it would stay at the head of this queue (oldest chosen_at
-        // first) and block every later credit. Logged and passed over.
-        if (!clean || !isCleanJpeg(clean)) { console.error(`credit sync: ${key} not a jpeg, skipped`); continue; }
+        // first) and block every later credit; passed over, it could keep
+        // the old name. So the main photo is retired below.
+        if (!clean || !isCleanJpeg(clean)) throw new NotJpeg(key);
         // Only over the bytes just read: if a new main photo landed in the
         // meantime (src/publish.ts chooseMain), it already has the credit.
         await pictures.put(key, withXmp(clean, packet), {
@@ -241,9 +247,26 @@ async function syncCopies(env: PublishEnv, fetcher: Fetch): Promise<number> {
       }
       purge.push(...pictureUrls(row.target));
       done.push(row);
-    } catch {
-      // Left marked: the next run tries again.
+    } catch (err) {
+      if (err instanceof NotJpeg) {
+        console.error(`credit sync: ${err.message} not a jpeg, main photo of ${row.target} retired`);
+        retired.push(row);
+      }
+      // Otherwise left marked: the next run tries again.
     }
+  }
+  // Retired: lost (so «Sem foto principal» lists it, and a moderator's next
+  // choice writes fresh copies with the current credit), then the copies go.
+  // Only the choice that was read: one made since stays, with its keys.
+  for (const row of retired) {
+    const res = await d.prepare(
+      `UPDATE selections SET lost_at = ?, published_at = NULL, credit_pending = 0
+        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL`,
+    ).bind(new Date().toISOString(), row.target, row.photo_id, row.chosen_at).run();
+    if (res.meta.changes !== 1 || !pictures) continue;
+    const urls = pictureUrls(row.target);
+    await pictures.delete(urls.map((u) => decodeURIComponent(u.slice(u.lastIndexOf('/') + 1)))).catch(() => {});
+    purge.push(...urls);
   }
   // Without the purge the edge keeps the old credit for up to 30 days; keep
   // the marks so the next run purges again. With no purge secrets (local

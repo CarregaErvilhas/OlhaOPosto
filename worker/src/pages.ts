@@ -78,7 +78,6 @@ interface InstallSteps { before: string[]; steps: string[]; after: string | null
 
 const T = {
   pt: {
-    other: 'English',
     theme: 'Tema',
     themeAuto: 'Automático',
     themeLight: 'Claro',
@@ -136,6 +135,7 @@ const T = {
     hasPhoto: 'Com foto',
     photoBy: 'Foto:',
     creditAlt: (code: string) => `Foto da tomada ${code}: ver o crédito`,
+    socketAlt: (code: string) => `Foto da tomada ${code}`,
     askRemoval: 'Pedir remoção',
     lbPrev: 'Foto anterior',
     lbNext: 'Foto seguinte',
@@ -295,7 +295,6 @@ const T = {
     } as Record<string, string>,
   },
   en: {
-    other: 'Português',
     theme: 'Theme',
     themeAuto: 'Automatic',
     themeLight: 'Light',
@@ -353,6 +352,7 @@ const T = {
     hasPhoto: 'Has a photo',
     photoBy: 'Photo:',
     creditAlt: (code: string) => `Photo of socket ${code}: see the credit`,
+    socketAlt: (code: string) => `Photo of socket ${code}`,
     askRemoval: 'Ask for removal',
     lbPrev: 'Previous photo',
     lbNext: 'Next photo',
@@ -516,7 +516,7 @@ const T = {
 export type Messages = typeof T.pt;
 export const messages = (lang: Lang): Messages => T[lang];
 
-const CONNECTORS: Record<Lang, Record<string, string>> = {
+export const CONNECTORS: Record<Lang, Record<string, string>> = {
   pt: {
     T2: 'Tipo 2',
     CCS: 'CCS',
@@ -628,7 +628,9 @@ ${blocks.join('\n')}
 export function layout(p: Layout): string {
   const t = T[p.lang];
   const other: Lang = p.lang === 'pt' ? 'en' : 'pt';
-  const otherHref = p.switchTo?.[other] ?? p.alternates?.[other] ?? homePath(other);
+  // PT/EN, both visible, each to this page in that language (brand/DESIGN.md).
+  const langLink = (l: Lang) =>
+    `<a href="${esc(p.switchTo?.[l] ?? p.alternates?.[l] ?? homePath(l))}" hreflang="${HTML_LANG[l]}" lang="${HTML_LANG[l]}"${l === p.lang ? ' aria-current="page"' : ''}>${l.toUpperCase()}</a>`;
   const head: string[] = [];
   if (p.noindex) head.push('<meta name="robots" content="noindex">');
   if (p.path) head.push(`<link rel="canonical" href="${esc(SITE + p.path)}">`);
@@ -689,7 +691,7 @@ ${p.script ? '<script src="/site.js" defer></script>\n' : ''}${p.module ? `<scri
       <div class="header-controls">
         <a class="alerts-bell" href="${accountPath(p.lang)}#alertas" hidden data-one="${esc(t.alertsBell(1))}" data-many="${esc(t.alertsBell(2).replace('2', '{n}'))}">${ICON_BELL}<span class="alerts-n" aria-hidden="true"></span></a>
         <button type="button" class="theme-btn" id="theme" hidden data-auto="${esc(t.theme)}: ${esc(t.themeAuto)}" data-light="${esc(t.theme)}: ${esc(t.themeLight)}" data-dark="${esc(t.theme)}: ${esc(t.themeDark)}">${ICON_THEME_AUTO}${ICON_THEME_LIGHT}${ICON_THEME_DARK}</button>
-        <a class="lang-switch" href="${esc(otherHref)}" hreflang="${HTML_LANG[other]}" lang="${HTML_LANG[other]}">${t.other}</a>
+        <div class="lang-switch">${LANGS.map(langLink).join('')}</div>
       </div>
     </div>
   </div>
@@ -741,7 +743,7 @@ export function lightboxMarkup(lang: Lang): string {
   const deed = `https://creativecommons.org/licenses/by-sa/4.0/deed.${lang === 'pt' ? 'pt' : 'en'}`;
   return `<dialog class="lightbox-dlg" id="photo-lightbox" closedby="any" aria-labelledby="lb-caption" data-by="${esc(t.photoBy)}" data-deed="${deed}">
   <div class="lb-head">
-    <span class="lb-count" id="lb-count"></span>
+    <span class="lb-count" id="lb-count" aria-live="polite" aria-atomic="true"></span>
     <button type="button" class="lb-btn" id="lb-close" aria-label="${esc(t.lbClose)}">×</button>
   </div>
   <figure class="lb-stage">
@@ -766,7 +768,7 @@ function thumb(lang: Lang, compact: string, main: MainPhotos[string]): string {
   const page = main.photo_id ? photoPath(lang, main.photo_id) : '';
   const report = `${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(main.photo_id ?? compact)}`;
   const lb = main.photo_id
-    ? ` data-lb-src="${lightboxPicture(compact, main)}" data-lb-credit="${esc(main.credit ?? BRAND)}" data-lb-page="${page}" data-lb-report="${report}"`
+    ? ` data-lb-src="${lightboxPicture(compact, main)}" data-lb-credit="${esc(main.credit ?? BRAND)}" data-lb-page="${page}" data-lb-report="${report}" data-lb-alt="${esc(T[lang].socketAlt(compact))}"`
     : '';
   const img = `<img class="thumb" src="${shownPicture(compact, '.thumb', main.photo_id)}" alt="${esc(T[lang].creditAlt(compact))}" width="64" height="48" loading="lazy"${lb}>`;
   return page ? `<a href="${page}">${img}</a>` : img;
@@ -1032,6 +1034,7 @@ export function notFoundPage(lang: Lang, what: string): string {
     lang,
     title: `${t.notFound} · ${BRAND}`,
     description: t.notFoundDesc,
+    noindex: true,
     body: `<div class="page-msg">
 <h1>${t.notFound}</h1>
 <p>${esc(what)}</p>
@@ -1290,8 +1293,7 @@ function resultItem(lang: Lang, r: SearchRow): string {
   const place = [r.address, r.municipality].filter(Boolean).join(', ');
   const line = [r.name, place].filter(Boolean).join(' · ');
   return `<li class="result">
-    <a class="mono" href="${stationPath(lang, r.id)}">${esc(r.id)}</a>
-    ${line ? `<div>${nap(lang, line)}</div>` : ''}
+    <a class="result-link" href="${stationPath(lang, r.id)}"><span class="mono">${esc(r.id)}</span>${line ? `<span class="result-name">${nap(lang, line)}</span>` : ''}</a>
     <div class="meta">${r.operator ? nap(lang, r.operator) : t.unknownOperator}${r.status === 'missing_from_nap' ? ` · ${t.outNap}` : ''}${fromOsm(r) ? ` · ${osmChip(t, r)}` : ''}</div>
   </li>`;
 }

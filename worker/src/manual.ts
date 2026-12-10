@@ -102,7 +102,8 @@ ${toc('Índice', PT_TOC)}
 <h2 id="aprovar">Como se aprova uma foto</h2>
 <ol>
 <li>Abre a «Fila de moderação». As fotos vêm da mais antiga para a mais recente, até ${QUEUE_LIMIT} de cada vez. Os botões por cima filtram por categoria, com quantas há à espera em cada uma.</li>
-<li>Carrega na miniatura para ver a foto em 1024 px.</li>
+<li>Carrega na miniatura para ver a foto em 2048 px, a que vai para o Panoramax.</li>
+<li>Os três tamanhos (400, 1024 e 2048 px) são todos publicados. Se não forem a mesma imagem, ou se um deles não carregar e a verificação não puder ser feita, o cartão avisa e a foto fica fora da aprovação de várias: abre cada tamanho antes de decidir e, se um deles for outra foto, recusa-a.</li>
 <li>Lê os avisos do cartão:
 <ul>
 <li>«Sem GPS» ou «A … m do posto: pode ser de outro» (a mais de ${FAR_M} m): confirma pela imagem que é este posto.</li>
@@ -183,7 +184,7 @@ ${reasons('pt')}
 <li>Na página de moderação do posto, carrega em «Tornar principal» na foto melhor.</li>
 <li>Só depois, se a antiga deve sair, remove-a com o motivo.</li>
 </ol>
-<p>Por esta ordem: remover primeiro deixa o posto ou a tomada sem foto principal até escolheres outra. Se a mensagem disser que a cache da Cloudflare não foi limpa, os links ainda mostram a antiga durante algum tempo; o sistema tenta outra vez de 6 em 6 horas. Se outra pessoa escolher uma principal para o mesmo alvo no mesmo instante, fica a dela e a mensagem diz-to: vê a página e escolhe de novo, se for o caso.</p>
+<p>Por esta ordem: remover primeiro deixa o posto ou a tomada sem foto principal até escolheres outra. Se a mensagem disser que a cache da Cloudflare não foi limpa, os links ainda mostram a antiga durante algum tempo; o sistema tenta outra vez de 6 em 6 horas.</p>
 <p>A principal de um <strong>local</strong> (a vista geral de um hub ou estação) troca-se em «Fotos de um local ou posto»:</p>
 <ol>
 <li>Na página do local, carrega em «Moderar as fotos deste local» (só aparece a moderadores), ou abre «Fotos de um local ou posto» com o código do local (HUB-w…, EST-w…).</li>
@@ -326,7 +327,8 @@ ${toc('Contents', EN_TOC)}
 <h2 id="approve">How to approve a photo</h2>
 <ol>
 <li>Open the “Moderation queue”. Photos come oldest first, up to ${QUEUE_LIMIT} at a time. The buttons above filter by category, with how many are waiting in each.</li>
-<li>Press the thumbnail to see the photo at 1024 px.</li>
+<li>Press the thumbnail to see the photo at 2048 px, the one that goes to Panoramax.</li>
+<li>All three sizes (400, 1024 and 2048 px) are published. If they are not the same picture, or one of them does not load and the check cannot run, the card warns you and the photo is left out of the bulk approval: open each size before deciding and, if one of them is another photo, reject it.</li>
 <li>Read the card’s warnings:
 <ul>
 <li>“No GPS” or “… m from the station: it may be another one” (more than ${FAR_M} m): check from the picture that it is this station.</li>
@@ -407,7 +409,7 @@ ${reasons('en')}
 <li>On the station’s moderation page, press “Make main” on the better photo.</li>
 <li>Only then, if the old one should go, remove it with a reason.</li>
 </ol>
-<p>In this order: removing first leaves the station or socket without a main photo until you choose another. If the message says the Cloudflare cache was not cleared, the links still show the old photo for a while; it is retried every 6 hours. If someone else chooses a main photo for the same target at the same moment, theirs stays and the message tells you so: check the page and choose again if needed.</p>
+<p>In this order: removing first leaves the station or socket without a main photo until you choose another. If the message says the Cloudflare cache was not cleared, the links still show the old photo for a while; it is retried every 6 hours.</p>
 <p>A <strong>location’s</strong> main photo (the overview of a hub or station area) is swapped in “Photos of a location or station”:</p>
 <ol>
 <li>On the location page, press “Moderate the photos of this location” (moderators only), or open “Photos of a location or station” with the location’s code (HUB-w…, EST-w…).</li>

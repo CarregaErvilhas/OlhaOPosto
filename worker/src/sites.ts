@@ -55,6 +55,7 @@ SELECT l.id, l.hub_id, l.name, l.lat, l.lon, ${hasMainOf('l.id')} AS photo
 // (until the 6-hourly retry marks the main as lost, src/takedown.ts).
 export const FINGERPRINT_SQL = `
 SELECT (SELECT value FROM import_state WHERE key = 'generated_at') AS feed,
+       (SELECT value FROM import_state WHERE key = 'stations_applied') AS applied,
        (SELECT MAX(rowid) FROM station_aliases) AS alias,
        (SELECT MAX(published_at) FROM selections WHERE published_at IS NOT NULL) AS published,
        (SELECT MAX(lost_at) FROM selections WHERE lost_at IS NOT NULL) AS lost,

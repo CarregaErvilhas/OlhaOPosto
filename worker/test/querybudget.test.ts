@@ -18,6 +18,7 @@ import { awardApproval } from '../src/points.ts';
 import { lostTargets, missingTargets } from '../src/mains.ts';
 import { flaggedPhotos } from '../src/flags.ts';
 import { redrawnLocations } from '../src/locationaliases.ts';
+import { sweepStaging } from '../src/photos.ts';
 import {
   ALLOWED_SCANS, aliasMap, buildAnalyzedDb, checkQueryPlan, explainPlan, plannerDb,
 } from './querybudget.ts';
@@ -256,6 +257,12 @@ test('hot-path and admin queries use their indexes on a 2,000-station analyzed D
   await missingTargets(env, new Date('2026-12-06T00:00:00Z'));
   await flaggedPhotos(env);
   await redrawnLocations(env);
+  for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], `${r.query}\n${r.plan.join('\n')}`);
+
+  // 8. sweepStaging (6-hour cron): seeks photos_status_created, never scans photos.
+  traced.ran.length = 0;
+  await sweepStaging({ DB: traced, STAGING: { put: async () => {}, delete: async () => {} } } as never, new Date('2026-12-06T00:00:00Z'));
+  assert.ok(traced.ran[0].plan.some((d) => d.includes('photos_status_created')), traced.ran[0].plan.join('\n'));
   for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], `${r.query}\n${r.plan.join('\n')}`);
 });
 

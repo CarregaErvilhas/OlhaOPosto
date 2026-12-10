@@ -16,7 +16,7 @@ import { ALERTS_JSON, alertsJson } from './alerts.ts';
 import { ACCOUNT_ACTION, accountAction, accountHtml } from './account.ts';
 import { callback, login, logout } from './auth.ts';
 import { apiCaller, canChooseMain } from './tokens.ts';
-import { submitPhoto, uploadHtml, type PhotoEnv } from './photos.ts';
+import { submitPhoto, sweepStaging, uploadHtml, type PhotoEnv } from './photos.ts';
 import { chooseMain, drainPurgeQueue } from './publish.ts';
 import { syncCredits } from './credit.ts';
 import { RETRY_AFTER, allowed, clientIp, type RateEnv } from './ratelimit.ts';
@@ -743,7 +743,8 @@ export default {
   // that half-failed, and follows any auto-hide report that did not come from
   // our form (src/takedown.ts); then a batch of what is left of credit changes
   // (src/credit.ts); then what merges of stations under construction left
-  // (src/construction.ts); last, expired OAuth grants out of KV (src/oauth.ts).
+  // (src/construction.ts); uploads that died halfway out of pictures-staging
+  // (src/photos.ts); last, expired OAuth grants out of KV (src/oauth.ts).
   // One after the other: they share the subrequest limit. A failure does not
   // stop the next task; it goes to the logs with the task's name.
   async scheduled(event: ScheduledController, env: Env & TakedownEnv & OAuthEnv, ctx: ExecutionContext): Promise<void> {
@@ -759,6 +760,7 @@ export default {
       ['syncMoveTags', () => syncMoveTags(env, fetch)],
       ['drainPurgeQueue', () => drainPurgeQueue(env, fetch)],
       ['purgeDeleted', () => purgeDeleted(env)],
+      ['sweepStaging', () => sweepStaging(env as unknown as PhotoEnv)],
       ['purgeOAuth', async () => { if (env.OAUTH_KV) await (await oauth()).purgeOAuth(env); }],
     ]));
   },

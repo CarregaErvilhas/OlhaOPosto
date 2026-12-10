@@ -383,6 +383,35 @@ export async function submitPhoto(
 const sha256 = async (bytes: Uint8Array) =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
+// Uploads that died halfway leave their files in pictures-staging: a row
+// still 'uploading' (the request was killed) or 'failed' whose cleanUp
+// could not delete. An upload is 'uploading' only for the seconds of its
+// request, so an hour old is dead. 'pending' is never touched: those files
+// wait for moderation. The 6-hour cron sweeps a few per run, within a
+// window of days so it doesn't reread the same old rows forever; deleting a
+// key already gone is a no-op, so a second pass over the same row is fine.
+export const SWEEP_BATCH = 20;
+const SWEEP_AFTER_MS = 60 * 60_000;
+const SWEEP_WINDOW_MS = 3 * 24 * 60 * 60_000;
+
+export async function sweepStaging(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = new Date()): Promise<number> {
+  if (!env.STAGING) return 0;
+  const before = new Date(now.getTime() - SWEEP_AFTER_MS).toISOString();
+  const after = new Date(now.getTime() - SWEEP_WINDOW_MS).toISOString();
+  const d = env.DB as unknown as { prepare(sql: string): { bind(...v: unknown[]): { all<T>(): Promise<{ results: T[] }>; run(): Promise<unknown> } } };
+  const { results } = await d.prepare(
+    `SELECT id FROM photos WHERE status IN ('uploading', 'failed') AND created_at > ? AND created_at < ?
+      ORDER BY created_at LIMIT ?`,
+  ).bind(after, before, SWEEP_BATCH).all<{ id: string }>();
+  if (!results.length) return 0;
+  const ids = results.map((r) => r.id);
+  await env.STAGING.delete(ids.flatMap(stagedKeys));
+  await d.prepare(
+    `UPDATE photos SET status = 'failed' WHERE status = 'uploading' AND id IN (${ids.map(() => '?').join(', ')})`,
+  ).bind(...ids).run();
+  return ids.length;
+}
+
 async function cleanUp(env: PhotoEnv, staged: string[], id: string) {
   await env.STAGING!.delete(staged).catch(warn(`upload: delete staged ${id}`));
   await env.DB.prepare(`UPDATE photos SET status = 'failed' WHERE id = ?`).bind(id).run().catch(warn(`upload: mark ${id} failed`));

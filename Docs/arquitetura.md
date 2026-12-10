@@ -57,7 +57,7 @@ flowchart TB
   TS["Cloudflare Turnstile"]
 
   subgraph CF["Cloudflare Edge"]
-    WK(["Worker olhaoposto (olhaoposto.*)<br/>HTML PT/EN, /api/v1, /mcp (OAuth),<br/>upload, moderação, comentários, remoções,<br/>sitemap, cron 6h (7 tarefas),<br/>cron horário (ficheiro do mapa, se mudou)"])
+    WK(["Worker olhaoposto (olhaoposto.*)<br/>HTML PT/EN, /api/v1, /mcp (OAuth),<br/>upload, moderação, comentários, remoções,<br/>sitemap, cron 6h,<br/>cron horário (ficheiro do mapa, se mudou)"])
     KV[("KV: OAUTH_KV<br/>clientes e grants MCP")]
     D1[("D1: pictures (EU)<br/>stations, locations, evses, users, sessions,<br/>photos, selections, photo_moves, photo_flags,<br/>comments, comment_reports, points,<br/>api_tokens, station_aliases, purge_queue")]
     STG[("R2: pictures-staging (privado)<br/>cópias 2048 + 1024 + 400 px")]

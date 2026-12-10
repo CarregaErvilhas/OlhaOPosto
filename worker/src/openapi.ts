@@ -116,6 +116,7 @@ export function openApiSpec() {
           parameters: [idParam('id', 'Location id, e.g. `HUB-w42645796` or `EST-w1355046979`.', 'HUB-w42645796')],
           responses: {
             200: json(ref('Location'), 'The location, its station areas and its stations.'),
+            301: { description: 'The location was redrawn on OpenStreetMap: follow `Location`.' },
             404: err('`not_found`.'),
           },
         },
@@ -410,14 +411,15 @@ export function openApiSpec() {
           properties: {
             evse: str, compact: str,
             station: { type: 'object', properties: { id: str, name: nstr, operator: ref('Operator'), photo: nullable(ref('PhotoLink')) } },
-            point: { type: 'object' }, photo: nullable(ref('PhotoLink')), updatedAt: str,
+            point: { type: 'object', properties: { id: str, connector: nstr, kw: { type: ['number', 'null'] }, dc: { type: 'boolean' }, status: str } },
+            photo: nullable(ref('PhotoLink')), updatedAt: str,
           },
         },
         MainPhotos: {
           type: 'object',
           properties: {
             license: str,
-            photos: { type: 'array', items: { type: 'object', properties: { target: str, station: { type: 'object', properties: { id: str, code: nstr } }, credit: nstr, thumb: str, main: str, full: str, page: str, panoramax: nstr, publishedAt: str } } },
+            photos: { type: 'array', items: { type: 'object', properties: { target: str, station: { type: 'object', properties: { id: str, code: nstr } }, credit: nstr, thumb: str, main: str, full: str, page: str, panoramax: nstr, photoId: { type: 'string', description: 'The photo behind the static link now: add `?v=<photoId>` where you show it.' }, publishedAt: str } } },
           },
         },
         Sites: {

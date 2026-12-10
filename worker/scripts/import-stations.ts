@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import {
-  checkMissing, diff, toRows, toSql, validateFeed,
+  checkMissing, diff, sqlValue, toRows, toSql, validateFeed,
   type CurrentEvse, type CurrentStation, EVSE_COLUMNS, STATION_COLUMNS,
 } from './lib/stations.ts';
 import {
@@ -134,10 +134,14 @@ d1(target, (db) => {
 
   // The stations come first: the merges point at the NAP stations. The
   // generated_at marker goes last, so a failed run is rerun.
-  // Locations refused: everything else is written, but not the marker.
+  // Locations refused: everything else is written, but not the marker; the
+  // stations_applied key tells the map's hourly refresh (src/sites.ts) that
+  // the stations changed all the same.
   const marker = toSql(d, feed.generatedAt);
+  const applied = `INSERT INTO import_state (key, value) VALUES ('stations_applied', ${sqlValue(feed.generatedAt)}) ` +
+    `ON CONFLICT (key) DO UPDATE SET value = excluded.value;`;
   const statements = [...marker.slice(0, -1), ...constructionSql(cd, feed.generatedAt),
-    ...locSql, ...(loc === 'invalid' ? [] : [marker[marker.length - 1]])];
+    ...locSql, loc === 'invalid' ? applied : marker[marker.length - 1]];
   if (values['dry-run']) {
     console.log(`dry run: ${statements.length} statements, nothing written`);
     return;

@@ -22,7 +22,7 @@ import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
 import { BRAND, accountPath, esc, layout, stationPath, type Lang } from './pages.ts';
 import type { PhotoEnv } from './photos.ts';
 import {
-  PanoramaxError, deletePicture, deleteSet, fullBytes, leftoversGone, pictureGone, removeFromPanoramax, sendToGallery, stagedKeys, type GalleryPhoto,
+  PanoramaxError, deletePicture, deleteSet, hdBytes, leftoversGone, pictureGone, removeFromPanoramax, sendToGallery, stagedKeys, type GalleryPhoto,
 } from './galleries.ts';
 import { FAR_M } from './types.ts';
 import { publishMain } from './publish.ts';
@@ -599,14 +599,13 @@ export async function stagingImage(request: Request, env: PhotoEnv, rest: string
   const headers = { 'content-type': 'image/jpeg', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' };
   const obj = await staging(env).get(`${m[1]}/${m[2]}.jpg`);
   if (obj) return new Response(obj.body, { headers: { ...headers, etag: obj.httpEtag } });
-  // A photo sent before the galleries has no 2048 px copy here: it went to
-  // Panoramax on upload, and fullBytes fetches it from there (and keeps it).
+  // A pending photo sent before the galleries has no 2048 px copy here: it
+  // went to Panoramax on upload. Served from there and never written back: a
+  // refusal landing while it downloads would find its copy restored.
   if (m[2] !== 'full') return noStore('not found', 404);
   const row = await (env.DB as unknown as { prepare(q: string): { bind(...v: unknown[]): { first<T>(): Promise<T | null> } } })
-    .prepare('SELECT panoramax_id FROM photos WHERE id = ?').bind(m[1]).first<{ panoramax_id: string | null }>();
-  const bytes = row?.panoramax_id
-    ? await fullBytes(env, fetcher, { id: m[1], panoramax_id: row.panoramax_id }).catch(() => null)
-    : null;
+    .prepare(`SELECT panoramax_id FROM photos WHERE id = ? AND status = 'pending'`).bind(m[1]).first<{ panoramax_id: string | null }>();
+  const bytes = row?.panoramax_id ? await hdBytes(env, fetcher, row.panoramax_id).catch(() => null) : null;
   return bytes ? new Response(bytes, { headers }) : noStore('not found', 404);
 }
 

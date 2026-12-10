@@ -381,9 +381,6 @@ export async function chooseMain(
   const ok = p.location_id ? p.location_status === 'active' && mainTargets({ ...p, kind: 'photo' }).includes(target)
     : p.evse_compact ? target === p.evse_compact : target === p.station_id;
   if (!ok) return none;
-  const old = await db(env).prepare(
-    `SELECT photo_id, published_at FROM selections WHERE target = ?`,
-  ).bind(target).first<{ photo_id: string; published_at: string | null }>();
   // The same lease as an approval (claimTarget): the copies below are not
   // written at the same time as another publish of this target. `reserve`
   // keeps its rule, only filling a target without a live main photo.
@@ -438,9 +435,10 @@ export async function chooseMain(
     await forgetPhoto(env, photoId, fetcher);
 
     // +2 for the author when the replaced main photo was over 12 months old.
-    // A lost main photo has published_at NULL: filling a gap is no refresh.
-    if (old && old.photo_id !== photoId) {
-      await awardRefresh(env.DB as unknown as PointsDb, photoId, old.published_at, now).catch(() => false);
+    // From the claim's prior, not an earlier read: a reserve claim fills a gap
+    // (prior published_at NULL) and is no refresh.
+    if (reserved.prior && reserved.prior.photo_id !== photoId) {
+      await awardRefresh(env.DB as unknown as PointsDb, photoId, reserved.prior.published_at, now).catch(() => false);
     }
     return cacheError === null ? { targets, cachePending: false } : { targets, cachePending: true, cacheError };
   } catch (err) {

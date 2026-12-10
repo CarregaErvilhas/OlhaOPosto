@@ -12,7 +12,7 @@
 // batches: right after the change, and again by the cron every 6 hours
 // until none are left. Each step is safe to repeat.
 import { isCleanJpeg, stripMetadata } from '../public/jpeg.js';
-import { CACHE_CONTROL, SIZES, pictureUrls, purgeUrls, queuePurge, withXmp, xmpPacket, type PublishEnv } from './publish.ts';
+import { CACHE_CONTROL, CLAIM_TTL_MS, SIZES, pictureUrls, purgeUrls, queuePurge, withXmp, xmpPacket, type PublishEnv } from './publish.ts';
 import { AUTHOR_TAG } from './galleries.ts';
 import { PANORAMAX_URL } from './pages.ts';
 import { nameKey, normalizeName } from './types.ts';
@@ -211,19 +211,35 @@ interface Retired {
   chosen_at: string;
 }
 
-// Finishes a retirement: deletes the copies, persists the purge, then gives
-// the target back. Until it runs the row keeps credit_pending = 1, which
-// claimTarget reads as a lease: no successor writes those keys while they are
-// being deleted. A failed delete or queue keeps the lease, and the next run
-// retries (both steps are safe to repeat).
+// Finishes a retirement: takes exclusive ownership of the cleanup, deletes
+// the copies, persists the purge, then gives the target back. Until it runs
+// the row keeps credit_pending = 1, which claimTarget reads as a lease: no
+// successor writes those keys while they are being deleted. A failed delete or
+// queue keeps the lease (and drops the ownership), and the next run retries.
 async function finishRetire(
   env: PublishEnv, d: CreditDb, pictures: PicturesBucket | undefined,
   row: Retired, fetcher: Fetch, now: Date,
 ): Promise<void> {
+  // Only one cleaner may delete: a second run that read the same lease waits
+  // for this one to finish, and finds nothing to take once it released.
+  const owner = crypto.randomUUID();
+  const abandoned = new Date(now.getTime() - CLAIM_TTL_MS).toISOString();
+  const owned = await d.prepare(
+    `UPDATE selections SET cleanup_at = ?, cleanup_by = ?
+      WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NOT NULL AND credit_pending = 1
+        AND (cleanup_at IS NULL OR cleanup_at < ?)`,
+  ).bind(now.toISOString(), owner, row.target, row.photo_id, row.chosen_at, abandoned).run();
+  if (owned.meta.changes !== 1) return;
   const release = () => d.prepare(
-    `UPDATE selections SET credit_pending = 0
-      WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NOT NULL AND credit_pending = 1`,
-  ).bind(row.target, row.photo_id, row.chosen_at).run();
+    `UPDATE selections SET credit_pending = 0, cleanup_at = NULL, cleanup_by = NULL
+      WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NOT NULL AND credit_pending = 1 AND cleanup_by = ?`,
+  ).bind(row.target, row.photo_id, row.chosen_at, owner).run();
+  // A handled failure gives the ownership up so the next run retries at once;
+  // the lease (credit_pending) stays.
+  const unown = () => d.prepare(
+    `UPDATE selections SET cleanup_at = NULL, cleanup_by = NULL
+      WHERE target = ? AND photo_id = ? AND chosen_at = ? AND cleanup_by = ?`,
+  ).bind(row.target, row.photo_id, row.chosen_at, owner).run();
   if (!pictures) {
     // No bucket to clean: nothing to delete or purge.
     await release();
@@ -234,6 +250,7 @@ async function finishRetire(
     await pictures.delete(urls.map((u) => decodeURIComponent(u.slice(u.lastIndexOf('/') + 1))));
   } catch (err) {
     console.error(`credit sync: deleting the copies of ${row.target} failed, retrying: ${err instanceof Error ? err.message : String(err)}`);
+    await unown();
     return;
   }
   // The purge is external and can fail: its work must be durable before the
@@ -243,6 +260,7 @@ async function finishRetire(
       await queuePurge(env, urls, now);
     } catch (err) {
       console.error(`credit sync: queueing the purge of ${row.target} failed, retrying: ${err instanceof Error ? err.message : String(err)}`);
+      await unown();
       return;
     }
   }
@@ -313,7 +331,7 @@ async function syncCopies(env: PublishEnv, fetcher: Fetch): Promise<number> {
   // row keeps the cleanup lease (credit_pending = 1) until finishRetire.
   for (const row of retired) {
     const res = await d.prepare(
-      `UPDATE selections SET lost_at = ?, published_at = NULL, credit_pending = 1
+      `UPDATE selections SET lost_at = ?, published_at = NULL, credit_pending = 1, cleanup_at = NULL, cleanup_by = NULL
         WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL AND published_at IS NOT NULL`,
     ).bind(now.toISOString(), row.target, row.photo_id, row.chosen_at).run();
     if (res.meta.changes === 1) await finishRetire(env, d, pictures, row, fetcher, now);

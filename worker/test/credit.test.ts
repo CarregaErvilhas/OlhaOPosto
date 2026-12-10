@@ -345,3 +345,32 @@ test('syncCredits: a failed delete keeps the retirement lease and the next run r
   assert.equal(row<{ c: number }>(db, `SELECT credit_pending AS c FROM selections WHERE target = 'S1'`).c, 0);
   for (const size of ['', '.thumb', '.full']) assert.ok(!w.r2.has(`S1${size}.jpg`), size);
 });
+
+test('syncCredits: a second cleaner cannot delete a retirement the first owns', async () => {
+  const db = setup();
+  const w = world(db);
+  await changeCredit(db, 'ana', 'Ana Carrega', NOW);
+  w.r2.set('S1.jpg', { bytes: new TextEncoder().encode('not a jpeg'), etag: 'bad' });
+  const pictures = w.env.PICTURES as unknown as { delete(keys: string[]): Promise<void> };
+  const del = pictures.delete.bind(pictures);
+  let deletes = 0;
+  let entered!: () => void;
+  const started = new Promise<void>((r) => { entered = r; });
+  let gate!: () => void;
+  const blocked = new Promise<void>((r) => { gate = r; });
+  pictures.delete = async (keys: string[]) => {
+    deletes++;
+    entered();
+    await blocked;
+    return del(keys);
+  };
+  const first = syncCredits(w.env, w.fetcher);
+  await started;
+  // The account change and the cron can overlap: this run reads the same lease
+  // while the first still owns the cleanup.
+  await syncCredits(w.env, w.fetcher);
+  gate();
+  await first;
+  assert.equal(deletes, 1);
+  assert.equal(row<{ c: number }>(db, `SELECT credit_pending AS c FROM selections WHERE target = 'S1'`).c, 0);
+});

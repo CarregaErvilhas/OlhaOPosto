@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { tokenHash } from '../src/auth.ts';
 import worker from '../src/index.ts';
 import { chooseMain } from '../src/publish.ts';
-import { decideTakedown, parseAsked, reconcile, submitTakedown, takedownPage, takedownsHtml, takedownsPage, type PanelItem, type Report, type TakedownEnv } from '../src/takedown.ts';
+import { decideTakedown, hideCopies, parseAsked, RECONCILE_BATCH, reconcile, submitTakedown, takedownPage, takedownsHtml, takedownsPage, type PanelItem, type Report, type TakedownEnv } from '../src/takedown.ts';
 import { d1 } from './d1.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
@@ -443,4 +443,42 @@ test('admin panel page: lists the open reports and reconciles first', async () =
   assert.equal(status(w), 'hidden');
   const html = await res.text();
   assert.ok(html.includes('value="remove"') && html.includes('Privacidade'));
+});
+
+test('hideCopies: a Keep that republishes the photo while its copies go still ends in «Sem foto principal»', async () => {
+  const w = await world();
+  w.db.sql.exec(`UPDATE photos SET status = 'hidden'`);
+  const bucket = w.env.PICTURES as unknown as { delete: (k: string[]) => Promise<void> };
+  const del = bucket.delete.bind(bucket);
+  // The Keep lands between the read of the selections and the R2 delete.
+  bucket.delete = async (keys) => {
+    w.db.sql.exec(`UPDATE selections SET chosen_at = 'y', published_at = 'y'`);
+    await del(keys);
+  };
+  assert.deepEqual(await hideCopies(w.env, PHOTO, w.fetcher, NOW), []);
+  assert.equal(w.r2.size, 0);
+  assert.deepEqual(selections(w), []);
+  assert.deepEqual(lost(w), ['EZC-AMD-00051', 'PTEZCEAMD000511']);
+});
+
+test('reconcile: new auto-hide reports never take every slot from removals still unfinished', async () => {
+  const w = await world({ photo: false });
+  const id = (i: number, p: string) => `${p}${String(i).padStart(7, '0')}-0000-0000-0000-000000000000`;
+  const reports: Report[] = [];
+  for (let i = 0; i < RECONCILE_BATCH + 2; i++) {
+    // Published photos with an open privacy report, and hidden ones whose copies are still out.
+    w.db.sql.exec(`
+      INSERT INTO photos (id, station_id, panoramax_set, panoramax_id, credit, status, created_at) VALUES
+        ('${id(i, 'a')}', 'EZC-AMD-00051', 's', '${id(i, 'c')}', 'Ana', 'published', 'x'),
+        ('${id(i, 'b')}', 'EZC-AMD-00051', 's', '${id(i, 'd')}', 'Ana', 'hidden', 'x');
+      INSERT INTO selections (target, station_id, photo_id, chosen_at, published_at) VALUES
+        ('T${i}', 'EZC-AMD-00051', '${id(i, 'b')}', 'x', 'x');`);
+    reports.push({ picture_id: id(i, 'c'), status: 'open', issue: 'privacy' } as Report);
+  }
+  await reconcile(w.env, w.fetcher, reports, NOW);
+  const hidden = (w.db.sql.prepare(`SELECT COUNT(*) AS n FROM photos WHERE id LIKE 'a%' AND status = 'hidden'`).get() as { n: number }).n;
+  const cleared = (w.db.sql.prepare(`SELECT COUNT(*) AS n FROM selections WHERE lost_at IS NOT NULL`).get() as { n: number }).n;
+  assert.equal(hidden + cleared, RECONCILE_BATCH);
+  assert.ok(cleared >= RECONCILE_BATCH / 2);
+  assert.ok(hidden >= RECONCILE_BATCH / 2);
 });

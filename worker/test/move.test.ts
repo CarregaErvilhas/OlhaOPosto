@@ -234,3 +234,29 @@ test('PATCH /api/v1/photos/{id}: a moderator from the site, with the category in
     globalThis.fetch = real;
   }
 });
+
+test('a stale move that loses to another one, same moderator and instant, never takes the winner\'s main photos', async () => {
+  const w = await world();
+  // The plate move reads the photo; the socket move then runs to the end
+  // just before the plate move's batch, at the same instant and by the same
+  // moderator.
+  const real = w.env.DB as D1Database;
+  let socket: Awaited<ReturnType<typeof movePhoto>> | undefined;
+  const DB = new Proxy(real, {
+    get(target, key) {
+      if (key === 'batch') {
+        return async (stmts: D1PreparedStatement[]) => {
+          socket ??= await movePhoto(w.env, MOD, PHOTO, { category: 'tomada', target: 'PT*EZC*E*AMD*00051*2' }, w.fetcher, NOW);
+          return target.batch(stmts);
+        };
+      }
+      const v = Reflect.get(target, key);
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+  });
+  const plate = await movePhoto({ ...w.env, DB }, MOD, PHOTO, { category: 'chapa' }, w.fetcher, NOW);
+  assert.ok(socket && 'ok' in socket);
+  assert.deepEqual(plate, { error: 'unchanged', status: 409 });
+  // The station keeps the photo as main: the plate move's batch changed nothing.
+  assert.ok(w.live().includes(S));
+});

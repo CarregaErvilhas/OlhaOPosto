@@ -305,3 +305,17 @@ test('syncCredits: a copy that is not a JPEG retires that main photo instead of 
   assert.ok(w.purges.flat().includes('https://pictures.ocarroeletrico.com/S1.thumb.jpg'));
   assert.equal(row<{ n: number }>(db, `SELECT COUNT(*) AS n FROM selections WHERE credit_pending = 1`).n, 0);
 });
+
+test('syncCredits: a retired main photo whose purge fails goes to the purge queue', async () => {
+  const db = setup();
+  const w = world(db, { purge: 500 });
+  await changeCredit(db, 'ana', 'Ana Carrega', NOW);
+  w.r2.set('S1.jpg', { bytes: new TextEncoder().encode('not a jpeg'), etag: 'bad' });
+  await syncCredits(w.env, w.fetcher);
+  const queued = db.sql.prepare(`SELECT url FROM purge_queue ORDER BY url`).all().map((r) => r.url);
+  assert.deepEqual(queued, [
+    'https://pictures.ocarroeletrico.com/S1.full.jpg',
+    'https://pictures.ocarroeletrico.com/S1.jpg',
+    'https://pictures.ocarroeletrico.com/S1.thumb.jpg',
+  ]);
+});

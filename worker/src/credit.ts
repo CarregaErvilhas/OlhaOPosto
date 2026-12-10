@@ -12,7 +12,7 @@
 // batches: right after the change, and again by the cron every 6 hours
 // until none are left. Each step is safe to repeat.
 import { isCleanJpeg, stripMetadata } from '../public/jpeg.js';
-import { CACHE_CONTROL, SIZES, pictureUrls, purgeUrls, withXmp, xmpPacket, type PublishEnv } from './publish.ts';
+import { CACHE_CONTROL, SIZES, pictureUrls, purgeUrls, queuePurge, withXmp, xmpPacket, type PublishEnv } from './publish.ts';
 import { AUTHOR_TAG } from './galleries.ts';
 import { PANORAMAX_URL } from './pages.ts';
 import { nameKey, normalizeName } from './types.ts';
@@ -258,6 +258,7 @@ async function syncCopies(env: PublishEnv, fetcher: Fetch): Promise<number> {
   // Retired: lost (so «Sem foto principal» lists it, and a moderator's next
   // choice writes fresh copies with the current credit), then the copies go.
   // Only the choice that was read: one made since stays, with its keys.
+  const retiredUrls: string[] = [];
   for (const row of retired) {
     const res = await d.prepare(
       `UPDATE selections SET lost_at = ?, published_at = NULL, credit_pending = 0
@@ -266,13 +267,17 @@ async function syncCopies(env: PublishEnv, fetcher: Fetch): Promise<number> {
     if (res.meta.changes !== 1 || !pictures) continue;
     const urls = pictureUrls(row.target);
     await pictures.delete(urls.map((u) => decodeURIComponent(u.slice(u.lastIndexOf('/') + 1)))).catch(() => {});
-    purge.push(...urls);
+    retiredUrls.push(...urls);
   }
+  purge.push(...retiredUrls);
   // Without the purge the edge keeps the old credit for up to 30 days; keep
   // the marks so the next run purges again. With no purge secrets (local
   // runs) there is nothing to wait for.
   const purgeable = Boolean(env.CF_ZONE_ID && env.CF_CACHE_PURGE_TOKEN);
   const purged = await purgeUrls(env, purge, fetcher);
+  // A retired row has no mark left to retry with: its URLs go to the purge
+  // queue, or the edge would keep the old name for up to 30 days.
+  if (!purged && retiredUrls.length) await queuePurge(env, retiredUrls, new Date()).catch(() => {});
   const clear = done.filter((r) => r.status !== 'published' || purged || !purgeable);
   if (clear.length) {
     // Only if the credit is still the one written: a later change marks again.

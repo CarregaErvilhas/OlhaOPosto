@@ -194,7 +194,7 @@ ${reasons('pt')}
 <p>Só vistas gerais de um local ativo: a entrada e a sinalética nunca são principais, e um local desfeito fica com a principal que tinha. A antiga continua publicada; se deve sair, remove-a depois.</p>
 
 <h2 id="sem-principal">Como se escolhe a principal de um alvo sem principal</h2>
-<p>Quando uma foto principal é ocultada ou removida, o link estático passa a 404 e a seguinte <strong>nunca</strong> passa a principal sozinha.</p>
+<p>Quando uma foto principal é ocultada ou removida, o link estático passa a 404 e a seguinte <strong>nunca</strong> passa a principal sozinha. O mesmo acontece, raramente, quando a troca do crédito encontra uma cópia estragada: a principal sai e o alvo aparece nesta lista.</p>
 <ol>
 <li>Abre «Sem foto principal» (também no fim da fila e dos pedidos de remoção).</li>
 <li>Cada posto, tomada ou local mostra as outras fotos publicadas desse alvo. Abre «1024 px» para ver melhor.</li>
@@ -419,7 +419,7 @@ ${reasons('en')}
 <p>Only overviews of an active location: the entrance and the signs are never main, and a dissolved location keeps the main photo it had. The old one stays published; if it should go, remove it afterwards.</p>
 
 <h2 id="no-main">How to choose the main photo of a target without one</h2>
-<p>When a main photo is hidden or removed, the static link answers 404 and the next photo <strong>never</strong> becomes main on its own.</p>
+<p>When a main photo is hidden or removed, the static link answers 404 and the next photo <strong>never</strong> becomes main on its own. The same happens, rarely, when a credit change finds a damaged copy: the main photo goes and the target shows up in this list.</p>
 <ol>
 <li>Open “Without a main photo” (also at the foot of the queue and of the removal requests).</li>
 <li>Each station, socket or location shows the other published photos of that target. Open “1024 px” for a closer look.</li>

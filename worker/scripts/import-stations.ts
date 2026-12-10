@@ -116,7 +116,9 @@ d1(target, (db) => {
   const loc = toLocationRows(feed);
   let locSql: string[] = [];
   if (loc === null) {
-    console.log('locations: no stationAreas/hubs in the feed, or one without finite coordinates or with a non-integer stall count; nothing touched');
+    console.log('locations: no stationAreas/hubs in the feed; nothing touched');
+  } else if (loc === 'invalid') {
+    console.log('::warning::locations: one without finite coordinates or with a non-integer stall count; nothing touched, and the feed is retried next run');
   } else {
     const locCurrent = db.query<CurrentLocation>(`SELECT ${LOCATION_COLUMNS.join(', ')}, status FROM locations`);
     const memCurrent = allStations.filter((s) => s.location_id !== null || s.area_id !== null);
@@ -132,9 +134,10 @@ d1(target, (db) => {
 
   // The stations come first: the merges point at the NAP stations. The
   // generated_at marker goes last, so a failed run is rerun.
+  // Locations refused: everything else is written, but not the marker.
   const marker = toSql(d, feed.generatedAt);
   const statements = [...marker.slice(0, -1), ...constructionSql(cd, feed.generatedAt),
-    ...locSql, marker[marker.length - 1]];
+    ...locSql, ...(loc === 'invalid' ? [] : [marker[marker.length - 1]])];
   if (values['dry-run']) {
     console.log(`dry run: ${statements.length} statements, nothing written`);
     return;

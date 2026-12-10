@@ -388,3 +388,30 @@ test('reject: stopped by a gallery Panoramax cannot read, it still puts back a p
   assert.notEqual(row.panoramax_id, 'fresh');
   assert.ok(w.pano.pictures.has(row.panoramax_id!));
 });
+
+test('staging images: the 2048 px of a photo from before the galleries comes from Panoramax', async () => {
+  const req = new Request('https://olhaoposto.ocarroeletrico.com/x', { headers: { cookie: '__Host-oop_session=t' } });
+  const w = world();
+  w.r2.delete(`${ID}/full.jpg`);
+  const seg = (m: number, p: number[]) => [0xff, m, (p.length + 2) >> 8, (p.length + 2) & 0xff, ...p];
+  const hd = Uint8Array.from([
+    0xff, 0xd8, ...seg(0xe0, [74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]), ...seg(0xdb, new Array(65).fill(1)),
+    ...seg(0xc0, [8, 0, 10, 0, 10, 1, 1, 0x11, 0]), 0xff, 0xda, 0, 8, 1, 1, 0, 0, 0x3f, 0, 0x12, 0x34, 0xff, 0xd9,
+  ]);
+  const env = w.env as unknown as { DB: { prepare(q: string): unknown }; STAGING: Record<string, unknown> };
+  const prepare = env.DB.prepare;
+  env.DB.prepare = (q: string) => q.startsWith('SELECT panoramax_id')
+    ? { bind: () => ({ first: async () => ({ panoramax_id: 'pic-1' }) }) }
+    : prepare(q);
+  const kept: string[] = [];
+  env.STAGING.put = async (k: string) => { kept.push(k); };
+  const asked: string[] = [];
+  const fetcher = async (url: string) => { asked.push(url); return new Response(hd); };
+  const r = await stagingImage(req, w.env, `${ID}/full.jpg`, fetcher);
+  assert.equal(r.status, 200);
+  assert.ok(asked.some((u) => u.endsWith('/api/pictures/pic-1/hd.jpg')), asked.join());
+  assert.deepEqual(kept, [`${ID}/full.jpg`]);
+  // The other sizes have no such fallback.
+  w.r2.delete(`${ID}/main.jpg`);
+  assert.equal((await stagingImage(req, w.env, `${ID}/main.jpg`, fetcher)).status, 404);
+});

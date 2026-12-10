@@ -22,7 +22,7 @@ import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
 import { BRAND, accountPath, esc, layout, stationPath, type Lang } from './pages.ts';
 import type { PhotoEnv } from './photos.ts';
 import {
-  PanoramaxError, deletePicture, deleteSet, leftoversGone, pictureGone, removeFromPanoramax, sendToGallery, stagedKeys, type GalleryPhoto,
+  PanoramaxError, deletePicture, deleteSet, fullBytes, leftoversGone, pictureGone, removeFromPanoramax, sendToGallery, stagedKeys, type GalleryPhoto,
 } from './galleries.ts';
 import { FAR_M } from './types.ts';
 import { publishMain } from './publish.ts';
@@ -591,21 +591,23 @@ const count = (v: string | null) => (/^\d{1,2}$/.test(v ?? '') ? Number(v) : 0);
 
 // GET /admin/staging/{photo id}/{main|thumb|full}.jpg, moderators only: the
 // queue must show every size that gets published.
-export async function stagingImage(request: Request, env: PhotoEnv, rest: string): Promise<Response> {
+export async function stagingImage(request: Request, env: PhotoEnv, rest: string, fetcher: Fetch = fetch): Promise<Response> {
   const m = rest.match(/^([0-9a-f-]{36})\/(main|thumb|full)\.jpg$/);
   if (!m) return noStore('not found', 404);
   if (!(await moderator(request, env))) return noStore('forbidden', 403);
   if (!env.STAGING) return noStore('not found', 404);
+  const headers = { 'content-type': 'image/jpeg', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' };
   const obj = await staging(env).get(`${m[1]}/${m[2]}.jpg`);
-  if (!obj) return noStore('not found', 404);
-  return new Response(obj.body, {
-    headers: {
-      'content-type': 'image/jpeg',
-      'cache-control': 'private, no-store',
-      'x-content-type-options': 'nosniff',
-      etag: obj.httpEtag,
-    },
-  });
+  if (obj) return new Response(obj.body, { headers: { ...headers, etag: obj.httpEtag } });
+  // A photo sent before the galleries has no 2048 px copy here: it went to
+  // Panoramax on upload, and fullBytes fetches it from there (and keeps it).
+  if (m[2] !== 'full') return noStore('not found', 404);
+  const row = await (env.DB as unknown as { prepare(q: string): { bind(...v: unknown[]): { first<T>(): Promise<T | null> } } })
+    .prepare('SELECT panoramax_id FROM photos WHERE id = ?').bind(m[1]).first<{ panoramax_id: string | null }>();
+  const bytes = row?.panoramax_id
+    ? await fullBytes(env, fetcher, { id: m[1], panoramax_id: row.panoramax_id }).catch(() => null)
+    : null;
+  return bytes ? new Response(bytes, { headers }) : noStore('not found', 404);
 }
 
 export async function decide(request: Request, env: PhotoEnv, fetcher: Fetch = fetch, now = new Date()): Promise<Response> {

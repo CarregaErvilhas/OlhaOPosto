@@ -205,16 +205,68 @@ interface PendingCopy {
 
 class NotJpeg extends Error {}
 
+interface Retired {
+  target: string;
+  photo_id: string;
+  chosen_at: string;
+}
+
+// Finishes a retirement: deletes the copies, persists the purge, then gives
+// the target back. Until it runs the row keeps credit_pending = 1, which
+// claimTarget reads as a lease: no successor writes those keys while they are
+// being deleted. A failed delete or queue keeps the lease, and the next run
+// retries (both steps are safe to repeat).
+async function finishRetire(
+  env: PublishEnv, d: CreditDb, pictures: PicturesBucket | undefined,
+  row: Retired, fetcher: Fetch, now: Date,
+): Promise<void> {
+  const release = () => d.prepare(
+    `UPDATE selections SET credit_pending = 0
+      WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NOT NULL AND credit_pending = 1`,
+  ).bind(row.target, row.photo_id, row.chosen_at).run();
+  if (!pictures) {
+    // No bucket to clean: nothing to delete or purge.
+    await release();
+    return;
+  }
+  const urls = pictureUrls(row.target);
+  try {
+    await pictures.delete(urls.map((u) => decodeURIComponent(u.slice(u.lastIndexOf('/') + 1))));
+  } catch (err) {
+    console.error(`credit sync: deleting the copies of ${row.target} failed, retrying: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  // The purge is external and can fail: its work must be durable before the
+  // lease goes, or a lost selection would never be retried.
+  if (!(await purgeUrls(env, urls, fetcher))) {
+    try {
+      await queuePurge(env, urls, now);
+    } catch (err) {
+      console.error(`credit sync: queueing the purge of ${row.target} failed, retrying: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+  }
+  await release();
+}
+
 // Rewrites the XMP of the copies whose credit changed, and purges them.
 async function syncCopies(env: PublishEnv, fetcher: Fetch): Promise<number> {
   const d = db(env);
+  const pictures = env.PICTURES as PicturesBucket | undefined;
+  const now = new Date();
+  // Retirements left unfinished by an earlier run (or a lease still held by
+  // this one): the deletion and its purge come before the target is free.
+  const { results: leases } = await d.prepare(
+    `SELECT target, photo_id, chosen_at FROM selections
+      WHERE credit_pending = 1 AND lost_at IS NOT NULL ORDER BY lost_at LIMIT ?`,
+  ).bind(COPY_BATCH).all<Retired>();
+  for (const row of leases) await finishRetire(env, d, pictures, row, fetcher, now);
   const { results } = await d.prepare(
     `SELECT s.target, s.photo_id, s.chosen_at, p.station_id, p.credit, p.status
      FROM selections s JOIN photos p ON p.id = s.photo_id
      WHERE s.credit_pending = 1 AND s.lost_at IS NULL AND s.published_at IS NOT NULL ORDER BY s.chosen_at LIMIT ?`,
   ).bind(COPY_BATCH).all<PendingCopy>();
   if (!results.length) return 0;
-  const pictures = env.PICTURES as PicturesBucket | undefined;
   const done: PendingCopy[] = [];
   const retired: PendingCopy[] = [];
   const purge: string[] = [];
@@ -257,27 +309,20 @@ async function syncCopies(env: PublishEnv, fetcher: Fetch): Promise<number> {
   }
   // Retired: lost (so «Sem foto principal» lists it, and a moderator's next
   // choice writes fresh copies with the current credit), then the copies go.
-  // Only the choice that was read: one made since stays, with its keys.
-  const retiredUrls: string[] = [];
+  // Only the choice that was read: one made since stays, with its keys. The
+  // row keeps the cleanup lease (credit_pending = 1) until finishRetire.
   for (const row of retired) {
     const res = await d.prepare(
-      `UPDATE selections SET lost_at = ?, published_at = NULL, credit_pending = 0
-        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL`,
-    ).bind(new Date().toISOString(), row.target, row.photo_id, row.chosen_at).run();
-    if (res.meta.changes !== 1 || !pictures) continue;
-    const urls = pictureUrls(row.target);
-    await pictures.delete(urls.map((u) => decodeURIComponent(u.slice(u.lastIndexOf('/') + 1)))).catch(() => {});
-    purge.push(...urls);
-    retiredUrls.push(...urls);
+      `UPDATE selections SET lost_at = ?, published_at = NULL, credit_pending = 1
+        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL AND published_at IS NOT NULL`,
+    ).bind(now.toISOString(), row.target, row.photo_id, row.chosen_at).run();
+    if (res.meta.changes === 1) await finishRetire(env, d, pictures, row, fetcher, now);
   }
   // Without the purge the edge keeps the old credit for up to 30 days; keep
   // the marks so the next run purges again. With no purge secrets (local
   // runs) there is nothing to wait for.
   const purgeable = Boolean(env.CF_ZONE_ID && env.CF_CACHE_PURGE_TOKEN);
   const purged = await purgeUrls(env, purge, fetcher);
-  // A retired row has no mark left to retry with: its URLs go to the purge
-  // queue, or the edge would keep the old name for up to 30 days.
-  if (!purged && retiredUrls.length) await queuePurge(env, retiredUrls, new Date()).catch(() => {});
   const clear = done.filter((r) => r.status !== 'published' || purged || !purgeable);
   if (clear.length) {
     // Only if the credit is still the one written: a later change marks again.

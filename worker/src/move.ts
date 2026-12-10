@@ -59,7 +59,7 @@ export const MOVE_TAG_BATCH = 5;
 
 export type MoveError =
   | 'not_found' | 'forbidden' | 'bad_category' | 'bad_target' | 'ambiguous_target'
-  | 'other_place' | 'unchanged' | 'unavailable' | 'bad_part';
+  | 'other_place' | 'unchanged' | 'stale' | 'unavailable' | 'bad_part';
 export type MoveResult =
   | {
     ok: true; category: Category; station: string; socket: string | null; location: string | null; part: Part | null;
@@ -205,7 +205,17 @@ export async function movePhoto(
   } catch {
     return fail('unavailable', 503);
   }
-  if (moved !== 1) return fail('unchanged', 409);
+  if (moved !== 1) {
+    // Another move may have taken the row since it was read. Only a repeat
+    // whose requested placement is already there is `unchanged`; a loser is
+    // a conflict, not a success.
+    const cur = await db(env).prepare(
+      `SELECT station_id, evse_compact, kind, location_id, part FROM photos WHERE id = ?`,
+    ).bind(id).first<Pick<PhotoRow, 'station_id' | 'evse_compact' | 'kind' | 'location_id' | 'part'>>();
+    const same = cur && cur.station_id === to.station_id && cur.evse_compact === to.evse_compact
+      && (cur.kind ?? 'photo') === to.kind && cur.location_id === to.location_id && cur.part === to.part;
+    return fail(same ? 'unchanged' : 'stale', 409);
+  }
   // Then the copies. If R2 fails, the target is already in «Sem foto
   // principal» while its old copies still show this (real) photo, until a
   // moderator chooses the next main photo, which writes over the same keys.

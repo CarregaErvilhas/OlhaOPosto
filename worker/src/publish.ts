@@ -134,7 +134,9 @@ interface Claim {
 export const CLAIM_TTL_MS = 5 * 60_000;
 
 // Claims one target with no live main photo: a new row, else (compare-and-set,
-// so two callers cannot both win) a lost row or an abandoned claim.
+// so two callers cannot both win) a lost row or an abandoned claim. A lost row
+// with credit_pending = 1 is still being cleaned up (src/credit.ts): its
+// copies are being deleted, so a successor must wait for the lease to go.
 //
 // `takesOverSocketMain`: the photo is of the station itself, and a socket
 // photo may be standing in for it. That stand-in gives way (issue #191): the
@@ -150,7 +152,8 @@ async function claimTarget(
   const abandoned = new Date(Date.parse(now) - CLAIM_TTL_MS).toISOString();
   const prior = await db(env).prepare(
     `SELECT photo_id, chosen_by, chosen_at, lost_at, published_at, credit_pending FROM selections
-      WHERE target = ? AND published_at IS NULL AND (lost_at IS NOT NULL OR chosen_at < ?)`,
+      WHERE target = ? AND published_at IS NULL
+        AND ((lost_at IS NOT NULL AND credit_pending = 0) OR (lost_at IS NULL AND chosen_at < ?))`,
   ).bind(target, abandoned).first<NonNullable<Claim['prior']>>();
   if (prior) {
     const u = await db(env).prepare(

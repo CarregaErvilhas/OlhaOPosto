@@ -230,7 +230,7 @@ export function openApiSpec() {
             } }, 'Moved.'),
             400: err('`bad_body`, `bad_category`, `bad_target`, `bad_part` or `other_place`.'),
             404: err('`not_found`.'),
-            409: err('`unchanged`, or `ambiguous_target` with `candidates` (station ids) when the NAP repeats the socket code.'),
+            409: err('`unchanged` (the placement asked for is already there), `stale` (another move changed it first), or `ambiguous_target` with `candidates` (station ids) when the NAP repeats the socket code.'),
             503: err('`unavailable`: the database refused the change (its daily limit). Nothing changed; repeat later.'),
             ...FORBIDDEN_TOKEN,
           },

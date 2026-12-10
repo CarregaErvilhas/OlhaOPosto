@@ -401,6 +401,9 @@ export async function movePhoto(
       : { category: 'tomada', target: to };
   const r = await movePhotoCore(env, user, id, input, fetcher, now);
   if ('ok' in r) return r.tagsPending ? 'moved_tags' : 'moved';
+  // A move that lost to another one is a failure: the photo is not where the
+  // moderator asked. `unchanged` is only a repeat of the same placement.
+  if (r.error === 'stale') return 'move';
   if (r.error === 'unchanged') {
     // A repeat of a move whose Panoramax tags are still waiting for the cron.
     const pending = await D.prepare('SELECT 1 AS x FROM photo_moves WHERE photo_id = ? AND tags_synced_at IS NULL LIMIT 1').bind(id).first();

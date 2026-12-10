@@ -256,7 +256,7 @@ test('a stale move that loses to another one, same moderator and instant, never 
   });
   const plate = await movePhoto({ ...w.env, DB }, MOD, PHOTO, { category: 'chapa' }, w.fetcher, NOW);
   assert.ok(socket && 'ok' in socket);
-  assert.deepEqual(plate, { error: 'unchanged', status: 409 });
+  assert.deepEqual(plate, { error: 'stale', status: 409 });
   // The station keeps the photo as main: the plate move's batch changed nothing.
   assert.ok(w.live().includes(S));
 });

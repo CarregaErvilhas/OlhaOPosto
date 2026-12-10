@@ -444,13 +444,20 @@ const hides = (r: Report) =>
 // stay hidden or removed with a live selection are found again by the query
 // below, and the open reports are read again.
 export const RECONCILE_BATCH = 10;
+// Candidates read per run, and the run they start from rotates with the
+// 6-hour slot: ten photos that keep failing can't hold back the eleventh.
+const RECONCILE_POOL = RECONCILE_BATCH * 5;
+const SLOT_MS = 6 * 3_600_000;
+const rotate = <T>(xs: T[], now: Date) => {
+  const start = xs.length ? Math.floor(now.getTime() / SLOT_MS) % xs.length : 0;
+  return [...xs.slice(start), ...xs.slice(0, start)];
+};
 
-export async function reconcile(env: TakedownEnv, fetcher: Fetch, reports?: Report[] | null): Promise<void> {
+export async function reconcile(env: TakedownEnv, fetcher: Fetch, reports?: Report[] | null, now = new Date()): Promise<void> {
   const list = reports === undefined ? await openReports(env, fetcher) : reports;
   const ids = new Set<string>();
-  for (const r of list ?? []) {
+  for (const r of rotate((list ?? []).filter(hides), now)) {
     if (ids.size >= RECONCILE_BATCH) break;
-    if (!hides(r)) continue;
     const row = await db(env).prepare(
       `SELECT id FROM photos WHERE panoramax_id = ? AND panoramax_id IS NOT NULL AND status = 'published'`,
     ).bind(r.picture_id!.toLowerCase()).first<{ id: string }>();
@@ -459,9 +466,9 @@ export async function reconcile(env: TakedownEnv, fetcher: Fetch, reports?: Repo
   const { results } = await db(env).prepare(
     `SELECT DISTINCT p.id FROM photos p CROSS JOIN selections s ON s.photo_id = p.id
       WHERE p.status IN ('hidden', 'removed') AND s.lost_at IS NULL
-      LIMIT ?`,
-  ).bind(RECONCILE_BATCH).all<{ id: string }>();
-  for (const r of results) if (ids.size < RECONCILE_BATCH) ids.add(r.id);
+      ORDER BY p.id LIMIT ?`,
+  ).bind(RECONCILE_POOL).all<{ id: string }>();
+  for (const r of rotate(results, now)) if (ids.size < RECONCILE_BATCH) ids.add(r.id);
   for (const id of ids) await hideCopies(env, id, fetcher).catch(() => {});
 }
 

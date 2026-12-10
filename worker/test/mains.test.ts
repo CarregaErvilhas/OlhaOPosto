@@ -5,7 +5,7 @@ import { tokenHash } from '../src/auth.ts';
 import worker from '../src/index.ts';
 import { fillMissing, lostPage, lostTargets, missingTargets, promoteMain } from '../src/mains.ts';
 import { queuePage } from '../src/moderation.ts';
-import { publishMain, type PublishEnv } from '../src/publish.ts';
+import { chooseMain, publishMain, type PublishEnv } from '../src/publish.ts';
 import { d1 } from './d1.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
@@ -409,4 +409,29 @@ test('publishMain: a stalled claim that fails never removes the later claim of t
   await assert.rejects(publishMain(w.env, SOCK, 'mod', fetcher, NOW));
   const r = row(w, 'PTEZCEAMD000511');
   assert.deepEqual([r.photo_id, r.published_at], [SOCK, later]);
+});
+
+test('chooseMain: a choice that lands during the repair gets its keys rewritten too', async () => {
+  const w = await world();
+  const SOCK2 = '00000000-0000-0000-0000-000000000005';
+  w.db.sql.exec(`INSERT INTO photos (id, station_id, evse_compact, panoramax_set, panoramax_id, credit, uploader_id, status, approved_at, created_at)
+    VALUES ('${SOCK2}', 'EZC-AMD-00051', 'PTEZCEAMD000511', 's5', 'pic-5', 'Eva', 'ana', 'published', '2026-05-01', '2026-05-01')`);
+  const staging = (w.env as unknown as { STAGING: { get(k: string): Promise<unknown> } }).STAGING;
+  const get = staging.get.bind(staging);
+  staging.get = async (k: string) => get(k.replace(SOCK2, SOCK));   // same bytes, its own XMP
+  const last = new Map<string, string>();
+  let puts = 0;
+  const setRow = (id: string, at: string) =>
+    w.db.sql.exec(`UPDATE selections SET photo_id = '${id}', chosen_at = '${at}', lost_at = NULL WHERE target = 'PTEZCEAMD000511'`);
+  (w.env as unknown as { PICTURES: { put(k: string, v: Uint8Array): Promise<void> } }).PICTURES.put = async (k, v) => {
+    const text = new TextDecoder('latin1').decode(v);
+    last.set(k, text.includes(SOCK2) ? SOCK2 : text.includes(SOCK) ? SOCK : '?');
+    puts++;
+    if (puts === 1) setRow(SOCK, 'a');       // another moderator wins while we write
+    if (puts === 4) setRow(SOCK2, 'b');      // and a third choice lands during the repair
+  };
+  const r = await chooseMain(w.env, 'PTEZCEAMD000511', SOCK2, 'mod', w.fetcher, NOW);
+  assert.equal(r.stale, true);
+  assert.equal(row(w, 'PTEZCEAMD000511').photo_id, SOCK2);
+  assert.deepEqual([...new Set(last.values())], [SOCK2], [...last].join());
 });

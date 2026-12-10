@@ -343,12 +343,8 @@ export async function chooseMain(
     if (upsert.meta.changes === 0) {
       // Another choice landed between our read and our row, and its keys may
       // since have been overwritten by ours: write the winner's photo again,
-      // once, so the static link and the row agree.
-      const won = await db(env).prepare(`SELECT photo_id FROM selections WHERE target = ?`)
-        .bind(target).first<{ photo_id: string }>();
-      if (won && won.photo_id !== photoId && !opts.repair) {
-        await chooseMain(env, target, won.photo_id, userId, fetcher, now, { repair: true }).catch(() => none);
-      }
+      // so the static link and the row agree.
+      await repairWinner(env, target, photoId, userId, fetcher, now);
       return { ...none, stale: true };
     }
 
@@ -369,10 +365,31 @@ export async function chooseMain(
     }
     return cacheError === null ? { targets, cachePending: false } : { targets, cachePending: true, cacheError };
   } catch (err) {
-    await pictures.delete(written).catch(() => {});
+    // A repair writes the live winner's own photo: what it wrote stays, a
+    // delete would leave the selection without its static link.
+    if (!opts.repair) await pictures.delete(written).catch(() => {});
     if (reserved) await releaseClaim(env, reserved, photoId);
     throw err;
   }
+}
+
+// Writes the keys of whatever photo the row names, then reads the row again:
+// a choice that landed while the keys were being written (its own keys may be
+// under ours now) gets its keys written too. A few rounds at most.
+const REPAIR_ROUNDS = 3;
+async function repairWinner(
+  env: PublishEnv, target: string, loser: string, userId: string, fetcher: Fetch, now: Date,
+): Promise<void> {
+  let written: string | null = null;
+  for (let i = 0; i < REPAIR_ROUNDS; i++) {
+    const won = await db(env).prepare(`SELECT photo_id FROM selections WHERE target = ?`)
+      .bind(target).first<{ photo_id: string }>();
+    if (!won || won.photo_id === written || (written === null && won.photo_id === loser)) return;
+    await chooseMain(env, target, won.photo_id, userId, fetcher, now, { repair: true })
+      .catch((err) => console.warn(`chooseMain: repair of ${target} with ${won.photo_id} failed:`, String(err)));
+    written = won.photo_id;
+  }
+  console.warn(`chooseMain: ${target} still changing after ${REPAIR_ROUNDS} repairs`);
 }
 
 // The three public URLs of a target on pictures.*.

@@ -416,7 +416,7 @@ function form(lang: Lang, here: string, sending: boolean, sitekey?: string, stat
 <noscript><p class="notice">${t.noScript}</p></noscript>
 <script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, effects, connectors: CONNECTORS[lang], stepStation: t.stepStation, stationsLegend: t.stationsLegend, ...t.js })}</script>
 <div id="upload-failed" class="notice" role="alert" hidden><p>${t.loadFailed}</p><p><a class="button" href="${esc(here)}">${t.retry}</a></p></div>
-<script src="/upload-guard.js"></script>
+<script src="/upload-guard.js" async></script>
 <form id="upload" class="upload" hidden>
 <section class="card" aria-labelledby="h-photo">
   <h2 id="h-photo">${t.stepPhoto}</h2>

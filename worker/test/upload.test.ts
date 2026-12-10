@@ -24,7 +24,7 @@ test('uploadPage: signed in gets the form, the script and an escaped name', () =
   assert.ok(out.includes('<script type="module" src="/upload.js"></script>'));
   assert.ok(out.includes('<form id="upload" class="upload" hidden>'));
   // If upload.js never runs, upload-guard.js shows this.
-  assert.ok(out.includes('<script src="/upload-guard.js"></script>'));
+  assert.ok(out.includes('<script src="/upload-guard.js" async></script>'));
   assert.match(out, /id="upload-failed"[^>]*hidden>[\s\S]*?Tentar de novo/);
   assert.ok(out.includes('&lt;b&gt;x&lt;/b&gt;'));
   assert.ok(!out.includes('<b>x</b>'));

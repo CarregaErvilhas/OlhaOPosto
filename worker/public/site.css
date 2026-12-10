@@ -211,11 +211,13 @@ code, .mono { font-family: var(--mono); font-size: 0.8125rem; }
 }
 .header-link:hover { background: var(--chip); color: var(--text); }
 .nav-sep { width: 1px; height: 20px; margin: 0 2px; background: var(--line); }
-.lang-switch {
-  display: inline-flex; align-items: center; min-height: 36px; padding: 0 10px; border-radius: 8px;
-  border: 1px solid var(--line-strong); font-size: 0.8125rem; font-weight: 600; text-decoration: none; color: var(--text-2);
+.lang-switch { display: inline-flex; gap: 2px; padding: 1px; border-radius: 8px; border: 1px solid var(--line-strong); }
+.lang-switch a {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 34px; min-width: 34px; border-radius: 6px;
+  font-size: 0.8125rem; font-weight: 600; text-decoration: none; color: var(--text-2);
 }
-.lang-switch:hover { background: var(--chip); color: var(--text); border-color: var(--control); }
+.lang-switch a:hover { background: var(--chip); color: var(--text); }
+.lang-switch a[aria-current] { background: var(--chip); color: var(--text); text-decoration: underline; text-underline-offset: 0.25em; }
 /* The alert bell (src/alerts.ts): shown by alerts.js only when there is news. */
 .alerts-bell[hidden], .theme-btn[hidden] { display: none; }
 .alerts-bell:not([hidden]) {
@@ -257,10 +259,15 @@ main { flex: 1 0 auto; padding: 24px 0 64px; }
 .footer-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
 .footer-nav a, .site-footer .linkbtn { display: inline-flex; align-items: center; min-height: 24px; }
 @media (pointer: coarse) {
-  .header-cta, .header-link, .lang-switch { min-height: 44px; min-width: 44px; justify-content: center; }
+  .header-cta, .header-link, .lang-switch a { min-height: 44px; min-width: 44px; justify-content: center; }
   .theme-btn:not([hidden]), .alerts-bell:not([hidden]) { width: 44px; height: 44px; }
   .footer-nav a, .site-footer .linkbtn { min-height: 44px; }
   .link-button { min-height: 44px; display: inline-flex; align-items: center; }
+}
+/* Stand-alone links that are easy to miss with a finger; set after their own
+   display rules below, hence the extra class. */
+@media (pointer: coarse) {
+  .socket a.send-socket, .result a.result-send { display: inline-flex; align-items: center; min-height: 44px; }
 }
 
 /* «Voltar ao topo» (theme.js adds .show after a screenful of scroll). */
@@ -378,6 +385,8 @@ a.button { display: inline-flex; align-items: center; text-decoration: none; }
 .results { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .result { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .result a { font-weight: 500; overflow-wrap: anywhere; }
+.result .result-link { display: block; }
+.result-name { display: block; font-weight: 400; color: var(--text); }
 .result .meta { font-size: 0.8125rem; color: var(--muted); }
 .result-location .chip { display: inline-block; margin-right: 6px; padding: 2px 8px; font-size: 0.75rem; }
 
@@ -545,6 +554,7 @@ label[for="photo"], .station-search label, .place-search label { font-weight: 60
 .takedown textarea { resize: vertical; }
 .takedown .hint { margin-top: -8px; }
 .takedown button[type="submit"] { width: 100%; }
+#h-category { scroll-margin-top: 5rem; }
 .result-photo { margin-top: 16px; }
 .result-photo img { display: block; max-width: 100%; height: auto; border-radius: 8px; }
 .result-photo .plain-list { margin-top: 8px; font-size: 0.875rem; }

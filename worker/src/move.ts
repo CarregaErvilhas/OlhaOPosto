@@ -174,32 +174,50 @@ export async function movePhoto(
   // 2. D1 first, in one transaction: the row, the lost selections and the
   // move. When D1 refuses (the daily write limit of the Free plan) nothing
   // has changed anywhere yet.
+  // The row moves only from where it was read, and the history row only with
+  // it (changes() of the UPDATE just before): two moves sent together, or one
+  // sent twice, leave one move and one history entry; the other is told
+  // `unchanged`.
+  let moved: number;
   try {
-    await db(env).batch([
-      db(env).prepare('UPDATE photos SET station_id = ?, evse_compact = ?, kind = ?, location_id = ?, part = ? WHERE id = ?')
-        .bind(to.station_id, to.evse_compact, to.kind, to.location_id, to.part, id),
-      ...lost.map((t) => db(env).prepare(
-        'UPDATE selections SET lost_at = ?, published_at = NULL WHERE target = ? AND photo_id = ? AND lost_at IS NULL',
-      ).bind(nowIso, t, id)),
+    const res = await db(env).batch([
+      db(env).prepare(
+        `UPDATE photos SET station_id = ?, evse_compact = ?, kind = ?, location_id = ?, part = ?
+          WHERE id = ? AND station_id IS ? AND evse_compact IS ? AND kind IS ? AND location_id IS ? AND part IS ?`,
+      ).bind(to.station_id, to.evse_compact, to.kind, to.location_id, to.part,
+        id, photo.station_id, photo.evse_compact, photo.kind, photo.location_id, photo.part),
       db(env).prepare(
         `INSERT INTO photo_moves (photo_id, from_category, from_station, from_socket, from_location,
                                   to_category, to_station, to_socket, to_location, moved_by, moved_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1`,
       ).bind(id, fromCategory, photo.station_id, photo.evse_compact, photo.location_id,
         category, to.station_id, to.evse_compact, to.location_id, user.id, nowIso),
+      ...lost.map((t) => db(env).prepare(
+        `UPDATE selections SET lost_at = ?, published_at = NULL WHERE target = ? AND photo_id = ? AND lost_at IS NULL
+           AND EXISTS (SELECT 1 FROM photo_moves WHERE photo_id = ? AND moved_at = ? AND moved_by = ?)`,
+      ).bind(nowIso, t, id, id, nowIso, user.id)),
     ]);
+    moved = (res as { meta?: { changes?: number } }[])[0]?.meta?.changes ?? 0;
   } catch {
     return fail('unavailable', 503);
   }
+  if (moved !== 1) return fail('unchanged', 409);
   // Then the copies. If R2 fails, the target is already in «Sem foto
   // principal» while its old copies still show this (real) photo, until a
   // moderator chooses the next main photo, which writes over the same keys.
+  // The rows are already marked lost, so no cron comes back for these keys:
+  // a passing R2 error gets a second try before the copies are left behind.
   let storageError = false;
   if (lost.length && env.PICTURES) {
-    try {
-      await (env.PICTURES as Buckets).delete(urls.map((u) => decodeURIComponent(u.slice(u.lastIndexOf('/') + 1))));
-    } catch {
-      storageError = true;
+    const keys = urls.map((u) => decodeURIComponent(u.slice(u.lastIndexOf('/') + 1)));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await (env.PICTURES as Buckets).delete(keys);
+        storageError = false;
+        break;
+      } catch {
+        storageError = true;
+      }
     }
   }
   // The edge keeps a 200 for 30 days: a purge that fails goes to the queue.

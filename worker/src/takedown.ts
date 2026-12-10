@@ -349,8 +349,8 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
     if (!r || (!r.ok && r.status !== 404)) failed.push('panoramax');
   }
 
-  const { results } = await db(env).prepare(`SELECT target FROM selections WHERE photo_id = ? AND lost_at IS NULL`)
-    .bind(photoId).all<{ target: string }>();
+  const { results } = await db(env).prepare(`SELECT target, chosen_at FROM selections WHERE photo_id = ? AND lost_at IS NULL`)
+    .bind(photoId).all<{ target: string; chosen_at: string }>();
   const purge: string[] = [];
   try {
     for (const { target } of results) {
@@ -380,8 +380,14 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
   );
   if (!(await purgeUrls(env, purge, fetcher))) failed.push('purge');
   else if (!failed.includes('pictures') && !failed.includes('panoramax') && results.length) {
-    await db(env).prepare(`UPDATE selections SET lost_at = ?, published_at = NULL WHERE photo_id = ? AND lost_at IS NULL`)
-      .bind(now.toISOString(), photoId).run();
+    // Only the rows whose copies were just deleted, as they were read: a main
+    // photo chosen for one of these targets in the meantime (src/publish.ts
+    // chooseMain) wrote fresh copies and a new chosen_at, and stays published.
+    const D = env.DB as D1Database;
+    await D.batch(results.map(({ target, chosen_at }) => D.prepare(
+      `UPDATE selections SET lost_at = ?, published_at = NULL
+        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL`,
+    ).bind(now.toISOString(), target, photoId, chosen_at)));
   }
   return failed;
 }
@@ -431,10 +437,18 @@ const hides = (r: Report) =>
 
 // Keeps our copies in step with Panoramax: hides every photo with an open
 // auto-hide report, and retries hides that left static links behind.
+// At most this many photos hidden per run: each hideCopies is a Panoramax
+// PATCH, an R2 delete and a purge, out of the invocation's 50 subrequests that
+// the later cron tasks share. The rest wait for the next run: the photos that
+// stay hidden or removed with a live selection are found again by the query
+// below, and the open reports are read again.
+export const RECONCILE_BATCH = 5;
+
 export async function reconcile(env: TakedownEnv, fetcher: Fetch, reports?: Report[] | null): Promise<void> {
   const list = reports === undefined ? await openReports(env, fetcher) : reports;
   const ids = new Set<string>();
   for (const r of list ?? []) {
+    if (ids.size >= RECONCILE_BATCH) break;
     if (!hides(r)) continue;
     const row = await db(env).prepare(
       `SELECT id FROM photos WHERE panoramax_id = ? AND panoramax_id IS NOT NULL AND status = 'published'`,
@@ -443,9 +457,10 @@ export async function reconcile(env: TakedownEnv, fetcher: Fetch, reports?: Repo
   }
   const { results } = await db(env).prepare(
     `SELECT DISTINCT p.id FROM photos p CROSS JOIN selections s ON s.photo_id = p.id
-      WHERE p.status IN ('hidden', 'removed') AND s.lost_at IS NULL`,
-  ).all<{ id: string }>();
-  for (const r of results) ids.add(r.id);
+      WHERE p.status IN ('hidden', 'removed') AND s.lost_at IS NULL
+      LIMIT ?`,
+  ).bind(RECONCILE_BATCH).all<{ id: string }>();
+  for (const r of results) if (ids.size < RECONCILE_BATCH) ids.add(r.id);
   for (const id of ids) await hideCopies(env, id, fetcher).catch(() => {});
 }
 

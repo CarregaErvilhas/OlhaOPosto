@@ -226,9 +226,12 @@ async function syncCopies(env: PublishEnv, fetcher: Fetch): Promise<number> {
       for (const size of SIZES) {
         const key = `${row.target}${size.suffix}.jpg`;
         const obj = await pictures.get(key);
-        if (!obj) continue;
+        if (!obj) continue;   // nothing published under that size: nothing to credit
         const clean = stripMetadata(new Uint8Array(await obj.arrayBuffer()));
-        if (!clean || !isCleanJpeg(clean)) throw new Error(`${key} not a jpeg`);
+        // A copy that is not a clean JPEG never will be on a retry: left
+        // marked, it would stay at the head of this queue (oldest chosen_at
+        // first) and block every later credit. Logged and passed over.
+        if (!clean || !isCleanJpeg(clean)) { console.error(`credit sync: ${key} not a jpeg, skipped`); continue; }
         // Only over the bytes just read: if a new main photo landed in the
         // meantime (src/publish.ts chooseMain), it already has the credit.
         await pictures.put(key, withXmp(clean, packet), {

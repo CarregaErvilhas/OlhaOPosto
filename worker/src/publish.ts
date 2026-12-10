@@ -268,7 +268,7 @@ export interface Chosen {
 // approval, so two moderators cannot both fill it; the other gets `stale`.
 export async function chooseMain(
   env: PublishEnv, target: string, photoId: string, userId: string,
-  fetcher: Fetch = fetch, now = new Date(), opts: { reserve?: boolean } = {},
+  fetcher: Fetch = fetch, now = new Date(), opts: { reserve?: boolean; repair?: boolean } = {},
 ): Promise<Chosen> {
   const none: Chosen = { targets: [], cachePending: false };
   if (!env.PICTURES || !env.STAGING || !STATION_ID.test(target)) return none;
@@ -295,8 +295,8 @@ export async function chooseMain(
   if (opts.reserve && !reserved) return { ...none, stale: true };
 
   const old = await db(env).prepare(
-    `SELECT photo_id, published_at FROM selections WHERE target = ?`,
-  ).bind(target).first<{ photo_id: string; published_at: string | null }>();
+    `SELECT photo_id, published_at, chosen_at FROM selections WHERE target = ?`,
+  ).bind(target).first<{ photo_id: string; published_at: string | null; chosen_at: string }>();
 
   const targets = [target];
   const pictures = env.PICTURES as PublicBucket;
@@ -328,12 +328,29 @@ export async function chooseMain(
       }
     }
     const nowIso = now.toISOString();
-    await db(env).prepare(
+    // Without a claim (a moderator replacing a live main photo), the row is
+    // only written over the one read above: two moderators promoting two
+    // photos of one target at once both write the keys, and only one row may
+    // win. The claimed path already holds the row.
+    // repair: only the keys are written again; the row is the winner's own.
+    const upsert = opts.repair ? { meta: { changes: 1 } } : await db(env).prepare(
       `INSERT INTO selections (target, station_id, photo_id, chosen_by, chosen_at, published_at)
        VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(target) DO UPDATE SET photo_id=excluded.photo_id, chosen_by=excluded.chosen_by, chosen_at=excluded.chosen_at, published_at=excluded.published_at,
-         credit_pending=0, lost_at=NULL`,
-    ).bind(target, stationId, photoId, userId, nowIso, nowIso).run();
+         credit_pending=0, lost_at=NULL
+       WHERE ?7 OR selections.chosen_at IS ?8`,
+    ).bind(target, stationId, photoId, userId, nowIso, nowIso, reserved ? 1 : 0, old?.chosen_at ?? null).run();
+    if (upsert.meta.changes === 0) {
+      // Another choice landed between our read and our row, and its keys may
+      // since have been overwritten by ours: write the winner's photo again,
+      // once, so the static link and the row agree.
+      const won = await db(env).prepare(`SELECT photo_id FROM selections WHERE target = ?`)
+        .bind(target).first<{ photo_id: string }>();
+      if (won && won.photo_id !== photoId && !opts.repair) {
+        await chooseMain(env, target, won.photo_id, userId, fetcher, now, { repair: true }).catch(() => none);
+      }
+      return { ...none, stale: true };
+    }
 
     // Purge the cache for the three keys. Without it the edge keeps the old
     // photo for up to 30 days, under the new credit: a failure is queued for
@@ -409,7 +426,11 @@ export const PURGE_BATCH = 100;
 // Retries the queued purges (the cron). A URL leaves the queue only once
 // Cloudflare accepted its purge; until then it keeps the last error, for the
 // logs and for whoever looks at the table. Returns how many were purged.
-export async function drainPurgeQueue(env: PublishEnv, fetcher: Fetch = fetch): Promise<number> {
+// A refused batch goes to the back of the queue (queued_at = now): Cloudflare
+// refuses a whole batch for one bad URL, and with the old queued_at the same
+// oldest batch came back first on every run, so the URLs behind it never got
+// a turn. Nothing is dropped: the edge copy lives 30 days.
+export async function drainPurgeQueue(env: PublishEnv, fetcher: Fetch = fetch, now = new Date()): Promise<number> {
   const { results } = await db(env).prepare(`SELECT url FROM purge_queue ORDER BY queued_at, url LIMIT ?`)
     .bind(PURGE_BATCH).all<{ url: string }>();
   if (!results.length) return 0;
@@ -422,6 +443,7 @@ export async function drainPurgeQueue(env: PublishEnv, fetcher: Fetch = fetch): 
   const D = env.DB as D1Database;
   await D.batch(urls.map((url) => (error === null
     ? D.prepare(`DELETE FROM purge_queue WHERE url = ?`).bind(url)
-    : D.prepare(`UPDATE purge_queue SET attempts = attempts + 1, last_error = ? WHERE url = ?`).bind(error, url))));
+    : D.prepare(`UPDATE purge_queue SET attempts = attempts + 1, last_error = ?, queued_at = ? WHERE url = ?`)
+      .bind(error, now.toISOString(), url))));
   return error === null ? urls.length : 0;
 }

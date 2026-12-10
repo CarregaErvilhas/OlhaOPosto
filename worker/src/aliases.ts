@@ -281,11 +281,20 @@ export async function rekey(
   // move on to the new one with it (A→B, then B→C, leaves A→C).
   if (await getStationAlias(env, nw)) return back('erro=chain');
   const repoint = env.DB.prepare(`UPDATE station_aliases SET new_id = ? WHERE new_id = ?`).bind(nw, old);
+  // The checks above are reads outside the batch: two opposite re-keys (A→B
+  // and B→A) sent together both pass them, and the second would move A's
+  // photos back and leave A→A. The batch checks again: if either station has
+  // gained an alias meanwhile, this row breaks new_id NOT NULL and the whole
+  // batch rolls back (erro=stale below).
+  const guard = env.DB.prepare(
+    `INSERT INTO station_aliases (old_id, new_id, created_by, created_at)
+       SELECT ?1, NULL, NULL, ?3 WHERE EXISTS (SELECT 1 FROM station_aliases WHERE old_id IN (?1, ?2))`,
+  ).bind(old, nw, now.toISOString());
 
   const at = now.toISOString();
   // One transaction: the alias, the photos, the comments and (for OSM construction stations) status move together.
   try {
-    await env.DB.batch([...MERGE_SQL.map((q) => env.DB.prepare(q).bind(...mergeBinds(q, [old, nw, user.id, at]))), repoint]);
+    await env.DB.batch([guard, ...MERGE_SQL.map((q) => env.DB.prepare(q).bind(...mergeBinds(q, [old, nw, user.id, at]))), repoint]);
   } catch {
     return back('erro=stale');
   }

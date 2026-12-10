@@ -420,3 +420,10 @@ test('removing a photo sent before the galleries also deletes its picture where 
   assert.equal(await removeFromPanoramax(w.env, w.pano.fetch, row), true);
   assert.ok(!w.pano.pictures.has('pic-old'));
 });
+
+test('movePhoto: the same move sent twice at once moves once and writes one history row', async () => {
+  const w = world();
+  const [a, b] = await Promise.all([0, 1].map(() => movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, w.pano.fetch, NOW)));
+  assert.equal([a, b].filter((r) => 'ok' in r).length, 1);
+  assert.equal((w.db.sql.prepare('SELECT COUNT(*) AS n FROM photo_moves WHERE photo_id = ?').get(P) as { n: number }).n, 1);
+});

@@ -267,9 +267,9 @@ async function syncCopies(env: PublishEnv, fetcher: Fetch): Promise<number> {
     if (res.meta.changes !== 1 || !pictures) continue;
     const urls = pictureUrls(row.target);
     await pictures.delete(urls.map((u) => decodeURIComponent(u.slice(u.lastIndexOf('/') + 1)))).catch(() => {});
+    purge.push(...urls);
     retiredUrls.push(...urls);
   }
-  purge.push(...retiredUrls);
   // Without the purge the edge keeps the old credit for up to 30 days; keep
   // the marks so the next run purges again. With no purge secrets (local
   // runs) there is nothing to wait for.

@@ -2,7 +2,8 @@
 // (public/upload.js): the original and its EXIF never reach the server. This
 // file only renders the form and the messages the script needs. Until uploads
 // open (src/photos.ts), the page prepares the photo and stops there.
-import { BRAND, accountPath, esc, helpPath, layout, privacyPath, termsPath, uploadPath, withoutPhotoPath, type AccountView, type Lang } from './pages.ts';
+import { BRAND, CONNECTORS, accountPath, esc, helpPath, layout, privacyPath, termsPath, uploadPath, withoutPhotoPath, type AccountView, type Lang } from './pages.ts';
+import { uploadsPath } from './uploads.ts';
 import { CATEGORY, MOVABLE, PARTS, PART_HINT, PART_NAME, categoryIcon } from './categories.ts';
 import { LOCATION_ID } from './locations.ts';
 
@@ -27,10 +28,12 @@ const T = {
     building: 'Ainda em construção: a página prepara a foto, mas o envio ainda não está ligado. Nada sai do teu dispositivo.',
     moderated: 'Cada foto passa pela moderação antes de aparecer.',
     noScript: 'Esta página precisa de JavaScript: a foto é tratada no teu dispositivo, não no servidor.',
+    loadFailed: 'Não foi possível abrir o formulário de envio. Verifica a ligação, ou experimenta um browser mais recente.',
+    retry: 'Tentar de novo',
     stepPhoto: '1 · Foto',
     photoLabel: 'Escolher a foto',
     photoProgress: 'Progresso da leitura da foto',
-    photoHint: 'JPEG ou HEIC. Podes escolher várias, de uma vez ou aos poucos: tratas uma de cada vez, e o posto da anterior fica sugerido para a seguinte.',
+    photoHint: 'JPEG ou HEIC, até 40 MB. Podes escolher várias, de uma vez ou aos poucos: tratas uma de cada vez, e o posto da anterior fica sugerido para a seguinte.',
     dropHint: 'Ou arrasta as fotos para aqui.',
     stepCategory: '2 · Categoria',
     categoryLegend: 'O que mostra esta foto?',
@@ -42,7 +45,7 @@ const T = {
     nearMe: 'Usar a minha localização',
     nearMeNote: 'Pede o GPS ao browser, arredonda a cerca de 100 m e lista os postos num raio de 500 m, sem abrir o mapa.',
     mapOpen: 'Escolher no mapa',
-    mapNote: 'O mapa carrega os mosaicos do OpenStreetMap, que recebe o teu endereço IP, como qualquer site que os mostre. Só abre se tocares no botão.',
+    mapNote: 'O mapa carrega os mosaicos do OpenStreetMap, que recebe o teu endereço IP, como qualquer site que os mostre. Só abre se tocares no botão. Não precisas do mapa: a pesquisa de postos funciona sem ele, também com o teclado.',
     locate: 'Ir para a minha localização',
     placeLabel: 'Ir para um local',
     placeHint: 'Morada, localidade ou coordenadas GPS (38.72, -9.14). A morada é procurada no Nominatim do OpenStreetMap; as coordenadas são lidas no teu dispositivo e não vão para o Nominatim.',
@@ -72,11 +75,13 @@ const T = {
     sendProgress: 'Progresso do envio da foto',
     next: 'Foto seguinte',
     another: 'Enviar outra foto →',
+    mine: 'Ver os meus envios',
     stationPage: 'Ver a página do posto →',
     // Read by upload.js; {name} is replaced there.
     js: {
       reading: 'A abrir a foto…',
       notJpeg: 'Não foi possível abrir esta foto. Escolhe um JPEG ou um HEIC.',
+      heicFailed: 'Não foi possível converter esta foto HEIC. Recarrega a página para tentar de novo, ou escolhe um JPEG.',
       dropSkipped: 'Alguns ficheiros ficaram de fora: só JPEG ou HEIC.',
       dropNone: 'Nenhum dos ficheiros largados é JPEG ou HEIC.',
       heic: 'A converter a foto HEIC no teu dispositivo…',
@@ -194,10 +199,12 @@ const T = {
     building: 'Still being built: the page prepares the photo, but sending is not wired up yet. Nothing leaves your device.',
     moderated: 'Every photo is moderated before it appears.',
     noScript: 'This page needs JavaScript: the photo is handled on your device, not on the server.',
+    loadFailed: 'Couldn’t open the upload form. Check your connection, or try a newer browser.',
+    retry: 'Try again',
     stepPhoto: '1 · Photo',
     photoLabel: 'Choose the photo',
     photoProgress: 'Photo loading progress',
-    photoHint: 'JPEG or HEIC. You can pick several, all at once or a few at a time: you handle one at a time, and the previous photo’s station is suggested for the next.',
+    photoHint: 'JPEG or HEIC, up to 40 MB. You can pick several, all at once or a few at a time: you handle one at a time, and the previous photo’s station is suggested for the next.',
     dropHint: 'Or drag your photos here.',
     stepCategory: '2 · Category',
     categoryLegend: 'What does this photo show?',
@@ -209,7 +216,7 @@ const T = {
     nearMe: 'Use my location',
     nearMeNote: 'Asks the browser for your GPS, rounds it to about 100 m and lists stations within 500 m, without opening the map.',
     mapOpen: 'Choose on the map',
-    mapNote: 'The map loads its tiles from OpenStreetMap, which receives your IP address, like any site that shows them. It only opens if you tap the button.',
+    mapNote: 'The map loads its tiles from OpenStreetMap, which receives your IP address, like any site that shows them. It only opens if you tap the button. You don’t need the map: the station search works without it, with the keyboard too.',
     locate: 'Go to my location',
     placeLabel: 'Go to a place',
     placeHint: 'Address, town or GPS coordinates (38.72, -9.14). Addresses are looked up on OpenStreetMap’s Nominatim; coordinates are read on your device and never sent to Nominatim.',
@@ -239,10 +246,12 @@ const T = {
     sendProgress: 'Photo upload progress',
     next: 'Next photo',
     another: 'Send another photo →',
+    mine: 'See my uploads',
     stationPage: 'See the station page →',
     js: {
       reading: 'Opening the photo…',
       notJpeg: 'Couldn’t open this photo. Choose a JPEG or a HEIC.',
+      heicFailed: 'Couldn’t convert this HEIC photo. Reload the page to try again, or choose a JPEG.',
       dropSkipped: 'Some files were left out: JPEG or HEIC only.',
       dropNone: 'None of the dropped files is a JPEG or HEIC.',
       heic: 'Converting the HEIC photo on your device…',
@@ -407,7 +416,9 @@ function form(lang: Lang, here: string, sending: boolean, sitekey?: string, stat
   const effects = Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].effect[lang]]));
   return `${sending ? `<p class="hint">${t.moderated}</p>` : `<p class="notice">${t.building}</p>`}
 <noscript><p class="notice">${t.noScript}</p></noscript>
-<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, effects, stepStation: t.stepStation, stationsLegend: t.stationsLegend, ...t.js })}</script>
+<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, effects, connectors: CONNECTORS[lang], stepStation: t.stepStation, stationsLegend: t.stationsLegend, ...t.js })}</script>
+<div id="upload-failed" class="notice" role="alert" hidden><p>${t.loadFailed}</p><p><a class="button" href="${esc(here)}">${t.retry}</a></p></div>
+<script src="/upload-guard.js" async></script>
 <form id="upload" class="upload" hidden>
 <section class="card" aria-labelledby="h-photo">
   <h2 id="h-photo">${t.stepPhoto}</h2>
@@ -435,7 +446,7 @@ function form(lang: Lang, here: string, sending: boolean, sitekey?: string, stat
   </div>
 </div>
 <section class="card" id="step-category" aria-labelledby="h-category" hidden>
-  <h2 id="h-category">${t.stepCategory}</h2>
+  <h2 id="h-category" tabindex="-1">${t.stepCategory}</h2>
   <fieldset id="categories">
     <legend>${t.categoryLegend}</legend>
     <div class="choices cat-cards" id="category-list">
@@ -542,6 +553,7 @@ function form(lang: Lang, here: string, sending: boolean, sitekey?: string, stat
   <p class="zone-tools"><button type="button" id="next-photo" class="button" hidden>${t.next}</button>
   <button type="button" id="skip-photo" class="button secondary" hidden>${t.js.skip}</button></p>
   <p id="send-another" class="zone-tools" hidden><a id="station-page" class="button secondary" href="#">${t.stationPage}</a> <a id="another-photo" class="button" href="${esc(here)}">${t.another}</a></p>
+  <p id="sent-links" hidden><a href="${uploadsPath(lang)}">${t.mine}</a></p>
 </section>
 </form>`;
 }

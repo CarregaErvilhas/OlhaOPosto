@@ -86,7 +86,8 @@ test('English page: English UI, NAP text marked as Portuguese', () => {
   assert.ok(page.includes('Mainland Portugal'));
   assert.ok(page.includes('<p class="operator"><span lang="pt-PT">EZ - CHARG3, Lda</span></p>'));
   assert.ok(page.includes('<span lang="pt-PT">Estação · Estrada Santo Eloi, 25, Amadora</span>'));
-  assert.ok(page.includes('href="/postos/EZC-AMD-00051" hreflang="pt-PT" lang="pt-PT">Português</a>'));
+  assert.ok(page.includes('href="/postos/EZC-AMD-00051" hreflang="pt-PT" lang="pt-PT">PT</a>'));
+  assert.ok(page.includes('href="/en/stations/EZC-AMD-00051" hreflang="en" lang="en" aria-current="page">EN</a>'));
   assert.ok(!page.includes('Tomadas'));
 });
 
@@ -96,6 +97,7 @@ test('pages that should not be indexed have no canonical', () => {
   assert.ok(choice.includes('<meta name="robots" content="noindex">') && !choice.includes('rel="canonical"'));
   assert.ok(choice.includes('href="/en/stations/A-1#t-PTXE1"'));
   assert.ok(!notFoundPage('pt', 'x').includes('rel="canonical"'));
+  assert.ok(notFoundPage('pt', 'x').includes('<meta name="robots" content="noindex">'));
 });
 
 test('sitemap lists both languages and escapes ids', () => {

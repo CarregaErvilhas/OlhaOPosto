@@ -22,6 +22,8 @@
   Content-Type: text/plain; charset=utf-8
 /upload.js
   Cache-Control: public, no-cache
+/upload-guard.js
+  Cache-Control: public, no-cache
 /moderation.js
   Cache-Control: public, no-cache
 /jpeg.js

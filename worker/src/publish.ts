@@ -254,6 +254,16 @@ async function ownsClaim(env: PublishEnv, c: Claim, photoId: string): Promise<bo
   return Boolean(row);
 }
 
+// Whether the target's row still holds this exact generation of this photo.
+// False for a successor, and for a newer generation of the same photo (a
+// moderator's keep after a takedown): neither may be cleaned up by us.
+async function ownsGeneration(env: PublishEnv, target: string, photoId: string, chosenAt: string): Promise<boolean> {
+  const row = await db(env).prepare('SELECT photo_id, chosen_at FROM selections WHERE target = ?')
+    .bind(target).first<{ photo_id: string; chosen_at: string }>().catch(() => null);
+  return row?.photo_id === photoId && row?.chosen_at === chosenAt;
+}
+
+
 // Targets this approval makes main, already claimed in `selections`. A
 // target whose main photo left (lost_at set), or whose claim was abandoned,
 // has no main either, so it is claimed too; one with a live main photo is
@@ -307,6 +317,7 @@ async function publishMainNow(
   const staging = env.STAGING as unknown as StagingBucket;
   const written: string[] = [];
   const touched = new Set<string>();
+  const done: string[] = [];
   try {
     const bytes: Record<string, Uint8Array> = {};
     for (const size of SIZES) {
@@ -324,7 +335,6 @@ async function publishMainNow(
     }
     const packet = xmpPacket({ author: p.credit ?? 'olh\'o\'posto', photoId: p.id });
     const nowIso = now.toISOString();
-    const done: string[] = [];
     for (const c of claims) {
       // A takedown (or a successor, once it marked the row lost) may have
       // taken the target while the bytes were loading: write nothing then.
@@ -345,11 +355,15 @@ async function publishMainNow(
       ).bind(nowIso, c.target, p.id, c.chosenAt).run();
       if (committed.meta.changes === 1) {
         done.push(c.target);
-      } else if ((await ownerOf(env, c.target).catch(() => p.id)) === p.id) {
+      } else if (await ownsGeneration(env, c.target, p.id, c.chosenAt)) {
         // A takedown marked it lost after our writes: take the objects out.
         await pictures.delete(keys).catch(() => {});
+      } else {
+        // A successor, or a newer generation of this photo, owns the row.
+        const owner = await ownerOf(env, c.target).catch(() => null);
+        // Our writes sit on a successor's keys: publish its photo again.
+        if (owner && owner !== p.id) await chooseMain(env, c.target, owner, userId, fetcher, now).catch(() => {});
       }
-      // Else a successor owns it: its copies win, ours are left as written.
     }
     // A station main swapped from its socket photo's stand-in was live in the
     // edge cache: purge it, or queue it, as chooseMain does (issue #191).
@@ -363,7 +377,7 @@ async function publishMainNow(
   } catch (err) {
     for (const c of claims) {
       const keys = written.filter((k) => k.startsWith(`${c.target}.`));
-      if (keys.length && (await ownerOf(env, c.target).catch(() => p.id)) === p.id) {
+      if (keys.length && await ownsGeneration(env, c.target, p.id, c.chosenAt)) {
         await pictures.delete(keys).catch(() => {});
       }
     }
@@ -471,9 +485,11 @@ export async function chooseMain(
         WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL AND published_at IS NULL`,
     ).bind(nowIso, target, photoId, reserved.chosenAt).run();
     if (committed.meta.changes !== 1) {
-      // Lost to a takedown (or a successor): drop our copies only while the
-      // row still names this photo; otherwise they may be the successor's.
-      if ((await ownerOf(env, target).catch(() => photoId)) === photoId) await pictures.delete(written).catch(() => {});
+      // Lost the row to a takedown or a successor: drop our copies only while
+      // it still holds our generation; otherwise they may be theirs.
+      if (await ownsGeneration(env, target, photoId, reserved.chosenAt)) {
+        await pictures.delete(written).catch(() => {});
+      }
       await releaseClaim(env, reserved, photoId, { publishedIntact: false });
       return { ...none, stale: true };
     }
@@ -497,7 +513,9 @@ export async function chooseMain(
     return cacheError === null ? { targets, cachePending: false } : { targets, cachePending: true, cacheError };
   } catch (err) {
     const intact = written.length === 0;
-    if ((await ownerOf(env, target).catch(() => photoId)) === photoId) await pictures.delete(written).catch(() => {});
+    if (await ownsGeneration(env, target, photoId, reserved.chosenAt)) {
+      await pictures.delete(written).catch(() => {});
+    }
     if (!intact) {
       // The replacement may have reached the cache before the failure.
       const urls = pictureUrls(reserved.target);

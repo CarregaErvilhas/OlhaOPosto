@@ -50,6 +50,10 @@ function world(opts: { evse?: string | null; taken?: string[]; hd?: Uint8Array |
     const s = {
       bind(...x: unknown[]) { a = x; return s; },
       async first() {
+        if (sql.startsWith('SELECT photo_id, chosen_at FROM selections')) {
+          const photo = selections.get(a[0] as string);
+          return photo === a[1] ? { photo_id: photo, chosen_at: a[2] } : null;
+        }
         if (sql.startsWith('SELECT photo_id FROM selections')) {
           const photo = selections.get(a[0] as string);
           return photo ? { photo_id: photo } : null;
@@ -133,7 +137,7 @@ const NOW = new Date('2026-11-25T12:00:00Z');
 
 // A station whose main photo may already be a socket photo, with a new photo
 // of the station itself waiting to be published.
-function realWorld(opts: { stationMain?: string; missingHd?: boolean; failPutAfter?: number; onHd?: () => void } = {}) {
+function realWorld(opts: { stationMain?: string; missingHd?: boolean; failPutAfter?: number; onHd?: () => void; onPut?: (n: number) => void } = {}) {
   const db = d1();
   db.sql.exec(`
     INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at)
@@ -173,6 +177,7 @@ function realWorld(opts: { stationMain?: string; missingHd?: boolean; failPutAft
       async put(k: string, b: Uint8Array) {
         if (opts.failPutAfter !== undefined && ++puts > opts.failPutAfter) throw new Error('R2 failed');
         pictures.set(k, b);
+        opts.onPut?.(puts);
       },
       async delete(keys: string[]) { for (const k of keys) pictures.delete(k); },
     },
@@ -284,4 +289,21 @@ test('a claim in flight is not written over by another publisher', async () => {
   assert.deepEqual(await publishMain(w.env, 'p-station', 'mod', w.fetcher, NOW), []);
   assert.equal(w.main('EZC-AMD-00051')?.photo_id, 'p-socket');
   assert.equal(w.pictures.size, 0);
+});
+
+test('publishMain: cleanup leaves a newer generation of the same photo alone', async () => {
+  const w = realWorld({
+    stationMain: 'p-socket',
+    failPutAfter: 1,
+    // A moderator's «keep» republishes the socket photo after our first write.
+    onPut: (n) => {
+      if (n === 1) w.env.DB.prepare(`UPDATE selections SET chosen_at = 'later', published_at = 'later' WHERE target = 'EZC-AMD-00051'`).bind().run();
+    },
+  });
+  await assert.rejects(publishMain(w.env, 'p-station', 'mod', w.fetcher, NOW));
+  const row = w.main('EZC-AMD-00051');
+  assert.equal(row?.photo_id, 'p-station');
+  assert.equal(row?.published_at, 'later');
+  // Our .jpg was written, but the row is a newer generation: not deleted.
+  assert.equal(w.pictures.has('EZC-AMD-00051.jpg'), true);
 });

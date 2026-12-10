@@ -37,6 +37,7 @@ import { pictureUrls, publishMain, purgeUrls, queuePurge, type PublishEnv } from
 import { PHOTO_ID } from './photopage.ts';
 import { placeUrls } from './placecache.ts';
 import type { SessionUser } from './auth.ts';
+import { warn } from './tasks.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 interface Stmt {
@@ -221,7 +222,7 @@ export async function movePhoto(
     }
   }
   // The edge keeps a 200 for 30 days: a purge that fails goes to the queue.
-  if (urls.length && !storageError && !(await purgeUrls(env, urls, fetcher))) await queuePurge(env, urls, now).catch(() => {});
+  if (urls.length && !storageError && !(await purgeUrls(env, urls, fetcher))) await queuePurge(env, urls, now).catch(warn(`move: queue the purge for ${id}`));
 
   // 3. A new main photo where the new target has none.
   let mainError = false;

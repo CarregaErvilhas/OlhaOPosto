@@ -17,7 +17,7 @@ import { AUTHOR_TAG } from './galleries.ts';
 import { PANORAMAX_URL } from './pages.ts';
 import { nameKey, normalizeName } from './types.ts';
 export { normalizeName };
-import { failed } from './tasks.ts';
+import { failed, warn } from './tasks.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -113,7 +113,7 @@ async function taken(d: CreditDb, userId: string, key: string): Promise<boolean>
       if (u.id !== userId && k === key) clash = true;
       fill.push(d.prepare('UPDATE users SET osm_key = ? WHERE id = ? AND osm_key IS NULL').bind(k, u.id));
     }
-    await d.batch(fill).catch(() => {});
+    await d.batch(fill).catch(warn('credit: fill osm_key'));
   }
   if (clash) return true;
   const row = await d.prepare(

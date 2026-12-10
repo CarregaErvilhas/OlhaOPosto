@@ -39,6 +39,7 @@ import { allowed, clientIp, type RateLimiter } from './ratelimit.ts';
 import { HOME_RECENT_MEMO, MAIN_PHOTOS_MEMO, memoUrl } from './memo.ts';
 import { SITEMAP, placeUrls, placesOfPhoto } from './placecache.ts';
 import { compactCode, STATION_ID } from './types.ts';
+import { warn } from './tasks.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -413,7 +414,7 @@ export async function removePhoto(
   fetcher: Fetch, now: Date, removal: Removal,
 ): Promise<'ok' | 'panoramax'> {
   // A pending photo has nothing public to hide.
-  if (photo.status !== 'pending') await hideCopies(env, photo.id, fetcher, now).catch(() => {});
+  if (photo.status !== 'pending') await hideCopies(env, photo.id, fetcher, now).catch(warn(`takedown: hide copies of ${photo.id}`));
   const where = await db(env).prepare(
     `SELECT id, station_id, evse_compact, kind, location_id, part, credit, taken_at, created_at, status, panoramax_set, panoramax_id
        FROM photos WHERE id = ?`,
@@ -426,7 +427,7 @@ export async function removePhoto(
             approved_by = COALESCE(?3, approved_by), approved_at = CASE WHEN ?3 IS NULL THEN approved_at ELSE ?4 END
       WHERE id = ?5 AND status IN ('pending', 'published', 'hidden')`,
   ).bind(removal.reason, removal.note ?? null, by, now.toISOString(), photo.id).run();
-  if (env.STAGING) await env.STAGING.delete(stagedKeys(photo.id)).catch(() => {});
+  if (env.STAGING) await env.STAGING.delete(stagedKeys(photo.id)).catch(warn(`takedown: delete staged ${photo.id}`));
   // The exports list photos by id: do not leave a removed one in the edge cache.
   await purgeUrls(env, EXPORT_URLS, fetcher).catch(() => false);
   return 'ok';
@@ -474,7 +475,9 @@ export async function reconcile(env: TakedownEnv, fetcher: Fetch, reports?: Repo
   const after = (await stuck('>=')).results;
   const before = after.length < RECONCILE_BATCH ? (await stuck('<')).results : [];
   for (const r of [...after, ...before]) if (ids.size < RECONCILE_BATCH) ids.add(r.id);
-  for (const id of ids) await hideCopies(env, id, fetcher).catch(() => {});
+  let failures = 0;
+  for (const id of ids) await hideCopies(env, id, fetcher).catch(() => { failures++; });
+  if (failures) console.warn(`reconcile: hiding the copies failed for ${failures} of ${ids.size} photos; next run retries`);
 }
 
 const redirect = (location: string, status = 302) =>
@@ -579,7 +582,7 @@ export async function submitTakedown(request: Request, env: TakedownEnv, fetcher
   }).catch(() => null);
   if (!r?.ok) return back('erro=panoramax');
   // What fails here, reconcile() retries on the next cron run.
-  await hideCopies(env, found.id, fetcher).catch(() => {});
+  await hideCopies(env, found.id, fetcher).catch(warn(`takedown: hide copies of ${found.id}`));
   return back('ok=1');
 }
 
@@ -674,7 +677,7 @@ export async function takedownsHtml(lang: Lang, request: Request, env: TakedownE
   if (!canModerate(user.role)) return page(lang, forbiddenPage(lang), 403, headers);
   const reports = await openReports(env, fetcher);
   // Bring our copies up to date first, so the page shows what is true now.
-  await reconcile(env, fetcher, reports).catch(() => {});
+  await reconcile(env, fetcher, reports).catch(warn('takedown panel: reconcile'));
   let items: PanelItem[] | null = null;
   if (reports) {
     items = [];

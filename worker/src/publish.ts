@@ -29,6 +29,7 @@ import { PICTURES, SITE, photoPath } from './pages.ts';
 import { STATION_ID } from './types.ts';
 import { awardRefresh, type PointsDb } from './points.ts';
 import { forgetPhoto } from './placecache.ts';
+import { warn } from './tasks.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -156,7 +157,7 @@ async function releaseClaim(env: PublishEnv, { target, chosenAt, prior }: Claim,
         WHERE target = ? AND photo_id = ? AND chosen_at = ?`,
     ).bind(prior.photo_id, prior.chosen_by, prior.chosen_at, prior.lost_at, target, photoId, chosenAt)
     : db(env).prepare('DELETE FROM selections WHERE target = ? AND photo_id = ? AND chosen_at = ?').bind(target, photoId, chosenAt);
-  await undo.run().catch(() => {});
+  await undo.run().catch(warn(`publish: undo the claim on ${target}`));
 }
 
 // Targets this approval makes main, already claimed in `selections`. A
@@ -238,7 +239,7 @@ async function publishMainNow(
     }
     return targets;
   } catch (err) {
-    await pictures.delete(written).catch(() => {});
+    await pictures.delete(written).catch(warn(`publish: delete written copies of ${p.id}`));
     for (const c of claims) await releaseClaim(env, c, p.id);
     throw err;
   }
@@ -356,7 +357,7 @@ export async function chooseMain(
     // the cron (drainPurgeQueue) and told to the caller.
     const urls = targets.flatMap(pictureUrls);
     const cacheError = await purge(env, urls, fetcher).catch((err) => String(err));
-    if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
+    if (cacheError !== null) await queuePurge(env, urls, now).catch(warn(`publish: queue the purge for ${photoId}`));
     // The JSON of the places that show it (src/placecache.ts), apart: those
     // copies expire in minutes, so a failure there is not queued.
     await forgetPhoto(env, photoId, fetcher);
@@ -370,7 +371,7 @@ export async function chooseMain(
   } catch (err) {
     // A repair writes the live winner's own photo: what it wrote stays, a
     // delete would leave the selection without its static link.
-    if (!opts.repair) await pictures.delete(written).catch(() => {});
+    if (!opts.repair) await pictures.delete(written).catch(warn(`publish: delete written copies of ${photoId}`));
     if (reserved) await releaseClaim(env, reserved, photoId);
     throw err;
   }

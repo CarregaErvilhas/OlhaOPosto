@@ -22,6 +22,7 @@ import { allowed, type RateEnv } from './ratelimit.ts';
 import { stagedKeys } from './galleries.ts';
 import { isPart, type Part } from './categories.ts';
 import { LOCATION_ID } from './locations.ts';
+import { warn } from './tasks.ts';
 
 // The slice of R2 used here, so the tests typecheck under Node.
 export interface Bucket {
@@ -383,6 +384,6 @@ const sha256 = async (bytes: Uint8Array) =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 async function cleanUp(env: PhotoEnv, staged: string[], id: string) {
-  await env.STAGING!.delete(staged).catch(() => {});
-  await env.DB.prepare(`UPDATE photos SET status = 'failed' WHERE id = ?`).bind(id).run().catch(() => {});
+  await env.STAGING!.delete(staged).catch(warn(`upload: delete staged ${id}`));
+  await env.DB.prepare(`UPDATE photos SET status = 'failed' WHERE id = ?`).bind(id).run().catch(warn(`upload: mark ${id} failed`));
 }

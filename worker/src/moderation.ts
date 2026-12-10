@@ -34,6 +34,7 @@ import { flaggedSectionFor } from './flags.ts';
 import { CATEGORY, MOVABLE, PARTS, PART_NAME, categoryIcon, categoryOf, categorySql, isMovable, isPart, type Movable } from './categories.ts';
 import { locationPath } from './locations.ts';
 import { movePhoto } from './move.ts';
+import { warn } from './tasks.ts';
 
 export const decisionsPath = (lang: Lang) => (lang === 'pt' ? '/admin/decisoes' : '/en/admin/decisions');
 export const queuePath = (lang: Lang) => (lang === 'pt' ? '/admin/fila' : '/en/admin/queue');
@@ -915,6 +916,6 @@ async function rejectPhoto(
     await restore();
     return 'stale';
   }
-  if (env.STAGING) await staging(env).delete(stagedKeys(id)).catch(() => {});
+  if (env.STAGING) await staging(env).delete(stagedKeys(id)).catch(warn(`moderation: delete staged ${id}`));
   return true;
 }

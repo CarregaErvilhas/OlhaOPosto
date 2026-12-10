@@ -109,14 +109,22 @@ interface Approved {
   panoramax_id: string | null;
 }
 
-// A target this approval made main: a new row, or a lost one taken over
-// (`prior` is what to put back if the copies fail).
+// A target this approval made main: a new row, a lost one taken over, or a
+// station main that only a socket photo stood in for (`prior` is what to put
+// back if the copies fail).
 interface Claim {
   target: string;
   // The claim's own chosen_at: its release touches only the row it wrote,
   // never a later claim of the same photo on the same target.
   chosenAt: string;
-  prior: { photo_id: string; chosen_by: string | null; chosen_at: string; lost_at: string | null } | null;
+  prior: {
+    photo_id: string;
+    chosen_by: string | null;
+    chosen_at: string;
+    lost_at: string | null;
+    published_at: string | null;
+    credit_pending: number;
+  } | null;
 }
 
 // A claim never published after this long was abandoned: the Worker stopped
@@ -126,8 +134,13 @@ export const CLAIM_TTL_MS = 5 * 60_000;
 
 // Claims one target with no live main photo: a new row, else (compare-and-set,
 // so two callers cannot both win) a lost row or an abandoned claim.
+//
+// `takesOverSocketMain`: the photo is of the station itself, and a socket
+// photo may be standing in for it. That stand-in gives way (issue #191): the
+// socket photo keeps its own link, the station gets the photo of the station.
 async function claimTarget(
   env: PublishEnv, target: string, stationId: string, photoId: string, userId: string, now: string,
+  takesOverSocketMain = false,
 ): Promise<Claim | null> {
   const r = await db(env).prepare(
     `INSERT OR IGNORE INTO selections (target, station_id, photo_id, chosen_by, chosen_at) VALUES (?, ?, ?, ?, ?)`,
@@ -135,26 +148,56 @@ async function claimTarget(
   if (r.meta.changes === 1) return { target, chosenAt: now, prior: null };
   const abandoned = new Date(Date.parse(now) - CLAIM_TTL_MS).toISOString();
   const prior = await db(env).prepare(
-    `SELECT photo_id, chosen_by, chosen_at, lost_at FROM selections
+    `SELECT photo_id, chosen_by, chosen_at, lost_at, published_at, credit_pending FROM selections
       WHERE target = ? AND published_at IS NULL AND (lost_at IS NOT NULL OR chosen_at < ?)`,
   ).bind(target, abandoned).first<NonNullable<Claim['prior']>>();
-  if (!prior) return null;
-  const u = await db(env).prepare(
+  if (prior) {
+    const u = await db(env).prepare(
+      `UPDATE selections SET photo_id = ?, chosen_by = ?, chosen_at = ?, published_at = NULL, lost_at = NULL, credit_pending = 0
+        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS ? AND published_at IS NULL`,
+    ).bind(photoId, userId, now, target, prior.photo_id, prior.chosen_at, prior.lost_at).run();
+    return u.meta.changes === 1 ? { target, chosenAt: now, prior } : null;
+  }
+  if (!takesOverSocketMain) return null;
+  // The live main is a socket photo's stand-in: only one that is still
+  // published, and still the socket photo the read saw.
+  const standing = await db(env).prepare(
+    `SELECT sel.photo_id, sel.chosen_by, sel.chosen_at, sel.lost_at, sel.published_at, sel.credit_pending
+       FROM selections sel JOIN photos ph ON ph.id = sel.photo_id
+      WHERE sel.target = ? AND sel.published_at IS NOT NULL AND sel.lost_at IS NULL AND ph.evse_compact IS NOT NULL`,
+  ).bind(target).first<NonNullable<Claim['prior']>>();
+  if (!standing) return null;
+  const swap = await db(env).prepare(
     `UPDATE selections SET photo_id = ?, chosen_by = ?, chosen_at = ?, published_at = NULL, lost_at = NULL, credit_pending = 0
-      WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS ? AND published_at IS NULL`,
-  ).bind(photoId, userId, now, target, prior.photo_id, prior.chosen_at, prior.lost_at).run();
-  return u.meta.changes === 1 ? { target, chosenAt: now, prior } : null;
+      WHERE target = ? AND photo_id = ? AND chosen_at = ? AND published_at IS NOT NULL AND lost_at IS NULL`,
+  ).bind(photoId, userId, now, target, standing.photo_id, standing.chosen_at).run();
+  return swap.meta.changes === 1 ? { target, chosenAt: now, prior: standing } : null;
 }
 
 // Undoes a claim after a failed copy: a new row goes, a row taken over goes
 // back to what it was (never published: a row is only taken over while
-// published_at is NULL, and the copies just written are gone again).
-async function releaseClaim(env: PublishEnv, { target, chosenAt, prior }: Claim, photoId: string): Promise<void> {
+// published_at is NULL, and the copies just written are gone again; the one
+// exception, a station main swapped from a socket photo, goes back published).
+//
+// `publishedIntact: false`: some public object of that target was written (and
+// is being deleted), so a prior that was published must not be restored as
+// published: the row would claim a main photo whose image is gone. It goes to
+// «Sem foto principal» instead (src/mains.ts), lost since `now`.
+async function releaseClaim(
+  env: PublishEnv, { target, chosenAt, prior }: Claim, photoId: string,
+  opts: { publishedIntact?: boolean; now?: string } = {},
+): Promise<void> {
+  let lostAt = prior?.lost_at ?? null;
+  let publishedAt = prior?.published_at ?? null;
+  if (prior && publishedAt !== null && opts.publishedIntact === false) {
+    publishedAt = null;
+    lostAt = opts.now ?? lostAt;
+  }
   const undo = prior
     ? db(env).prepare(
-      `UPDATE selections SET photo_id = ?, chosen_by = ?, chosen_at = ?, lost_at = ?, published_at = NULL
+      `UPDATE selections SET photo_id = ?, chosen_by = ?, chosen_at = ?, lost_at = ?, published_at = ?, credit_pending = ?
         WHERE target = ? AND photo_id = ? AND chosen_at = ?`,
-    ).bind(prior.photo_id, prior.chosen_by, prior.chosen_at, prior.lost_at, target, photoId, chosenAt)
+    ).bind(prior.photo_id, prior.chosen_by, prior.chosen_at, lostAt, publishedAt, prior.credit_pending, target, photoId, chosenAt)
     : db(env).prepare('DELETE FROM selections WHERE target = ? AND photo_id = ? AND chosen_at = ?').bind(target, photoId, chosenAt);
   await undo.run().catch(() => {});
 }
@@ -167,9 +210,12 @@ async function claim(env: PublishEnv, p: Approved, userId: string, now: string):
   // A socket photo also stands for its station; a location's overview, for
   // its location only (src/categories.ts).
   const targets = p.location_id && p.location_status !== 'active' ? [] : mainTargets({ ...p, kind: 'photo' });
+  // A photo of the station in general may replace the station's main when a
+  // socket photo was only standing in for it (issue #191).
+  const stationPhoto = !p.location_id && p.evse_compact === null;
   const won: Claim[] = [];
   for (const target of targets) {
-    const c = await claimTarget(env, target, p.station_id, p.id, userId, now);
+    const c = await claimTarget(env, target, p.station_id, p.id, userId, now, stationPhoto && target === p.station_id);
     if (c) won.push(c);
   }
   return won;
@@ -236,10 +282,29 @@ async function publishMainNow(
       await db(env).prepare('UPDATE selections SET published_at = ? WHERE target = ? AND photo_id = ?')
         .bind(now.toISOString(), target, p.id).run();
     }
+    // A station main swapped from its socket photo's stand-in was live in the
+    // edge cache: purge it, or queue it, as chooseMain does (issue #191).
+    for (const c of claims) {
+      if (!c.prior?.published_at) continue;
+      const urls = pictureUrls(c.target);
+      const cacheError = await purge(env, urls, fetcher).catch((err) => String(err));
+      if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
+    }
     return targets;
   } catch (err) {
     await pictures.delete(written).catch(() => {});
-    for (const c of claims) await releaseClaim(env, c, p.id);
+    for (const c of claims) {
+      // A published main is only restored if none of its objects was touched.
+      const intact = !written.some((k) => k.startsWith(`${c.target}.`));
+      if (!intact) {
+        // A cache may already hold the replacement written before the
+        // failure: purge it (or queue it), or it outlives the rollback.
+        const urls = pictureUrls(c.target);
+        const cacheError = await purge(env, urls, fetcher).catch((e) => String(e));
+        if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
+      }
+      await releaseClaim(env, c, p.id, { publishedIntact: intact, now: now.toISOString() });
+    }
     throw err;
   }
 }

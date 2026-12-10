@@ -102,7 +102,8 @@ ${toc('Índice', PT_TOC)}
 <h2 id="aprovar">Como se aprova uma foto</h2>
 <ol>
 <li>Abre a «Fila de moderação». As fotos vêm da mais antiga para a mais recente, até ${QUEUE_LIMIT} de cada vez. Os botões por cima filtram por categoria, com quantas há à espera em cada uma.</li>
-<li>Carrega na miniatura para ver a foto em 1024 px.</li>
+<li>Carrega na miniatura para ver a foto em 2048 px, a que vai para o Panoramax.</li>
+<li>Os três tamanhos (400, 1024 e 2048 px) são todos publicados. Se não forem a mesma imagem, o cartão avisa e a foto fica fora da aprovação de várias: abre cada tamanho antes de decidir e, se um deles for outra foto, recusa-a.</li>
 <li>Lê os avisos do cartão:
 <ul>
 <li>«Sem GPS» ou «A … m do posto: pode ser de outro» (a mais de ${FAR_M} m): confirma pela imagem que é este posto.</li>
@@ -326,7 +327,8 @@ ${toc('Contents', EN_TOC)}
 <h2 id="approve">How to approve a photo</h2>
 <ol>
 <li>Open the “Moderation queue”. Photos come oldest first, up to ${QUEUE_LIMIT} at a time. The buttons above filter by category, with how many are waiting in each.</li>
-<li>Press the thumbnail to see the photo at 1024 px.</li>
+<li>Press the thumbnail to see the photo at 2048 px, the one that goes to Panoramax.</li>
+<li>All three sizes (400, 1024 and 2048 px) are published. If they are not the same picture, the card warns you and the photo is left out of the bulk approval: open each size before deciding and, if one of them is another photo, reject it.</li>
 <li>Read the card’s warnings:
 <ul>
 <li>“No GPS” or “… m from the station: it may be another one” (more than ${FAR_M} m): check from the picture that it is this station.</li>

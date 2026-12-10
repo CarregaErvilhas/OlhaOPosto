@@ -10,6 +10,10 @@ import { REASON_TEXT, isReason } from './reasons.ts';
 import { CATEGORY, isCategory } from './categories.ts';
 
 export const DECISIONS_PAGE_SIZE = 50;
+// Each page reads every row before it, in both branches of the UNION, so the
+// last page costs about 2 × DECISIONS_MAX_PAGE × DECISIONS_PAGE_SIZE rows of
+// the D1 Free daily read quota. Older decisions are in the D1, not here.
+export const DECISIONS_MAX_PAGE = 40;
 
 interface Stmt {
   bind(...values: unknown[]): Stmt;
@@ -109,7 +113,7 @@ export async function decisionsHtml(lang: Lang, request: Request, env: AuthEnv, 
     }), 403, headers);
   }
   const n = Number(new URL(request.url).searchParams.get('pagina'));
-  const pageNo = Number.isInteger(n) && n >= 1 && n <= 10000 ? n : 1;
+  const pageNo = Number.isInteger(n) && n >= 1 && n <= DECISIONS_MAX_PAGE ? n : 1;
   const db = env.DB as unknown as { prepare(sql: string): Stmt };
   const offset = (pageNo - 1) * DECISIONS_PAGE_SIZE;
   const take = offset + DECISIONS_PAGE_SIZE + 1;
@@ -143,5 +147,5 @@ export async function decisionsHtml(lang: Lang, request: Request, env: AuthEnv, 
        FROM page p CROSS JOIN stations s ON s.id = p.station_id LEFT JOIN users u ON u.id = p.mod_id
       ORDER BY p.decided_at DESC, p.id`,
   ).bind(take, DECISIONS_PAGE_SIZE + 1, offset).all<DecisionRow>();
-  return page(lang, decisionsPage(lang, results.slice(0, DECISIONS_PAGE_SIZE), pageNo, results.length > DECISIONS_PAGE_SIZE), 200, headers);
+  return page(lang, decisionsPage(lang, results.slice(0, DECISIONS_PAGE_SIZE), pageNo, results.length > DECISIONS_PAGE_SIZE && pageNo < DECISIONS_MAX_PAGE), 200, headers);
 }

@@ -92,7 +92,7 @@ const T = {
 export function redrawnSection(lang: Lang, items: Redrawn[], q: string | null): string {
   const t = T[lang];
   const msg = q === 'ok' ? `<p class="notice" role="status">${t.done}</p>`
-    : q && t.errors[q] ? `<p class="notice" role="alert">${esc(t.errors[q])}</p>` : '';
+    : q && Object.hasOwn(t.errors, q) ? `<p class="notice" role="alert">${esc(t.errors[q])}</p>` : '';
   if (!items.length && !msg) return '';
   return [
     `<h2 id="redesenhados">${t.title}</h2>`,

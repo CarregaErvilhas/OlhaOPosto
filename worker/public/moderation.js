@@ -7,8 +7,60 @@
 // Also the bulk approve: shows the checkboxes and the bar, keeps the count
 // and «pick the first N» in step, never lets more than the limit be ticked
 // (the server refuses more anyway), and asks before sending.
+// Also checks that the three sizes of each photo are the same picture
+// (public/samepicture.js): only the thumb shows on the card, but all three
+// are published.
+import { GRID, samePicture } from './samepicture.js';
+
 const msgEl = document.getElementById('queue-msg');
 if (msgEl) init(JSON.parse(msgEl.textContent));
+sizes();
+
+// Each card's sizes, compared when the card comes near the screen. A size
+// that does not load is left alone: the server keeps its own checks.
+function sizes() {
+  const cards = [...document.querySelectorAll('.queue-item[data-staged]')];
+  if (!cards.length) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = GRID;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+  const grid = (src) => new Promise((resolve) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      ctx.clearRect(0, 0, GRID, GRID);
+      ctx.drawImage(img, 0, 0, GRID, GRID);
+      resolve(ctx.getImageData(0, 0, GRID, GRID).data);
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+  async function check(card) {
+    const base = card.dataset.staged;
+    const grids = [];
+    // One at a time: the canvas is shared.
+    for (const size of ['full', 'main', 'thumb']) grids.push(await grid(`${base}${size}.jpg`));
+    if (grids.some((g) => !g) || samePicture(grids)) return;
+    card.querySelector('[data-mismatch]')?.removeAttribute('hidden');
+    // Out of the bulk approval: this one needs a look of its own.
+    const box = card.querySelector('input[form="bulk-approve"][name="photo"]');
+    if (box) {
+      box.checked = false;
+      box.dataset.mismatch = '';
+      box.dispatchEvent(new Event('change'));
+    }
+  }
+  let chain = Promise.resolve();
+  const seen = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      seen.unobserve(e.target);
+      chain = chain.then(() => check(e.target)).catch(() => {});
+    }
+  }, { rootMargin: '400px' });
+  for (const c of cards) seen.observe(c);
+}
 
 function init(M) {
   const fill = (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ''));
@@ -72,7 +124,7 @@ function bulk(B, fill) {
   function sync() {
     const n = boxes.filter((b) => b.checked).length;
     // At the limit, the rest cannot be ticked.
-    for (const b of boxes) b.disabled = !b.checked && n >= B.limit;
+    for (const b of boxes) b.disabled = 'mismatch' in b.dataset || (!b.checked && n >= B.limit);
     all.checked = n > 0 && n >= room;
     all.indeterminate = n > 0 && n < room;
     open.disabled = n === 0;
@@ -86,7 +138,7 @@ function bulk(B, fill) {
     let n = on ? boxes.filter((b) => b.checked).length : 0;
     for (const b of boxes) {
       if (!on) b.checked = false;
-      else if (!b.checked && n < B.limit) { b.checked = true; n++; }
+      else if (!b.checked && !('mismatch' in b.dataset) && n < B.limit) { b.checked = true; n++; }
     }
     sync();
   });

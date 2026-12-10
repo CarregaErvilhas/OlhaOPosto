@@ -1,0 +1,36 @@
+// Are the three sizes of a staged photo the same picture? The upload page
+// makes thumb, main and full from one image, but the server only checks that
+// they have the same shape (src/photos.ts), and all three are published: main
+// and thumb as the static links, full on Panoramax. The moderation queue shows
+// the thumb, so public/moderation.js draws each size on a small grid and
+// compares them here, to warn when one size is a different picture.
+// Apart from the page, so the tests read it without a browser.
+
+/** Side of the grid each size is drawn on. */
+export const GRID = 24;
+/** Mean luma difference (0–255) above which two sizes are not the same picture. */
+export const MAX_DIFF = 18;
+
+/**
+ * Mean absolute luma difference between two RGBA grids of the same size.
+ * @param {ArrayLike<number>} a
+ * @param {ArrayLike<number>} b
+ */
+export function lumaDiff(a, b) {
+  if (a.length !== b.length || a.length % 4 || !a.length) return Infinity;
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    const la = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2];
+    const lb = 0.299 * b[i] + 0.587 * b[i + 1] + 0.114 * b[i + 2];
+    sum += Math.abs(la - lb);
+  }
+  return sum / (a.length / 4);
+}
+
+/**
+ * True when every size is close enough to the largest one.
+ * @param {ArrayLike<number>[]} grids the RGBA grids, largest size first
+ */
+export function samePicture(grids) {
+  return grids.slice(1).every((g) => lumaDiff(grids[0], g) <= MAX_DIFF);
+}

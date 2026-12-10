@@ -21,7 +21,7 @@ function world(opts: { role?: string | null; status?: string; set?: string | nul
   const w: World = {
     env: {} as PhotoEnv,
     photo: { status: opts.status ?? 'pending', panoramax_set: opts.set === undefined ? 'set-1' : opts.set },
-    r2: new Set([`${ID}/main.jpg`, `${ID}/thumb.jpg`]),
+    r2: new Set([`${ID}/main.jpg`, `${ID}/thumb.jpg`, `${ID}/full.jpg`]),
     calls: [],
   };
   const role = opts.role === undefined ? 'moderator' : opts.role;
@@ -241,7 +241,10 @@ test('staging images: moderators only, strict paths', async () => {
   assert.equal(ok.headers.get('content-type'), 'image/jpeg');
   assert.match(ok.headers.get('cache-control')!, /no-store/);
   assert.equal((await stagingImage(req, world({ role: 'contributor' }).env, `${ID}/thumb.jpg`)).status, 403);
-  assert.equal((await stagingImage(req, world().env, `${ID}/full.jpg`)).status, 404);
+  // The full size is published too (src/publish.ts), so moderators can open it.
+  assert.equal((await stagingImage(req, world().env, `${ID}/full.jpg`)).status, 200);
+  assert.equal((await stagingImage(req, world({ role: 'contributor' }).env, `${ID}/full.jpg`)).status, 403);
+  assert.equal((await stagingImage(req, world().env, `${ID}/original.jpg`)).status, 404);
   assert.equal((await stagingImage(req, world().env, `../${ID}/main.jpg`)).status, 404);
 });
 
@@ -257,6 +260,10 @@ test('queuePage: escapes, warns on no GPS and far photos', () => {
   assert.ok(html.includes('Sem GPS'));
   assert.ok(html.includes('A 1200 m do posto: pode ser de outro.'));
   assert.ok(html.includes('A 40 m do posto.'));
+  // The click opens the size that goes to Panoramax, and the page checks all three.
+  assert.ok(html.includes(`href="/admin/staging/${ID}/full.jpg"`));
+  assert.ok(html.includes(`data-staged="/admin/staging/${ID}/"`));
+  assert.match(html, /data-mismatch hidden/);
   assert.equal(html.match(/action="\/admin\/decidir"/g)?.length, 6);
   assert.ok(queuePage('en', [], {}).includes('No photos waiting.'));
 });

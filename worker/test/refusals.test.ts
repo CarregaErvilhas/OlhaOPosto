@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { tokenHash } from '../src/auth.ts';
-import { decisionsHtml } from '../src/decisions.ts';
+import { DECISIONS_MAX_PAGE, decisionsHtml } from '../src/decisions.ts';
+import worker from '../src/index.ts';
 import { decide, queuePage } from '../src/moderation.ts';
 import type { PhotoEnv } from '../src/photos.ts';
 import { cleanNote, reasonForReport } from '../src/reasons.ts';
@@ -151,4 +152,23 @@ test('decisions history: moderators only, with who, when and reason', async () =
   assert.ok(html.indexOf('2026-11-25 11:00') < html.indexOf('2026-11-25 10:00'));   // newest first
   assert.equal((await decisionsHtml('pt', req('/admin/decisoes', 'ana-s'), env, {})).status, 403);
   assert.ok(db);
+});
+
+test('decisions history: a page past the cap is the first page', async () => {
+  const { env } = await setup();
+  await decide(post({ photo: P1, action: 'reject', reason: 'quality' }), env, ok, NOW);
+  const first = await (await decisionsHtml('pt', req('/admin/decisoes', 'mod-s'), env, {})).text();
+  const far = await (await decisionsHtml('pt', req(`/admin/decisoes?pagina=${DECISIONS_MAX_PAGE + 1}`, 'mod-s'), env, {})).text();
+  assert.equal(far, first);
+});
+
+test('PUT /api/v1/selections: a body that is not an object is a 400, not a 500', async () => {
+  const { env } = await setup();
+  const put = (body: string) => worker.fetch(new Request(`${SITE}/api/v1/selections/EZC-AMD-00051`, {
+    method: 'PUT', body, headers: { cookie: '__Host-oop_session=mod-s', origin: SITE, 'content-type': 'application/json' },
+  }), env as never, { waitUntil() {}, passThroughOnException() {} } as never);
+  for (const body of ['null', '[]', '"x"', '{"photo": 1}']) {
+    const res = await put(body);
+    assert.equal(res.status, 400, body);
+  }
 });

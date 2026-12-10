@@ -102,6 +102,8 @@ const T = {
     all: 'Todas',
     moved: (name: string) => `Categoria mudada para ${name}.`,
     sentBy: 'Enviada por',
+    full: 'Ver a 2048 px (a que vai para o Panoramax)',
+    mismatch: 'Os três tamanhos desta foto não são a mesma imagem: abre cada um antes de decidir. Não entra na aprovação de várias.',
     sentAt: 'Enviada em',
     takenAt: 'Tirada em',
     gps: 'GPS da foto',
@@ -186,6 +188,8 @@ const T = {
     all: 'All',
     moved: (name: string) => `Category changed to ${name}.`,
     sentBy: 'Sent by',
+    full: 'Open the 2048 px one (the one that goes to Panoramax)',
+    mismatch: 'The three sizes of this photo are not the same picture: open each one before deciding. It is left out of the bulk approval.',
     sentAt: 'Sent on',
     takenAt: 'Taken on',
     gps: 'Photo GPS',
@@ -362,10 +366,13 @@ function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = [], siblings: Qu
   const img = `${STAGING_PREFIX}${encodeURIComponent(r.id)}/`;
   const cat = categoryOf(r);
   // tabindex: a click anywhere on the card gives it the focus the shortcuts act on.
-  return `<article class="queue-item" tabindex="-1">
-<a href="${img}main.jpg" target="_blank" rel="noopener"><img src="${img}thumb.jpg" alt="" loading="lazy"></a>
+  // All three sizes are published (main and thumb as the static links, full on
+  // Panoramax), so the click opens the largest and public/moderation.js checks
+  // that the three are the same picture (data-staged, data-mismatch).
+  return `<article class="queue-item" tabindex="-1" data-staged="${img}">
+<a href="${img}full.jpg" target="_blank" rel="noopener" title="${t.full}"><img src="${img}thumb.jpg" alt="" loading="lazy"></a>
 <div>
-${pick}${why}
+${pick}${why}<p class="notice" role="alert" data-mismatch hidden>${t.mismatch} <a href="${img}thumb.jpg" target="_blank" rel="noopener">400 px</a> · <a href="${img}main.jpg" target="_blank" rel="noopener">1024 px</a> · <a href="${img}full.jpg" target="_blank" rel="noopener">2048 px</a></p>
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.station_id)}" target="_blank" rel="noopener">${esc(r.station_name ?? r.station_id)}</a> <span class="muted">${esc(r.station_id)}${r.operator ? ` · ${esc(r.operator)}` : ''}</span> · <a href="${lang === 'pt' ? '/admin/fotos' : '/en/admin/photos'}?${r.st_location ? `local=${encodeURIComponent(r.st_location)}` : `posto=${encodeURIComponent(r.station_id)}`}" target="_blank" rel="noopener">${t.allPhotos}</a></p>
 <p><span class="chip">${categoryIcon(cat)} ${CATEGORY[cat].name[lang]}${isPart(r.part) ? ` · ${PART_NAME[r.part][lang]}` : ''}</span>${r.evse_compact ? ` <strong>${t.socket}:</strong> ${esc(r.evse_compact)}` : ''}${r.location_id ? ` <strong>${t.location}:</strong> <a href="${locationPath(lang, r.location_id)}" target="_blank" rel="noopener">${esc(r.location_name ?? r.location_id)}</a>` : ''}</p>
 <p><strong>${t.sentBy}:</strong> <span lang="">${esc(r.credit ?? '—')}</span> · <strong>${t.sentAt}:</strong> ${esc(r.created_at.slice(0, 16).replace('T', ' '))}</p>
@@ -582,9 +589,10 @@ export async function queueHtml(lang: Lang, request: Request, env: PhotoEnv, hea
 // A small count from the query string; anything else is 0.
 const count = (v: string | null) => (/^\d{1,2}$/.test(v ?? '') ? Number(v) : 0);
 
-// GET /admin/staging/{photo id}/{main|thumb}.jpg, moderators only.
+// GET /admin/staging/{photo id}/{main|thumb|full}.jpg, moderators only: the
+// queue must show every size that gets published.
 export async function stagingImage(request: Request, env: PhotoEnv, rest: string): Promise<Response> {
-  const m = rest.match(/^([0-9a-f-]{36})\/(main|thumb)\.jpg$/);
+  const m = rest.match(/^([0-9a-f-]{36})\/(main|thumb|full)\.jpg$/);
   if (!m) return noStore('not found', 404);
   if (!(await moderator(request, env))) return noStore('forbidden', 403);
   if (!env.STAGING) return noStore('not found', 404);

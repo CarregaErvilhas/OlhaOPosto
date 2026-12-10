@@ -10,7 +10,7 @@
 // Also checks that the three sizes of each photo are the same picture
 // (public/samepicture.js): only the thumb shows on the card, but all three
 // are published.
-import { GRID, samePicture } from './samepicture.js';
+import { GRID, verdict } from './samepicture.js';
 
 // Before init: the bulk boxes start held (data-hold) and only become
 // selectable once their photo's sizes are checked.
@@ -21,8 +21,9 @@ checking();
 
 // Each card's sizes, compared one card at a time from the top, without
 // waiting for a scroll. Until a card passes, its bulk box stays held: a
-// mismatch shows the warning, and a size that does not load keeps it out of
-// the bulk approval too (it can still be approved on its own card).
+// mismatch shows the warning, and a size that does not load shows its own
+// notice and keeps it out of the bulk approval too (it can still be approved
+// on its own card).
 function sizes() {
   const cards = [...document.querySelectorAll('.queue-item[data-staged]')];
   const boxOf = (card) => card.querySelector('input[form="bulk-approve"][name="photo"]');
@@ -65,10 +66,11 @@ function sizes() {
       // One at a time: the canvas is shared.
       for (const size of ['full', 'main', 'thumb']) grids.push(await grid(`${base}${size}.jpg`));
       const box = boxOf(card);
-      if (grids.every(Boolean) && samePicture(grids)) {
+      const v = verdict(grids);
+      if (v === 'same') {
         if (box) delete box.dataset.hold;
-      } else if (grids.every(Boolean)) {
-        card.querySelector('[data-mismatch]')?.removeAttribute('hidden');
+      } else {
+        card.querySelector(v === 'mismatch' ? '[data-mismatch]' : '[data-unverified]')?.removeAttribute('hidden');
       }
       if (box) box.dispatchEvent(new Event('change'));
     }

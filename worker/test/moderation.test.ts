@@ -264,6 +264,8 @@ test('queuePage: escapes, warns on no GPS and far photos', () => {
   assert.ok(html.includes(`href="/admin/staging/${ID}/full.jpg"`));
   assert.ok(html.includes(`data-staged="/admin/staging/${ID}/"`));
   assert.match(html, /data-mismatch hidden/);
+  assert.match(html, /data-unverified hidden>Não foi possível verificar/);
+  assert.match(queuePage('en', [row({})], {}), /data-unverified hidden>Could not check/);
   assert.equal(html.match(/action="\/admin\/decidir"/g)?.length, 6);
   assert.ok(queuePage('en', [], {}).includes('No photos waiting.'));
 });

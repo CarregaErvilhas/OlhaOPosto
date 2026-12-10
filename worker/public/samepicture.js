@@ -34,3 +34,15 @@ export function lumaDiff(a, b) {
 export function samePicture(grids) {
   return grids.slice(1).every((g) => lumaDiff(grids[0], g) <= MAX_DIFF);
 }
+
+// What the queue does with one photo's three grids (null: that size did not
+// load in time): 'same' frees its bulk box, 'mismatch' shows the warning,
+// 'unverified' says the check could not run. Both keep it out of the bulk.
+/**
+ * @param {(ArrayLike<number> | null)[]} grids the RGBA grids, largest size first
+ * @returns {'same' | 'mismatch' | 'unverified'}
+ */
+export function verdict(grids) {
+  if (!grids.every(Boolean)) return 'unverified';
+  return samePicture(/** @type {ArrayLike<number>[]} */ (grids)) ? 'same' : 'mismatch';
+}

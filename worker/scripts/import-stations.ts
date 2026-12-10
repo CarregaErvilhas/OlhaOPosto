@@ -140,8 +140,18 @@ d1(target, (db) => {
   const marker = toSql(d, feed.generatedAt);
   const applied = `INSERT INTO import_state (key, value) VALUES ('stations_applied', ${sqlValue(feed.generatedAt)}) ` +
     `ON CONFLICT (key) DO UPDATE SET value = excluded.value;`;
-  const statements = [...marker.slice(0, -1), ...constructionSql(cd, feed.generatedAt),
-    ...locSql, loc === 'invalid' ? applied : marker[marker.length - 1]];
+  const changes = [...marker.slice(0, -1), ...constructionSql(cd, feed.generatedAt), ...locSql];
+  // Locations refused and nothing else changed: the next hourly runs see the
+  // same feed again (no marker). Once its stations are applied, skip the
+  // remote write, which makes D1 unavailable for a few seconds.
+  if (loc === 'invalid' && changes.length === 0 && !values.force) {
+    const done = db.query<{ value: string }>(`SELECT value FROM import_state WHERE key = 'stations_applied'`)[0]?.value;
+    if (done === feed.generatedAt) {
+      console.log('locations still refused and nothing else changed since the last run; nothing written');
+      return;
+    }
+  }
+  const statements = [...changes, loc === 'invalid' ? applied : marker[marker.length - 1]];
   if (values['dry-run']) {
     console.log(`dry run: ${statements.length} statements, nothing written`);
     return;

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { GRID, MAX_DIFF, lumaDiff, samePicture } from '../public/samepicture.js';
+import { GRID, MAX_DIFF, lumaDiff, samePicture, verdict } from '../public/samepicture.js';
 
 // An RGBA grid drawn by f(x, y) -> grey level.
 const grid = (f: (x: number, y: number) => number) => {
@@ -33,4 +33,13 @@ test('one size that is another picture fails', () => {
 test('grids of different sizes never match', () => {
   assert.equal(lumaDiff(new Uint8ClampedArray(8), new Uint8ClampedArray(4)), Infinity);
   assert.equal(lumaDiff(new Uint8ClampedArray(0), new Uint8ClampedArray(0)), Infinity);
+});
+
+test('verdict: a size that did not load is unverified, not a mismatch', () => {
+  const a = grid((x, y) => (x * 10 + y * 3) % 256);
+  const b = grid((x, y) => (y * 17) % 256);
+  assert.equal(verdict([a, a, a]), 'same');
+  assert.equal(verdict([a, b, a]), 'mismatch');
+  assert.equal(verdict([a, null, a]), 'unverified');
+  assert.equal(verdict([null, null, null]), 'unverified');
 });

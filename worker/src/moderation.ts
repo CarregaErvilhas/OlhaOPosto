@@ -104,6 +104,7 @@ const T = {
     sentBy: 'Enviada por',
     full: 'Ver a 2048 px (a que vai para o Panoramax)',
     mismatch: 'Os três tamanhos desta foto não são a mesma imagem: abre cada um antes de decidir. Não entra na aprovação de várias.',
+    unverified: 'Não foi possível verificar se os três tamanhos desta foto são a mesma imagem (um não carregou): abre cada um antes de decidir. Não entra na aprovação de várias.',
     sentAt: 'Enviada em',
     takenAt: 'Tirada em',
     gps: 'GPS da foto',
@@ -190,6 +191,7 @@ const T = {
     sentBy: 'Sent by',
     full: 'Open the 2048 px one (the one that goes to Panoramax)',
     mismatch: 'The three sizes of this photo are not the same picture: open each one before deciding. It is left out of the bulk approval.',
+    unverified: 'Could not check that the three sizes of this photo are the same picture (one did not load): open each one before deciding. It is left out of the bulk approval.',
     sentAt: 'Sent on',
     takenAt: 'Taken on',
     gps: 'Photo GPS',
@@ -368,11 +370,13 @@ function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = [], siblings: Qu
   // tabindex: a click anywhere on the card gives it the focus the shortcuts act on.
   // All three sizes are published (main and thumb as the static links, full on
   // Panoramax), so the click opens the largest and public/moderation.js checks
-  // that the three are the same picture (data-staged, data-mismatch).
+  // that the three are the same picture (data-staged, data-mismatch,
+  // data-unverified).
+  const sizeLinks = `<a href="${img}thumb.jpg" target="_blank" rel="noopener">400 px</a> · <a href="${img}main.jpg" target="_blank" rel="noopener">1024 px</a> · <a href="${img}full.jpg" target="_blank" rel="noopener">2048 px</a>`;
   return `<article class="queue-item" tabindex="-1" data-staged="${img}">
 <a href="${img}full.jpg" target="_blank" rel="noopener" title="${t.full}"><img src="${img}thumb.jpg" alt="" loading="lazy"></a>
 <div>
-${pick}${why}<p class="notice" role="alert" data-mismatch hidden>${t.mismatch} <a href="${img}thumb.jpg" target="_blank" rel="noopener">400 px</a> · <a href="${img}main.jpg" target="_blank" rel="noopener">1024 px</a> · <a href="${img}full.jpg" target="_blank" rel="noopener">2048 px</a></p>
+${pick}${why}${(['mismatch', 'unverified'] as const).map((k) => `<p class="notice" role="alert" data-${k} hidden>${t[k]} ${sizeLinks}</p>`).join('\n')}
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.station_id)}" target="_blank" rel="noopener">${esc(r.station_name ?? r.station_id)}</a> <span class="muted">${esc(r.station_id)}${r.operator ? ` · ${esc(r.operator)}` : ''}</span> · <a href="${lang === 'pt' ? '/admin/fotos' : '/en/admin/photos'}?${r.st_location ? `local=${encodeURIComponent(r.st_location)}` : `posto=${encodeURIComponent(r.station_id)}`}" target="_blank" rel="noopener">${t.allPhotos}</a></p>
 <p><span class="chip">${categoryIcon(cat)} ${CATEGORY[cat].name[lang]}${isPart(r.part) ? ` · ${PART_NAME[r.part][lang]}` : ''}</span>${r.evse_compact ? ` <strong>${t.socket}:</strong> ${esc(r.evse_compact)}` : ''}${r.location_id ? ` <strong>${t.location}:</strong> <a href="${locationPath(lang, r.location_id)}" target="_blank" rel="noopener">${esc(r.location_name ?? r.location_id)}</a>` : ''}</p>
 <p><strong>${t.sentBy}:</strong> <span lang="">${esc(r.credit ?? '—')}</span> · <strong>${t.sentAt}:</strong> ${esc(r.created_at.slice(0, 16).replace('T', ' '))}</p>

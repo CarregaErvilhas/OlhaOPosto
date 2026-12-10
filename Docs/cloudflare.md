@@ -335,7 +335,7 @@ Quem chamar com a localização de uma pessoa deve arredondar as coordenadas a 3
 
 `worker/scripts/import-stations.ts` lê o modelo da rede do NAP dashboard (`https://proximacentauri.ocarroeletrico.com/chargers.json`, ~16 MB) e atualiza `stations` e `evses`. Corre no GitHub Actions (`.github/workflows/import-stations.yml`, de hora a hora aos 23 minutos e à mão com *Run workflow*), não no Worker: no plano Free, um Cron Trigger tem 10 ms de CPU e só ler o JSON passa disso.
 
-- **Só escreve o que mudou.** Lê o estado da D1 (numa única leitura de `stations`, reaproveitada para NAP, OSM e locais), compara e grava só as linhas novas ou alteradas: a D1 Free conta as linhas escritas por dia. Se o `generatedAt` do feed é o mesmo do último import, não faz nada (`--force` para repetir).
+- **Só escreve o que mudou.** Lê o estado da D1 (numa única leitura de `stations`, reaproveitada para NAP, OSM e locais), compara e grava só as linhas novas ou alteradas: a D1 Free conta as linhas escritas por dia. Se o `generatedAt` do feed é o mesmo do último import, não faz nada (`--force` para repetir). Com os locais recusados o marcador não é escrito, por isso a corrida seguinte vê o mesmo feed; se nada mais mudou e o `stations_applied` já tem esse `generatedAt`, também não escreve nada.
 - **Nunca apaga.** Postos e pontos que saem do feed passam a `missing_from_nap` e voltam a `active` se regressarem.
 - **Só mexe nas linhas do NAP.** Um posto de outra origem com o mesmo id fica como está e aparece em *conflicts*, para um moderador decidir.
 - **Trava se o feed vier partido.** Recusa quando mais de 5 % dos postos ativos passariam a `missing_from_nap` (`--allow-mass-missing` para confirmar).

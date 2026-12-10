@@ -290,7 +290,7 @@ async function resolvePhoto(env: PhotoEnv, asked: { target?: string; picture?: s
   for (const target of targets) {
     const row = await db(env).prepare(
       `SELECT p.id, p.panoramax_id, p.status FROM selections sel JOIN photos p ON p.id = sel.photo_id
-        WHERE sel.target = ? AND sel.lost_at IS NULL AND p.status = 'published' LIMIT 1`,
+        WHERE sel.target = ? AND sel.lost_at IS NULL AND sel.published_at IS NOT NULL AND p.status = 'published' LIMIT 1`,
     ).bind(target).first<Found>();
     if (row) return row;
   }

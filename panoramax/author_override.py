@@ -60,7 +60,16 @@ def author_of(item: dict) -> str | None:
 def credit_author(item: dict) -> dict:
     author = author_of(item)
     if author is not None:
-        item["providers"] = [{"name": author, "roles": ["producer"]}]
+        # Only the producer changes hands: any other role geovisio or the
+        # federation adds (licensor, host, ...) stays, without "producer".
+        others = []
+        for p in item.get("providers") or []:
+            if not isinstance(p, dict):
+                continue
+            roles = [r for r in p.get("roles") or [] if r != "producer"]
+            if roles:
+                others.append({**p, "roles": roles})
+        item["providers"] = [{"name": author, "roles": ["producer"]}, *others]
         item.setdefault("properties", {})["geovisio:producer"] = author
     return item
 

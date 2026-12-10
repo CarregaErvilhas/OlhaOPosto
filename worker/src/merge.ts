@@ -17,9 +17,15 @@ export const MERGE_SQL: readonly string[] = [
      ON CONFLICT (old_id) DO NOTHING`,
   // Our photos on Panoramax still carry OlhaOPosto|site=<old id>: the cron
   // swaps the tag and clears site_tag_old.
+  // A socket photo keeps its socket only if the new station has that socket;
+  // otherwise it becomes a photo of the station in general, so the row never
+  // names a station and a socket of another one.
   `UPDATE photos SET
      site_tag_old = CASE WHEN origin = 'olhaoposto' AND panoramax_id IS NOT NULL
                          THEN COALESCE(site_tag_old, station_id) ELSE site_tag_old END,
+     evse_compact = CASE WHEN evse_compact IS NULL
+                           OR evse_compact IN (SELECT evse_compact FROM evses WHERE station_id = ?2)
+                         THEN evse_compact ELSE NULL END,
      station_id = ?2
    WHERE station_id = ?1`,
   // Their gallery on Panoramax (src/galleries.ts) goes with them when the NAP

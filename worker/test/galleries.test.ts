@@ -110,6 +110,7 @@ test('relocatePhotos: a photo moved to another station of the hub goes into that
   assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 1);
   assert.deepEqual(callList(w.pano), [
     'GET /api/users/me/reports',
+    'GET /api/users/me/reports',   // again, just before the delete
     'GET /api/pictures/pic-old', 'DELETE /api/collections/seq-set-g1/items/pic-old',
     'POST /api/upload_sets', 'POST /api/upload_sets/set-1/files', 'POST /api/upload_sets/set-1/complete',
   ]);
@@ -426,4 +427,19 @@ test('movePhoto: the same move sent twice at once moves once and writes one hist
   const [a, b] = await Promise.all([0, 1].map(() => movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, w.pano.fetch, NOW)));
   assert.equal([a, b].filter((r) => 'ok' in r).length, 1);
   assert.equal((w.db.sql.prepare('SELECT COUNT(*) AS n FROM photo_moves WHERE photo_id = ?').get(P) as { n: number }).n, 1);
+});
+
+test('relocatePhotos: a report filed after the first read keeps the picture where it is', async () => {
+  const w = world();
+  await movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, w.pano.fetch, NOW);
+  let reads = 0;
+  const fetcher = (async (url: string, init?: RequestInit) => {
+    if (String(url).includes('/api/users/me/reports') && ++reads === 2) {
+      w.pano.reports = [{ picture_id: 'pic-old', status: 'open', issue: 'other' }];
+    }
+    return w.pano.fetch(url, init);
+  }) as typeof w.pano.fetch;
+  w.pano.calls.length = 0;
+  assert.equal(await relocatePhotos(w.env, fetcher, NOW), 0);
+  assert.ok(!callList(w.pano).some((c) => c.startsWith('DELETE')));
 });

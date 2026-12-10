@@ -214,7 +214,11 @@ async function releaseClaim(
     } else {
       const still = await db(env).prepare('SELECT status FROM photos WHERE id = ?')
         .bind(prior.photo_id).first<{ status: string }>().catch(() => null);
-      if (still?.status === 'published') creditPending = 1;
+      // A removal of the incoming photo under this claim deletes the target's
+      // objects (hideCopies), so the prior's copies may be gone too.
+      const incoming = await db(env).prepare('SELECT status FROM photos WHERE id = ?')
+        .bind(photoId).first<{ status: string }>().catch(() => null);
+      if (still?.status === 'published' && incoming?.status === 'published') creditPending = 1;
       else publishedAt = null;
     }
   }

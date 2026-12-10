@@ -125,7 +125,7 @@ const NOW = new Date('2026-11-25T12:00:00Z');
 
 // A station whose main photo may already be a socket photo, with a new photo
 // of the station itself waiting to be published.
-function realWorld(opts: { stationMain?: string; missingHd?: boolean; failPutAfter?: number } = {}) {
+function realWorld(opts: { stationMain?: string; missingHd?: boolean; failPutAfter?: number; onHd?: () => void } = {}) {
   const db = d1();
   db.sql.exec(`
     INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at)
@@ -150,7 +150,10 @@ function realWorld(opts: { stationMain?: string; missingHd?: boolean; failPutAft
   let puts = 0;
   const fetcher = async (url: string, init?: RequestInit) => {
     calls.push({ url, body: init?.body as string | undefined });
-    if (url.startsWith('https://pano.test/')) return new Response(opts.missingHd ? 'no' : jpeg(2048, 1536), { status: opts.missingHd ? 500 : 200 });
+    if (url.startsWith('https://pano.test/')) {
+      opts.onHd?.();
+      return new Response(opts.missingHd ? 'no' : jpeg(2048, 1536), { status: opts.missingHd ? 500 : 200 });
+    }
     return new Response('{}');
   };
   const env = {
@@ -242,6 +245,24 @@ test('publishMain: a photo removed while the copies wait is not restored as publ
   assert.equal(row?.photo_id, 'p-socket');
   assert.equal(row?.published_at, null);
   assert.equal(row?.lost_at, null);
+});
+
+test('publishMain: removing the incoming photo under the claim keeps the prior main unpromoted', async () => {
+  const w = realWorld({
+    stationMain: 'p-socket',
+    missingHd: true,
+    // A takedown of the incoming photo: it sees the station selection naming
+    // it and deletes the station objects, which still hold the socket's JPEGs.
+    onHd: () => { w.env.DB.prepare(`UPDATE photos SET status = 'hidden' WHERE id = 'p-station'`).bind().run(); },
+  });
+  await assert.rejects(publishMain(w.env, 'p-station', 'mod', w.fetcher, NOW));
+  const row = w.main('EZC-AMD-00051');
+  assert.equal(row?.photo_id, 'p-socket');
+  // Its images may be gone: no published claim, no credit rewrite, and the
+  // row stays reachable for reconcile.
+  assert.equal(row?.published_at, null);
+  assert.equal(row?.lost_at, null);
+  assert.equal(row?.credit_pending, 0);
 });
 
 test('a claim in flight is not written over by another publisher', async () => {

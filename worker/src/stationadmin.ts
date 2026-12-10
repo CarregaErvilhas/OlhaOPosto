@@ -72,6 +72,7 @@ const T = {
       removed: 'Foto removida.',
       bad: 'Pedido inválido.',
       photo: 'Esta foto não está publicada, ou não é deste alvo.',
+      stale: 'Outra foto está a ser publicada para este alvo. Espera um pouco e tenta outra vez.',
       publish: 'Não foi possível copiar a foto para os links estáticos. Tenta outra vez.',
       reason: 'Escolhe um motivo para remover.',
       remove: 'Não foi possível remover a foto no Panoramax. Tenta outra vez.',
@@ -116,6 +117,7 @@ const T = {
       removed: 'Photo removed.',
       bad: 'Invalid request.',
       photo: 'This photo is not published, or not of this target.',
+      stale: 'Another photo is being published for this target. Wait a moment and try again.',
       publish: 'Copying the photo to the static links failed. Try again.',
       reason: 'Choose a reason to remove it.',
       remove: 'Removing the photo on Panoramax failed. Try again.',
@@ -359,7 +361,7 @@ export async function stationAdminAction(
   if (action === 'promote') {
     try {
       const done = await chooseMain(env, target, id, user.id, fetcher, now);
-      return back(!done.targets.length ? 'photo' : done.cachePending ? 'cache' : 'promoted');
+      return back(done.stale ? 'stale' : !done.targets.length ? 'photo' : done.cachePending ? 'cache' : 'promoted');
     } catch {
       return back('publish');
     }

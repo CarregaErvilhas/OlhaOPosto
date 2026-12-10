@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addPhotos, anotherHref, nextUnsent, opensAdded, removePhoto } from '../public/queue.js';
+import { addPhotos, anotherHref, nextUnsent, opensAdded, removePhoto, stationPageHref } from '../public/queue.js';
 
 const f = (name: string, size = 1, lastModified = 1) => ({ name, size, lastModified });
 
@@ -57,4 +57,12 @@ test('anotherHref: the next photo starts from the target just sent (issue #185)'
   assert.equal(anotherHref('/enviar', sent('OPC-1', 'OPC-1', 'HUB-1')), '/enviar?local=HUB-1&posto=OPC-1');
   // Nothing known: the upload page as it is.
   assert.equal(anotherHref('/enviar', sent(null, null)), '/enviar');
+});
+
+test('stationPageHref: the station page in the language of the upload page (issue #190)', () => {
+  assert.equal(stationPageHref('/enviar', 'EZC-AMD-00051'), '/postos/EZC-AMD-00051');
+  assert.equal(stationPageHref('/en/upload', 'EZC-AMD-00051'), '/en/stations/EZC-AMD-00051');
+  // An id that needs escaping is escaped, and no station means no link.
+  assert.equal(stationPageHref('/enviar', 'OPC-1 2'), '/postos/OPC-1%202');
+  assert.equal(stationPageHref('/enviar', null), null);
 });

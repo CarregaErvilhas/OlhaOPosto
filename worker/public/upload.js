@@ -13,7 +13,7 @@ import { isHeic, readHeicExif } from './heif.js';
 import { groupCodes, locationPreset, offeredLocation, operatorCounts } from './codes.js';
 import { parseCoords } from './coords.js';
 import { findPlace, mayAsk } from './nominatim.js';
-import { addPhotos, anotherHref, nextUnsent, opensAdded, removePhoto } from './queue.js';
+import { addPhotos, anotherHref, nextUnsent, opensAdded, removePhoto, stationPageHref } from './queue.js';
 
 const MAX_BYTES = 40 * 1024 * 1024;
 // Below this, the map shows no stations (the nearby API caps at 5 km).
@@ -85,6 +85,8 @@ function init(form, M) {
   const listEl = $('photo-list');
   const nextButton = $('next-photo');
   const anotherEl = $('send-another');
+  const anotherLink = $('another-photo');
+  const stationPageLink = $('station-page');
   const skipButton = $('skip-photo');
   const detectButton = $('detect');
   const detectProgress = $('detect-progress');
@@ -1092,7 +1094,7 @@ function init(form, M) {
       submitButton.hidden = sent;
       busy = false;
       showQueue();
-      if (sent) (nextButton.hidden ? anotherEl.querySelector('a') : nextButton).focus();
+      if (sent) (nextButton.hidden ? anotherLink : nextButton).focus();
     }
   });
 
@@ -1126,7 +1128,11 @@ function init(form, M) {
       sentFiles.add(queue[current]);
       if (stationPos && stationPos.id === asked.station) lastStation = stationPos;
       // Another photo of what was just sent, not the home page (issue #185).
-      anotherEl.querySelector('a').href = anotherHref(location.pathname, asked);
+      anotherLink.href = anotherHref(location.pathname, asked);
+      // And the station's page, to see how the photo landed (issue #190).
+      const stationHref = stationPageHref(location.pathname, asked.station);
+      stationPageLink.href = stationHref ?? '#';
+      stationPageLink.hidden = !stationHref;
       $('sent-links').hidden = false;
       showResult(out);
       const body = await r.json().catch(() => ({}));

@@ -75,12 +75,15 @@ export function toLocationRows(feed: { stationAreas?: FeedStationArea[]; hubs?: 
     if (!m) top.set(sid, (m = { id: sid, location_id: null, area_id: null }));
     return m;
   };
-  // Coordinates and stall counts go into pages as numbers, unescaped: a
-  // location without finite ones is left out, as stations.ts does with sites.
+  // Coordinates and stall counts go into pages as numbers, unescaped. A
+  // location without finite ones can't be dropped alone (the diff would take
+  // it as gone and dissolve it), so such a feed touches no location at all,
+  // like a feed without them.
   const place = (l: { lat: unknown; lon: unknown; stalls?: unknown }) =>
     Number.isFinite(l.lat) && Number.isFinite(l.lon) && (l.stalls === undefined || l.stalls === null || Number.isInteger(l.stalls));
+  if ([...feed.hubs, ...feed.stationAreas].some((l) => l && ID.test(l.id) && !place(l))) return null;
   for (const h of feed.hubs) {
-    if (!ID.test(h.id) || !h.id.startsWith('HUB-') || !place(h)) continue;
+    if (!ID.test(h.id) || !h.id.startsWith('HUB-')) continue;
     locations.push({
       id: h.id, level: 'hub', name: h.name ?? null, kind: h.kind ?? null, osm_element: h.osm?.element ?? null,
       hub_id: null, floor: null, address: h.address ?? null, municipality: h.city ?? null,
@@ -90,7 +93,7 @@ export function toLocationRows(feed: { stationAreas?: FeedStationArea[]; hubs?: 
   }
   const hubs = new Set(locations.map((l) => l.id));
   for (const a of feed.stationAreas) {
-    if (!ID.test(a.id) || !a.id.startsWith('EST-') || !place(a)) continue;
+    if (!ID.test(a.id) || !a.id.startsWith('EST-')) continue;
     const hub = a.hub && hubs.has(a.hub) ? a.hub : null;
     locations.push({
       id: a.id, level: 'estacao', name: a.name ?? null, kind: null, osm_element: a.osm?.element ?? null,

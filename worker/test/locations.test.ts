@@ -435,10 +435,10 @@ test('?local= on the upload page: the API body gives the location, its stations 
   assert.equal(locationPreset(await body('/api/v1/locations/EST-w200')), null);
 });
 
-test('a location without finite coordinates or an integer stall count is left out', () => {
-  const rows = toLocationRows(feed(
-    [hub, { ...hub, id: 'HUB-w101', lat: Number.NaN }, { ...hub, id: 'HUB-w102', stalls: '<b>' as never }],
-    [area, { ...area, id: 'EST-w201', lon: '1' as never }],
-  ))!;
-  assert.deepEqual(rows.locations.map((l) => l.id).sort(), ['EST-w200', 'HUB-w100']);
+test('a location without finite coordinates or an integer stall count: the feed touches no location', () => {
+  // Dropping only that row would read as the location gone and dissolve it.
+  assert.equal(toLocationRows(feed([hub, { ...hub, id: 'HUB-w101', lat: Number.NaN }])), null);
+  assert.equal(toLocationRows(feed([hub, { ...hub, id: 'HUB-w102', stalls: '<b>' as never }])), null);
+  assert.equal(toLocationRows(feed([hub], [area, { ...area, id: 'EST-w201', lon: '1' as never }])), null);
+  assert.deepEqual(toLocationRows(feed())!.locations.map((l) => l.id).sort(), ['EST-w200', 'HUB-w100']);
 });

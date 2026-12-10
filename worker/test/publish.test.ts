@@ -197,7 +197,7 @@ test('publishMain: a station main that is already a station photo is left alone'
   assert.equal(w.main('EZC-AMD-00051')?.photo_id, 'p-other');
   assert.equal(w.pictures.size, 0);
   // No copy, no static-link purge (the places' JSON cache is another thing).
-  assert.deepEqual(w.calls.filter((c) => c.url.includes('pictures.ocarroeletrico.com')), []);
+  assert.deepEqual(w.calls.filter((c) => new URL(c.url).hostname === 'pictures.ocarroeletrico.com'), []);
   assert.deepEqual(w.calls.filter((c) => c.url.startsWith('https://pano.test/')), []);
 });
 

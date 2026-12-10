@@ -36,15 +36,27 @@ function sizes() {
     canvas.width = canvas.height = GRID;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
+    // A size that never answers counts as not loaded after 15 s, so one stuck
+    // request holds only its own card, never the ones below it.
     const grid = (src) => new Promise((resolve) => {
       const img = new Image();
+      let settled = false;
+      const timer = setTimeout(() => { settled = true; img.src = ''; resolve(null); }, 15000);
       img.decoding = 'async';
       img.onload = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
         ctx.clearRect(0, 0, GRID, GRID);
         ctx.drawImage(img, 0, 0, GRID, GRID);
         resolve(ctx.getImageData(0, 0, GRID, GRID).data);
       };
-      img.onerror = () => resolve(null);
+      img.onerror = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(null);
+      };
       img.src = src;
     });
     for (const card of cards) {

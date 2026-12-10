@@ -116,7 +116,7 @@ d1(target, (db) => {
   const loc = toLocationRows(feed);
   let locSql: string[] = [];
   if (loc === null) {
-    console.log('locations: no stationAreas/hubs in the feed, or one without finite coordinates; nothing touched');
+    console.log('locations: no stationAreas/hubs in the feed, or one without finite coordinates or with a non-integer stall count; nothing touched');
   } else {
     const locCurrent = db.query<CurrentLocation>(`SELECT ${LOCATION_COLUMNS.join(', ')}, status FROM locations`);
     const memCurrent = allStations.filter((s) => s.location_id !== null || s.area_id !== null);

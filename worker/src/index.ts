@@ -513,7 +513,8 @@ async function setSelection(request: Request, env: Env & PhotoEnv, ctx: Executio
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'bad_body' }, 400, 'no-store');
   if (typeof body.photo !== 'string' || !body.photo) return json({ error: 'bad_photo' }, 400, 'no-store');
   try {
-    const { targets, cachePending, cacheError } = await chooseMain(env, target, body.photo, user.id, fetch, new Date());
+    const { targets, cachePending, cacheError, stale } = await chooseMain(env, target, body.photo, user.id, fetch, new Date());
+    if (stale) return json({ error: 'stale' }, 409, 'no-store');
     return json({ targets, cachePending, ...(cacheError ? { cacheError } : {}) }, 200, 'no-store');
   } catch {
     return json({ error: 'publish_failed' }, 502, 'no-store');

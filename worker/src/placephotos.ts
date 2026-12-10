@@ -126,6 +126,7 @@ const T = {
       ok: 'Feito: é a nova foto principal do local. O link estático já a mostra.',
       cache: 'É a nova foto principal do local, mas a cache da Cloudflare não foi limpa: o link estático ainda mostra a antiga. Tentamos outra vez de 6 em 6 horas; os logs do Worker dizem porquê.',
       photo: 'Essa foto já não é uma vista geral publicada deste local. Nada mudou.',
+      busy: 'Outra foto está a ser publicada para este local. Espera um pouco e tenta outra vez.',
       publish: 'Não foi possível copiar a foto para o link estático. Nada mudou; tenta outra vez.',
     } as Record<string, string>,
     station2: 'Posto da foto', back: 'Voltar à conta', sentBy: 'Foto de',
@@ -153,6 +154,7 @@ const T = {
       ok: 'Done: it is the location’s new main photo. The static link shows it already.',
       cache: 'It is the location’s new main photo, but the Cloudflare cache was not cleared: the static link still shows the old one. We try again every 6 hours; the Worker logs say why.',
       photo: 'That photo is no longer a published overview of this location. Nothing changed.',
+      busy: 'Another photo is being published for this location. Wait a moment and try again.',
       publish: 'Copying the photo to the static link failed. Nothing changed; try again.',
     } as Record<string, string>,
     station2: 'Photo’s station', back: 'Back to the account', sentBy: 'Photo by',
@@ -357,6 +359,7 @@ export async function promotePlaceMain(request: Request, env: PublishEnv, fetche
   if (!photo?.location_id) return back('principal=photo');
   try {
     const done = await chooseMain(env, photo.location_id, id.toLowerCase(), user.id, fetcher, now);
+    if (done.stale) return back('principal=busy');
     if (!done.targets.length) return back('principal=photo');
     return back(done.cachePending ? 'principal=cache' : 'principal=ok');
   } catch {

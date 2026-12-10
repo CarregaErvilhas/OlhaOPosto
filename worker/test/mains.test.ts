@@ -161,6 +161,36 @@ test('publishMain: a newly approved photo fills a lost target; a failure puts it
   assert.deepEqual(await publishMain(w.env, OTHER, 'mod', w.fetcher, NOW), []);
 });
 
+test('claim: a lost selection reserved for cleanup is not taken', async () => {
+  const w = await world();
+  const real = w.env.DB as unknown as D1Database;
+  let flipped = false;
+  const DB = new Proxy(real, {
+    get(target, key) {
+      if (key === 'prepare') {
+        return (sql: string) => {
+          // The credit change reserves the lost row after the claim read it
+          // but before its guarded UPDATE.
+          if (!flipped && sql.includes('UPDATE selections SET photo_id') && sql.includes('lost_at IS ?')) {
+            flipped = true;
+            w.db.sql.exec(`UPDATE selections SET credit_pending = 1, cleanup_at = 'x', cleanup_by = 'cleaner' WHERE target = 'EZC-AMD-00051'`);
+          }
+          return target.prepare(sql);
+        };
+      }
+      const v = Reflect.get(target, key);
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+  });
+  assert.deepEqual(await publishMain({ ...w.env, DB } as PublishEnv, GEN, 'mod', w.fetcher, NOW), []);
+  assert.equal(flipped, true);
+  const r = row(w, 'EZC-AMD-00051');
+  assert.equal(r.photo_id, OLD);
+  assert.equal(r.lost_at, '2026-11-25T10:00:00.000Z');
+  assert.equal((w.db.sql.prepare(`SELECT credit_pending AS c FROM selections WHERE target = 'EZC-AMD-00051'`).get() as { c: number }).c, 1);
+  assert.equal(w.r2.size, 0);
+});
+
 test('page: galleries with a radio per photo, a target without other photos says so, text escaped', async () => {
   const evil = `<script>alert("x")</script>'`;
   const w = await world({ name: evil, credit: evil });

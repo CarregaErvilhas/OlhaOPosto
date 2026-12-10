@@ -156,9 +156,11 @@ async function claimTarget(
         AND ((lost_at IS NOT NULL AND credit_pending = 0) OR (lost_at IS NULL AND chosen_at < ?))`,
   ).bind(target, abandoned).first<NonNullable<Claim['prior']>>();
   if (prior) {
+    // credit_pending is rechecked here, not only in the SELECT: a credit
+    // change (or its cleanup) may have reserved the row in between.
     const u = await db(env).prepare(
       `UPDATE selections SET photo_id = ?, chosen_by = ?, chosen_at = ?, published_at = NULL, lost_at = NULL, credit_pending = 0
-        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS ? AND published_at IS NULL`,
+        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS ? AND published_at IS NULL AND credit_pending = 0`,
     ).bind(photoId, userId, now, target, prior.photo_id, prior.chosen_at, prior.lost_at).run();
     return u.meta.changes === 1 ? { target, chosenAt: now, prior } : null;
   }

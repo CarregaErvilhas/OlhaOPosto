@@ -549,11 +549,11 @@ function form(lang: Lang, here: string, sending: boolean, sitekey?: string, stat
   <progress id="send-progress" class="upload-progress" aria-label="${esc(t.sendProgress)}" max="100" value="0" hidden></progress>
   <p id="send-status" class="status" role="status"></p>
   <p id="send-error" class="status error" role="alert"></p>
-  <p id="sent-links" hidden><a href="${uploadsPath(lang)}">${t.mine}</a></p>
   <div id="result" class="result-photo" hidden></div>
   <p class="zone-tools"><button type="button" id="next-photo" class="button" hidden>${t.next}</button>
   <button type="button" id="skip-photo" class="button secondary" hidden>${t.js.skip}</button></p>
   <p id="send-another" class="zone-tools" hidden><a id="station-page" class="button secondary" href="#">${t.stationPage}</a> <a id="another-photo" class="button" href="${esc(here)}">${t.another}</a></p>
+  <p id="sent-links" hidden><a href="${uploadsPath(lang)}">${t.mine}</a></p>
 </section>
 </form>`;
 }

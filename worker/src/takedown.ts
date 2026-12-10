@@ -380,6 +380,9 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
   );
   if (!(await purgeUrls(env, purge, fetcher))) failed.push('purge');
   else if (!failed.includes('pictures') && !failed.includes('panoramax') && results.length) {
+    // Every live row of this photo, also one chosen again while the copies
+    // were being deleted (a Keep that republished it): its files are gone
+    // too, and a lost row is what lands in «Sem foto principal».
     await db(env).prepare(`UPDATE selections SET lost_at = ?, published_at = NULL WHERE photo_id = ? AND lost_at IS NULL`)
       .bind(now.toISOString(), photoId).run();
   }
@@ -431,21 +434,48 @@ const hides = (r: Report) =>
 
 // Keeps our copies in step with Panoramax: hides every photo with an open
 // auto-hide report, and retries hides that left static links behind.
-export async function reconcile(env: TakedownEnv, fetcher: Fetch, reports?: Report[] | null): Promise<void> {
+// At most this many photos hidden per run (the cron runs every 6 hours, and
+// the moderators' takedowns page runs it too): each hideCopies is a Panoramax
+// PATCH, an R2 delete and a purge, out of the invocation's 50 subrequests that
+// the later cron tasks share. The rest wait for the next run: the photos that
+// stay hidden or removed with a live selection are found again by the query
+// below, and the open reports are read again.
+export const RECONCILE_BATCH = 10;
+// The run starts from a different point each 6-hour slot (a UUID pivot, for
+// the photos; an offset, for the reports): photos that keep failing can't
+// hold back the others, however many there are.
+const SLOT_MS = 6 * 3_600_000;
+const pivot = (now: Date) =>
+  (Math.imul(Math.floor(now.getTime() / SLOT_MS), 2654435761) >>> 0).toString(16).padStart(8, '0');
+const rotate = <T>(xs: T[], now: Date) => {
+  const start = xs.length ? Math.floor(now.getTime() / SLOT_MS) % xs.length : 0;
+  return [...xs.slice(start), ...xs.slice(0, start)];
+};
+
+export async function reconcile(env: TakedownEnv, fetcher: Fetch, reports?: Report[] | null, now = new Date()): Promise<void> {
   const list = reports === undefined ? await openReports(env, fetcher) : reports;
+  const from = pivot(now);
+  const stuck = (cmp: string) => db(env).prepare(
+    `SELECT DISTINCT p.id FROM photos p CROSS JOIN selections s ON s.photo_id = p.id
+      WHERE p.status IN ('hidden', 'removed') AND s.lost_at IS NULL AND p.id ${cmp} ?
+      ORDER BY p.id LIMIT ?`,
+  ).bind(from, RECONCILE_BATCH).all<{ id: string }>();
+  const after = (await stuck('>=')).results;
+  const before = after.length < RECONCILE_BATCH ? (await stuck('<')).results : [];
+  const unfinished = [...after, ...before].map((r) => r.id).slice(0, RECONCILE_BATCH);
+  // New auto-hides never take every slot: photos already hidden or removed
+  // whose copies are still out keep at least half, and the reports get what
+  // they leave.
+  const reportSlots = Math.max(RECONCILE_BATCH / 2, RECONCILE_BATCH - unfinished.length);
   const ids = new Set<string>();
-  for (const r of list ?? []) {
-    if (!hides(r)) continue;
+  for (const r of rotate((list ?? []).filter(hides), now)) {
+    if (ids.size >= reportSlots) break;
     const row = await db(env).prepare(
       `SELECT id FROM photos WHERE panoramax_id = ? AND panoramax_id IS NOT NULL AND status = 'published'`,
     ).bind(r.picture_id!.toLowerCase()).first<{ id: string }>();
     if (row) ids.add(row.id);
   }
-  const { results } = await db(env).prepare(
-    `SELECT DISTINCT p.id FROM photos p CROSS JOIN selections s ON s.photo_id = p.id
-      WHERE p.status IN ('hidden', 'removed') AND s.lost_at IS NULL`,
-  ).all<{ id: string }>();
-  for (const r of results) ids.add(r.id);
+  for (const id of unfinished) if (ids.size < RECONCILE_BATCH) ids.add(id);
   for (const id of ids) await hideCopies(env, id, fetcher).catch(() => {});
 }
 

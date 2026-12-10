@@ -99,3 +99,16 @@ def test_apply_is_idempotent(to_stac):
     first = pnx_items.dbPictureToStacItem
     author_override.apply()
     assert pnx_items.dbPictureToStacItem is first
+
+
+def test_other_provider_roles_are_kept():
+    item = {
+        "properties": {"semantics": [{"key": author_override.AUTHOR_KEY, "value": AUTHOR}]},
+        "providers": [{"name": ACCOUNT, "roles": ["producer", "licensor"]}, {"name": "Host", "roles": ["host"]}],
+    }
+    out = author_override.credit_author(item)
+    assert out["providers"] == [
+        {"name": AUTHOR, "roles": ["producer"]},
+        {"name": ACCOUNT, "roles": ["licensor"]},
+        {"name": "Host", "roles": ["host"]},
+    ]

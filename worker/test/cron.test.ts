@@ -10,7 +10,7 @@ import { d1 } from './d1.ts';
 function queued(n: number) {
   const db = d1();
   const ins = db.sql.prepare('INSERT INTO purge_queue (url, queued_at) VALUES (?, ?)');
-  for (let i = 0; i < n; i++) ins.run(`https://pictures.test/${String(i).padStart(3, '0')}.jpg`, 'x');
+  for (let i = 0; i < n; i++) ins.run(`https://pictures.test/${String(i).padStart(3, '0')}.jpg`, '2000-01-01T00:00:00.000Z');
   let queries = 0;
   const DB = {
     prepare(sql: string) {
@@ -51,6 +51,28 @@ test('drainPurgeQueue: refused, every URL stays with the error, in one batch', a
   assert.equal(q.queries(), 2);
   assert.equal(q.left().length, PURGE_BATCH);
   assert.ok(q.left().every((r) => r.attempts === 1 && r.last_error === 'HTTP 403: 10000 Authentication error'));
+});
+
+test('drainPurgeQueue: a refused batch goes to the back, so the URLs behind it get their turn', async () => {
+  const q = queued(PURGE_BATCH + 5);
+  const log = console.error;
+  console.error = () => {};
+  const sent: string[][] = [];
+  let refuse = true;
+  const fetcher = async (_url: string, init?: RequestInit) => {
+    sent.push(JSON.parse(String(init!.body)).files);
+    return refuse ? new Response('{}', { status: 400 }) : new Response('{}');
+  };
+  try {
+    assert.equal(await drainPurgeQueue(q.env, fetcher, new Date('2999-01-01T00:00:00Z')), 0);
+  } finally {
+    console.error = log;
+  }
+  refuse = false;
+  assert.equal(await drainPurgeQueue(q.env, fetcher, new Date('2999-01-01T00:00:00Z')), PURGE_BATCH);
+  // The five that never had a turn go first now.
+  assert.deepEqual(sent[1].slice(0, 5), ['https://pictures.test/100.jpg', 'https://pictures.test/101.jpg',
+    'https://pictures.test/102.jpg', 'https://pictures.test/103.jpg', 'https://pictures.test/104.jpg']);
 });
 
 test('runTasks: a failing task is logged by name and the next ones still run', async () => {

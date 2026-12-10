@@ -139,3 +139,38 @@ test('rekey on missing_from_nap station moves photos/comments and cron publishes
   assert.deepEqual(await publishMergedMains(env as never, fetcher, new Date('2026-12-02T12:01:00Z')), ['NEW-1']);
   assert.equal(r2.has('NEW-1.jpg'), true);
 });
+
+// Two opposite re-keys sent together pass the reads; the batch checks again.
+test('rekey: an alias created between the checks and the batch rolls the whole re-key back', async () => {
+  const SITE = 'https://olhaoposto.ocarroeletrico.com';
+  const db = d1();
+  db.sql.exec(`
+    INSERT INTO stations (id, code, name, lat, lon, source, status, updated_at) VALUES
+      ('EZC-AMD-00001', 'AMD-00001', 'A', 38.7, -9.1, 'nap', 'missing_from_nap', 'x'),
+      ('EZC-AMD-00002', 'AMD-00002', 'B', 38.7, -9.1, 'nap', 'missing_from_nap', 'x');
+    INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('mod', 1, 'Mo', 'moderator', 'x', 'x');
+    INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES ('${await tokenHash('t')}', 'mod', 'x', '2999-01-01');
+    INSERT INTO comments (id, station_id, user_id, body, created_at) VALUES ('c1', 'EZC-AMD-00002', 'mod', 'hi', 'x');
+  `);
+  // The other moderator's B→A lands just before this A→B batch runs.
+  const DB = new Proxy(db, {
+    get(target, key) {
+      if (key === 'batch') {
+        return (stmts: unknown[]) => {
+          target.sql.exec(`INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('EZC-AMD-00002', 'EZC-AMD-00001', 'x')`);
+          return (target as never as { batch(s: unknown[]): unknown }).batch(stmts);
+        };
+      }
+      const v = Reflect.get(target, key);
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+  });
+  const res = await rekey(new Request(`${SITE}/admin/rekey`, {
+    method: 'POST', headers: { origin: SITE, cookie: '__Host-oop_session=t' },
+    body: new URLSearchParams({ old: 'EZC-AMD-00001', new: 'EZC-AMD-00002', lang: 'pt' }),
+  }), { DB, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 'c' } as never, new Date('2026-11-29T12:00:00Z'), async () => new Response('{}'));
+  assert.match(res.headers.get('location') ?? '', /erro=stale/);
+  assert.deepEqual(db.sql.prepare('SELECT old_id, new_id FROM station_aliases').all().map((r) => [r.old_id, r.new_id]),
+    [['EZC-AMD-00002', 'EZC-AMD-00001']]);
+  assert.equal(db.sql.prepare(`SELECT station_id FROM comments WHERE id = 'c1'`).get()!.station_id, 'EZC-AMD-00002');
+});

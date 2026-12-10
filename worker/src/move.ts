@@ -174,30 +174,47 @@ export async function movePhoto(
   // 2. D1 first, in one transaction: the row, the lost selections and the
   // move. When D1 refuses (the daily write limit of the Free plan) nothing
   // has changed anywhere yet.
+  // The row moves only from where it was read, and the history row only with
+  // it (changes() of the UPDATE just before): two moves sent together, or one
+  // sent twice, leave one move and one history entry; the other is told
+  // `unchanged`.
+  let moved: number;
   try {
-    await db(env).batch([
-      db(env).prepare('UPDATE photos SET station_id = ?, evse_compact = ?, kind = ?, location_id = ?, part = ? WHERE id = ?')
-        .bind(to.station_id, to.evse_compact, to.kind, to.location_id, to.part, id),
-      ...lost.map((t) => db(env).prepare(
-        'UPDATE selections SET lost_at = ?, published_at = NULL WHERE target = ? AND photo_id = ? AND lost_at IS NULL',
-      ).bind(nowIso, t, id)),
+    const res = await db(env).batch([
+      db(env).prepare(
+        `UPDATE photos SET station_id = ?, evse_compact = ?, kind = ?, location_id = ?, part = ?
+          WHERE id = ? AND station_id IS ? AND evse_compact IS ? AND kind IS ? AND location_id IS ? AND part IS ?`,
+      ).bind(to.station_id, to.evse_compact, to.kind, to.location_id, to.part,
+        id, photo.station_id, photo.evse_compact, photo.kind, photo.location_id, photo.part),
       db(env).prepare(
         `INSERT INTO photo_moves (photo_id, from_category, from_station, from_socket, from_location,
                                   to_category, to_station, to_socket, to_location, moved_by, moved_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1`,
       ).bind(id, fromCategory, photo.station_id, photo.evse_compact, photo.location_id,
         category, to.station_id, to.evse_compact, to.location_id, user.id, nowIso),
+      // Right after the history row, in one statement: changes() is still the
+      // INSERT's, so the selections go only with this move, never with a
+      // concurrent one that has the same photo, moderator and timestamp.
+      ...(lost.length ? [db(env).prepare(
+        `UPDATE selections SET lost_at = ?, published_at = NULL
+          WHERE photo_id = ? AND lost_at IS NULL AND target IN (${lost.map(() => '?').join(', ')}) AND changes() = 1`,
+      ).bind(nowIso, id, ...lost)] : []),
     ]);
+    moved = (res as { meta?: { changes?: number } }[])[0]?.meta?.changes ?? 0;
   } catch {
     return fail('unavailable', 503);
   }
+  if (moved !== 1) return fail('unchanged', 409);
   // Then the copies. If R2 fails, the target is already in «Sem foto
   // principal» while its old copies still show this (real) photo, until a
   // moderator chooses the next main photo, which writes over the same keys.
+  // One try only: by now the target may have a new main photo on the same
+  // keys, and a later retry would delete it.
   let storageError = false;
   if (lost.length && env.PICTURES) {
+    const keys = urls.map((u) => decodeURIComponent(u.slice(u.lastIndexOf('/') + 1)));
     try {
-      await (env.PICTURES as Buckets).delete(urls.map((u) => decodeURIComponent(u.slice(u.lastIndexOf('/') + 1))));
+      await (env.PICTURES as Buckets).delete(keys);
     } catch {
       storageError = true;
     }

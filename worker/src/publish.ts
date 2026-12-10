@@ -578,7 +578,11 @@ export const PURGE_BATCH = 100;
 // Retries the queued purges (the cron). A URL leaves the queue only once
 // Cloudflare accepted its purge; until then it keeps the last error, for the
 // logs and for whoever looks at the table. Returns how many were purged.
-export async function drainPurgeQueue(env: PublishEnv, fetcher: Fetch = fetch): Promise<number> {
+// A refused batch goes to the back of the queue (queued_at = now): Cloudflare
+// refuses a whole batch for one bad URL, and with the old queued_at the same
+// oldest batch came back first on every run, so the URLs behind it never got
+// a turn. Nothing is dropped: the edge copy lives 30 days.
+export async function drainPurgeQueue(env: PublishEnv, fetcher: Fetch = fetch, now = new Date()): Promise<number> {
   const { results } = await db(env).prepare(`SELECT url FROM purge_queue ORDER BY queued_at, url LIMIT ?`)
     .bind(PURGE_BATCH).all<{ url: string }>();
   if (!results.length) return 0;
@@ -591,6 +595,7 @@ export async function drainPurgeQueue(env: PublishEnv, fetcher: Fetch = fetch): 
   const D = env.DB as D1Database;
   await D.batch(urls.map((url) => (error === null
     ? D.prepare(`DELETE FROM purge_queue WHERE url = ?`).bind(url)
-    : D.prepare(`UPDATE purge_queue SET attempts = attempts + 1, last_error = ? WHERE url = ?`).bind(error, url))));
+    : D.prepare(`UPDATE purge_queue SET attempts = attempts + 1, last_error = ?, queued_at = ? WHERE url = ?`)
+      .bind(error, now.toISOString(), url))));
   return error === null ? urls.length : 0;
 }

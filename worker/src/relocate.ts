@@ -87,7 +87,14 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
       // only copy (a photo whose copy cannot be stored there waits).
       const bytes = await fullBytes(env, fetcher, p, true);
       if (!bytes) continue;
-      if (p.panoramax_id && !(await deletePicture(env, fetcher, p.panoramax_id))) continue;
+      if (p.panoramax_id) {
+        // Asked again just before the delete: a report filed since the read
+        // above would go with the picture (ON DELETE CASCADE on Panoramax),
+        // and with it the auto-hide. A photo reported meanwhile stays put.
+        const now2 = await openReports(env, fetcher);
+        if (!now2 || now2.length >= REPORTS_LIMIT || now2.some((r) => r.picture_id?.toLowerCase() === p.panoramax_id!.toLowerCase())) continue;
+        if (!(await deletePicture(env, fetcher, p.panoramax_id))) continue;
+      }
       const sent = await sendToGallery(env, fetcher, p, now, { bytes });
       // The new picture carries the tags of where the photo was when it was
       // read: nothing is left for the tag swaps of moves, merges and credits

@@ -86,13 +86,17 @@ export async function createToken(
   // Expired and revoked tokens of this person go when a new one is made.
   await db.prepare('DELETE FROM api_tokens WHERE user_id = ? AND (expires_at <= ? OR revoked_at IS NOT NULL)')
     .bind(userId, now.toISOString()).run();
-  await db.prepare(
+  // The count again, in the insert itself: two creates at once both pass the
+  // check above, and only this one is atomic.
+  const made = await db.prepare(
     `INSERT INTO api_tokens (id, user_id, token_hash, prefix, name, scopes, created_at, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+      WHERE (SELECT COUNT(*) FROM api_tokens WHERE user_id = ?2 AND revoked_at IS NULL AND expires_at > ?7) < ?9`,
   ).bind(
     id, userId, await tokenHash(token), token.slice(0, TOKEN_PREFIX.length + 6), t.name, t.scopes.join(' '),
-    now.toISOString(), new Date(now.getTime() + t.days * DAY).toISOString(),
+    now.toISOString(), new Date(now.getTime() + t.days * DAY).toISOString(), MAX_ACTIVE,
   ).run();
+  if (made.meta.changes !== 1) return 'too_many';
   return { token, id };
 }
 

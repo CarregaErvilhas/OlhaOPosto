@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { accountAction, accountHtml } from '../src/account.ts';
 import { tokenHash, type AuthEnv } from '../src/auth.ts';
-import { apiCaller, bearer, createToken, listTokens, parseNewToken, revokeToken, tokenUser } from '../src/tokens.ts';
+import { MAX_ACTIVE, apiCaller, bearer, createToken, listTokens, parseNewToken, revokeToken, tokenUser } from '../src/tokens.ts';
 import { d1 } from './d1.ts';
 
 const NOW = new Date('2026-11-25T10:00:00Z');
@@ -119,4 +119,12 @@ test('account page: create shows the token once, revoke, leave the ranking', asy
 
   await post([['lang', 'pt'], ['action', 'ranking_out']]);
   assert.equal((db.sql.prepare('SELECT ranking_opt_out AS o FROM users').get() as { o: number }).o, 1);
+});
+
+test('createToken: two creates at once never pass the limit', async () => {
+  const { db } = await setup();
+  for (let i = 0; i < MAX_ACTIVE - 1; i++) await createToken(db, 'ana', { name: `t${i}`, scopes: ['photos:write'], days: 30 }, NOW);
+  const both = await Promise.all([0, 1].map((i) => createToken(db, 'ana', { name: `r${i}`, scopes: ['photos:write'], days: 30 }, NOW)));
+  assert.equal(both.filter((r) => r === 'too_many').length, 1);
+  assert.equal((await listTokens(db, 'ana', NOW)).length, MAX_ACTIVE);
 });

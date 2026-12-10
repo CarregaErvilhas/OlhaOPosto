@@ -183,7 +183,7 @@ ${reasons('pt')}
 <li>Na página de moderação do posto, carrega em «Tornar principal» na foto melhor.</li>
 <li>Só depois, se a antiga deve sair, remove-a com o motivo.</li>
 </ol>
-<p>Por esta ordem: remover primeiro deixa o posto ou a tomada sem foto principal até escolheres outra. Se a mensagem disser que a cache da Cloudflare não foi limpa, os links ainda mostram a antiga durante algum tempo; o sistema tenta outra vez de 6 em 6 horas.</p>
+<p>Por esta ordem: remover primeiro deixa o posto ou a tomada sem foto principal até escolheres outra. Se a mensagem disser que a cache da Cloudflare não foi limpa, os links ainda mostram a antiga durante algum tempo; o sistema tenta outra vez de 6 em 6 horas. Se outra pessoa escolher uma principal para o mesmo alvo no mesmo instante, fica a dela e a mensagem diz-to: vê a página e escolhe de novo, se for o caso.</p>
 <p>A principal de um <strong>local</strong> (a vista geral de um hub ou estação) troca-se em «Fotos de um local ou posto»:</p>
 <ol>
 <li>Na página do local, carrega em «Moderar as fotos deste local» (só aparece a moderadores), ou abre «Fotos de um local ou posto» com o código do local (HUB-w…, EST-w…).</li>
@@ -407,7 +407,7 @@ ${reasons('en')}
 <li>On the station’s moderation page, press “Make main” on the better photo.</li>
 <li>Only then, if the old one should go, remove it with a reason.</li>
 </ol>
-<p>In this order: removing first leaves the station or socket without a main photo until you choose another. If the message says the Cloudflare cache was not cleared, the links still show the old photo for a while; it is retried every 6 hours.</p>
+<p>In this order: removing first leaves the station or socket without a main photo until you choose another. If the message says the Cloudflare cache was not cleared, the links still show the old photo for a while; it is retried every 6 hours. If someone else chooses a main photo for the same target at the same moment, theirs stays and the message tells you so: check the page and choose again if needed.</p>
 <p>A <strong>location’s</strong> main photo (the overview of a hub or station area) is swapped in “Photos of a location or station”:</p>
 <ol>
 <li>On the location page, press “Moderate the photos of this location” (moderators only), or open “Photos of a location or station” with the location’s code (HUB-w…, EST-w…).</li>

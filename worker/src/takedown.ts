@@ -437,12 +437,13 @@ const hides = (r: Report) =>
 
 // Keeps our copies in step with Panoramax: hides every photo with an open
 // auto-hide report, and retries hides that left static links behind.
-// At most this many photos hidden per run: each hideCopies is a Panoramax
+// At most this many photos hidden per run (the cron runs every 6 hours, and
+// the moderators' takedowns page runs it too): each hideCopies is a Panoramax
 // PATCH, an R2 delete and a purge, out of the invocation's 50 subrequests that
 // the later cron tasks share. The rest wait for the next run: the photos that
 // stay hidden or removed with a live selection are found again by the query
 // below, and the open reports are read again.
-export const RECONCILE_BATCH = 5;
+export const RECONCILE_BATCH = 10;
 
 export async function reconcile(env: TakedownEnv, fetcher: Fetch, reports?: Report[] | null): Promise<void> {
   const list = reports === undefined ? await openReports(env, fetcher) : reports;

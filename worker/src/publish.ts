@@ -140,7 +140,7 @@ export const CLAIM_TTL_MS = 5 * 60_000;
 // socket photo keeps its own link, the station gets the photo of the station.
 async function claimTarget(
   env: PublishEnv, target: string, stationId: string, photoId: string, userId: string, now: string,
-  takesOverSocketMain = false,
+  takesOverSocketMain = false, force = false,
 ): Promise<Claim | null> {
   const r = await db(env).prepare(
     `INSERT OR IGNORE INTO selections (target, station_id, photo_id, chosen_by, chosen_at) VALUES (?, ?, ?, ?, ?)`,
@@ -157,6 +157,20 @@ async function claimTarget(
         WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS ? AND published_at IS NULL`,
     ).bind(photoId, userId, now, target, prior.photo_id, prior.chosen_at, prior.lost_at).run();
     return u.meta.changes === 1 ? { target, chosenAt: now, prior } : null;
+  }
+  if (force) {
+    // A moderator replacing a live main: the same lease, so an approval and a
+    // choice of the same target cannot write its images at the same time.
+    const live = await db(env).prepare(
+      `SELECT photo_id, chosen_by, chosen_at, lost_at, published_at, credit_pending FROM selections
+        WHERE target = ? AND published_at IS NOT NULL AND lost_at IS NULL`,
+    ).bind(target).first<NonNullable<Claim['prior']>>();
+    if (!live) return null;
+    const u = await db(env).prepare(
+      `UPDATE selections SET photo_id = ?, chosen_by = ?, chosen_at = ?, published_at = NULL, lost_at = NULL, credit_pending = 0
+        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND published_at IS NOT NULL AND lost_at IS NULL`,
+    ).bind(photoId, userId, now, target, live.photo_id, live.chosen_at).run();
+    return u.meta.changes === 1 ? { target, chosenAt: now, prior: live } : null;
   }
   if (!takesOverSocketMain) return null;
   // The live main is a socket photo's stand-in: only one that is still
@@ -177,27 +191,38 @@ async function claimTarget(
 // Undoes a claim after a failed copy: a new row goes, a row taken over goes
 // back to what it was (never published: a row is only taken over while
 // published_at is NULL, and the copies just written are gone again; the one
-// exception, a station main swapped from a socket photo, goes back published).
+// exception, a station main swapped from a socket photo, goes back published
+// when its objects are untouched).
 //
-// `publishedIntact: false`: some public object of that target was written (and
-// is being deleted), so a prior that was published must not be restored as
-// published: the row would claim a main photo whose image is gone. It goes to
-// «Sem foto principal» instead (src/mains.ts), lost since `now`.
+// A restored published row is only published again if its photo still is:
+// a photo removed while the copies waited must keep pointing here, with
+// lost_at NULL, so hideCopies and reconcile (src/takedown.ts) delete its
+// station objects. Its credit_pending is set, since the credit may have
+// changed meanwhile and the copies still carry the old XMP.
 async function releaseClaim(
   env: PublishEnv, { target, chosenAt, prior }: Claim, photoId: string,
-  opts: { publishedIntact?: boolean; now?: string } = {},
+  opts: { publishedIntact?: boolean } = {},
 ): Promise<void> {
   let lostAt = prior?.lost_at ?? null;
   let publishedAt = prior?.published_at ?? null;
-  if (prior && publishedAt !== null && opts.publishedIntact === false) {
-    publishedAt = null;
-    lostAt = opts.now ?? lostAt;
+  let creditPending = prior?.credit_pending ?? 0;
+  if (prior && publishedAt !== null) {
+    if (opts.publishedIntact === false) {
+      // Some object was written over and then deleted: do not claim to be
+      // published, and do not mark it lost, or the cleanup would skip it.
+      publishedAt = null;
+    } else {
+      const still = await db(env).prepare('SELECT status FROM photos WHERE id = ?')
+        .bind(prior.photo_id).first<{ status: string }>().catch(() => null);
+      if (still?.status === 'published') creditPending = 1;
+      else publishedAt = null;
+    }
   }
   const undo = prior
     ? db(env).prepare(
       `UPDATE selections SET photo_id = ?, chosen_by = ?, chosen_at = ?, lost_at = ?, published_at = ?, credit_pending = ?
         WHERE target = ? AND photo_id = ? AND chosen_at = ?`,
-    ).bind(prior.photo_id, prior.chosen_by, prior.chosen_at, lostAt, publishedAt, prior.credit_pending, target, photoId, chosenAt)
+    ).bind(prior.photo_id, prior.chosen_by, prior.chosen_at, lostAt, publishedAt, creditPending, target, photoId, chosenAt)
     : db(env).prepare('DELETE FROM selections WHERE target = ? AND photo_id = ? AND chosen_at = ?').bind(target, photoId, chosenAt);
   await undo.run().catch(() => {});
 }
@@ -303,7 +328,7 @@ async function publishMainNow(
         const cacheError = await purge(env, urls, fetcher).catch((e) => String(e));
         if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
       }
-      await releaseClaim(env, c, p.id, { publishedIntact: intact, now: now.toISOString() });
+      await releaseClaim(env, c, p.id, { publishedIntact: intact });
     }
     throw err;
   }
@@ -356,12 +381,14 @@ export async function chooseMain(
   const ok = p.location_id ? p.location_status === 'active' && mainTargets({ ...p, kind: 'photo' }).includes(target)
     : p.evse_compact ? target === p.evse_compact : target === p.station_id;
   if (!ok) return none;
-  const reserved = opts.reserve ? await claimTarget(env, target, stationId, photoId, userId, now.toISOString()) : null;
-  if (opts.reserve && !reserved) return { ...none, stale: true };
-
   const old = await db(env).prepare(
     `SELECT photo_id, published_at FROM selections WHERE target = ?`,
   ).bind(target).first<{ photo_id: string; published_at: string | null }>();
+  // The same lease as an approval (claimTarget): the copies below are not
+  // written at the same time as another publish of this target. `reserve`
+  // keeps its rule, only filling a target without a live main photo.
+  const reserved = await claimTarget(env, target, stationId, photoId, userId, now.toISOString(), false, !opts.reserve);
+  if (!reserved) return { ...none, stale: true };
 
   const targets = [target];
   const pictures = env.PICTURES as PublicBucket;
@@ -418,7 +445,14 @@ export async function chooseMain(
     return cacheError === null ? { targets, cachePending: false } : { targets, cachePending: true, cacheError };
   } catch (err) {
     await pictures.delete(written).catch(() => {});
-    if (reserved) await releaseClaim(env, reserved, photoId);
+    const intact = !written.some((k) => k.startsWith(`${reserved.target}.`));
+    if (!intact) {
+      // The replacement may have reached the cache before the failure.
+      const urls = pictureUrls(reserved.target);
+      const cacheError = await purge(env, urls, fetcher).catch((e) => String(e));
+      if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
+    }
+    await releaseClaim(env, reserved, photoId, { publishedIntact: intact });
     throw err;
   }
 }

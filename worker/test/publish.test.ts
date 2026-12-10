@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { isCleanJpeg, jpegSize } from '../public/jpeg.js';
-import { publishMain, withXmp, xmpPacket, type PublishEnv } from '../src/publish.ts';
+import { chooseMain, publishMain, withXmp, xmpPacket, type PublishEnv } from '../src/publish.ts';
 import { d1 } from './d1.ts';
 
 function jpeg(width: number, height: number, extra: number[] = []): Uint8Array {
@@ -167,8 +167,8 @@ function realWorld(opts: { stationMain?: string; missingHd?: boolean; failPutAft
     },
   } as unknown as PublishEnv;
   const main = (target: string) =>
-    db.sql.prepare('SELECT photo_id, published_at, lost_at FROM selections WHERE target = ?').get(target) as
-      { photo_id: string; published_at: string | null; lost_at: string | null } | undefined;
+    db.sql.prepare('SELECT photo_id, published_at, lost_at, credit_pending FROM selections WHERE target = ?').get(target) as
+      { photo_id: string; published_at: string | null; lost_at: string | null; credit_pending: number } | undefined;
   return { env, pictures, calls, fetcher, main };
 }
 
@@ -204,8 +204,11 @@ test('publishMain: a station main that is already a station photo is left alone'
 test('publishMain: a failed copy puts the socket stand-in back as it was', async () => {
   const w = realWorld({ stationMain: 'p-socket', missingHd: true });
   await assert.rejects(publishMain(w.env, 'p-station', 'mod', w.fetcher, NOW));
-  assert.equal(w.main('EZC-AMD-00051')?.photo_id, 'p-socket');
-  assert.equal(w.main('EZC-AMD-00051')?.published_at, 'then');
+  const row = w.main('EZC-AMD-00051');
+  assert.equal(row?.photo_id, 'p-socket');
+  assert.equal(row?.published_at, 'then');
+  // Its credit may have changed while the copies waited: sync them again.
+  assert.equal(row?.credit_pending, 1);
   assert.equal(w.pictures.size, 0);
 });
 
@@ -220,8 +223,36 @@ test('publishMain: a write failing after one public object is overwritten never 
   const row = w.main('EZC-AMD-00051');
   assert.equal(row?.photo_id, 'p-socket');
   assert.equal(row?.published_at, null);
-  assert.equal(row?.lost_at, NOW.toISOString());
+  // Not marked lost: hideCopies and reconcile must still find it if the
+  // socket photo is removed.
+  assert.equal(row?.lost_at, null);
   // The replacement may have reached the cache before the failure: purged.
   const purge = w.calls.find((c) => c.url.includes('/purge_cache') && c.body?.includes('EZC-AMD-00051.jpg'));
   assert.ok(purge);
+});
+
+test('publishMain: a photo removed while the copies wait is not restored as published', async () => {
+  const w = realWorld({ stationMain: 'p-socket', missingHd: true });
+  // A takedown hid the socket photo after the station main was claimed.
+  w.env.DB.prepare(`UPDATE photos SET status = 'hidden' WHERE id = 'p-socket'`).bind().run();
+  await assert.rejects(publishMain(w.env, 'p-station', 'mod', w.fetcher, NOW));
+  const row = w.main('EZC-AMD-00051');
+  // The row still names the removed photo, so its cleanup stays reachable,
+  // but it does not claim to be published.
+  assert.equal(row?.photo_id, 'p-socket');
+  assert.equal(row?.published_at, null);
+  assert.equal(row?.lost_at, null);
+});
+
+test('a claim in flight is not written over by another publisher', async () => {
+  const w = realWorld();
+  // An approval took the station main and is still copying.
+  w.env.DB.prepare(`INSERT INTO selections (target, station_id, photo_id, chosen_by, chosen_at)
+    VALUES ('EZC-AMD-00051', 'EZC-AMD-00051', 'p-socket', 'mod', ?)`).bind(NOW.toISOString()).run();
+  assert.deepEqual(await chooseMain(w.env, 'EZC-AMD-00051', 'p-other', 'mod', w.fetcher, NOW),
+    { targets: [], cachePending: false, stale: true });
+  // Nor does a station photo take it over mid-claim.
+  assert.deepEqual(await publishMain(w.env, 'p-station', 'mod', w.fetcher, NOW), []);
+  assert.equal(w.main('EZC-AMD-00051')?.photo_id, 'p-socket');
+  assert.equal(w.pictures.size, 0);
 });

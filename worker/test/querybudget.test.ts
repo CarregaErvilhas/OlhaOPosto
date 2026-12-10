@@ -262,7 +262,8 @@ test('hot-path and admin queries use their indexes on a 2,000-station analyzed D
   // 8. sweepStaging (6-hour cron): seeks photos_status_created, never scans photos.
   traced.ran.length = 0;
   await sweepStaging({ DB: traced, STAGING: { put: async () => {}, delete: async () => {} } } as never, new Date('2026-12-06T00:00:00Z'));
-  assert.ok(traced.ran[0].plan.some((d) => d.includes('photos_status_created')), traced.ran[0].plan.join('\n'));
+  const sweep = traced.ran.find((r) => r.query.includes('FROM photos'))!;
+  assert.ok(sweep.plan.some((d) => d.includes('photos_status_created')), sweep.plan.join('\n'));
   for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], `${r.query}\n${r.plan.join('\n')}`);
 });
 

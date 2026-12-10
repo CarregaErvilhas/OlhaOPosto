@@ -388,9 +388,11 @@ const sha256 = async (bytes: Uint8Array) =>
 // could not delete. An upload is 'uploading' only for the seconds of its
 // request, so an hour old is dead. 'pending' is never touched: those files
 // wait for moderation. The 6-hour cron sweeps a few per run, within a
-// window of days so it doesn't reread the same old rows forever; deleting a
-// key already gone is a no-op, so a second pass over the same row is fine.
+// window of days. A cursor in import_state (created_at, then id) moves past
+// each batch once its delete went through: a cleaned row is never read again,
+// and a failed delete leaves the cursor where it was, for the next run.
 export const SWEEP_BATCH = 20;
+const SWEEP_CURSOR = 'staging_swept';
 const SWEEP_AFTER_MS = 60 * 60_000;
 const SWEEP_WINDOW_MS = 3 * 24 * 60 * 60_000;
 
@@ -398,17 +400,27 @@ export async function sweepStaging(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = 
   if (!env.STAGING) return 0;
   const before = new Date(now.getTime() - SWEEP_AFTER_MS).toISOString();
   const after = new Date(now.getTime() - SWEEP_WINDOW_MS).toISOString();
-  const d = env.DB as unknown as { prepare(sql: string): { bind(...v: unknown[]): { all<T>(): Promise<{ results: T[] }>; run(): Promise<unknown> } } };
+  const d = env.DB as unknown as { prepare(sql: string): { bind(...v: unknown[]): {
+    all<T>(): Promise<{ results: T[] }>; first<T>(): Promise<T | null>; run(): Promise<unknown> } } };
+  const saved = (await d.prepare(`SELECT value FROM import_state WHERE key = ?`)
+    .bind(SWEEP_CURSOR).first<{ value: string }>())?.value.split('|');
+  // Past the window, the cursor no longer matters: start at the window.
+  const [fromAt, fromId] = saved && saved[0] > after ? [saved[0], saved[1] ?? ''] : [after, '\uffff'];
   const { results } = await d.prepare(
-    `SELECT id FROM photos WHERE status IN ('uploading', 'failed') AND created_at > ? AND created_at < ?
-      ORDER BY created_at LIMIT ?`,
-  ).bind(after, before, SWEEP_BATCH).all<{ id: string }>();
+    `SELECT id, created_at FROM photos WHERE status IN ('uploading', 'failed') AND created_at >= ?1 AND created_at < ?2
+        AND (created_at > ?1 OR id > ?3)
+      ORDER BY created_at, id LIMIT ?4`,
+  ).bind(fromAt, before, fromId, SWEEP_BATCH).all<{ id: string; created_at: string }>();
   if (!results.length) return 0;
   const ids = results.map((r) => r.id);
   await env.STAGING.delete(ids.flatMap(stagedKeys));
   await d.prepare(
     `UPDATE photos SET status = 'failed' WHERE status = 'uploading' AND id IN (${ids.map(() => '?').join(', ')})`,
   ).bind(...ids).run();
+  const last = results[results.length - 1];
+  await d.prepare(
+    `INSERT INTO import_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+  ).bind(SWEEP_CURSOR, `${last.created_at}|${last.id}`).run();
   return ids.length;
 }
 

@@ -476,7 +476,7 @@ export async function reconcile(env: TakedownEnv, fetcher: Fetch, reports?: Repo
   const before = after.length < RECONCILE_BATCH ? (await stuck('<')).results : [];
   for (const r of [...after, ...before]) if (ids.size < RECONCILE_BATCH) ids.add(r.id);
   let failures = 0;
-  for (const id of ids) await hideCopies(env, id, fetcher).catch(() => { failures++; });
+  for (const id of ids) if ((await hideCopies(env, id, fetcher).catch(() => ['threw'])).length) failures++;
   if (failures) console.warn(`reconcile: hiding the copies failed for ${failures} of ${ids.size} photos; next run retries`);
 }
 

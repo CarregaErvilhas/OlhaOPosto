@@ -344,7 +344,10 @@ export async function chooseMain(
       // Another choice landed between our read and our row, and its keys may
       // since have been overwritten by ours: write the winner's photo again,
       // so the static link and the row agree.
-      await repairWinner(env, target, photoId, userId, fetcher, now);
+      // Its own failures stay here: the keys we wrote are the winner's keys
+      // too, so the rollback below must not run for them.
+      await repairWinner(env, target, photoId, userId, fetcher, now)
+        .catch((err) => console.warn(`chooseMain: repair of ${target} failed:`, String(err)));
       return { ...none, stale: true };
     }
 
@@ -385,9 +388,10 @@ async function repairWinner(
     const won = await db(env).prepare(`SELECT photo_id FROM selections WHERE target = ?`)
       .bind(target).first<{ photo_id: string }>();
     if (!won || won.photo_id === written || (written === null && won.photo_id === loser)) return;
-    await chooseMain(env, target, won.photo_id, userId, fetcher, now, { repair: true })
-      .catch((err) => console.warn(`chooseMain: repair of ${target} with ${won.photo_id} failed:`, String(err)));
-    written = won.photo_id;
+    const done = await chooseMain(env, target, won.photo_id, userId, fetcher, now, { repair: true })
+      .catch((err) => { console.warn(`chooseMain: repair of ${target} with ${won.photo_id} failed:`, String(err)); return null; });
+    // Only a full write counts: a partial one is tried again next round.
+    if (done?.targets.length) written = won.photo_id;
   }
   console.warn(`chooseMain: ${target} still changing after ${REPAIR_ROUNDS} repairs`);
 }

@@ -444,10 +444,12 @@ const hides = (r: Report) =>
 // stay hidden or removed with a live selection are found again by the query
 // below, and the open reports are read again.
 export const RECONCILE_BATCH = 10;
-// Candidates read per run, and the run they start from rotates with the
-// 6-hour slot: ten photos that keep failing can't hold back the eleventh.
-const RECONCILE_POOL = RECONCILE_BATCH * 5;
+// The run starts from a different point each 6-hour slot (a UUID pivot, for
+// the photos; an offset, for the reports): photos that keep failing can't
+// hold back the others, however many there are.
 const SLOT_MS = 6 * 3_600_000;
+const pivot = (now: Date) =>
+  (Math.imul(Math.floor(now.getTime() / SLOT_MS), 2654435761) >>> 0).toString(16).padStart(8, '0');
 const rotate = <T>(xs: T[], now: Date) => {
   const start = xs.length ? Math.floor(now.getTime() / SLOT_MS) % xs.length : 0;
   return [...xs.slice(start), ...xs.slice(0, start)];
@@ -463,12 +465,15 @@ export async function reconcile(env: TakedownEnv, fetcher: Fetch, reports?: Repo
     ).bind(r.picture_id!.toLowerCase()).first<{ id: string }>();
     if (row) ids.add(row.id);
   }
-  const { results } = await db(env).prepare(
+  const from = pivot(now);
+  const stuck = (cmp: string) => db(env).prepare(
     `SELECT DISTINCT p.id FROM photos p CROSS JOIN selections s ON s.photo_id = p.id
-      WHERE p.status IN ('hidden', 'removed') AND s.lost_at IS NULL
+      WHERE p.status IN ('hidden', 'removed') AND s.lost_at IS NULL AND p.id ${cmp} ?
       ORDER BY p.id LIMIT ?`,
-  ).bind(RECONCILE_POOL).all<{ id: string }>();
-  for (const r of rotate(results, now)) if (ids.size < RECONCILE_BATCH) ids.add(r.id);
+  ).bind(from, RECONCILE_BATCH).all<{ id: string }>();
+  const after = (await stuck('>=')).results;
+  const before = after.length < RECONCILE_BATCH ? (await stuck('<')).results : [];
+  for (const r of [...after, ...before]) if (ids.size < RECONCILE_BATCH) ids.add(r.id);
   for (const id of ids) await hideCopies(env, id, fetcher).catch(() => {});
 }
 

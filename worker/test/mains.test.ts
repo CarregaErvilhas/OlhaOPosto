@@ -435,3 +435,26 @@ test('chooseMain: a choice that lands during the repair gets its keys rewritten 
   assert.equal(row(w, 'PTEZCEAMD000511').photo_id, SOCK2);
   assert.deepEqual([...new Set(last.values())], [SOCK2], [...last].join());
 });
+
+test('chooseMain: a repair that fails half-way is tried again, never left as done', async () => {
+  const w = await world();
+  const SOCK2 = '00000000-0000-0000-0000-000000000005';
+  w.db.sql.exec(`INSERT INTO photos (id, station_id, evse_compact, panoramax_set, panoramax_id, credit, uploader_id, status, approved_at, created_at)
+    VALUES ('${SOCK2}', 'EZC-AMD-00051', 'PTEZCEAMD000511', 's5', 'pic-5', 'Eva', 'ana', 'published', '2026-05-01', '2026-05-01')`);
+  const staging = (w.env as unknown as { STAGING: { get(k: string): Promise<unknown> } }).STAGING;
+  const get = staging.get.bind(staging);
+  staging.get = async (k: string) => get(k.replace(SOCK2, SOCK));
+  const last = new Map<string, string>();
+  let puts = 0;
+  (w.env as unknown as { PICTURES: { put(k: string, v: Uint8Array): Promise<void> } }).PICTURES.put = async (k, v) => {
+    puts++;
+    if (puts === 1) w.db.sql.exec(`UPDATE selections SET photo_id = '${SOCK}', chosen_at = 'a', lost_at = NULL WHERE target = 'PTEZCEAMD000511'`);
+    if (puts === 5) throw new Error('r2 down');   // the repair's second key
+    const text = new TextDecoder('latin1').decode(v);
+    last.set(k, text.includes(SOCK2) ? SOCK2 : text.includes(SOCK) ? SOCK : '?');
+  };
+  const r = await chooseMain(w.env, 'PTEZCEAMD000511', SOCK2, 'mod', w.fetcher, NOW);
+  assert.equal(r.stale, true);
+  assert.equal(puts, 8);   // ours (3), a repair that broke at its 2nd key, a full one (3)
+  assert.deepEqual([...new Set(last.values())], [SOCK], [...last].join());
+});

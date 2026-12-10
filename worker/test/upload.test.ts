@@ -49,12 +49,15 @@ test('uploadPage: pt and en carry the same script messages', () => {
   assert.deepEqual(keys('pt'), keys('en'));
 });
 
-test('uploadPage: the link to send another photo reopens the upload with the same target and starts hidden', () => {
+test('uploadPage: the link to send another photo reopens the upload with the same target, next to the station page, and starts hidden', () => {
   for (const [lang, path] of [['pt', '/enviar'], ['en', '/en/upload']] as const) {
     const out = uploadPage(lang, { user, enabled: true, sending: true });
-    assert.ok(out.includes(`<p id="send-another" class="zone-tools" hidden><a class="button" href="${path}">`));
+    assert.ok(out.includes(`<p id="send-another" class="zone-tools" hidden><a id="station-page" class="button secondary" href="#">`));
+    assert.ok(out.includes(`<a id="another-photo" class="button" href="${path}">`));
     const socket = uploadPage(lang, { user, enabled: true, sending: true, station: 'OPC-1', socket: 'PTOPCE1' });
-    assert.ok(socket.includes(`<p id="send-another" class="zone-tools" hidden><a class="button" href="${path}?posto=OPC-1&amp;tomada=PTOPCE1">`));
+    assert.ok(socket.includes(`<a id="another-photo" class="button" href="${path}?posto=OPC-1&amp;tomada=PTOPCE1">`));
+    // The station-page link is filled in by upload.js; its text comes from here.
+    assert.ok(out.includes(lang === 'pt' ? 'Ver a página do posto →' : 'See the station page →'));
   }
 });
 

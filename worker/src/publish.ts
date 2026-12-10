@@ -29,6 +29,7 @@ import { PICTURES, SITE, photoPath } from './pages.ts';
 import { STATION_ID } from './types.ts';
 import { awardRefresh, type PointsDb } from './points.ts';
 import { forgetPhoto } from './placecache.ts';
+import { warn } from './tasks.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -133,7 +134,9 @@ interface Claim {
 export const CLAIM_TTL_MS = 5 * 60_000;
 
 // Claims one target with no live main photo: a new row, else (compare-and-set,
-// so two callers cannot both win) a lost row or an abandoned claim.
+// so two callers cannot both win) a lost row or an abandoned claim. A lost row
+// with credit_pending = 1 is still being cleaned up (src/credit.ts): its
+// copies are being deleted, so a successor must wait for the lease to go.
 //
 // `takesOverSocketMain`: the photo is of the station itself, and a socket
 // photo may be standing in for it. That stand-in gives way (issue #191): the
@@ -149,12 +152,15 @@ async function claimTarget(
   const abandoned = new Date(Date.parse(now) - CLAIM_TTL_MS).toISOString();
   const prior = await db(env).prepare(
     `SELECT photo_id, chosen_by, chosen_at, lost_at, published_at, credit_pending FROM selections
-      WHERE target = ? AND published_at IS NULL AND (lost_at IS NOT NULL OR chosen_at < ?)`,
+      WHERE target = ? AND published_at IS NULL
+        AND ((lost_at IS NOT NULL AND credit_pending = 0) OR (lost_at IS NULL AND chosen_at < ?))`,
   ).bind(target, abandoned).first<NonNullable<Claim['prior']>>();
   if (prior) {
+    // credit_pending is rechecked here, not only in the SELECT: a credit
+    // change (or its cleanup) may have reserved the row in between.
     const u = await db(env).prepare(
       `UPDATE selections SET photo_id = ?, chosen_by = ?, chosen_at = ?, published_at = NULL, lost_at = NULL, credit_pending = 0
-        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS ? AND published_at IS NULL`,
+        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS ? AND published_at IS NULL AND credit_pending = 0`,
     ).bind(photoId, userId, now, target, prior.photo_id, prior.chosen_at, prior.lost_at).run();
     return u.meta.changes === 1 ? { target, chosenAt: now, prior } : null;
   }
@@ -233,7 +239,7 @@ async function releaseClaim(
         WHERE target = ? AND photo_id = ? AND chosen_at = ?`,
     ).bind(prior.photo_id, prior.chosen_by, restoredChosenAt, lostAt, publishedAt, creditPending, target, photoId, chosenAt)
     : db(env).prepare('DELETE FROM selections WHERE target = ? AND photo_id = ? AND chosen_at = ?').bind(target, photoId, chosenAt);
-  await undo.run().catch(() => {});
+  await undo.run().catch(warn(`publish: undo the claim on ${target}`));
 }
 
 // The photo the target's selection names now (null: none), to fence a
@@ -378,7 +384,7 @@ async function publishMainNow(
     for (const c of claims) {
       const keys = written.filter((k) => k.startsWith(`${c.target}.`));
       if (keys.length && await ownsGeneration(env, c.target, p.id, c.chosenAt)) {
-        await pictures.delete(keys).catch(() => {});
+        await pictures.delete(keys).catch(warn(`publish: delete written copies of ${p.id}`));
       }
     }
     for (const c of claims) {
@@ -499,7 +505,7 @@ export async function chooseMain(
     // the cron (drainPurgeQueue) and told to the caller.
     const urls = targets.flatMap(pictureUrls);
     const cacheError = await purge(env, urls, fetcher).catch((err) => String(err));
-    if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
+    if (cacheError !== null) await queuePurge(env, urls, now).catch(warn(`publish: queue the purge for ${photoId}`));
     // The JSON of the places that show it (src/placecache.ts), apart: those
     // copies expire in minutes, so a failure there is not queued.
     await forgetPhoto(env, photoId, fetcher);
@@ -514,7 +520,7 @@ export async function chooseMain(
   } catch (err) {
     const intact = written.length === 0;
     if (await ownsGeneration(env, target, photoId, reserved.chosenAt)) {
-      await pictures.delete(written).catch(() => {});
+      await pictures.delete(written).catch(warn(`publish: delete written copies of ${photoId}`));
     }
     if (!intact) {
       // The replacement may have reached the cache before the failure.

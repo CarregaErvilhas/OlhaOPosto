@@ -19,6 +19,12 @@ export async function runTasks(tasks: readonly Task[], log: (...a: unknown[]) =>
 // For a task that runs several steps and goes on after one fails (syncCredits,
 // afterMerges): `.catch(failed('syncCopies', 0))` logs the step by name, as
 // runTasks does, and resolves to the fallback.
+// For a side step whose failure the caller can live with (a cleanup, a
+// queue, a cache purge): `.catch(warn('publish: delete written'))` keeps the
+// error in the logs instead of dropping it.
+export const warn = (what: string, log: (...a: unknown[]) => void = console.warn) =>
+  (err: unknown): void => { log(`${what} failed:`, describe(err)); };
+
 export const failed = <T>(name: string, fallback: T, log: (...a: unknown[]) => void = console.error) =>
   (err: unknown): T => {
     log(`cron task ${name} failed:`, describe(err));

@@ -58,7 +58,7 @@ export async function publishMergedMains(env: PublishEnv, fetcher: Fetch = fetch
   const done: string[] = [];
   for (const [station, p] of order.slice(0, MAIN_TRIES)) {
     if (done.length >= MAIN_BATCH) break;
-    const targets = await publishMain(env, p.id, p.by!, fetcher, now).catch((): string[] => []);
+    const targets = await publishMain(env, p.id, p.by!, fetcher, now).catch(failed<string[]>(`publishMain ${p.id}`, [], console.warn));
     if (targets.includes(station)) done.push(station);
     else console.warn(`publishMergedMains: ${station} (photo ${p.id}) not published`);
   }
@@ -92,7 +92,7 @@ export async function syncSiteTags(env: PublishEnv, fetcher: Fetch = fetch): Pro
           { action: 'add', key: SITE_TAG, value: p.station_id },
         ],
       }),
-    }).catch(() => null);
+    }).catch((err) => { console.warn(`afterMerges: site tag of ${p.id}:`, String(err)); return null; });
     // 404: the picture is gone, nothing left to tag. Only clear the value
     // just swapped: a second merge meanwhile leaves the new one.
     if (r && (r.ok || r.status === 404)) {

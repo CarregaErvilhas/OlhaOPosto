@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { checkImage, parseMeta, sameShape, submitPhoto, uploadsOpen, type PhotoEnv } from '../src/photos.ts';
+import { checkImage, parseMeta, sameShape, submitPhoto, sweepStaging, uploadsOpen, type PhotoEnv } from '../src/photos.ts';
 import { tokenHash } from '../src/auth.ts';
 import { d1 } from './d1.ts';
 import { callList, fakePanoramax, type FakePanoramax } from './pano.ts';
@@ -373,4 +373,59 @@ test('submitPhoto: a location photo is taken at a station inside it, the hub or 
   for (const id of ['EST-w300', 'HUB-w999', 'HUB-x1']) {
     assert.deepEqual((await send(id)).body, { error: 'bad_target' }, id);
   }
+});
+
+test('sweepStaging: deletes the files of dead uploads, never of pending ones', async () => {
+  const db = d1();
+  const now = new Date('2026-12-10T12:00:00Z');
+  const at = (h: number) => new Date(now.getTime() - h * 3600_000).toISOString();
+  db.sql.exec(`
+    INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('u1', 1, 'Ana', 'contributor', 'x', 'x');
+    INSERT INTO stations (id, code, opc, operator, name, lat, lon, status, updated_at)
+      VALUES ('EZC-AMD-00051', 'AMD-00051', 'EZC3', 'EZ', 'Posto', 38.78791, -9.226767, 'active', 'x');
+    INSERT INTO photos (id, station_id, uploader_id, status, created_at) VALUES
+      ('dead', 'EZC-AMD-00051', 'u1', 'uploading', '${at(2)}'),
+      ('fail', 'EZC-AMD-00051', 'u1', 'failed', '${at(5)}'),
+      ('live', 'EZC-AMD-00051', 'u1', 'uploading', '${at(0.1)}'),
+      ('wait', 'EZC-AMD-00051', 'u1', 'pending', '${at(10)}'),
+      ('old', 'EZC-AMD-00051', 'u1', 'failed', '${at(24 * 4)}');`);
+  const deleted: string[] = [];
+  const env = { DB: db, STAGING: { put: async () => {}, delete: async (k: string | string[]) => { deleted.push(...[k].flat()); } } };
+  assert.equal(await sweepStaging(env as never, now), 2);
+  assert.deepEqual(deleted.map((k) => k.split('/')[0]).sort(), ['dead', 'dead', 'dead', 'fail', 'fail', 'fail']);
+  const status = (id: string) => (db.sql.prepare('SELECT status FROM photos WHERE id = ?').get(id) as { status: string }).status;
+  assert.equal(status('dead'), 'failed');
+  assert.equal(status('live'), 'uploading');
+  assert.equal(status('wait'), 'pending');
+  assert.equal(await sweepStaging({ DB: db } as never, now), 0);
+});
+
+test('sweepStaging: a cursor walks past cleaned rows; a failed delete is tried again', async () => {
+  const db = d1();
+  const now = new Date('2026-12-10T12:00:00Z');
+  const at = (h: number) => new Date(now.getTime() - h * 3600_000).toISOString();
+  const rows = Array.from({ length: 25 }, (_, i) =>
+    `('f${String(i).padStart(2, '0')}', 'EZC-AMD-00051', 'u1', 'failed', '${at(30 - (i < 21 ? 0 : i))}')`);
+  db.sql.exec(`
+    INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('u1', 1, 'Ana', 'contributor', 'x', 'x');
+    INSERT INTO stations (id, code, opc, operator, name, lat, lon, status, updated_at)
+      VALUES ('EZC-AMD-00051', 'AMD-00051', 'EZC3', 'EZ', 'Posto', 38.78791, -9.226767, 'active', 'x');
+    INSERT INTO photos (id, station_id, uploader_id, status, created_at) VALUES ${rows.join(', ')},
+      ('late', 'EZC-AMD-00051', 'u1', 'uploading', '${at(2)}');`);
+  const seen: string[] = [];
+  let down = false;
+  const env = { DB: db, STAGING: { delete: async (k: string[]) => {
+    if (down) throw new Error('r2 down');
+    seen.push(...new Set(k.map((x) => x.split('/')[0])));
+  } } };
+  // 21 rows share one created_at: the id breaks the tie across batches.
+  assert.equal(await sweepStaging(env as never, now), 20);
+  down = true;
+  await assert.rejects(sweepStaging(env as never, now));
+  down = false;
+  assert.equal(await sweepStaging(env as never, now), 6);
+  assert.equal(await sweepStaging(env as never, now), 0);
+  assert.equal(new Set(seen).size, 26);
+  assert.equal(seen.length, 26);   // each row once
+  assert.ok(seen.includes('late'));
 });

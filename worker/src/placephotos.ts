@@ -180,10 +180,11 @@ export function placeBody(
 ): string {
   const t = T[lang];
   const nameOf = (sid: string) => p.stations.find((s) => s.id === sid)?.name ?? sid;
-  const mainMsg = q.principal && t.mainDone[q.principal]
+  // Keys from the query string: own entries only, never Object.prototype's.
+  const mainMsg = q.principal && Object.hasOwn(t.mainDone, q.principal)
     ? `<p class="notice" role="${q.principal === 'ok' ? 'status' : 'alert'}">${esc(t.mainDone[q.principal])}</p>` : '';
   const msg = mainMsg || (q.movidas ? `<p class="notice" role="status">${t.done(Number(q.movidas) || 0, Number(q.falhadas) || 0)}</p>`
-    : q.erro && t.errors[q.erro] ? `<p class="notice" role="alert">${esc(t.errors[q.erro])}</p>` : '');
+    : q.erro && Object.hasOwn(t.errors, q.erro) ? `<p class="notice" role="alert">${esc(t.errors[q.erro])}</p>` : '');
   const locationId = p.location?.id ?? null;
   const canPromote = (x: PlacePhoto) => locationId !== null && x.location_id === locationId
     && (x.part ?? 'overview') === 'overview' && !(p.mains.get(x.id) ?? []).includes(locationId);

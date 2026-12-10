@@ -64,9 +64,12 @@ export interface CurrentLocation extends LocationRow {
 const ID = /^(HUB|EST)-[wr]\d+$/;
 
 // null: the feed has no locations (older than them, or the dump was missing):
-// nothing is read, written or dissolved.
+// nothing is read, written or dissolved. 'invalid': it has them, but one has
+// no finite coordinates or a stall count that isn't an integer: nothing is
+// touched either, and the import leaves its generated_at marker unwritten so
+// the next run tries the feed again (scripts/import-stations.ts).
 export function toLocationRows(feed: { stationAreas?: FeedStationArea[]; hubs?: FeedHub[] }):
-  { locations: LocationRow[]; members: Membership[] } | null {
+  { locations: LocationRow[]; members: Membership[] } | null | 'invalid' {
   if (!Array.isArray(feed.stationAreas) || !Array.isArray(feed.hubs)) return null;
   const locations: LocationRow[] = [];
   const top = new Map<string, Membership>();
@@ -75,6 +78,12 @@ export function toLocationRows(feed: { stationAreas?: FeedStationArea[]; hubs?: 
     if (!m) top.set(sid, (m = { id: sid, location_id: null, area_id: null }));
     return m;
   };
+  // Coordinates and stall counts go into pages as numbers, unescaped. A
+  // location without finite ones can't be dropped alone (the diff would take
+  // it as gone and dissolve it), so such a feed touches no location at all.
+  const place = (l: { lat: unknown; lon: unknown; stalls?: unknown }) =>
+    Number.isFinite(l.lat) && Number.isFinite(l.lon) && (l.stalls === undefined || l.stalls === null || Number.isInteger(l.stalls));
+  if ([...feed.hubs, ...feed.stationAreas].some((l) => l && ID.test(l.id) && !place(l))) return 'invalid';
   for (const h of feed.hubs) {
     if (!ID.test(h.id) || !h.id.startsWith('HUB-')) continue;
     locations.push({

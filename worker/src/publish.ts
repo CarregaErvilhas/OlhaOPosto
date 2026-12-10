@@ -206,6 +206,7 @@ async function releaseClaim(
   let lostAt = prior?.lost_at ?? null;
   let publishedAt = prior?.published_at ?? null;
   let creditPending = prior?.credit_pending ?? 0;
+  let restoredChosenAt = prior?.chosen_at ?? chosenAt;
   if (prior && publishedAt !== null) {
     if (opts.publishedIntact === false) {
       // Some object was written over and then deleted: do not claim to be
@@ -221,14 +222,36 @@ async function releaseClaim(
       if (still?.status === 'published' && incoming?.status === 'published') creditPending = 1;
       else publishedAt = null;
     }
+    // Demoted from published to neither published nor lost, the row would
+    // look like a fresh claim of the prior photo: make it an abandoned one,
+    // so a repair is not refused as stale and «Sem foto principal» shows it.
+    if (publishedAt === null && lostAt === null) restoredChosenAt = new Date(0).toISOString();
   }
   const undo = prior
     ? db(env).prepare(
       `UPDATE selections SET photo_id = ?, chosen_by = ?, chosen_at = ?, lost_at = ?, published_at = ?, credit_pending = ?
         WHERE target = ? AND photo_id = ? AND chosen_at = ?`,
-    ).bind(prior.photo_id, prior.chosen_by, prior.chosen_at, lostAt, publishedAt, creditPending, target, photoId, chosenAt)
+    ).bind(prior.photo_id, prior.chosen_by, restoredChosenAt, lostAt, publishedAt, creditPending, target, photoId, chosenAt)
     : db(env).prepare('DELETE FROM selections WHERE target = ? AND photo_id = ? AND chosen_at = ?').bind(target, photoId, chosenAt);
   await undo.run().catch(() => {});
+}
+
+// The photo the target's selection names now (null: none), to fence a
+// publisher's writes against a takedown or a successor taking the row.
+async function ownerOf(env: PublishEnv, target: string): Promise<string | null> {
+  const row = await db(env).prepare('SELECT photo_id FROM selections WHERE target = ?')
+    .bind(target).first<{ photo_id: string }>();
+  return row?.photo_id ?? null;
+}
+
+// Whether this claim still owns its target: no takedown marked it lost and no
+// successor took it over.
+async function ownsClaim(env: PublishEnv, c: Claim, photoId: string): Promise<boolean> {
+  const row = await db(env).prepare(
+    `SELECT 1 AS x FROM selections
+      WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL AND published_at IS NULL`,
+  ).bind(c.target, photoId, c.chosenAt).first();
+  return Boolean(row);
 }
 
 // Targets this approval makes main, already claimed in `selections`. A
@@ -280,10 +303,10 @@ async function publishMainNow(
   if (!p) return [];
   const claims = await claim(env, p, userId, now.toISOString());
   if (claims.length === 0) return [];
-  const targets = claims.map((c) => c.target);
   const pictures = env.PICTURES as PublicBucket;
   const staging = env.STAGING as unknown as StagingBucket;
   const written: string[] = [];
+  const touched = new Set<string>();
   try {
     const bytes: Record<string, Uint8Array> = {};
     for (const size of SIZES) {
@@ -300,39 +323,59 @@ async function publishMainNow(
       }
     }
     const packet = xmpPacket({ author: p.credit ?? 'olh\'o\'posto', photoId: p.id });
-    for (const target of targets) {
+    const nowIso = now.toISOString();
+    const done: string[] = [];
+    for (const c of claims) {
+      // A takedown (or a successor, once it marked the row lost) may have
+      // taken the target while the bytes were loading: write nothing then.
+      if (!(await ownsClaim(env, c, p.id))) continue;
+      const keys: string[] = [];
+      touched.add(c.target);
       for (const size of SIZES) {
-        const key = `${target}${size.suffix}.jpg`;
+        const key = `${c.target}${size.suffix}.jpg`;
         await pictures.put(key, withXmp(bytes[size.suffix], packet), {
           httpMetadata: { contentType: 'image/jpeg', cacheControl: CACHE_CONTROL },
         });
+        keys.push(key);
         written.push(key);
       }
-      await db(env).prepare('UPDATE selections SET published_at = ? WHERE target = ? AND photo_id = ?')
-        .bind(now.toISOString(), target, p.id).run();
+      const committed = await db(env).prepare(
+        `UPDATE selections SET published_at = ?
+          WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL AND published_at IS NULL`,
+      ).bind(nowIso, c.target, p.id, c.chosenAt).run();
+      if (committed.meta.changes === 1) {
+        done.push(c.target);
+      } else if ((await ownerOf(env, c.target).catch(() => p.id)) === p.id) {
+        // A takedown marked it lost after our writes: take the objects out.
+        await pictures.delete(keys).catch(() => {});
+      }
+      // Else a successor owns it: its copies win, ours are left as written.
     }
     // A station main swapped from its socket photo's stand-in was live in the
     // edge cache: purge it, or queue it, as chooseMain does (issue #191).
     for (const c of claims) {
-      if (!c.prior?.published_at) continue;
+      if (!done.includes(c.target) || !c.prior?.published_at) continue;
       const urls = pictureUrls(c.target);
       const cacheError = await purge(env, urls, fetcher).catch((err) => String(err));
       if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
     }
-    return targets;
+    return done;
   } catch (err) {
-    await pictures.delete(written).catch(() => {});
     for (const c of claims) {
-      // A published main is only restored if none of its objects was touched.
-      const intact = !written.some((k) => k.startsWith(`${c.target}.`));
-      if (!intact) {
-        // A cache may already hold the replacement written before the
-        // failure: purge it (or queue it), or it outlives the rollback.
-        const urls = pictureUrls(c.target);
-        const cacheError = await purge(env, urls, fetcher).catch((e) => String(e));
-        if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
+      const keys = written.filter((k) => k.startsWith(`${c.target}.`));
+      if (keys.length && (await ownerOf(env, c.target).catch(() => p.id)) === p.id) {
+        await pictures.delete(keys).catch(() => {});
       }
-      await releaseClaim(env, c, p.id, { publishedIntact: intact });
+    }
+    for (const c of claims) {
+      if (!touched.has(c.target)) continue;
+      // A cache may already hold the replacement written before the failure.
+      const urls = pictureUrls(c.target);
+      const cacheError = await purge(env, urls, fetcher).catch((e) => String(e));
+      if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
+    }
+    for (const c of claims) {
+      await releaseClaim(env, c, p.id, { publishedIntact: !touched.has(c.target) });
     }
     throw err;
   }
@@ -411,6 +454,8 @@ export async function chooseMain(
       }
     }
     const packet = xmpPacket({ author: p.credit ?? 'olh\'o\'posto', photoId: p.id });
+    // A takedown or a successor may have taken the target while loading.
+    if (!(await ownsClaim(env, reserved, photoId))) return { ...none, stale: true };
     for (const t of targets) {
       for (const size of SIZES) {
         const key = `${t}${size.suffix}.jpg`;
@@ -421,12 +466,17 @@ export async function chooseMain(
       }
     }
     const nowIso = now.toISOString();
-    await db(env).prepare(
-      `INSERT INTO selections (target, station_id, photo_id, chosen_by, chosen_at, published_at)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(target) DO UPDATE SET photo_id=excluded.photo_id, chosen_by=excluded.chosen_by, chosen_at=excluded.chosen_at, published_at=excluded.published_at,
-         credit_pending=0, lost_at=NULL`,
-    ).bind(target, stationId, photoId, userId, nowIso, nowIso).run();
+    const committed = await db(env).prepare(
+      `UPDATE selections SET published_at = ?, credit_pending = 0
+        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL AND published_at IS NULL`,
+    ).bind(nowIso, target, photoId, reserved.chosenAt).run();
+    if (committed.meta.changes !== 1) {
+      // Lost to a takedown (or a successor): drop our copies only while the
+      // row still names this photo; otherwise they may be the successor's.
+      if ((await ownerOf(env, target).catch(() => photoId)) === photoId) await pictures.delete(written).catch(() => {});
+      await releaseClaim(env, reserved, photoId, { publishedIntact: false });
+      return { ...none, stale: true };
+    }
 
     // Purge the cache for the three keys. Without it the edge keeps the old
     // photo for up to 30 days, under the new credit: a failure is queued for
@@ -446,8 +496,8 @@ export async function chooseMain(
     }
     return cacheError === null ? { targets, cachePending: false } : { targets, cachePending: true, cacheError };
   } catch (err) {
-    await pictures.delete(written).catch(() => {});
-    const intact = !written.some((k) => k.startsWith(`${reserved.target}.`));
+    const intact = written.length === 0;
+    if ((await ownerOf(env, target).catch(() => photoId)) === photoId) await pictures.delete(written).catch(() => {});
     if (!intact) {
       // The replacement may have reached the cache before the failure.
       const urls = pictureUrls(reserved.target);

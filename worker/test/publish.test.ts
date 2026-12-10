@@ -50,6 +50,14 @@ function world(opts: { evse?: string | null; taken?: string[]; hd?: Uint8Array |
     const s = {
       bind(...x: unknown[]) { a = x; return s; },
       async first() {
+        if (sql.startsWith('SELECT photo_id FROM selections')) {
+          const photo = selections.get(a[0] as string);
+          return photo ? { photo_id: photo } : null;
+        }
+        // ownsClaim: the target still names this photo.
+        if (sql.includes('lost_at IS NULL AND published_at IS NULL')) {
+          return selections.get(a[0] as string) === a[1] ? { x: 1 } : null;
+        }
         if (sql.includes('FROM selections')) return null;   // no lost rows here (test/mains.test.ts has them)
         return { id: 'p1', station_id: 'EZC-AMD-00051', evse_compact: opts.evse === undefined ? 'PTEZCEAMD000511' : opts.evse, credit: 'Ana', panoramax_id: 'pic-1' };
       },

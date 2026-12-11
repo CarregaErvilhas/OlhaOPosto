@@ -64,13 +64,18 @@ export interface CurrentLocation extends LocationRow {
 const ID = /^(HUB|EST)-[wr]\d+$/;
 
 // null: the feed has no locations (older than them, or the dump was missing):
-// nothing is read, written or dissolved. 'invalid': it has them, but one has
+// nothing is read, written or dissolved. A feed with `stationAreas` and no
+// `hubs` key is the model since hubs were retired (Architecture Docs/hubs.md):
+// it has no hubs, so every active hub is dissolved (`hubsRetired`). 'invalid': it has them, but one has
 // no finite coordinates or a stall count that isn't an integer: nothing is
 // touched either, and the import leaves its generated_at marker unwritten so
 // the next run tries the feed again (scripts/import-stations.ts).
 export function toLocationRows(feed: { stationAreas?: FeedStationArea[]; hubs?: FeedHub[] }):
-  { locations: LocationRow[]; members: Membership[] } | null | 'invalid' {
-  if (!Array.isArray(feed.stationAreas) || !Array.isArray(feed.hubs)) return null;
+  { locations: LocationRow[]; members: Membership[]; hubsRetired: boolean } | null | 'invalid' {
+  if (!Array.isArray(feed.stationAreas)) return null;
+  const hubsRetired = feed.hubs === undefined;
+  if (!hubsRetired && !Array.isArray(feed.hubs)) return null;
+  const feedHubs = feed.hubs ?? [];
   const locations: LocationRow[] = [];
   const top = new Map<string, Membership>();
   const at = (sid: string) => {
@@ -83,8 +88,8 @@ export function toLocationRows(feed: { stationAreas?: FeedStationArea[]; hubs?: 
   // it as gone and dissolve it), so such a feed touches no location at all.
   const place = (l: { lat: unknown; lon: unknown; stalls?: unknown }) =>
     Number.isFinite(l.lat) && Number.isFinite(l.lon) && (l.stalls === undefined || l.stalls === null || Number.isInteger(l.stalls));
-  if ([...feed.hubs, ...feed.stationAreas].some((l) => l && ID.test(l.id) && !place(l))) return 'invalid';
-  for (const h of feed.hubs) {
+  if ([...feedHubs, ...feed.stationAreas].some((l) => l && ID.test(l.id) && !place(l))) return 'invalid';
+  for (const h of feedHubs) {
     if (!ID.test(h.id) || !h.id.startsWith('HUB-')) continue;
     locations.push({
       id: h.id, level: 'hub', name: h.name ?? null, kind: h.kind ?? null, osm_element: h.osm?.element ?? null,
@@ -108,7 +113,7 @@ export function toLocationRows(feed: { stationAreas?: FeedStationArea[]; hubs?: 
       if (!m.location_id) m.location_id = a.id;
     }
   }
-  return { locations, members: [...top.values()] };
+  return { locations, members: [...top.values()], hubsRetired };
 }
 
 export interface LocationDiff {
@@ -189,11 +194,11 @@ export function diffLocations(
 export const MAX_DISSOLVED_SHARE = 0.2;
 const MIN_ACTIVE = 20;
 
-export function checkDissolved(d: LocationDiff, current: CurrentLocation[]): string | null {
+export function checkDissolved(d: LocationDiff, current: CurrentLocation[], hubsRetired = false): string | null {
   const gone = new Set(d.dissolved);
   const groups: [string, CurrentLocation[]][] = [
     ['locations', current],
-    ['hubs', current.filter((c) => c.level === 'hub')],
+    ...(hubsRetired ? [] : [['hubs', current.filter((c) => c.level === 'hub')] as [string, CurrentLocation[]]]),
     ['station areas', current.filter((c) => c.level === 'estacao')],
   ];
   for (const [what, rows] of groups) {

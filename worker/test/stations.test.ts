@@ -23,9 +23,10 @@ const asCurrent = (f: Feed, status = 'active') => {
   };
 };
 
-test('validateFeed rejects anything but schema 1', () => {
+test('validateFeed rejects anything but schema 1 or 2', () => {
   assert.throws(() => validateFeed({ schema: '1', generatedAt: 'x', sites: [] }));
-  assert.throws(() => validateFeed({ schema: 2, generatedAt: 'x', sites: [] }));
+  assert.throws(() => validateFeed({ schema: 3, generatedAt: 'x', sites: [] }));
+  assert.equal(validateFeed({ schema: 2, generatedAt: 'x', sites: [] }).schema, 2);
   assert.throws(() => validateFeed(null));
   assert.equal(validateFeed(feed()).sites.length, 0);
 });

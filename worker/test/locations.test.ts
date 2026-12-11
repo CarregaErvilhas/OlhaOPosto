@@ -43,7 +43,7 @@ function world() {
 }
 const IDS = new Set(['EDP-LSB-00001', 'EDP-LSB-00002', 'CPW-LSB-00005', 'EDP-PRT-00001']);
 
-function importInto(db: ReturnType<typeof d1>, f = feed(), at = AT) {
+function importInto(db: ReturnType<typeof d1>, f: Parameters<typeof toLocationRows>[0] = feed(), at = AT) {
   const rows = rowsOf(f);
   const current = db.sql.prepare('SELECT * FROM locations').all() as unknown as CurrentLocation[];
   const members = db.sql.prepare('SELECT id, location_id, area_id FROM stations WHERE location_id IS NOT NULL OR area_id IS NOT NULL')
@@ -106,6 +106,30 @@ test('dissolving most locations at once is refused, also all of one level', () =
   // Every hub at once: 20 of 120 locations, but all of the hubs (a model
   // built without the OSM places).
   assert.match(checkDissolved({ ...none, dissolved: hubs.map((c) => c.id) }, current) ?? '', /refusing: 20 of 20 active hubs/);
+  // A schema 2 feed retired them: all of them may go, but the
+  // check of the whole still holds.
+  assert.equal(checkDissolved({ ...none, dissolved: hubs.map((c) => c.id) }, current, true), null);
+  assert.match(checkDissolved({ ...none, dissolved: [...hubs, ...areas.slice(0, 10)].map((c) => c.id) }, current, true) ?? '',
+    /refusing: 30 of 120 active locations/);
+});
+
+test('a schema 2 feed retires every hub', () => {
+  assert.equal(rowsOf({ schema: 2, stationAreas: [] }).hubsRetired, true);
+  assert.equal(rowsOf(feed()).hubsRetired, false);
+  // Schema 1 without hubs is still an incomplete feed; schema 2 ignores hubs.
+  assert.equal(toLocationRows({ schema: 1, stationAreas: [area] }), null);
+  assert.equal(rowsOf({ schema: 2, stationAreas: [], hubs: [hub] }).locations.length, 0);
+  const db = world();
+  importInto(db);
+  const d = importInto(db, { schema: 2, stationAreas: [{ ...area, hub: null }] });
+  assert.deepEqual(d.dissolved, ['HUB-w100']);
+  // Stations in a station area move to it; the loose one is in no location.
+  assert.deepEqual(d.successors, [{ location_id: 'HUB-w100', successor_id: 'EST-w200' }]);
+  const at = (id: string) => ({ ...db.sql.prepare('SELECT location_id, area_id FROM stations WHERE id = ?').get(id) as object });
+  assert.deepEqual(at('EDP-LSB-00001'), { location_id: 'EST-w200', area_id: 'EST-w200' });
+  assert.deepEqual(at('CPW-LSB-00005'), { location_id: null, area_id: null });
+  const rows = db.sql.prepare('SELECT id, status, hub_id FROM locations ORDER BY id').all().map((r) => ({ ...r }));
+  assert.deepEqual(rows, [{ id: 'EST-w200', status: 'active', hub_id: null }, { id: 'HUB-w100', status: 'dissolved', hub_id: null }]);
 });
 
 test('a dissolved location keeps who took over, and loses it when it comes back', () => {

@@ -64,10 +64,27 @@ async function world() {
     STAGING: { async get(k: string) { const b = staged(k); return { arrayBuffer: async () => b.buffer } as unknown; } },
   } as unknown as PublishEnv;
   const row = (id: string) => ({ ...db.sql.prepare('SELECT station_id, kind, location_id, part FROM photos WHERE id = ?').get(id) });
-  const post = (fields: Record<string, string>) => moveDissolved(new Request(`${SITE}/admin/local-desfeito`, {
+  const post = (fields: Record<string, string>, e: PublishEnv = env) => moveDissolved(new Request(`${SITE}/admin/local-desfeito`, {
     method: 'POST', headers: { origin: SITE, cookie: '__Host-oop_session=t' }, body: new URLSearchParams({ lang: 'pt', ...fields }),
-  }), env, fetcher as never, NOW);
+  }), e, fetcher as never, NOW);
   return { db, env, r2, fetcher, row, post };
+}
+
+// An import running between the queue's read and the move's write: the first
+// query of movePhoto (not of the queue) triggers it.
+function racing(w: Awaited<ReturnType<typeof world>>, importSql: string): PublishEnv {
+  const base = (w.env as unknown as { DB: { prepare(q: string): unknown; batch: unknown } }).DB;
+  let fired = false;
+  return {
+    ...w.env,
+    DB: {
+      prepare(q: string) {
+        if (!fired && q.includes('SELECT p.id, p.origin,')) { fired = true; w.db.sql.exec(importSql); }
+        return (base.prepare as (q: string) => unknown)(q);
+      },
+      batch: base.batch,
+    },
+  } as unknown as PublishEnv;
 }
 
 test('the queue lists the photos of dissolved locations, read from the photos side', async () => {
@@ -103,6 +120,24 @@ test('moving the main photo out keeps the dissolved location’s static link, an
   assert.deepEqual(live, [AREA, HUB].sort());
   // Done: it leaves the list.
   assert.deepEqual((await dissolvedPhotos(w.env as unknown as PhotoEnv)).map((d) => d.id), [ENTRANCE]);
+});
+
+test('a move from the queue does not commit once the import restored the hub or the station', async () => {
+  // The hub comes back while the moderator's move is in flight: nothing moves.
+  const w = await world();
+  const back = racing(w, `UPDATE locations SET status = 'active' WHERE id = '${HUB}'`);
+  assert.equal((await w.post({ photo: OVERVIEW, to: 'local' }, back)).headers.get('location'),
+    '/admin/fila?desfeito=move#locais-desfeitos');
+  assert.deepEqual(w.row(OVERVIEW), { station_id: S, kind: 'photo', location_id: HUB, part: 'overview' });
+  assert.equal((w.db.sql.prepare('SELECT COUNT(*) AS n FROM photo_moves').get() as { n: number }).n, 0);
+
+  // The station gets a location again while the move to a station photo is in flight.
+  const x = await world();
+  const placed = racing(x, `UPDATE stations SET location_id = '${AREA}', area_id = '${AREA}' WHERE id = '${S2}'`);
+  assert.equal((await x.post({ photo: ENTRANCE, to: 'posto' }, placed)).headers.get('location'),
+    '/admin/fila?desfeito=move#locais-desfeitos');
+  assert.deepEqual(x.row(ENTRANCE), { station_id: S2, kind: 'photo', location_id: HUB, part: 'entrance' });
+  assert.equal((x.db.sql.prepare('SELECT COUNT(*) AS n FROM photo_moves').get() as { n: number }).n, 0);
 });
 
 test('a photo whose station is in no location becomes a station photo; the wrong button is refused', async () => {

@@ -180,8 +180,11 @@ export async function moveDissolved(request: Request, env: PublishEnv, fetcher: 
   if (!p) return back('stale');
   // «Local» only where the station is now; «Posto» only when it is in none.
   if ((to === 'local') !== !!p.st_location) return back('stale');
+  // Pinned to what was read above: the move commits only while the location is
+  // still dissolved and the station is still where it was (src/move.ts).
+  const guard = { station: p.st_location };
   const r = to === 'local'
-    ? await movePhoto(env, user, p.id, { category: 'local', target: p.st_location, part: isPart(p.part) ? p.part : 'overview' }, fetcher, now)
-    : await movePhoto(env, user, p.id, { category: 'posto' }, fetcher, now);
+    ? await movePhoto(env, user, p.id, { category: 'local', target: p.st_location, part: isPart(p.part) ? p.part : 'overview' }, fetcher, now, guard)
+    : await movePhoto(env, user, p.id, { category: 'posto' }, fetcher, now, guard);
   return back('ok' in r ? 'ok' : 'move');
 }

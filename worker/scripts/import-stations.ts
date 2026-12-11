@@ -126,8 +126,9 @@ d1(target, (db) => {
     const ld = diffLocations(loc, locCurrent, memCurrent, ids);
     console.log(`locations: ${loc.locations.length} in the feed, +/~${ld.upsert.length} dissolved ${ld.dissolved.length}` +
       ` | stations moved ${ld.members.length}` + (ld.successors.length ? ` | successors ${ld.successors.length}` : '') +
-      (ld.revived.length ? ` | back ${ld.revived.length}` : '') + (ld.changes.length ? ` | changed ${ld.changes.length}` : ''));
-    const lRefusal = checkDissolved(ld, locCurrent);
+      (ld.revived.length ? ` | back ${ld.revived.length}` : '') + (ld.changes.length ? ` | changed ${ld.changes.length}` : '') +
+      (loc.hubsRetired ? ' | schema 2: hubs retired' : ''));
+    const lRefusal = checkDissolved(ld, locCurrent, loc.hubsRetired);
     if (lRefusal && !values['allow-mass-missing']) throw new Error(lRefusal);
     locSql = locationsSql(ld, feed.generatedAt);
   }

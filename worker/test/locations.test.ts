@@ -106,19 +106,22 @@ test('dissolving most locations at once is refused, also all of one level', () =
   // Every hub at once: 20 of 120 locations, but all of the hubs (a model
   // built without the OSM places).
   assert.match(checkDissolved({ ...none, dissolved: hubs.map((c) => c.id) }, current) ?? '', /refusing: 20 of 20 active hubs/);
-  // A feed without the hubs key retired them: all of them may go, but the
+  // A schema 2 feed retired them: all of them may go, but the
   // check of the whole still holds.
   assert.equal(checkDissolved({ ...none, dissolved: hubs.map((c) => c.id) }, current, true), null);
   assert.match(checkDissolved({ ...none, dissolved: [...hubs, ...areas.slice(0, 10)].map((c) => c.id) }, current, true) ?? '',
     /refusing: 30 of 120 active locations/);
 });
 
-test('a feed without the hubs key retires every hub', () => {
-  assert.equal(rowsOf({ stationAreas: [] }).hubsRetired, true);
+test('a schema 2 feed retires every hub', () => {
+  assert.equal(rowsOf({ schema: 2, stationAreas: [] }).hubsRetired, true);
   assert.equal(rowsOf(feed()).hubsRetired, false);
+  // Schema 1 without hubs is still an incomplete feed; schema 2 ignores hubs.
+  assert.equal(toLocationRows({ schema: 1, stationAreas: [area] }), null);
+  assert.equal(rowsOf({ schema: 2, stationAreas: [], hubs: [hub] }).locations.length, 0);
   const db = world();
   importInto(db);
-  const d = importInto(db, { stationAreas: [{ ...area, hub: null }] });
+  const d = importInto(db, { schema: 2, stationAreas: [{ ...area, hub: null }] });
   assert.deepEqual(d.dissolved, ['HUB-w100']);
   // Stations in a station area move to it; the loose one is in no location.
   assert.deepEqual(d.successors, [{ location_id: 'HUB-w100', successor_id: 'EST-w200' }]);

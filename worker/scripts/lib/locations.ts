@@ -64,18 +64,18 @@ export interface CurrentLocation extends LocationRow {
 const ID = /^(HUB|EST)-[wr]\d+$/;
 
 // null: the feed has no locations (older than them, or the dump was missing):
-// nothing is read, written or dissolved. A feed with `stationAreas` and no
-// `hubs` key is the model since hubs were retired (Architecture Docs/hubs.md):
-// it has no hubs, so every active hub is dissolved (`hubsRetired`). 'invalid': it has them, but one has
-// no finite coordinates or a stall count that isn't an integer: nothing is
+// nothing is read, written or dissolved. Schema 2 is the model since hubs were
+// retired (Architecture Docs/hubs.md): it has no hubs, so with `stationAreas`
+// every active hub is dissolved (`hubsRetired`), and a `hubs` key is ignored.
+// 'invalid': it has them, but one has no finite coordinates or a stall count that isn't an integer: nothing is
 // touched either, and the import leaves its generated_at marker unwritten so
 // the next run tries the feed again (scripts/import-stations.ts).
-export function toLocationRows(feed: { stationAreas?: FeedStationArea[]; hubs?: FeedHub[] }):
+export function toLocationRows(feed: { schema?: number; stationAreas?: FeedStationArea[]; hubs?: FeedHub[] }):
   { locations: LocationRow[]; members: Membership[]; hubsRetired: boolean } | null | 'invalid' {
   if (!Array.isArray(feed.stationAreas)) return null;
-  const hubsRetired = feed.hubs === undefined;
+  const hubsRetired = feed.schema === 2;
   if (!hubsRetired && !Array.isArray(feed.hubs)) return null;
-  const feedHubs = feed.hubs ?? [];
+  const feedHubs = hubsRetired ? [] : feed.hubs!;
   const locations: LocationRow[] = [];
   const top = new Map<string, Membership>();
   const at = (sid: string) => {
@@ -190,7 +190,8 @@ export function diffLocations(
 // A broken model dissolving most locations at once is refused, like the
 // stations' missing_from_nap guard. Each level on its own too: a model built
 // without the OSM places loses every hub, 199 of some 1 600 locations, under
-// the share of the whole but all of one level.
+// the share of the whole but all of one level. A schema 2 feed retired them
+// on purpose: only the hubs' own check is skipped then.
 export const MAX_DISSOLVED_SHARE = 0.2;
 const MIN_ACTIVE = 20;
 

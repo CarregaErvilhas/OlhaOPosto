@@ -93,8 +93,9 @@ export const compactEvse = (evse: string | null): string | null =>
 
 export function validateFeed(feed: unknown): Feed {
   const f = feed as Feed;
-  if (!f || f.schema !== 1 || !Array.isArray(f.sites) || typeof f.generatedAt !== 'string') {
-    throw new Error('feed: unexpected shape (schema 1 with generatedAt and sites[] expected)');
+  // Schema 2 is schema 1 without hubs (scripts/lib/locations.ts).
+  if (!f || (f.schema !== 1 && f.schema !== 2) || !Array.isArray(f.sites) || typeof f.generatedAt !== 'string') {
+    throw new Error('feed: unexpected shape (schema 1 or 2 with generatedAt and sites[] expected)');
   }
   if (f.planned !== undefined && !Array.isArray(f.planned)) throw new Error('feed: planned must be an array');
   if (f.operating !== undefined && !Array.isArray(f.operating)) throw new Error('feed: operating must be an array');

@@ -87,6 +87,14 @@ interface PhotoRow {
 // `place` is the station's location, for the same-place rule.
 interface Place { station: string; socket: string | null; location: string | null; place: string | null }
 
+// A caller that read the photo before asking (the dissolved queue): the move
+// commits only while the photo's location is still dissolved and its station
+// is still at the location the caller saw (null: in none). An import may
+// reactivate the location or restore the station's membership meanwhile.
+export interface MoveGuard {
+  station: string | null;
+}
+
 const fail = (error: MoveError, status: number, extra: { candidates?: string[] } = {}): MoveResult => ({ error, status, ...extra });
 
 // Where the photo goes: a station for posto and chapa, a socket (compact EVSE
@@ -120,7 +128,7 @@ async function resolve(env: PublishEnv, category: Movable, target: string, from:
 
 export async function movePhoto(
   env: PublishEnv, user: SessionUser, id: string, input: { category?: unknown; target?: unknown; part?: unknown },
-  fetcher: Fetch = fetch, now = new Date(),
+  fetcher: Fetch = fetch, now = new Date(), guard?: MoveGuard,
 ): Promise<MoveResult> {
   if (!canModerate(user.role)) return fail('forbidden', 403);
   if (!PHOTO_ID.test(id)) return fail('not_found', 404);
@@ -171,6 +179,13 @@ export async function movePhoto(
   const lost = live.map((r) => r.target).filter((t) => !keep.includes(t));
   const urls = lost.flatMap(pictureUrls);
   const nowIso = now.toISOString();
+  // The guard is checked in the same write, not by the caller: both lookups
+  // are primary keys.
+  const guardSql = guard
+    ? ' AND EXISTS (SELECT 1 FROM locations gl WHERE gl.id = photos.location_id AND gl.status = ?)' +
+      ' AND (SELECT COALESCE(gs.location_id, gs.area_id) FROM stations gs WHERE gs.id = photos.station_id) IS ?'
+    : '';
+  const guardArgs = guard ? ['dissolved', guard.station] : [];
 
   // 2. D1 first, in one transaction: the row, the lost selections and the
   // move. When D1 refuses (the daily write limit of the Free plan) nothing
@@ -184,9 +199,9 @@ export async function movePhoto(
     const res = await db(env).batch([
       db(env).prepare(
         `UPDATE photos SET station_id = ?, evse_compact = ?, kind = ?, location_id = ?, part = ?
-          WHERE id = ? AND station_id IS ? AND evse_compact IS ? AND kind IS ? AND location_id IS ? AND part IS ?`,
+          WHERE id = ? AND station_id IS ? AND evse_compact IS ? AND kind IS ? AND location_id IS ? AND part IS ?${guardSql}`,
       ).bind(to.station_id, to.evse_compact, to.kind, to.location_id, to.part,
-        id, photo.station_id, photo.evse_compact, photo.kind, photo.location_id, photo.part),
+        id, photo.station_id, photo.evse_compact, photo.kind, photo.location_id, photo.part, ...guardArgs),
       db(env).prepare(
         `INSERT INTO photo_moves (photo_id, from_category, from_station, from_socket, from_location,
                                   to_category, to_station, to_socket, to_location, moved_by, moved_at)

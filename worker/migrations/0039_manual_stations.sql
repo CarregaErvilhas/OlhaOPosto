@@ -23,9 +23,11 @@
 -- not while the old table is gone. rowid is kept: the search index uses it.
 --
 -- Rows written once, at deploy: every station row is copied with its index
--- entries (ten, most of them partial), and stations_fts is rebuilt. At the
--- NAP's ~9k stations that is a large part of a day of the D1 Free write quota
--- (100k), so deploy on a quiet day.
+-- entries (ten, most of them partial). At the NAP's ~9k stations that is a
+-- large part of a day of the D1 Free write quota (100k), so deploy on a quiet
+-- day. stations_fts is NOT rebuilt: the rowids and every indexed column come
+-- back exactly the same, so its index still matches the content table (the
+-- integrity check at the end proves it); only its triggers are recreated.
 PRAGMA defer_foreign_keys = true;
 
 CREATE TABLE stations_copy AS SELECT
@@ -93,15 +95,9 @@ CREATE INDEX stations_manual_added ON stations (added_by, added_at)
 CREATE INDEX stations_municipality ON stations (municipality COLLATE NOCASE, id);
 CREATE INDEX stations_opc ON stations (opc COLLATE NOCASE, id);
 
--- The search index, same shape as 0035: a manual station is found by its name
--- and by its reference (in codes), like one from OSM.
-DROP TABLE stations_fts;
-CREATE VIRTUAL TABLE stations_fts USING fts5(
-  id, code, name, address, municipality, operator, opc, codes, osm_ref, osm_stalls,
-  content = 'stations', content_rowid = 'rowid',
-  tokenize = 'unicode61 remove_diacritics 2'
-);
-INSERT INTO stations_fts (stations_fts) VALUES ('rebuild');
+-- The search index keeps its rows (see the note at the top): the same rowids
+-- with the same indexed text. Its triggers went with the old table.
+INSERT INTO stations_fts (stations_fts) VALUES ('integrity-check');
 
 CREATE TRIGGER stations_fts_insert AFTER INSERT ON stations BEGIN
   INSERT INTO stations_fts (rowid, id, code, name, address, municipality, operator, opc, codes, osm_ref, osm_stalls)

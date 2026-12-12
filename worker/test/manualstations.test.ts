@@ -175,6 +175,21 @@ test('rejecting a manual station hides it and refuses its pending photos', async
   assert.equal(await getStation({ DB: db as never }, 'MAN-AAAAAAAAAA'), null);
 });
 
+test('a manual station with a published photo is not rejected until it is removed', async () => {
+  const db = d1();
+  await seed(db);
+  db.sql.exec(`
+    INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at)
+      VALUES ('MAN-BBBBBBBBBB', 'Posto Novo', 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', 'x');
+    INSERT INTO photos (id, station_id, uploader_id, credit, status, approved_at, created_at)
+      VALUES ('44444444-4444-4444-4444-444444444444', 'MAN-BBBBBBBBBB', 'ana', 'Ana', 'published', '2026-12-12', '2026-12-12');
+  `);
+  const res = await rejectManualStation(post('/admin/postos-manuais/rejeitar', { lang: 'pt', id: 'MAN-BBBBBBBBBB' }),
+    { DB: db } as never, async () => new Response('{}'), new Date('2026-12-12T11:00:00Z'));
+  assert.match(res.headers.get('location')!, /erro=photos/);
+  assert.equal(db.sql.prepare('SELECT status FROM stations WHERE id = ?').get('MAN-BBBBBBBBBB')!.status, 'active');
+});
+
 test('merging a manual station into the NAP station that appeared moves its photos and aliases the id', async () => {
   const db = d1();
   await seed(db);

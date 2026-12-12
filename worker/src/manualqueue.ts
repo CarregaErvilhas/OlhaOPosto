@@ -60,7 +60,7 @@ const T = {
     keep: 'Manter como manual',
     reject: 'Rejeitar',
     rejectOpen: 'Rejeitar o posto e as fotos por aprovar…',
-    rejectNote: 'As fotos já publicadas ficam como estão; remove-as na fila se for preciso.',
+    rejectNote: 'As fotos por aprovar são recusadas. Só se o posto não tiver fotos publicadas.',
     merge: 'Juntar a outro posto',
     mergeLabel: 'Código do posto de destino',
     mergeButton: 'Juntar',
@@ -72,6 +72,7 @@ const T = {
       forbidden: 'Não podes moderar postos manuais.',
       bad: 'Pedido inválido.',
       stale: 'Este posto já foi decidido por outra pessoa.',
+      photos: 'Este posto tem fotos publicadas: remove-as antes de o rejeitar.',
     } as Record<string, string>,
   },
   en: {
@@ -88,7 +89,7 @@ const T = {
     keep: 'Keep as manual',
     reject: 'Reject',
     rejectOpen: 'Reject the station and its pending photos…',
-    rejectNote: 'Published photos stay as they are; remove them in the queue if needed.',
+    rejectNote: 'Its pending photos are rejected. Only if it has no published photos.',
     merge: 'Merge into another station',
     mergeLabel: 'Target station code',
     mergeButton: 'Merge',
@@ -100,6 +101,7 @@ const T = {
       forbidden: 'You cannot moderate manual stations.',
       bad: 'Invalid request.',
       stale: 'This station was already decided by someone else.',
+      photos: 'This station has published photos: remove them before rejecting it.',
     } as Record<string, string>,
   },
 };
@@ -270,6 +272,12 @@ export async function rejectManualStation(
 ): Promise<Response> {
   const got = await moderatorAndStation(request, env);
   if ('response' in got) return got.response;
+  // A published (or hidden) photo would be left on a station with no page:
+  // remove it first, from its moderation page.
+  const shown = await db(env).prepare(
+    `SELECT COUNT(*) AS n FROM photos WHERE station_id = ? AND status IN ('published', 'hidden')`,
+  ).bind(got.id).first<{ n: number }>();
+  if ((shown?.n ?? 0) > 0) return redirect(`${manualQueuePath(got.lang)}?erro=photos`, 303);
   const at = now.toISOString();
   // First the station (compare-and-set, like every moderation decision): two
   // moderators cannot both act on it, and nothing is refused after a stale one.

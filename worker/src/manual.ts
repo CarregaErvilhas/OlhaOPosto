@@ -257,7 +257,7 @@ ${reasons('pt')}
 <li>Decide:
 <ul>
 <li>«Manter como manual»: o posto fica como está e sai da fila. Só depois de mantido pode ter foto principal e link estático.</li>
-<li>«Rejeitar»: o posto desaparece do site e as fotos por aprovar dele são recusadas. As fotos já publicadas ficam como estão; remove-as na fila se for preciso.</li>
+<li>«Rejeitar»: o posto desaparece do site e as fotos por aprovar dele são recusadas. Só se não tiver fotos publicadas: remove-as primeiro, na página de moderação do posto.</li>
 <li>«Juntar a outro posto»: escreve o código do posto de destino (o do NAP, ou o do OSM) e carrega em «Juntar». As fotos passam para o destino e o <code>MAN-…</code> antigo passa a responder 301.</li>
 </ul></li>
 </ol>
@@ -495,7 +495,7 @@ ${reasons('en')}
 <li>Decide:
 <ul>
 <li>“Keep as manual”: it stays as it is and leaves the queue. Only once kept can it have a main photo and a static link.</li>
-<li>“Reject”: it disappears from the site and its pending photos are rejected. Published photos stay as they are; remove them in the queue if needed.</li>
+<li>“Reject”: it disappears from the site and its pending photos are rejected. Only when it has no published photos: remove those first, from the station’s moderation page.</li>
 <li>“Merge into another station”: type the target station’s code (the NAP one, or the OSM one) and press “Merge”. The photos move to the target and the old <code>MAN-…</code> answers 301.</li>
 </ul></li>
 </ol>

@@ -6,7 +6,7 @@
 // the other merges (src/merge.ts, src/aliases.ts).
 import { currentUser, page, sameOrigin, type AuthEnv, type SessionUser } from './auth.ts';
 import { BRAND, accountPath, esc, layout, stationPath, type Lang } from './pages.ts';
-import { canModerate, rejectPhoto } from './moderation.ts';
+import { canModerate, queuePath, rejectPhoto } from './moderation.ts';
 import type { PhotoEnv } from './photos.ts';
 import { ALIAS_ACTION } from './aliases.ts';
 import { distanceM } from './types.ts';
@@ -68,6 +68,9 @@ const T = {
     forbidden: 'Esta página é só para moderadores e administradores.',
     back: 'Voltar à conta',
     ok: { kept: 'Posto mantido como manual.', rejected: 'Posto recusado.', merged: 'Posto juntado.' } as Record<string, string>,
+    rejectFailed: (n: number) => `${n === 1 ? '1 foto não pôde ser recusada e continua' : `${n} fotos não puderam ser recusadas e continuam`} na fila.`,
+    rejectLeft: (n: number) => `${n === 1 ? '1 foto por aprovar ficou' : `${n} fotos por aprovar ficaram`} na fila.`,
+    toQueue: 'Ir à fila de moderação',
     errors: {
       forbidden: 'Não podes moderar postos manuais.',
       bad: 'Pedido inválido.',
@@ -97,6 +100,9 @@ const T = {
     forbidden: 'This page is only for moderators and administrators.',
     back: 'Back to account',
     ok: { kept: 'Station kept as manual.', rejected: 'Station rejected.', merged: 'Station merged.' } as Record<string, string>,
+    rejectFailed: (n: number) => `${n === 1 ? '1 photo could not be rejected and stays' : `${n} photos could not be rejected and stay`} in the queue.`,
+    rejectLeft: (n: number) => `${n === 1 ? '1 pending photo stayed' : `${n} pending photos stayed`} in the queue.`,
+    toQueue: 'Go to the moderation queue',
     errors: {
       forbidden: 'You cannot moderate manual stations.',
       bad: 'Invalid request.',
@@ -185,9 +191,15 @@ export async function manualQueueHtml(lang: Lang, request: Request, env: AuthEnv
   const url = new URL(request.url);
   const ok = url.searchParams.get('ok');
   const error = url.searchParams.get('erro');
+  const small = (v: string | null) => (/^\d{1,3}$/.test(v ?? '') ? Number(v) : 0);
+  const failed = small(url.searchParams.get('falhou'));
+  const left = small(url.searchParams.get('faltam'));
+  const toQueue = `<a href="${queuePath(lang)}">${t.toQueue}</a>`;
   const notes = [
     ok && t.ok[ok] ? `<p class="notice" role="status">${t.ok[ok]}</p>` : '',
     error && t.errors[error] ? `<p class="notice" role="alert">${esc(t.errors[error])}</p>` : '',
+    failed > 0 ? `<p class="notice" role="alert">${t.rejectFailed(failed)} ${toQueue}</p>` : '',
+    left > 0 ? `<p class="notice" role="alert">${t.rejectLeft(left)} ${toQueue}</p>` : '',
   ].join('');
   const items = rows.map((r) => {
     const suggest = r.suggest
@@ -288,6 +300,9 @@ export async function rejectManualStation(
   // Then its pending photos, best effort: one that cannot be refused stays in
   // the queue, and the page says how many.
   const note = got.lang === 'en' ? 'The manually added station was rejected.' : 'O posto adicionado manualmente foi recusado.';
+  const total = (await db(env).prepare(
+    `SELECT COUNT(*) AS n FROM photos WHERE station_id = ? AND status = 'pending'`,
+  ).bind(got.id).first<{ n: number }>())?.n ?? 0;
   const { results: pending } = await db(env).prepare(
     `SELECT id FROM photos WHERE station_id = ? AND status = 'pending' ORDER BY created_at LIMIT ${MAX_REJECT_PHOTOS}`,
   ).bind(got.id).all<{ id: string }>();
@@ -298,5 +313,10 @@ export async function rejectManualStation(
     if (done === true) refused++;
   }
   const failed = pending.length - refused;
-  return redirect(`${manualQueuePath(got.lang)}?ok=rejected&fotos=${refused}${failed > 0 ? `&falhou=${failed}` : ''}`, 303);
+  // What is still pending: the ones that failed here and the ones past the cap.
+  const left = total - refused - failed;
+  const q = new URLSearchParams({ ok: 'rejected', fotos: String(refused) });
+  if (failed > 0) q.set('falhou', String(failed));
+  if (left > 0) q.set('faltam', String(left));
+  return redirect(`${manualQueuePath(got.lang)}?${q}`, 303);
 }

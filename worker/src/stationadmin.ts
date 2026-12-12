@@ -138,9 +138,11 @@ interface AdminPhoto {
   taken_at: string | null;
 }
 interface AdminPoint { evse_compact: string | null; evse_id: string | null; connector: string | null; max_kw: number | null }
-interface AdminStation { id: string; name: string | null; source: string | null; reviewed_at: string | null }
-// A station that can have a main photo: NAP ones, and manual ones a moderator kept.
-const canHaveMain = (s: AdminStation) => s.source === 'nap' || (s.source === 'manual' && s.reviewed_at !== null);
+interface AdminStation { id: string; name: string | null; source: string | null; status: string; reviewed_at: string | null }
+// A station that can have a main photo: NAP ones, and manual ones a moderator
+// kept (not a rejected one, which has no public page).
+const canHaveMain = (s: AdminStation) =>
+  s.source === 'nap' || (s.source === 'manual' && s.status === 'active' && s.reviewed_at !== null);
 interface Selection { target: string; photo_id: string; published_at: string | null; lost_at: string | null }
 
 export interface StationPhotos {
@@ -153,7 +155,7 @@ export interface StationPhotos {
 export async function stationPhotos(env: { DB: unknown }, id: string): Promise<StationPhotos | null> {
   const D = env.DB as D1Database;
   const [st, pts, ph, sel] = await D.batch([
-    D.prepare(`SELECT id, name, source, reviewed_at FROM stations WHERE id = ?`).bind(id),
+    D.prepare(`SELECT id, name, source, status, reviewed_at FROM stations WHERE id = ?`).bind(id),
     D.prepare(`SELECT evse_compact, evse_id, connector, max_kw FROM evses WHERE station_id = ? ORDER BY point_id`).bind(id),
     D.prepare(
       `SELECT id, evse_compact, kind, credit, approved_at, taken_at FROM photos

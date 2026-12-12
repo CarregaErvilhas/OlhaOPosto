@@ -482,7 +482,7 @@ function form(lang: Lang, here: string, sending: boolean, sitekey?: string, stat
     </div>
     <p id="station-q-hint" class="hint">${t.searchHint}</p>
   </div>
-  <p id="station-add" class="hint" hidden><a id="station-add-link" href="${lang === 'pt' ? '/postos/adicionar' : '/en/stations/add'}" data-base="${lang === 'pt' ? '/postos/adicionar' : '/en/stations/add'}">${t.addMissing}</a></p>
+  <p id="station-add" class="hint" hidden><a id="station-add-link" href="${lang === 'pt' ? '/postos/adicionar' : '/en/stations/add'}" data-base="${lang === 'pt' ? '/postos/adicionar' : '/en/stations/add'}" target="_blank" rel="noopener">${t.addMissing}</a></p>
   <div class="station-map">
     <button type="button" id="map-open" class="button secondary">${t.mapOpen}</button>
     <p class="hint">${t.mapNote}</p>

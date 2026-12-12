@@ -206,7 +206,7 @@ export async function missingTargets(env: PhotoEnv, now = new Date()): Promise<(
        SELECT p.id, p.station_id, s.name AS station_name, p.credit, p.approved_at, p.location_id, p.evse_compact
          FROM photos p INDEXED BY photos_approved_at
          JOIN stations s ON s.id = p.station_id
-          AND (s.source = 'nap' OR (s.source = 'manual' AND s.reviewed_at IS NOT NULL))
+          AND (s.source = 'nap' OR (s.source = 'manual' AND s.status = 'active' AND s.reviewed_at IS NOT NULL))
          LEFT JOIN locations l ON l.id = p.location_id
         WHERE p.approved_at > ? AND +p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'
           AND (COALESCE(p.location_id, '') = '' OR (p.part = 'overview' AND l.status = 'active'))
@@ -231,7 +231,7 @@ export async function missingTargets(env: PhotoEnv, now = new Date()): Promise<(
        FROM selections x JOIN photos p ON p.id = x.photo_id AND p.status = 'published'
         AND p.origin = 'olhaoposto' AND p.kind = 'photo'
        JOIN stations s ON s.id = p.station_id
-        AND (s.source = 'nap' OR (s.source = 'manual' AND s.reviewed_at IS NOT NULL))
+        AND (s.source = 'nap' OR (s.source = 'manual' AND s.status = 'active' AND s.reviewed_at IS NOT NULL))
        LEFT JOIN locations l ON l.id = p.location_id
       WHERE x.published_at IS NULL AND x.lost_at IS NULL AND x.chosen_at < ?
         AND (COALESCE(p.location_id, '') = '' OR (p.part = 'overview' AND l.status = 'active'))`,

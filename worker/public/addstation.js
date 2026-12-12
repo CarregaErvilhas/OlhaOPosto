@@ -54,6 +54,9 @@ loadLeaflet().then((L) => {
 
   /** @type {any} */
   let marker = null;
+  // A pin the person placed or dragged after a search started wins over the
+  // search's late answer.
+  let selection = 0;
   // A DivIcon, not Leaflet's default marker: its icon images are not vendored
   // (worker/scripts/vendor.ts), and the pin is our own drawing anyway.
   const pin = L.divIcon({
@@ -70,6 +73,7 @@ loadLeaflet().then((L) => {
       marker = L.marker([lat, lon], { draggable: true, icon: pin }).addTo(map);
       marker.on('dragend', () => {
         const p = marker.getLatLng();
+        selection++;
         latInput.value = p.lat.toFixed(6);
         lonInput.value = p.lng.toFixed(6);
         pinAt.textContent = `${M.pinAt} ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;
@@ -81,6 +85,7 @@ loadLeaflet().then((L) => {
   }
   if (hasPin()) place(Number(latInput.value), Number(lonInput.value), false);
   map.on('click', (/** @type {any} */ e) => {
+    selection++;
     place(e.latlng.lat, e.latlng.lng, false);
     say('');
   });
@@ -96,10 +101,13 @@ loadLeaflet().then((L) => {
       return;
     }
     asking = true;
+    const gen = ++selection;
     placeButton.setAttribute('disabled', '');
     say(M.searching);
     try {
-      const hit = await findPlace(q, { lang: M.lang, current: () => true });
+      const hit = await findPlace(q, { lang: M.lang, current: () => gen === selection });
+      // A pin placed or dragged meanwhile wins: drop the answer.
+      if (gen !== selection) return;
       if (hit) {
         place(hit.lat, hit.lon, true);
         say('');

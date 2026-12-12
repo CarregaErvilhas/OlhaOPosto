@@ -278,15 +278,16 @@ export async function rekey(
 
   const newRow = await db(env).prepare(`SELECT source, status FROM stations WHERE id = ?`).bind(nw).first<{ source: string; status: string }>();
   if (!newRow) return back('erro=missing');
-  const usable = (source: string, status: string) => {
-    if (status === 'active' || status === 'missing_from_nap') {
-      // A station under construction only merges into an active NAP station.
-      return !building || (source === 'nap' && status === 'active');
-    }
-    // A manual station merges into whatever replaced it: a NAP station or one
-    // from OSM (under construction, in service, or gone from OSM too).
-    return manual && source === 'osm' && status === 'missing_from_osm';
-  };
+  const usable = (source: string, status: string) => building
+    // A station under construction only merges into an active NAP station.
+    ? source === 'nap' && status === 'active'
+    // A manual station merges into whatever replaced it: an active NAP
+    // station, or one from OSM (under construction, in service, or gone from
+    // OSM too). Never another manual one.
+    : manual
+      ? (source === 'nap' && status === 'active')
+        || (source === 'osm' && (status === 'active' || status === 'missing_from_osm'))
+      : status === 'active' || status === 'missing_from_nap';
   if (!usable(newRow.source, newRow.status)) return back('erro=missing');
 
   const existing = await getStationAlias(env, old);
@@ -305,11 +306,21 @@ export async function rekey(
     `INSERT INTO station_aliases (old_id, new_id, created_by, created_at)
        SELECT ?1, NULL, NULL, ?3 WHERE EXISTS (SELECT 1 FROM station_aliases WHERE old_id IN (?1, ?2))`,
   ).bind(old, nw, now.toISOString());
-
   const at = now.toISOString();
+  // The checks above are reads outside the batch: another moderator may reject
+  // the manual station between them and this. The batch checks its state again
+  // (a NULL new_id breaks NOT NULL, and everything rolls back).
+  const stateGuard = env.DB.prepare(
+    `INSERT INTO station_aliases (old_id, new_id, created_by, created_at)
+       SELECT ?1, NULL, NULL, ?2
+        WHERE NOT EXISTS (SELECT 1 FROM stations WHERE id = ?1 AND (
+          status = 'missing_from_nap' OR (source = 'osm' AND status IN ('active', 'missing_from_osm'))
+          OR (source = 'manual' AND status = 'active')))`,
+  ).bind(old, at);
+
   // One transaction: the alias, the photos, the comments and (for OSM construction stations) status move together.
   try {
-    await env.DB.batch([guard, ...MERGE_SQL.map((q) => env.DB.prepare(q).bind(...mergeBinds(q, [old, nw, user.id, at]))), repoint]);
+    await env.DB.batch([stateGuard, guard, ...MERGE_SQL.map((q) => env.DB.prepare(q).bind(...mergeBinds(q, [old, nw, user.id, at]))), repoint]);
   } catch {
     return back('erro=stale');
   }

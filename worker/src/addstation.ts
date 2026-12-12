@@ -236,26 +236,29 @@ export async function addStationAction(
     return back(`erro=name${ref ? `&ref=${encodeURIComponent(ref)}` : ''}`);
   }
   const dayStart = `${now.toISOString().slice(0, 10)}T00:00:00.000Z`;
-  const today = await env.DB.prepare(
-    `SELECT COUNT(*) AS n FROM stations WHERE source = 'manual' AND added_by = ? AND added_at >= ?`,
-  ).bind(user.id, dayStart).first<{ n: number }>();
-  if ((today?.n ?? 0) >= DAILY_MANUAL_LIMIT) return back('erro=limit');
   const at = now.toISOString();
   // The id is random; a clash (or a rerun) is retried, never overwritten.
   for (let tries = 0; tries < 3; tries++) {
     const id = manualStationId();
+    let added: number;
     try {
-      await env.DB.prepare(
+      // The daily cap is checked in the same statement that inserts: two
+      // requests at nine stations cannot both get in.
+      const r = await env.DB.prepare(
         `INSERT INTO stations (id, name, lat, lon, source, status, codes, added_by, added_at, updated_at)
-         VALUES (?, ?, ?, ?, 'manual', 'active', ?, ?, ?, ?)`,
-      ).bind(id, name, lat, lon, ref || null, user.id, at, at).run();
-      return redirect(`${uploadPath(lang)}?posto=${encodeURIComponent(id)}`);
+         SELECT ?1, ?2, ?3, ?4, 'manual', 'active', ?5, ?6, ?7, ?7
+          WHERE (SELECT COUNT(*) FROM stations WHERE source = 'manual' AND added_by = ?6 AND added_at >= ?8) < ?9`,
+      ).bind(id, name, lat, lon, ref || null, user.id, at, dayStart, DAILY_MANUAL_LIMIT).run() as { meta?: { changes?: number } };
+      added = r.meta?.changes ?? 0;
     } catch (err) {
       if (!/UNIQUE constraint failed: stations\.id/.test(String(err))) {
         console.error('add station failed:', err);
         return back(`erro=failed&${keep}&lat=${lat}&lon=${lon}`);
       }
+      continue;
     }
+    if (added === 0) return back('erro=limit');
+    return redirect(`${uploadPath(lang)}?posto=${encodeURIComponent(id)}`);
   }
   return back(`erro=failed&${keep}&lat=${lat}&lon=${lon}`);
 }

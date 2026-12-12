@@ -821,10 +821,13 @@ export async function approvePhoto(
   let res: { meta: { changes: number } };
   try {
     // Only where the picture was sent for: a photo moved meanwhile belongs
-    // to another gallery now, and the approval there clears this one.
+    // to another gallery now, and the approval there clears this one. And not
+    // on a station rejected meanwhile (no public page): the picture goes out
+    // again below, like a stale one.
     res = await db(env).prepare(
       `UPDATE photos SET status = 'published', approved_by = ?, approved_at = ?, panoramax_set = ?, panoramax_id = ?
-        WHERE id = ? AND status = 'pending' AND station_id = ? AND location_id IS ?`,
+        WHERE id = ? AND status = 'pending' AND station_id = ? AND location_id IS ?
+          AND NOT EXISTS (SELECT 1 FROM stations s WHERE s.id = photos.station_id AND s.status = 'rejected')`,
     ).bind(moderatorId, now.toISOString(), sent.upload_set, sent.picture_id, id, photo.station_id, photo.location_id ?? null).run();
   } catch (err) {
     // D1 refused the write (its daily limit lets reads through): the picture

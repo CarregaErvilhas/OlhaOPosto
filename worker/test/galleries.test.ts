@@ -387,6 +387,26 @@ test('an approval whose photo moves while it uploads does not publish there, and
   assert.equal(w.row().status, 'published');
 });
 
+test('an approval whose station is rejected while it uploads does not publish there, and takes its picture out', async () => {
+  const w = world();
+  w.db.sql.exec(`UPDATE photos SET status = 'pending', panoramax_set = NULL, panoramax_id = NULL`);
+  w.pano.pictures.delete('pic-old');
+  const send = w.pano.fetch;
+  let rejected = false;
+  const rejecting = async (url: string, init?: RequestInit) => {
+    if (!rejected && url.endsWith('/complete')) {
+      rejected = true;
+      // The other moderator's rejection lands between the read and the write.
+      w.db.sql.exec(`UPDATE stations SET status = 'rejected' WHERE id = 'EZC-AMD-00051'`);
+    }
+    return send(url, init);
+  };
+  assert.equal(await approvePhoto(w.env as never, rejecting, P, 'mod', NOW), 'stale');
+  const row = w.row();
+  assert.equal(row.status, 'pending');
+  assert.equal(w.pano.pictures.size, 0);
+});
+
 test('syncMoveTags: a move tagged on a picture relocation replaced meanwhile stays pending', async () => {
   const w = world();
   w.db.sql.exec(`INSERT INTO photo_moves (photo_id, from_category, from_station, to_category, to_station, moved_by, moved_at)

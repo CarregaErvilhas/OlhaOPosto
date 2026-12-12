@@ -83,6 +83,7 @@ const T = {
     intro: `Fotos à espera de decisão, da mais antiga para a mais recente. Aprovar põe a foto, pública, na galeria do posto ou do local no Panoramax; recusar apaga-a do armazenamento privado. Fotos a mais de ${FAR_M} m do posto ou sem GPS podem ser de outro posto: confirma antes de aprovar.`,
     empty: 'Não há fotos à espera.',
     building: 'Posto em construção: numa obra há trabalhadores e carrinhas com o nome da empresa. Vê as caras e os letreiros com atenção antes de aprovar.',
+    manualStation: 'Posto adicionado manualmente: confirma no mapa se o posto existe no sítio indicado antes de aprovar.',
     station: 'Posto',
     socket: 'Tomada',
     category: 'Categoria',
@@ -170,6 +171,7 @@ const T = {
     intro: `Photos waiting for a decision, oldest first. Approving puts the photo, public, in the gallery of its station or location on Panoramax; rejecting deletes it from the private storage. Photos more than ${FAR_M} m from the station, or without GPS, may be of another station: check before approving.`,
     empty: 'No photos waiting.',
     building: 'Station under construction: building sites have workers, and vans with the company name. Check faces and lettering carefully before approving.',
+    manualStation: 'Manually added station: check on the map that the station exists where it says before approving.',
     station: 'Station',
     socket: 'Socket',
     category: 'Category',
@@ -358,7 +360,9 @@ function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = [], siblings: Qu
   const pick = `<label class="choice bulk-pick" hidden><input type="checkbox" name="photo" value="${esc(r.id)}" form="bulk-approve"> ${t.bulk.pick}</label>`;
   const why = failed ? `<p class="notice" role="alert">${t.bulk.why[failed]}</p>` : '';
   const building = r.station_source === 'osm' && r.station_lifecycle !== 'operating' ? `<p class="notice">${t.building}</p>` : '';
-  const warn = building + (r.distance_m === null
+  const manual = r.station_source === 'manual' ? `<p class="notice">${t.manualStation}</p>` : '';
+  const place = building + manual;
+  const warn = place + (r.distance_m === null
     ? `<p class="notice">${t.noGps}</p>`
     : r.distance_m > FAR_M
       ? `<p class="notice">${t.far(r.distance_m)}</p>`
@@ -897,7 +901,9 @@ export async function putBack(env: PhotoEnv, fetcher: Fetch, photo: Parameters<t
 // Reject one pending photo: the staging copies deleted, the row `removed`
 // (and, for a photo sent before the galleries, its own hidden upload set
 // deleted on Panoramax). true, or the error code for the page.
-async function rejectPhoto(
+// Also used when a manual station is rejected (src/manualqueue.ts): its
+// pending photos go with it, by the same path as a refusal in the queue.
+export async function rejectPhoto(
   env: PhotoEnv, fetcher: Fetch, id: string, moderatorId: string, now: Date, reason: Reason, note: string | null,
 ): Promise<true | 'stale' | 'panoramax'> {
   const photo = await db(env).prepare(

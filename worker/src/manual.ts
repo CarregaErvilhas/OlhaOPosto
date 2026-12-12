@@ -41,6 +41,7 @@ const PT_TOC: [string, string][] = [
   ['mudados', 'Como se vê o que mudou nos locais e se confirma um redesenhado'],
   ['errada', 'Como se trata um «Categoria errada?»'],
   ['construcao', 'Como se tratam postos em construção e postos fora do NAP'],
+  ['manuais', 'Como se revê um posto adicionado manualmente'],
   ['remocoes', 'Como se decide um pedido de remoção'],
   ['historico', 'Como se vê o histórico de decisões'],
   ['papeis', 'Como se muda o papel de uma conta'],
@@ -61,6 +62,7 @@ const EN_TOC: [string, string][] = [
   ['changed', 'How to see what changed in locations and confirm a redrawn one'],
   ['wrong', 'How to handle a «Wrong category?»'],
   ['construction', 'How to handle stations under construction and stations missing from the NAP'],
+  ['manuals', 'How to review a manually added station'],
   ['removals', 'How to decide a removal request'],
   ['history', 'How to see the decisions history'],
   ['roles', 'How to change an account’s role'],
@@ -86,6 +88,7 @@ ${toc('Índice', PT_TOC)}
 <li>«Pedidos de remoção» (<a href="/admin/remocoes">/admin/remocoes</a>).</li>
 <li>«Sem foto principal» (<a href="/admin/sem-principal">/admin/sem-principal</a>).</li>
 <li>«Postos fora do NAP» (<a href="/admin/postos-fora-do-nap">/admin/postos-fora-do-nap</a>).</li>
+<li>«Postos adicionados manualmente» (<a href="/admin/postos-manuais">/admin/postos-manuais</a>).</li>
 <li>«Locais que mudaram» (<a href="/admin/locais-mudados">/admin/locais-mudados</a>).</li>
 <li>«Fotos de um local ou posto» (<a href="/admin/fotos">/admin/fotos</a>).</li>
 <li>«Manual de moderação»: esta página.</li>
@@ -246,6 +249,19 @@ ${reasons('pt')}
 <li><strong>Posto que mudou de código no NAP:</strong> na mesma página, escreve o código do posto novo em «Código novo» e carrega em «Criar alias». O link antigo passa a responder 301 para o posto novo.</li>
 </ul>
 
+<h2 id="manuais">Como se revê um posto adicionado manualmente</h2>
+<p>Quando alguém procura um posto e não o encontra no NAP nem no OSM, pode adicioná-lo ao mapa: procura a morada, põe o pino, escreve o nome (obrigatório) e uma referência (opcional). O posto fica logo disponível para receber fotos, com um link <code>MAN-…</code>, e espera por uma decisão.</p>
+<ol>
+<li>Abre «Postos adicionados manualmente» na conta. Cada posto mostra o nome, a referência, as coordenadas, quem o adicionou, quantas fotos tem e, quando há, uma «Sugestão» de posto do NAP ou do OSM que pode ser o mesmo.</li>
+<li>Confirma no mapa, pela página do posto (link, coordenadas) ou pelas fotos, se o posto existe mesmo.</li>
+<li>Decide:
+<ul>
+<li>«Manter como manual»: o posto fica como está e sai da fila. Só depois de mantido pode ter foto principal e link estático.</li>
+<li>«Rejeitar»: o posto desaparece do site e as fotos por aprovar dele são recusadas. As fotos já publicadas ficam como estão; remove-as na fila se for preciso.</li>
+<li>«Juntar a outro posto»: escreve o código do posto de destino (o do NAP, ou o do OSM) e carrega em «Juntar». As fotos passam para o destino e o <code>MAN-…</code> antigo passa a responder 301.</li>
+</ul></li>
+</ol>
+
 <h2 id="remocoes">Como se decide um pedido de remoção</h2>
 <p>Os pedidos vêm do formulário de remoção e do botão «Report» do visualizador do Panoramax. Os de privacidade, desfocagem, conteúdo impróprio e direitos de autor já ocultaram a foto. Tens ${DEADLINE_H} horas para decidir.</p>
 <ol>
@@ -311,6 +327,7 @@ ${toc('Contents', EN_TOC)}
 <li>“Removal requests” (<a href="/en/admin/takedowns">/en/admin/takedowns</a>).</li>
 <li>“Without a main photo” (<a href="/en/admin/no-main">/en/admin/no-main</a>).</li>
 <li>“Stations missing from the NAP” (<a href="/en/admin/stations-missing">/en/admin/stations-missing</a>).</li>
+<li>“Manually added stations” (<a href="/en/admin/manual-stations">/en/admin/manual-stations</a>).</li>
 <li>“Changed locations” (<a href="/en/admin/changed-locations">/en/admin/changed-locations</a>).</li>
 <li>“Photos of a location or station” (<a href="/en/admin/photos">/en/admin/photos</a>).</li>
 <li>“Moderators’ manual”: this page.</li>
@@ -469,6 +486,19 @@ ${reasons('en')}
 <li><strong>Merge by hand:</strong> open “Stations missing from the NAP”. Stations from OSM the import did not merge are marked “Under construction (OSM)”, “Off the OSM works list”, “In service, only on OSM” or “Off OSM” and, when there is one, have a “Suggestion”. When the NAP publishes one station per charger, the suggestion is only one of them: pick the one the photo shows. Check it is the same station, keep or type the “New code” and press “Merge into the NAP station”.</li>
 <li><strong>A station whose code changed in the NAP:</strong> on the same page, type the new station’s code under “New code” and press “Create alias”. The old link then answers 301 to the new station.</li>
 </ul>
+
+<h2 id="manuals">How to review a manually added station</h2>
+<p>When someone looks for a station and finds it neither in the NAP nor in OSM, they can add it to the map: search an address, put the pin, write the name (required) and a reference (optional). The station is usable at once for photos, with a <code>MAN-…</code> link, and waits for a decision.</p>
+<ol>
+<li>Open “Manually added stations” on your account. Each station shows its name, reference, coordinates, who added it, how many photos it has and, when there is one, a “Suggestion” of a NAP or OSM station that may be the same.</li>
+<li>Check on the map, from the station page (link, coordinates) or from its photos, that the station really exists.</li>
+<li>Decide:
+<ul>
+<li>“Keep as manual”: it stays as it is and leaves the queue. Only once kept can it have a main photo and a static link.</li>
+<li>“Reject”: it disappears from the site and its pending photos are rejected. Published photos stay as they are; remove them in the queue if needed.</li>
+<li>“Merge into another station”: type the target station’s code (the NAP one, or the OSM one) and press “Merge”. The photos move to the target and the old <code>MAN-…</code> answers 301.</li>
+</ul></li>
+</ol>
 
 <h2 id="removals">How to decide a removal request</h2>
 <p>Requests come from the removal form and from the “Report” button in the Panoramax viewer. Those about privacy, blurring, inappropriate content and copyright have already hidden the photo. You have ${DEADLINE_H} hours to decide.</p>

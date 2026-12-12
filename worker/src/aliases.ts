@@ -252,9 +252,13 @@ export async function rekey(
   let form: FormData;
   try { form = await request.formData(); } catch { return new Response('bad request', { status: 400, headers: { 'cache-control': 'no-store' } }); }
   const lang: Lang = form.get('lang') === 'en' ? 'en' : 'pt';
-  const back = (q: string) => redirect(`${aliasPath(lang)}?${q}`, 303);
+  // The manual-stations queue (src/manualqueue.ts) posts here too; it gets its
+  // own page back, without importing this module's page path back and forth.
+  const manualBack = form.get('back') === 'manual';
+  const backPath = manualBack ? (lang === 'pt' ? '/admin/postos-manuais' : '/en/admin/manual-stations') : aliasPath(lang);
+  const back = (q: string) => redirect(`${backPath}?${q}`, 303);
   const user = await currentUser(request, env).catch(() => null);
-  if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(aliasPath(lang))}`, 303);
+  if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(backPath)}`, 303);
   if (!canModerate(user.role)) return new Response('forbidden', { status: 403, headers: { 'cache-control': 'no-store' } });
   const oldId = form.get('old');
   const newId = form.get('new');
@@ -264,15 +268,26 @@ export async function rekey(
   if (!old || !nw) return back('erro=bad');
   if (old === nw) return back('erro=self');
 
-  // old must exist and be missing from the NAP, or be under construction
-  const oldRow = await db(env).prepare(`SELECT source, status FROM stations WHERE id = ?`).bind(old).first<{ source: string; status: string }>();
+  // old must exist and be missing from the NAP, be under construction, or be
+  // a manual station still waiting for a decision.
+  const oldRow = await db(env).prepare(`SELECT source, status, reviewed_at FROM stations WHERE id = ?`)
+    .bind(old).first<{ source: string; status: string; reviewed_at: string | null }>();
   const building = oldRow?.source === 'osm' && (oldRow.status === 'active' || oldRow.status === 'missing_from_osm');
-  if (!oldRow || (oldRow.status !== 'missing_from_nap' && !building)) return back('erro=bad');
+  const manual = oldRow?.source === 'manual' && oldRow.status === 'active';
+  if (!oldRow || (oldRow.status !== 'missing_from_nap' && !building && !manual)) return back('erro=bad');
 
   const newRow = await db(env).prepare(`SELECT source, status FROM stations WHERE id = ?`).bind(nw).first<{ source: string; status: string }>();
-  if (!newRow || (newRow.status !== 'active' && newRow.status !== 'missing_from_nap')) return back('erro=missing');
-  // A station under construction only merges into an active NAP station.
-  if (building && (newRow.source !== 'nap' || newRow.status !== 'active')) return back('erro=missing');
+  if (!newRow) return back('erro=missing');
+  const usable = (source: string, status: string) => {
+    if (status === 'active' || status === 'missing_from_nap') {
+      // A station under construction only merges into an active NAP station.
+      return !building || (source === 'nap' && status === 'active');
+    }
+    // A manual station merges into whatever replaced it: a NAP station or one
+    // from OSM (under construction, in service, or gone from OSM too).
+    return manual && source === 'osm' && status === 'missing_from_osm';
+  };
+  if (!usable(newRow.source, newRow.status)) return back('erro=missing');
 
   const existing = await getStationAlias(env, old);
   if (existing) return back('erro=stale');
@@ -299,7 +314,7 @@ export async function rekey(
     return back('erro=stale');
   }
   await purgeUrls(env as PublishEnv, placeUrls({ stations: [old, nw] }), fetcher).catch(() => false);
-  return back(building ? 'ok=merged' : 'ok=1');
+  return back(building || manual ? 'ok=merged' : 'ok=1');
 }
 
 // Compatibility aliases.

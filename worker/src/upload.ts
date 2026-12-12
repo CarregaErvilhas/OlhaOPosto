@@ -42,6 +42,7 @@ const T = {
     searchLabel: 'Procurar outro posto',
     searchHint: 'Código do posto, localidade, morada ou operador.',
     searchButton: 'Procurar',
+    addMissing: 'Não encontra o posto? Adicionar posto em falta',
     nearMe: 'Usar a minha localização',
     nearMeNote: 'Pede o GPS ao browser, arredonda a cerca de 100 m e lista os postos num raio de 500 m, sem abrir o mapa.',
     mapOpen: 'Escolher no mapa',
@@ -213,6 +214,7 @@ const T = {
     searchLabel: 'Find another station',
     searchHint: 'Station code, town, address or operator.',
     searchButton: 'Search',
+    addMissing: 'Station not listed? Add a missing station',
     nearMe: 'Use my location',
     nearMeNote: 'Asks the browser for your GPS, rounds it to about 100 m and lists stations within 500 m, without opening the map.',
     mapOpen: 'Choose on the map',
@@ -480,6 +482,7 @@ function form(lang: Lang, here: string, sending: boolean, sitekey?: string, stat
     </div>
     <p id="station-q-hint" class="hint">${t.searchHint}</p>
   </div>
+  <p id="station-add" class="hint" hidden><a id="station-add-link" href="${lang === 'pt' ? '/postos/adicionar' : '/en/stations/add'}" data-base="${lang === 'pt' ? '/postos/adicionar' : '/en/stations/add'}">${t.addMissing}</a></p>
   <div class="station-map">
     <button type="button" id="map-open" class="button secondary">${t.mapOpen}</button>
     <p class="hint">${t.mapNote}</p>

@@ -195,6 +195,9 @@ interface StationTarget {
   lat: number;
   lon: number;
   status: string;
+  // A manual station still waiting for a moderator: no trusted auto-publish.
+  source: string;
+  reviewed_at: string | null;
   evse_id: string | null;
 }
 
@@ -202,10 +205,10 @@ interface StationTarget {
 async function findTarget(env: PhotoEnv, meta: PhotoMeta): Promise<StationTarget | null> {
   const db = env.DB;
   const row = await db.prepare(
-    `SELECT lat, lon, status, location_id, area_id FROM stations WHERE id = ? AND status IN ${PUBLIC_SQL}`,
-  ).bind(meta.station).first<{ lat: number; lon: number; status: string; location_id: string | null; area_id: string | null }>();
+    `SELECT lat, lon, status, source, reviewed_at, location_id, area_id FROM stations WHERE id = ? AND status IN ${PUBLIC_SQL}`,
+  ).bind(meta.station).first<{ lat: number; lon: number; status: string; source: string; reviewed_at: string | null; location_id: string | null; area_id: string | null }>();
   if (!row) return null;
-  const station = { lat: row.lat, lon: row.lon, status: row.status };
+  const station = { lat: row.lat, lon: row.lon, status: row.status, source: row.source, reviewed_at: row.reviewed_at };
   // A location photo: the station must be in that location (its hub, or its
   // station area).
   if (meta.location) return meta.location === row.location_id || meta.location === row.area_id ? { ...station, evse_id: null } : null;
@@ -328,8 +331,11 @@ export async function submitPhoto(
   // accounts publish directly when the station is active and the photo was
   // taken on site. Everything else goes to the moderation queue.
   const staff = user.role === 'moderator' || user.role === 'admin';
+  // A manual station still waiting for a moderator is never trusted-published:
+  // the station itself may not be real yet.
   const autoApprove = staff || (user.role === 'trusted'
     && target.status === 'active'
+    && !(target.source === 'manual' && target.reviewed_at === null)
     && distance !== null
     && distance <= FAR_M);
   // The first write. When D1 refuses it (the daily write limit of the Free

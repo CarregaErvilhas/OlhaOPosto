@@ -138,7 +138,9 @@ interface AdminPhoto {
   taken_at: string | null;
 }
 interface AdminPoint { evse_compact: string | null; evse_id: string | null; connector: string | null; max_kw: number | null }
-interface AdminStation { id: string; name: string | null; source: string | null }
+interface AdminStation { id: string; name: string | null; source: string | null; reviewed_at: string | null }
+// A station that can have a main photo: NAP ones, and manual ones a moderator kept.
+const canHaveMain = (s: AdminStation) => s.source === 'nap' || (s.source === 'manual' && s.reviewed_at !== null);
 interface Selection { target: string; photo_id: string; published_at: string | null; lost_at: string | null }
 
 export interface StationPhotos {
@@ -151,7 +153,7 @@ export interface StationPhotos {
 export async function stationPhotos(env: { DB: unknown }, id: string): Promise<StationPhotos | null> {
   const D = env.DB as D1Database;
   const [st, pts, ph, sel] = await D.batch([
-    D.prepare(`SELECT id, name, source FROM stations WHERE id = ?`).bind(id),
+    D.prepare(`SELECT id, name, source, reviewed_at FROM stations WHERE id = ?`).bind(id),
     D.prepare(`SELECT evse_compact, evse_id, connector, max_kw FROM evses WHERE station_id = ? ORDER BY point_id`).bind(id),
     D.prepare(
       `SELECT id, evse_compact, kind, credit, approved_at, taken_at FROM photos
@@ -195,7 +197,7 @@ function photoItem(lang: Lang, s: AdminStation, target: string, p: AdminPhoto, i
 <input type="hidden" name="photo" value="${esc(p.id)}">
 <input type="hidden" name="lang" value="${lang}">`;
   // A rating plate is never a main photo: it can only be removed.
-  const promote = isMain || s.source !== 'nap' || p.kind === 'plate' ? '' : `<form method="post" action="${STATION_ADMIN_ACTION}" class="promote-form">
+  const promote = isMain || !canHaveMain(s) || p.kind === 'plate' ? '' : `<form method="post" action="${STATION_ADMIN_ACTION}" class="promote-form">
 ${hidden}
 <input type="hidden" name="action" value="promote">
 <button type="submit" class="button compact">${t.promote}</button></form>`;
@@ -266,7 +268,7 @@ export function stationAdminPage(lang: Lang, d: StationPhotos, result?: string):
     // The main photo first, then the others in the order they were approved.
     photos.sort((a, b) => Number(b.id === main) - Number(a.id === main));
     const notes = g.plates ? `<p class="hint">${t.platesHint}</p>` : [
-      s.source !== 'nap' && g.target === s.id ? `<p class="hint">${t.noMainHere}</p>` : '',
+      !canHaveMain(s) && g.target === s.id ? `<p class="hint">${t.noMainHere}</p>` : '',
       lost.has(g.target) ? `<p class="notice">${t.lost}</p>` : '',
     ].join('');
     return `<section class="card admin-target" id="${g.plates ? 'chapas' : `t-${esc(g.target)}`}">

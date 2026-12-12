@@ -55,6 +55,8 @@ function init(form, M) {
   const stationList = $('station-list');
   const searchInput = $('station-q');
   const searchButton = $('station-search');
+  const addStationBox = $('station-add');
+  const addStationLink = $('station-add-link');
   const targetsBox = $('targets');
   const targetList = $('target-list');
   const targetNote = $('target-note');
@@ -496,6 +498,7 @@ function init(form, M) {
     for (const s of sections) s.hidden = true;
     stationsBox.hidden = true;
     stationList.replaceChildren();
+    addStationBox.hidden = true;
     targetsBox.hidden = true;
     targetList.replaceChildren();
     targetSummary.hidden = true;
@@ -617,6 +620,8 @@ function init(form, M) {
   async function search() {
     const q = searchInput.value.trim();
     if (q.length < 2) return say(stationIntro, M.tooShort);
+    // The add page opens with the words typed, as its station name.
+    addStationLink.href = addStationLink.dataset.base + `?nome=${encodeURIComponent(q)}`;
     await listStations(`/api/v1/stations?q=${encodeURIComponent(q)}&limit=10`, '', M.noResults);
   }
 
@@ -633,6 +638,9 @@ function init(form, M) {
     // A newer lookup took over: nothing left to do here. Truthy, so callers
     // start no fallback of their own.
     if (mine !== lookup) return 'superseded';
+    // A list of results, filled or empty: the way to add the missing station.
+    // Not for a station opened from a link.
+    if (!one) addStationBox.hidden = false;
     const found = one ? (body?.id ? [body] : []) : (body?.results ?? []);
     if (one && found.length === 0) return false;
     const rows = found.map((s) => ({

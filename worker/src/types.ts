@@ -27,6 +27,9 @@ export interface StationRow {
   // Its location (src/locations.ts): the hub, else the station area. Only from getStation.
   location_id?: string | null;
   location_name?: string | null;
+  // A station added by hand: when a moderator reviewed it (kept it). NULL while
+  // it waits in the queue. Only from getStation.
+  reviewed_at?: string | null;
   // The location's main photo, when it has one. Only from getStation.
   location_photo_id?: string | null;
   location_photo_credit?: string | null;
@@ -88,6 +91,12 @@ export const isPublic = (s: { status: string }) => (PUBLIC_STATUSES as readonly 
 // A station only OpenStreetMap has: no sockets, no main photo, no static link
 // until it merges into its NAP station.
 export const fromOsm = (s: { source?: string | null }) => s.source === 'osm';
+// Added by hand (Docs/arquitetura.md, *Postos adicionados manualmente*): no
+// sockets, and no static link until a moderator keeps it (reviewed_at).
+export const fromManual = (s: { source?: string | null }) => s.source === 'manual';
+// Still waiting for that decision.
+export const manualPending = (s: { source?: string | null; status?: string; reviewed_at?: string | null }) =>
+  s.source === 'manual' && s.status === 'active' && !s.reviewed_at;
 // One of those being built (rows from before lifecycle existed are too).
 export const underConstruction = (s: { source?: string | null; lifecycle?: string | null }) =>
   s.source === 'osm' && s.lifecycle !== 'operating';

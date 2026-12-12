@@ -312,7 +312,8 @@ async function publishMainNow(
     // A station under construction gets no main photo and no static link
     // until it merges into its NAP station (Docs/arquitetura.md, *Postos em construção*).
     `SELECT p.id, p.station_id, p.evse_compact, p.location_id, p.part, p.credit, p.panoramax_id, l.status AS location_status
-       FROM photos p JOIN stations s ON s.id = p.station_id AND s.source = 'nap'
+       FROM photos p JOIN stations s ON s.id = p.station_id
+        AND (s.source = 'nap' OR (s.source = 'manual' AND s.reviewed_at IS NOT NULL))
        LEFT JOIN locations l ON l.id = p.location_id
       WHERE p.id = ? AND p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'`,
   ).bind(photoId).first<Approved>();
@@ -433,7 +434,8 @@ export async function chooseMain(
     // A station under construction gets no main photo and no static link
     // until it merges into its NAP station (Docs/arquitetura.md, *Postos em construção*).
     `SELECT p.id, p.station_id, p.evse_compact, p.location_id, p.part, p.credit, p.panoramax_id, l.status AS location_status
-       FROM photos p JOIN stations s ON s.id = p.station_id AND s.source = 'nap'
+       FROM photos p JOIN stations s ON s.id = p.station_id
+        AND (s.source = 'nap' OR (s.source = 'manual' AND s.reviewed_at IS NOT NULL))
        LEFT JOIN locations l ON l.id = p.location_id
       WHERE p.id = ? AND p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'`,
   ).bind(photoId).first<Approved>();

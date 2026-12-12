@@ -138,6 +138,9 @@ test('the manual queue: moderators see the stations and a suggestion; others get
   assert.match(html, /Posto Novo/);
   assert.match(html, /Manter como manual/);
   assert.match(html, /EZC-AMD-00051/); // the suggestion
+  // A merge that rekey refused says why here too.
+  const refused = await manualQueueHtml('pt', get('/admin/postos-manuais?erro=missing'), { DB: db } as never, {});
+  assert.match(await refused.text(), /Posto de destino não encontrado/);
   const denied = await manualQueueHtml('en', get('/en/admin/manual-stations', ANA), { DB: db } as never, {});
   assert.equal(denied.status, 403);
 });

@@ -76,6 +76,9 @@ const T = {
       bad: 'Pedido inválido.',
       stale: 'Este posto já foi decidido por outra pessoa.',
       photos: 'Este posto tem fotos publicadas: remove-as antes de o rejeitar.',
+      missing: 'Posto de destino não encontrado, ou não pode receber esta fusão.',
+      self: 'O código novo tem de ser diferente.',
+      chain: 'O posto de destino também já tem um alias: usa o código de destino dele.',
     } as Record<string, string>,
   },
   en: {
@@ -108,6 +111,9 @@ const T = {
       bad: 'Invalid request.',
       stale: 'This station was already decided by someone else.',
       photos: 'This station has published photos: remove them before rejecting it.',
+      missing: 'Target station not found, or it cannot take this merge.',
+      self: 'The new code must be different.',
+      chain: 'The target station is an alias too: use its destination code.',
     } as Record<string, string>,
   },
 };

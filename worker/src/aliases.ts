@@ -252,9 +252,13 @@ export async function rekey(
   let form: FormData;
   try { form = await request.formData(); } catch { return new Response('bad request', { status: 400, headers: { 'cache-control': 'no-store' } }); }
   const lang: Lang = form.get('lang') === 'en' ? 'en' : 'pt';
-  const back = (q: string) => redirect(`${aliasPath(lang)}?${q}`, 303);
+  // The manual-stations queue (src/manualqueue.ts) posts here too; it gets its
+  // own page back, without importing this module's page path back and forth.
+  const manualBack = form.get('back') === 'manual';
+  const backPath = manualBack ? (lang === 'pt' ? '/admin/postos-manuais' : '/en/admin/manual-stations') : aliasPath(lang);
+  const back = (q: string) => redirect(`${backPath}?${q}`, 303);
   const user = await currentUser(request, env).catch(() => null);
-  if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(aliasPath(lang))}`, 303);
+  if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(backPath)}`, 303);
   if (!canModerate(user.role)) return new Response('forbidden', { status: 403, headers: { 'cache-control': 'no-store' } });
   const oldId = form.get('old');
   const newId = form.get('new');
@@ -264,15 +268,27 @@ export async function rekey(
   if (!old || !nw) return back('erro=bad');
   if (old === nw) return back('erro=self');
 
-  // old must exist and be missing from the NAP, or be under construction
-  const oldRow = await db(env).prepare(`SELECT source, status FROM stations WHERE id = ?`).bind(old).first<{ source: string; status: string }>();
+  // old must exist and be missing from the NAP, be under construction, or be
+  // a manual station still waiting for a decision.
+  const oldRow = await db(env).prepare(`SELECT source, status, reviewed_at FROM stations WHERE id = ?`)
+    .bind(old).first<{ source: string; status: string; reviewed_at: string | null }>();
   const building = oldRow?.source === 'osm' && (oldRow.status === 'active' || oldRow.status === 'missing_from_osm');
-  if (!oldRow || (oldRow.status !== 'missing_from_nap' && !building)) return back('erro=bad');
+  const manual = oldRow?.source === 'manual' && oldRow.status === 'active';
+  if (!oldRow || (oldRow.status !== 'missing_from_nap' && !building && !manual)) return back('erro=bad');
 
   const newRow = await db(env).prepare(`SELECT source, status FROM stations WHERE id = ?`).bind(nw).first<{ source: string; status: string }>();
-  if (!newRow || (newRow.status !== 'active' && newRow.status !== 'missing_from_nap')) return back('erro=missing');
-  // A station under construction only merges into an active NAP station.
-  if (building && (newRow.source !== 'nap' || newRow.status !== 'active')) return back('erro=missing');
+  if (!newRow) return back('erro=missing');
+  const usable = (source: string, status: string) => building
+    // A station under construction only merges into an active NAP station.
+    ? source === 'nap' && status === 'active'
+    // A manual station merges into whatever replaced it: an active NAP
+    // station, or one from OSM (under construction, in service, or gone from
+    // OSM too). Never another manual one.
+    : manual
+      ? (source === 'nap' && status === 'active')
+        || (source === 'osm' && (status === 'active' || status === 'missing_from_osm'))
+      : status === 'active' || status === 'missing_from_nap';
+  if (!usable(newRow.source, newRow.status)) return back('erro=missing');
 
   const existing = await getStationAlias(env, old);
   if (existing) return back('erro=stale');
@@ -290,16 +306,26 @@ export async function rekey(
     `INSERT INTO station_aliases (old_id, new_id, created_by, created_at)
        SELECT ?1, NULL, NULL, ?3 WHERE EXISTS (SELECT 1 FROM station_aliases WHERE old_id IN (?1, ?2))`,
   ).bind(old, nw, now.toISOString());
-
   const at = now.toISOString();
+  // The checks above are reads outside the batch: another moderator may reject
+  // the manual station between them and this. The batch checks its state again
+  // (a NULL new_id breaks NOT NULL, and everything rolls back).
+  const stateGuard = env.DB.prepare(
+    `INSERT INTO station_aliases (old_id, new_id, created_by, created_at)
+       SELECT ?1, NULL, NULL, ?2
+        WHERE NOT EXISTS (SELECT 1 FROM stations WHERE id = ?1 AND (
+          status = 'missing_from_nap' OR (source = 'osm' AND status IN ('active', 'missing_from_osm'))
+          OR (source = 'manual' AND status = 'active')))`,
+  ).bind(old, at);
+
   // One transaction: the alias, the photos, the comments and (for OSM construction stations) status move together.
   try {
-    await env.DB.batch([guard, ...MERGE_SQL.map((q) => env.DB.prepare(q).bind(...mergeBinds(q, [old, nw, user.id, at]))), repoint]);
+    await env.DB.batch([stateGuard, guard, ...MERGE_SQL.map((q) => env.DB.prepare(q).bind(...mergeBinds(q, [old, nw, user.id, at]))), repoint]);
   } catch {
     return back('erro=stale');
   }
   await purgeUrls(env as PublishEnv, placeUrls({ stations: [old, nw] }), fetcher).catch(() => false);
-  return back(building ? 'ok=merged' : 'ok=1');
+  return back(building || manual ? 'ok=merged' : 'ok=1');
 }
 
 // Compatibility aliases.

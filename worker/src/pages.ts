@@ -6,7 +6,7 @@
 // (lang="pt-PT") so screen readers read it with the right voice.
 import { homeMap, searchNotice } from './homemap.ts';
 import { locationPath, type LocationHit } from './locations.ts';
-import { MAX_QUERY, fromOsm, goneButInService, osmInService, type EvseMatch, type MainPhotos, type OwnPhoto, type PointRow, type RecentStation, type SearchRow, type StationRow } from './types.ts';
+import { MAX_QUERY, fromManual, fromOsm, goneButInService, manualPending, osmInService, type EvseMatch, type MainPhotos, type OwnPhoto, type PointRow, type RecentStation, type SearchRow, type StationRow } from './types.ts';
 import type { AlertCounts, AlertKind } from './alerts.ts';
 import { MEDALS, POINTS, SAME_TARGET_DAYS, type Medal, type RankingRow } from './points.ts';
 
@@ -119,6 +119,10 @@ const T = {
     buildingNotice: 'Em construção segundo o OpenStreetMap: ainda não está no NAP e pode ainda não carregar. As fotos aprovadas ficam aqui e passam para o posto do NAP quando ele aparecer. Até lá não há link estático nem tomadas.',
     buildingGoneNotice: 'Este posto saiu da lista de obras que vem do OpenStreetMap, e não se juntou a nenhum posto do NAP. Pode já ter aberto, a obra pode ter parado, ou o mapa mudou. Fica aqui com as fotos que tiver.',
     buildingCodes: 'Códigos MOBI.E no OSM:',
+    manualChip: 'Adicionado manualmente',
+    manualNotice: 'Este posto foi adicionado ao mapa por um utilizador porque não estava no NAP nem no OpenStreetMap. Ainda vai ser revisto por um moderador; as fotos enviadas ficam aqui. Até ser revisto não há link estático nem tomadas.',
+    manualKeptNotice: 'Este posto foi adicionado manualmente pela comunidade e revisto por um moderador. Não está no NAP nem no OpenStreetMap.',
+    manualRef: 'Referência:',
     osmOnly: 'Ao serviço, só no OSM',
     osmOnlyGone: 'Saiu do OSM',
     osmOnlyNotice: 'Ao serviço segundo o OpenStreetMap, mas o NAP não o publica: aqui não há preço nem estado ao vivo. As fotos aprovadas ficam aqui e passam para o posto do NAP se ele aparecer. Até lá não há link estático nem tomadas.',
@@ -230,6 +234,7 @@ const T = {
     resultsTop: (n: number, q: string) => `Primeiros ${n} postos para «${q}»`,
     resultsCapped: () => `Há mais resultados. Acrescenta palavras para afinar.`,
     noResults: (q: string) => `Nenhum posto nem local encontrado para «${q}».`,
+    addMissing: 'Não encontra o posto? Adicionar posto em falta',
     locationsH2: 'Locais', stationsH2: 'Postos',
     locationsFound: (n: number, q: string) => (n === 1 ? `1 local para «${q}»` : `${n} locais para «${q}»`),
     locationsTop: (n: number, q: string) => `Primeiros ${n} locais para «${q}»`,
@@ -260,6 +265,7 @@ const T = {
     changedLocations: 'Locais que mudaram',
     placePhotos: 'Fotos de um local ou posto',
     missingStations: 'Postos fora do NAP',
+    manualStations: 'Postos adicionados manualmente',
     moderationQueue: 'Fila de moderação',
     commentsQueue: 'Comentários',
     manual: 'Manual de moderação',
@@ -285,6 +291,7 @@ const T = {
       takedowns: 'Denúncias abertas no Panoramax',
       placePhotos: 'Reorganizar fotos em lote',
       missingStations: 'Desaparecidos ou fundidos',
+      manualStations: 'Adicionados por pessoas, por rever',
       changedLocations: 'Alterações dos últimos imports',
       manageUsers: 'Papéis e permissões de acesso',
     } as Record<string, string>,
@@ -336,6 +343,10 @@ const T = {
     buildingNotice: 'Under construction according to OpenStreetMap: not in the NAP yet, and it may not charge yet. Approved photos stay here and move to the NAP station when it shows up. Until then there is no static link and no sockets.',
     buildingGoneNotice: 'This station left the list of building sites that comes from OpenStreetMap, and did not merge into any NAP station. It may have opened, the works may have stopped, or the map changed. It stays here with any photos it has.',
     buildingCodes: 'MOBI.E codes in OSM:',
+    manualChip: 'Added manually',
+    manualNotice: 'This station was added to the map by a user because it was not in the NAP or OpenStreetMap. A moderator will review it; the photos sent stay here. Until then there is no static link and no sockets.',
+    manualKeptNotice: 'This station was added manually by the community and reviewed by a moderator. It is not in the NAP or OpenStreetMap.',
+    manualRef: 'Reference:',
     osmOnly: 'In service, only on OSM',
     osmOnlyGone: 'Off OSM',
     osmOnlyNotice: 'In service according to OpenStreetMap, but the NAP does not publish it: there is no price or live status here. Approved photos stay here and move to the NAP station if it shows up. Until then there is no static link and no sockets.',
@@ -447,6 +458,7 @@ const T = {
     resultsTop: (n: number, q: string) => `First ${n} stations for “${q}”`,
     resultsCapped: () => `There are more results. Add words to narrow it down.`,
     noResults: (q: string) => `No stations or locations found for “${q}”.`,
+    addMissing: 'Station not listed? Add a missing station',
     locationsH2: 'Locations', stationsH2: 'Stations',
     locationsFound: (n: number, q: string) => (n === 1 ? `1 location for “${q}”` : `${n} locations for “${q}”`),
     locationsTop: (n: number, q: string) => `First ${n} locations for “${q}”`,
@@ -477,6 +489,7 @@ const T = {
     changedLocations: 'Changed locations',
     placePhotos: 'Photos of a location or station',
     missingStations: 'Stations missing from the NAP',
+    manualStations: 'Manually added stations',
     moderationQueue: 'Moderation queue',
     commentsQueue: 'Comments',
     manual: 'Moderators’ manual',
@@ -502,6 +515,7 @@ const T = {
       takedowns: 'Open reports on Panoramax',
       placePhotos: 'Reorganise photos in batches',
       missingStations: 'Gone from NAP or merged',
+      manualStations: 'Added by people, waiting for review',
       changedLocations: 'Changes from recent imports',
       manageUsers: 'Roles and access permissions',
     } as Record<string, string>,
@@ -860,11 +874,18 @@ export function stationPage(
   const t = T[lang];
   // A station only OSM has: no sockets, its photos as a gallery.
   const building = fromOsm(s);
+  // Added by hand (src/addstation.ts): no sockets either, and no main photo
+  // until a moderator keeps it.
+  const manual = fromManual(s);
+  const pending = manualPending(s);
   const missing = s.status === 'missing_from_nap';
   const main = mains[s.id];
   // Rating plates have their own gallery; the rest are photos of the station or a socket.
   const plates = own.filter((p) => p.kind === 'plate');
   const pics = own.filter((p) => p.kind !== 'plate');
+  // A station with no main photo to show (only OSM or manual ones can be
+  // like that): its photos go where the main photo would.
+  const galleryAsMain = !main && pics.length > 0 && (building || manual);
   const place = [s.address, s.municipality].filter(Boolean).join(', ');
   const subtitle = [s.name, place].filter(Boolean).join(' · ');
   const region = s.region ? REGIONS[lang][s.region] ?? s.region : null;
@@ -922,17 +943,19 @@ export function stationPage(
     ${s.location_id ? `<p class="subtitle">${t.atLocation} <a href="${locationHref}">${s.location_name ? nap(lang, s.location_name) : esc(s.location_id)}</a></p>` : ''}${locationThumb}
   </div>
   <div class="chips">
-    ${building
-      ? `<span class="chip warn">${osmChip(t, s)}</span>`
-      : missing ? `<span class="chip warn">${t.outNap}</span>` : `<span class="chip ok">${t.inNap}</span>`}
-    ${building ? '' : `<span class="chip">${t.sockets(points.length)}</span>`}
+    ${manual
+      ? `<span class="chip${pending ? ' warn' : ''}">${t.manualChip}</span>`
+      : building
+        ? `<span class="chip warn">${osmChip(t, s)}</span>`
+        : missing ? `<span class="chip warn">${t.outNap}</span>` : `<span class="chip ok">${t.inNap}</span>`}
+    ${building || manual ? '' : `<span class="chip">${t.sockets(points.length)}</span>`}
     <span class="chip${main || pics.length ? ' ok' : ''}">${main || pics.length ? t.hasPhoto : t.noPhotos}</span>
   </div>
 </div>
-${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t.missingNotice}</p>\n` : ''}${building ? `<p class="notice">${osmNotice(t, s)}</p>\n` : ''}${osmInService(s) && s.access === 'customers' && s.status === 'active' ? `<p>${t.osmOnlyCustomers}</p>\n` : ''}${building && s.codes ? `<p>${t.buildingCodes} ${s.codes.split(' ').map((c) => `<code>${esc(c)}</code>`).join(', ')}</p>\n` : ''}<div class="columns">
+${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t.missingNotice}</p>\n` : ''}${building ? `<p class="notice">${osmNotice(t, s)}</p>\n` : ''}${manual ? `<p class="notice">${pending ? t.manualNotice : t.manualKeptNotice}</p>\n` : ''}${osmInService(s) && s.access === 'customers' && s.status === 'active' ? `<p>${t.osmOnlyCustomers}</p>\n` : ''}${building && s.codes ? `<p>${t.buildingCodes} ${s.codes.split(' ').map((c) => `<code>${esc(c)}</code>`).join(', ')}</p>\n` : ''}${manual && s.codes ? `<p>${t.manualRef} ${esc(s.codes)}</p>\n` : ''}<div class="columns">
   <section class="photos">
     <h2 class="sr-only">${t.photosHeading}</h2>
-    ${building && pics.length ? ownGallery(lang, s.id, pics) : main
+    ${galleryAsMain ? ownGallery(lang, s.id, pics) : main
       ? `<figure class="main-photo">
       <a href="${shownPicture(s.id, '.full', main.photo_id)}" target="_blank" rel="noopener"><img src="${shownPicture(s.id, '', main.photo_id)}" alt="${esc(t.photoAlt(s.id))}" width="1024" height="768" fetchpriority="high" data-lb-src="${lightboxPicture(s.id, main)}" data-lb-credit="${esc(main.credit ?? BRAND)}" data-lb-page="${main.photo_id ? photoPath(lang, main.photo_id) : ''}" data-lb-report="${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(main.photo_id ?? s.id)}"></a>
       <figcaption>${t.photoBy} ${main.photo_id ? `<a href="${photoPath(lang, main.photo_id)}">` : ''}<span lang="">${esc(main.credit ?? BRAND)}</span>${main.photo_id ? '</a>' : ''} · <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.${lang === 'pt' ? 'pt' : 'en'}" rel="license noopener" target="_blank">CC BY-SA 4.0</a> · <a href="${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(s.id)}" rel="nofollow">${t.askRemoval}</a></figcaption>
@@ -942,21 +965,21 @@ ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t
       <strong>${t.emptyTitle}</strong>
       <a href="${uploadPath(lang)}?posto=${encodeURIComponent(s.id)}">${t.emptySend}</a>
     </div>`}
-    ${main || (building && pics.length) ? `<p><a href="${uploadPath(lang)}?posto=${encodeURIComponent(s.id)}">${t.sendMore}</a></p>` : ''}
-    ${building ? '' : `<p class="hint">${t.hint}</p>
+    ${main || galleryAsMain ? `<p><a href="${uploadPath(lang)}?posto=${encodeURIComponent(s.id)}">${t.sendMore}</a></p>` : ''}
+    ${building || (manual && !main) ? '' : `<p class="hint">${t.hint}</p>
     ${ownGallery(lang, s.id, pics.filter((p) => !p.evse_compact), t.moreHeading, 'more')}`}
     ${ownGallery(lang, s.id, plates, t.platesHeading, 'plates', t.platesIntro)}
     <p class="mod-link" hidden><a href="${stationAdminPath(lang, s.id)}">${t.moderate}</a></p>
   </section>
   <div class="side">
-    ${building ? '' : `<section class="card">
+    ${building || manual ? '' : `<section class="card">
       <h2>${t.socketsTitle}</h2>
       <p>${t.socketsIntro}</p>
       <ul class="sockets" role="list">
     ${points.map((p, i) => socketItem(lang, s.id, p, i, p.evse_compact ? mains[p.evse_compact] : undefined, pics.filter((o) => p.evse_compact && o.evse_compact === p.evse_compact))).join('\n    ')}
       </ul>
-    </section>
-    <section class="card">
+    </section>`}
+    ${building || (manual && !main) ? '' : `<section class="card">
       <h2>${t.linksTitle}</h2>
       <p>${t.linksIntro}</p>
       <div class="sizes" role="group" aria-label="${t.size}">
@@ -995,8 +1018,9 @@ ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t
     description: t.stationDesc(s.id, s.operator, s.municipality),
     path: stationPath(lang, s.id),
     alternates: { pt: stationPath('pt', s.id), en: stationPath('en', s.id) },
-    // Its URL becomes a redirect once it merges into the NAP station.
-    noindex: building,
+    // Its URL becomes a redirect once it merges into the NAP station; a
+    // manual one waits for a moderator before search engines keep it.
+    noindex: building || pending,
     body,
     script: true,
     // A station being built has no static links yet.
@@ -1072,7 +1096,7 @@ ${staticPart}
 // The admin lists, each with what came in since the bell was last cleared,
 // and the button that clears it (src/alerts.ts). #alertas is where the bell
 // in the header points.
-type StaffLabel = 'moderationQueue' | 'manageUsers' | 'takedowns' | 'withoutMain' | 'missingStations' | 'commentsQueue' | 'placePhotos' | 'changedLocations';
+type StaffLabel = 'moderationQueue' | 'manageUsers' | 'takedowns' | 'withoutMain' | 'missingStations' | 'manualStations' | 'commentsQueue' | 'placePhotos' | 'changedLocations';
 
 const STAFF_ICONS: Record<StaffLabel, string> = {
   moderationQueue: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
@@ -1081,6 +1105,7 @@ const STAFF_ICONS: Record<StaffLabel, string> = {
   takedowns: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>',
   placePhotos: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>',
   missingStations: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>',
+  manualStations: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.1-7-11a7 7 0 0 1 14 0c0 4.9-7 11-7 11z"/><line x1="9" y1="10" x2="15" y2="10"/><line x1="12" y1="7" x2="12" y2="13"/></svg>',
   changedLocations: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>',
   manageUsers: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
 };
@@ -1095,6 +1120,7 @@ const TRIAGE_LINKS: [AlertKind, Record<Lang, string>, StaffLabel][] = [
 const CATALOGUE_LINKS: [AlertKind | null, Record<Lang, string>, StaffLabel][] = [
   [null, { pt: '/admin/fotos', en: '/en/admin/photos' }, 'placePhotos'],
   ['missing', { pt: '/admin/postos-fora-do-nap', en: '/en/admin/stations-missing' }, 'missingStations'],
+  [null, { pt: '/admin/postos-manuais', en: '/en/admin/manual-stations' }, 'manualStations'],
   [null, { pt: '/admin/locais-mudados', en: '/en/admin/changed-locations' }, 'changedLocations'],
 ];
 
@@ -1364,6 +1390,7 @@ ${stations}
 <h1>${t.searchH1}</h1>
 ${searchForm(lang, q)}
 ${body}
+<p class="hint"><a href="${lang === 'pt' ? '/postos/adicionar' : '/en/stations/add'}${q ? `?nome=${encodeURIComponent(q)}` : ''}">${t.addMissing}</a></p>
 </div>`,
   });
 }

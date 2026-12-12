@@ -43,7 +43,9 @@ export const MERGE_SQL: readonly string[] = [
   // other sockets keep their static links where they are.
   `UPDATE selections SET station_id = ?2 WHERE station_id = ?1
      AND target IN (SELECT evse_compact FROM evses WHERE station_id = ?2)`,
-  `UPDATE stations SET status = 'merged', updated_at = ?4 WHERE id = ?1 AND source = 'osm'`,
+  // A manual station merged into its NAP/OSM station is done too; a NAP
+  // station re-keyed by hand keeps its status.
+  `UPDATE stations SET status = 'merged', updated_at = ?4 WHERE id = ?1 AND source IN ('osm', 'manual')`,
 ];
 
 // The values one statement of MERGE_SQL takes: up to its highest ?n (SQLite

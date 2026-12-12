@@ -1,0 +1,231 @@
+// Stations added by hand (Docs/arquitetura.md, *Postos adicionados
+// manualmente*): the add page and action (src/addstation.ts), the public page,
+// and the moderator queue that keeps, rejects or merges them (src/manualqueue.ts).
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { addStationAction, addStationPage, manualStationId } from '../src/addstation.ts';
+import { keepManualStation, manualQueueHtml, rejectManualStation } from '../src/manualqueue.ts';
+import { rekey } from '../src/aliases.ts';
+import { getStation } from '../src/data.ts';
+import worker from '../src/index.ts';
+import { searchPage, stationPage } from '../src/pages.ts';
+import { uploadPage } from '../src/upload.ts';
+import { tokenHash } from '../src/auth.ts';
+import { d1 } from './d1.ts';
+
+const SITE = 'https://olhaoposto.ocarroeletrico.com';
+const SESSION = '__Host-oop_session=t';
+const ANA = '__Host-oop_session=a';
+const post = (path: string, body: Record<string, string>, cookie = SESSION) =>
+  new Request(SITE + path, { method: 'POST', headers: { origin: SITE, cookie }, body: new URLSearchParams(body) });
+const get = (path: string, cookie = SESSION) => new Request(SITE + path, { headers: { cookie } });
+
+async function seed(db: ReturnType<typeof d1>) {
+  db.sql.exec(`
+    INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES
+      ('mod', 1, 'Mo', 'moderator', 'x', 'x'), ('ana', 2, 'Ana', 'contributor', 'x', 'x');
+    INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES
+      ('${await tokenHash('t')}', 'mod', 'x', '2999-01-01'), ('${await tokenHash('a')}', 'ana', 'x', '2999-01-01');
+  `);
+}
+
+test('the add page: sign-in when signed out, the map form with escaped values when signed in', () => {
+  const out = addStationPage('pt', { user: null, enabled: true });
+  assert.match(out, /\/auth\/osm\/login\?next=%2Fpostos%2Fadicionar/);
+  assert.doesNotMatch(out, /addstation\.js/);
+  const inn = addStationPage('en', {
+    user: { id: 'ana', name: 'Ana', role: 'contributor' }, enabled: true, name: '<b>X</b>',
+  });
+  assert.match(inn, /id="add-map"/);
+  assert.match(inn, /addstation\.js/);
+  assert.match(inn, /&lt;b&gt;X&lt;\/b&gt;/);
+  assert.doesNotMatch(inn, /<b>X<\/b>/);
+});
+
+test('the search and upload pages offer the way to add a missing station', () => {
+  assert.match(searchPage('pt', 'continente', [], 20), /\/postos\/adicionar\?nome=continente/);
+  assert.match(searchPage('en', 'continente', null, 20), /\/en\/stations\/add\?nome=continente/);
+  const up = uploadPage('pt', { user: { name: 'Ana', role: 'contributor' }, enabled: true, sending: false });
+  assert.match(up, /id="station-add"/);
+  assert.match(up, /\/postos\/adicionar/);
+});
+
+test('routes: the add page is a page, not a station id; the queue needs sign-in', async () => {
+  const env = { DB: d1() };
+  const fetch = (path: string) => worker.fetch(new Request(SITE + path), env as never, {} as never);
+  for (const path of ['/postos/adicionar', '/en/stations/add']) {
+    const res = await fetch(path);
+    assert.equal(res.status, 200);
+    // Sign-in is off in the test env: the page says so instead of the form.
+    assert.match(await res.text(), /add-station-form|not available yet|não está disponível/);
+  }
+  const admin = await fetch('/admin/postos-manuais');
+  assert.equal(admin.status, 302);
+  assert.match(admin.headers.get('location')!, /\/auth\/osm\/login\?next=%2Fadmin%2Fpostos-manuais/);
+});
+
+test('manualStationId is ours, upper case, and never a NAP or OSM id', () => {
+  assert.equal(manualStationId('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'), 'MAN-AAAAAAAABB');
+  assert.match(manualStationId(), /^MAN-[0-9A-F]{10}$/);
+});
+
+test('add a station: manual, active, with its reference in codes, and back to upload', async () => {
+  const db = d1();
+  await seed(db);
+  const res = await addStationAction(post('/postos/adicionar', {
+    lang: 'pt', name: '  Posto   Novo ', ref: 'AMD-00051', lat: '38.7', lon: '-9.1',
+  }, ANA), { DB: db } as never, new Date('2026-12-12T10:00:00Z'));
+  assert.equal(res.status, 303);
+  const id = new URL(res.headers.get('location')!, SITE).searchParams.get('posto')!;
+  assert.match(id, /^MAN-/);
+  assert.match(res.headers.get('location')!, /^\/enviar\?posto=/);
+  const row = db.sql.prepare('SELECT name, codes, lat, lon, source, status, added_by, added_at, reviewed_at FROM stations WHERE id = ?').get(id) as Record<string, unknown>;
+  assert.deepEqual({ ...row }, {
+    name: 'Posto Novo', codes: 'AMD-00051', lat: 38.7, lon: -9.1,
+    source: 'manual', status: 'active', added_by: 'ana', added_at: '2026-12-12T10:00:00.000Z', reviewed_at: null,
+  });
+  // It is public at once: its page, with the manual chip and notice.
+  const found = await getStation({ DB: db as never }, id);
+  assert.ok(found);
+  const html = stationPage('pt', found!.station, found!.points, found!.mains, found!.own);
+  assert.match(html, /Adicionado manualmente/);
+  assert.match(html, /Ainda vai ser revisto por um moderador/);
+  assert.match(html, /<meta name="robots" content="noindex">/);
+});
+
+test('add a station: signed out goes to sign-in; bad name, no pin and a pin outside Portugal are refused', async () => {
+  const db = d1();
+  await seed(db);
+  const out = await addStationAction(post('/postos/adicionar', { lang: 'pt', name: 'X', lat: '38.7', lon: '-9.1' }, ''), { DB: db } as never);
+  assert.equal(out.status, 303);
+  assert.match(out.headers.get('location')!, /^\/auth\/osm\/login/);
+  const env = { DB: db } as never;
+  const noName = await addStationAction(post('/postos/adicionar', { lang: 'pt', lat: '38.7', lon: '-9.1' }), env);
+  assert.match(noName.headers.get('location')!, /erro=name/);
+  const noPin = await addStationAction(post('/postos/adicionar', { lang: 'en', name: 'X' }), env);
+  assert.match(noPin.headers.get('location')!, /^\/en\/stations\/add\?erro=coords/);
+  const outside = await addStationAction(post('/postos/adicionar', { lang: 'pt', name: 'X', lat: '48.8', lon: '2.3' }), env);
+  assert.match(outside.headers.get('location')!, /erro=outside/);
+  assert.equal(db.sql.prepare('SELECT COUNT(*) AS n FROM stations').get()!.n, 0);
+});
+
+test('add a station: at most ten a day per person', async () => {
+  const db = d1();
+  await seed(db);
+  for (let i = 0; i < 10; i++) {
+    db.sql.exec(`INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at)
+      VALUES ('MAN-000000000${i}', 'S${i}', 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', 'x')`);
+  }
+  const res = await addStationAction(post('/postos/adicionar', { lang: 'pt', name: 'Mais', lat: '38.7', lon: '-9.1' }, ANA),
+    { DB: db } as never, new Date('2026-12-12T10:00:00Z'));
+  assert.match(res.headers.get('location')!, /erro=limit/);
+});
+
+test('the manual queue: moderators see the stations and a suggestion; others get 403', async () => {
+  const db = d1();
+  await seed(db);
+  db.sql.exec(`
+    INSERT INTO stations (id, name, codes, lat, lon, source, status, added_by, added_at, updated_at) VALUES
+      ('MAN-AAAAAAAAAA', 'Posto Novo', 'AMD-00051', 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', 'x');
+    INSERT INTO stations (id, code, name, lat, lon, source, status, updated_at) VALUES
+      ('EZC-AMD-00051', 'AMD-00051', 'NAP Perto', 38.7002, -9.1002, 'nap', 'active', 'x');
+  `);
+  const res = await manualQueueHtml('pt', get('/admin/postos-manuais'), { DB: db } as never, {});
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /MAN-AAAAAAAAAA/);
+  assert.match(html, /Posto Novo/);
+  assert.match(html, /Manter como manual/);
+  assert.match(html, /EZC-AMD-00051/); // the suggestion
+  // A merge that rekey refused says why here too.
+  const refused = await manualQueueHtml('pt', get('/admin/postos-manuais?erro=missing'), { DB: db } as never, {});
+  assert.match(await refused.text(), /Posto de destino não encontrado/);
+  const denied = await manualQueueHtml('en', get('/en/admin/manual-stations', ANA), { DB: db } as never, {});
+  assert.equal(denied.status, 403);
+});
+
+test('keeping a manual station takes it out of the queue, and it can then have a main photo', async () => {
+  const db = d1();
+  await seed(db);
+  db.sql.exec(`INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at)
+    VALUES ('MAN-AAAAAAAAAA', 'Posto Novo', 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', 'x')`);
+  const res = await keepManualStation(post('/admin/postos-manuais/manter', { lang: 'pt', id: 'MAN-AAAAAAAAAA' }),
+    { DB: db } as never, new Date('2026-12-12T11:00:00Z'));
+  assert.match(res.headers.get('location')!, /ok=kept/);
+  const row = db.sql.prepare('SELECT reviewed_at, reviewed_by FROM stations WHERE id = ?').get('MAN-AAAAAAAAAA') as Record<string, unknown>;
+  assert.deepEqual({ ...row }, { reviewed_at: '2026-12-12T11:00:00.000Z', reviewed_by: 'mod' });
+  const again = await keepManualStation(post('/admin/postos-manuais/manter', { lang: 'pt', id: 'MAN-AAAAAAAAAA' }),
+    { DB: db } as never, new Date('2026-12-12T11:01:00Z'));
+  assert.match(again.headers.get('location')!, /erro=stale/);
+});
+
+test('rejecting a manual station hides it and refuses its pending photos', async () => {
+  const db = d1();
+  await seed(db);
+  const P = '22222222-2222-2222-2222-222222222222';
+  db.sql.exec(`
+    INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at)
+      VALUES ('MAN-AAAAAAAAAA', 'Posto Novo', 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', 'x');
+    INSERT INTO photos (id, station_id, uploader_id, credit, status, created_at)
+      VALUES ('${P}', 'MAN-AAAAAAAAAA', 'ana', 'Ana', 'pending', '2026-12-12T01:00:00Z');
+  `);
+  const res = await rejectManualStation(post('/admin/postos-manuais/rejeitar', { lang: 'pt', id: 'MAN-AAAAAAAAAA' }),
+    { DB: db } as never, async () => new Response('{}'), new Date('2026-12-12T11:00:00Z'));
+  assert.match(res.headers.get('location')!, /ok=rejected&fotos=1/);
+  assert.equal(db.sql.prepare('SELECT status FROM stations WHERE id = ?').get('MAN-AAAAAAAAAA')!.status, 'rejected');
+  assert.equal(db.sql.prepare('SELECT status FROM photos WHERE id = ?').get(P)!.status, 'removed');
+  assert.equal(await getStation({ DB: db as never }, 'MAN-AAAAAAAAAA'), null);
+});
+
+test('a manual station with a published photo is not rejected until it is removed', async () => {
+  const db = d1();
+  await seed(db);
+  db.sql.exec(`
+    INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at)
+      VALUES ('MAN-BBBBBBBBBB', 'Posto Novo', 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', 'x');
+    INSERT INTO photos (id, station_id, uploader_id, credit, status, approved_at, created_at)
+      VALUES ('44444444-4444-4444-4444-444444444444', 'MAN-BBBBBBBBBB', 'ana', 'Ana', 'published', '2026-12-12', '2026-12-12');
+  `);
+  const res = await rejectManualStation(post('/admin/postos-manuais/rejeitar', { lang: 'pt', id: 'MAN-BBBBBBBBBB' }),
+    { DB: db } as never, async () => new Response('{}'), new Date('2026-12-12T11:00:00Z'));
+  assert.match(res.headers.get('location')!, /erro=photos/);
+  assert.equal(db.sql.prepare('SELECT status FROM stations WHERE id = ?').get('MAN-BBBBBBBBBB')!.status, 'active');
+});
+
+test('merging a manual station into the NAP station that appeared moves its photos and aliases the id', async () => {
+  const db = d1();
+  await seed(db);
+  const P = '33333333-3333-3333-3333-333333333333';
+  db.sql.exec(`
+    INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at) VALUES
+      ('MAN-AAAAAAAAAA', 'Posto Novo', 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', 'x');
+    INSERT INTO stations (id, code, name, lat, lon, source, status, updated_at) VALUES
+      ('EZC-AMD-00051', 'AMD-00051', 'NAP Perto', 38.7, -9.1, 'nap', 'active', 'x');
+    INSERT INTO photos (id, station_id, uploader_id, credit, status, approved_at, created_at)
+      VALUES ('${P}', 'MAN-AAAAAAAAAA', 'ana', 'Ana', 'published', '2026-12-12', '2026-12-12');
+  `);
+  const res = await rekey(post('/admin/rekey', { old: 'MAN-AAAAAAAAAA', new: 'EZC-AMD-00051', lang: 'pt', back: 'manual' }),
+    { DB: db, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 'c' } as never, new Date('2026-12-12T12:00:00Z'),
+    async () => new Response('{}'));
+  assert.equal(res.headers.get('location'), '/admin/postos-manuais?ok=merged');
+  assert.equal(db.sql.prepare('SELECT station_id FROM photos WHERE id = ?').get(P)!.station_id, 'EZC-AMD-00051');
+  assert.equal(db.sql.prepare('SELECT status FROM stations WHERE id = ?').get('MAN-AAAAAAAAAA')!.status, 'merged');
+  assert.deepEqual(db.sql.prepare('SELECT old_id, new_id FROM station_aliases').all().map((r) => [r.old_id, r.new_id]),
+    [['MAN-AAAAAAAAAA', 'EZC-AMD-00051']]);
+});
+
+test('a manual station never merges into another manual one', async () => {
+  const db = d1();
+  await seed(db);
+  db.sql.exec(`
+    INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at) VALUES
+      ('MAN-AAAAAAAAAA', 'Um', 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', 'x'),
+      ('MAN-BBBBBBBBBB', 'Outro', 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', 'x');
+  `);
+  const res = await rekey(post('/admin/rekey', { old: 'MAN-AAAAAAAAAA', new: 'MAN-BBBBBBBBBB', lang: 'pt', back: 'manual' }),
+    { DB: db, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 'c' } as never, new Date('2026-12-12T12:00:00Z'),
+    async () => new Response('{}'));
+  assert.match(res.headers.get('location')!, /erro=missing/);
+  assert.equal(db.sql.prepare('SELECT COUNT(*) AS n FROM station_aliases').get()!.n, 0);
+});

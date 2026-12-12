@@ -59,10 +59,11 @@ SELECT (SELECT value FROM import_state WHERE key = 'generated_at') AS feed,
        (SELECT MAX(rowid) FROM station_aliases) AS alias,
        (SELECT MAX(published_at) FROM selections WHERE published_at IS NOT NULL) AS published,
        (SELECT MAX(lost_at) FROM selections WHERE lost_at IS NOT NULL) AS lost,
-       (SELECT COUNT(*) FROM photos WHERE status = 'hidden') AS hidden`;
+       (SELECT COUNT(*) FROM photos WHERE status = 'hidden') AS hidden,
+       COALESCE(CAST((SELECT value FROM import_state WHERE key = 'published_photos') AS INTEGER), 0) AS photos`;
 // Bumped when the query or site format changes so the next hourly cron
 // rebuilds the R2 file without waiting for FORCED_HOUR.
-const SITES_VERSION = 2;
+const SITES_VERSION = 3;
 const fingerprintOf = (row: unknown) => JSON.stringify([SITES_VERSION, ...Object.values(row as object)]);
 
 interface Row { id: string; name: string | null; lat: number; lon: number; photo: number }
@@ -116,8 +117,9 @@ export async function buildSites(
   }
   for (const [id, name] of stationNames) sites.get(id)![5] ??= name;
   const sorted = [...sites.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  const photos = Number((mark.results[0] as { photos?: number } | undefined)?.photos ?? 0);
   return {
-    body: JSON.stringify({ generatedAt: now.toISOString(), sites: sorted }),
+    body: JSON.stringify({ generatedAt: now.toISOString(), photos, sites: sorted }),
     facetsBody: JSON.stringify(buildNoPhotoFacets(noPhotoNap)),
     fingerprint: fingerprintOf(mark.results[0]),
   };
@@ -202,4 +204,28 @@ export async function sitesResponse(
   const etag = res.headers.get('etag') ?? '';
   if (!matches(request.headers.get('if-none-match'), etag)) return res;
   return new Response(null, { status: 304, headers: { ...headers, 'cache-control': `public, max-age=${TTL}`, etag } });
+}
+
+export interface HomeStats {
+  photos: number | null;
+  sitesWithPhoto: number;
+  totalSites: number;
+}
+
+/** Reads homepage photo & site-coverage stats from the R2 sites file without touching D1. */
+export async function readHomeStats(env: Pick<SitesEnv, 'PICTURES'>): Promise<HomeStats | null> {
+  if (!env.PICTURES) return null;
+  const obj = await (env.PICTURES as R2Bucket).get(SITES_KEY);
+  if (!obj) return null;
+  const data = JSON.parse(await obj.text()) as { photos?: unknown; sites?: unknown };
+  if (!Array.isArray(data.sites)) return null;
+  let sitesWithPhoto = 0;
+  for (const s of data.sites) {
+    if (Array.isArray(s) && s[4] === 1) sitesWithPhoto++;
+  }
+  return {
+    photos: typeof data.photos === 'number' && Number.isFinite(data.photos) ? data.photos : null,
+    sitesWithPhoto,
+    totalSites: data.sites.length,
+  };
 }

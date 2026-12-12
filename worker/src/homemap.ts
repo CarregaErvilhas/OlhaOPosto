@@ -3,6 +3,7 @@
 // translations and the page works without it (search and recent photos).
 import { locationPath } from './locations.ts';
 import { PICTURES, esc, photoPath, searchPath, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
+import type { HomeStats } from './sites.ts';
 
 // Our own basemap on R2, the one the postos site uses: current.json names the
 // dated .pmtiles file; the glyphs and sprites live next to it.
@@ -110,13 +111,34 @@ export const mapConfig = (lang: Lang) => ({
 const CONTRAST_ICON = '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>';
 const NEAR_ICON = '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7"/></svg>';
 
+function formatStats(lang: Lang, stats: HomeStats | null | undefined): string {
+  if (!stats || stats.totalSites <= 0) return '';
+  const locale = lang === 'pt' ? 'pt-PT' : 'en-GB';
+  const pct = ((stats.sitesWithPhoto / stats.totalSites) * 100).toLocaleString(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  const covered = stats.sitesWithPhoto.toLocaleString(locale);
+  const total = stats.totalSites.toLocaleString(locale);
+  const sitesPart = lang === 'pt'
+    ? `${covered} de ${total} locais com foto (${pct}%)`
+    : `${covered} of ${total} sites with a photo (${pct}%)`;
+  if (stats.photos === null) return `<p class="map-stats">${sitesPart}</p>`;
+  const photos = stats.photos.toLocaleString(locale);
+  const photosPart = lang === 'pt'
+    ? `${photos} ${stats.photos === 1 ? 'foto publicada' : 'fotos publicadas'}`
+    : `${photos} ${stats.photos === 1 ? 'published photo' : 'published photos'}`;
+  return `<p class="map-stats">${photosPart} · ${sitesPart}</p>`;
+}
+
 // `recent` is the list of the latest photos (recentList, src/pages.ts): it sits
 // beside the map until a site is chosen, and is all there is without a script.
-export function homeMap(lang: Lang, recent: string): string {
+export function homeMap(lang: Lang, recent: string, stats?: HomeStats | null): string {
   const t = S[lang];
   const filter = (id: 'all' | 'photo' | 'missing') =>
     `<button type="button" data-filter="${id}" aria-pressed="${id === 'all'}">${t[id]}</button>`;
   const swatch = ['station photo', 'station', 'location photo', 'location'];
+  const statsHtml = formatStats(lang, stats);
   return `<section id="mapa" class="home-map" aria-labelledby="mapa-h">
 <div class="map-head">
   <div>
@@ -142,7 +164,7 @@ export function homeMap(lang: Lang, recent: string): string {
     <div class="map-peek" hidden></div>
     <ul class="map-legend" role="list" aria-label="${t.legend}">
 ${t.legendItems.map((label, i) => `      <li><span class="pin ${swatch[i]}" aria-hidden="true">${i > 1 ? '5' : ''}</span>${label}</li>`).join('\n')}
-    </ul>
+    </ul>${statsHtml ? `\n    ${statsHtml}` : ''}
     <p class="hint" id="map-note">${t.note} <a href="${withoutPhotoPath(lang)}">${t.noteLink}</a>.</p>
   </div>
   <aside class="map-side" aria-label="${t.side}">

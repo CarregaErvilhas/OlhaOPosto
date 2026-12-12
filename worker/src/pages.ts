@@ -5,6 +5,7 @@
 // Portuguese whatever the page language, and English pages mark it as such
 // (lang="pt-PT") so screen readers read it with the right voice.
 import { homeMap, searchNotice } from './homemap.ts';
+import type { HomeStats } from './sites.ts';
 import { locationPath, type LocationHit } from './locations.ts';
 import { MAX_QUERY, fromOsm, goneButInService, osmInService, type EvseMatch, type MainPhotos, type OwnPhoto, type PointRow, type RecentStation, type SearchRow, type StationRow } from './types.ts';
 import type { AlertCounts, AlertKind } from './alerts.ts';
@@ -1266,7 +1267,7 @@ ${stations.map((s) => {
 </section>`;
 }
 
-export function homePage(lang: Lang, recent: RecentStation[] = [], lightMode: false | 'quota' | 'down' = false): string {
+export function homePage(lang: Lang, recent: RecentStation[] = [], lightMode: false | 'quota' | 'down' = false, stats: HomeStats | null = null): string {
   const t = T[lang];
   const notice = lightMode ? `<p class="notice" role="status">${lightMode === 'quota' ? t.homeLightNotice : t.homeLightDown}</p>\n` : '';
   return layout({
@@ -1282,7 +1283,7 @@ ${notice}<p>${t.homeText}</p>
 ${searchForm(lang, '', searchNotice(lang))}
 <p>${t.homeExample} <a href="${stationPath(lang, 'EZC-AMD-00051')}">${t.homeExampleLink}</a>.</p>
 </div>
-${homeMap(lang, recentList(lang, recent))}
+${homeMap(lang, recentList(lang, recent), stats)}
 <div class="page-msg">
 <p>${t.homeApi} <code>/api/v1/stations?q=</code>, <code>/api/v1/stations/{id}</code> ${t.and} <code>/api/v1/evses/{evse}</code>.</p>
 <p><a href="${withoutPhotoPath(lang)}">${t.homeNoPhoto}</a> · <a href="${rankingPath(lang)}">${lang === 'pt' ? 'Ranking de contribuidores' : 'Contributor ranking'}</a></p>

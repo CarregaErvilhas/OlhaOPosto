@@ -26,7 +26,7 @@ import { loadPhotosExportBody, loadSitemapXml, readPhotosToken, readSitemapToken
 import { openApiSpec } from './openapi.ts';
 import { noPhotoData, noPhotoPage } from './nophoto.ts';
 import { ranking, type RankingRow } from './points.ts';
-import { HOME_RECENT_MEMO, MAIN_PHOTOS_MEMO, memo } from './memo.ts';
+import { HOME_RECENT_MEMO, HOME_STATS_MEMO, MAIN_PHOTOS_MEMO, memo } from './memo.ts';
 import { PLACE_TTL, creditMemoKey, locationMemoKey, stationMemoKey } from './placecache.ts';
 import {
   PICTURES, SITE, evseChoicePage, homePage, messages, notFoundPage, rankingPage, rankingPath, searchPage, socketAnchor, stationPage, stationPath, unavailablePage, type Lang,
@@ -52,7 +52,7 @@ import { currentUser } from './auth.ts';
 import { canModerate } from './moderation.ts';
 import { STATION_ADMIN_ACTION, STATION_ADMIN_ROUTE, stationAdminAction, stationAdminHtml } from './stationadmin.ts';
 import { TAKEDOWN_DECIDE, decideTakedown, reconcile, submitTakedown, takedownHtml, takedownsHtml, type TakedownEnv } from './takedown.ts';
-import { SITES_CRON, refreshSites, sitesResponse } from './sites.ts';
+import { SITES_CRON, readHomeStats, refreshSites, sitesResponse, type SitesEnv } from './sites.ts';
 import { runTasks } from './tasks.ts';
 import { isMcpPath } from './mcp.ts';
 import type { OAuthEnv } from './oauth.ts';
@@ -309,9 +309,10 @@ async function mainPhotosJson(env: Env, url: URL): Promise<Response> {
 }
 
 async function homeHtml(lang: Lang, env: Env, url: URL): Promise<Response> {
+  const stats = await memo(url.origin, HOME_STATS_MEMO, PUBLIC_D1_TTL, () => readHomeStats(env as SitesEnv)).catch(() => null);
   try {
     const recent = await memo(url.origin, HOME_RECENT_MEMO, PUBLIC_D1_TTL, () => recentPhotoStations(env));
-    const res = html(lang, homePage(lang, recent));
+    const res = html(lang, homePage(lang, recent, false, stats));
     // The basemap and the map's worker only here (src/homemap.ts); the Panoramax
     // host only when there are thumbnails to show.
     const base = recent.length ? CREDIT_HEADERS : HTML_HEADERS;
@@ -321,7 +322,7 @@ async function homeHtml(lang: Lang, env: Env, url: URL): Promise<Response> {
     // D1 unavailable (e.g. daily free-tier limit exceeded): serve the full
     // home page in light mode so the R2-backed interactive map keeps working.
     console.error('homeHtml fallback to light mode:', err);
-    const res = html(lang, homePage(lang, [], isD1QuotaError(err) ? 'quota' : 'down'), 200, 'no-store');
+    const res = html(lang, homePage(lang, [], isD1QuotaError(err) ? 'quota' : 'down', stats), 200, 'no-store');
     res.headers.set('content-security-policy', homeCsp(HTML_HEADERS['content-security-policy']));
     return res;
   }

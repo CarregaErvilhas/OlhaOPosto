@@ -426,6 +426,7 @@ export function openApiSpec() {
           type: 'object',
           properties: {
             generatedAt: { type: 'string', format: 'date-time' },
+            photos: { type: 'integer', minimum: 0 },
             sites: {
               type: 'array',
               items: {

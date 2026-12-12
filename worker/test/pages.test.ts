@@ -360,3 +360,17 @@ test('stationPage: Google Maps card links to the station coordinates in both lan
   const noCoords = stationPage('pt', station({ lat: Number.NaN, lon: Number.NaN }), [point()]);
   assert.ok(!noCoords.includes('id="gmaps"'));
 });
+
+test('homePage: renders photo and site coverage indicator below the map when stats are available', () => {
+  const pt = homePage('pt', [], false, { photos: 1234, sitesWithPhoto: 456, totalSites: 6789 });
+  assert.ok(pt.includes('<p class="map-stats">1234 fotos publicadas · 456 de 6789 locais com foto (6,7%)</p>') ||
+    pt.includes('<p class="map-stats">1\u00a0234 fotos publicadas · 456 de 6\u00a0789 locais com foto (6,7%)</p>') ||
+    /<p class="map-stats">1.?234 fotos publicadas · 456 de 6.?789 locais com foto \(6,7%\)<\/p>/.test(pt));
+  assert.ok(pt.indexOf('class="map-legend"') < pt.indexOf('class="map-stats"'));
+
+  const en = homePage('en', [], false, { photos: 1, sitesWithPhoto: 1, totalSites: 4 });
+  assert.ok(en.includes('<p class="map-stats">1 published photo · 1 of 4 sites with a photo (25.0%)</p>'));
+
+  const none = homePage('pt');
+  assert.ok(!none.includes('class="map-stats"'));
+});

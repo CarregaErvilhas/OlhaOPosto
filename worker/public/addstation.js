@@ -107,7 +107,10 @@ loadLeaflet().then((L) => {
     try {
       const hit = await findPlace(q, { lang: M.lang, current: () => gen === selection });
       // A pin placed or dragged meanwhile wins: drop the answer.
-      if (gen !== selection) return;
+      if (gen !== selection) {
+        say('');
+        return;
+      }
       if (hit) {
         place(hit.lat, hit.lon, true);
         say('');

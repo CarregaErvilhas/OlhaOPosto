@@ -294,9 +294,19 @@ export async function rejectManualStation(
   // First the station (compare-and-set, like every moderation decision): two
   // moderators cannot both act on it, and nothing is refused after a stale one.
   const r = await db(env).prepare(
-    `UPDATE stations SET status = 'rejected', reviewed_by = ?, reviewed_at = ?, updated_at = ? WHERE id = ? AND ${WAITING}`,
+    // The count above is a read outside this statement: an approval that
+    // finishes between them must not leave a published photo on a station
+    // without a page, so the check is repeated here.
+    `UPDATE stations SET status = 'rejected', reviewed_by = ?, reviewed_at = ?, updated_at = ?
+      WHERE id = ? AND ${WAITING}
+        AND NOT EXISTS (SELECT 1 FROM photos p WHERE p.station_id = stations.id AND p.status IN ('published', 'hidden'))`,
   ).bind(got.user.id, at, at, got.id).run();
-  if (!r.meta.changes) return redirect(`${manualQueuePath(got.lang)}?erro=stale`, 303);
+  if (!r.meta.changes) {
+    const still = await db(env).prepare(
+      `SELECT COUNT(*) AS n FROM photos WHERE station_id = ? AND status IN ('published', 'hidden')`,
+    ).bind(got.id).first<{ n: number }>();
+    return redirect(`${manualQueuePath(got.lang)}?erro=${(still?.n ?? 0) > 0 ? 'photos' : 'stale'}`, 303);
+  }
   // Then its pending photos, best effort: one that cannot be refused stays in
   // the queue, and the page says how many.
   const note = got.lang === 'en' ? 'The manually added station was rejected.' : 'O posto adicionado manualmente foi recusado.';

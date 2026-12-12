@@ -17,6 +17,7 @@ const lonInput = /** @type {HTMLInputElement} */ ($('station-lon'));
 const placeInput = /** @type {HTMLInputElement} */ ($('place-q'));
 const placeButton = $('place-go');
 const status = $('map-status');
+const pinAt = $('pin-at');
 const form = /** @type {HTMLFormElement} */ ($('add-station-form'));
 
 const say = (/** @type {string} */ text) => { status.textContent = text; };
@@ -64,12 +65,14 @@ loadLeaflet().then((L) => {
   function place(/** @type {number} */ lat, /** @type {number} */ lon, /** @type {boolean} */ recenter) {
     latInput.value = lat.toFixed(6);
     lonInput.value = lon.toFixed(6);
+    pinAt.textContent = `${M.pinAt} ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
     if (!marker) {
       marker = L.marker([lat, lon], { draggable: true, icon: pin }).addTo(map);
       marker.on('dragend', () => {
         const p = marker.getLatLng();
         latInput.value = p.lat.toFixed(6);
         lonInput.value = p.lng.toFixed(6);
+        pinAt.textContent = `${M.pinAt} ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;
       });
     } else {
       marker.setLatLng([lat, lon]);

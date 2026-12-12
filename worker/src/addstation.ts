@@ -64,6 +64,7 @@ const T = {
       notFound: 'Não encontrei esse local. Tenta uma morada mais simples.',
       placeFailed: 'A pesquisa de moradas não respondeu. Podes pôr o pino no mapa à mão.',
       noCoords: 'Marca o posto no mapa antes de o adicionar.',
+      pinAt: 'Pino em',
     },
   },
   en: {
@@ -103,6 +104,7 @@ const T = {
       notFound: 'I could not find that place. Try a simpler address.',
       placeFailed: 'The address search did not answer. You can put the pin on the map by hand.',
       noCoords: 'Mark the station on the map before adding it.',
+      pinAt: 'Pin at',
     },
   },
 };
@@ -155,6 +157,7 @@ ${errHtml}
 <p class="hint">${t.mapNote}</p>
 <div id="add-map" class="map" role="region" aria-label="${esc(t.mapLabel)}"></div>
 <p id="pin-hint" class="hint">${t.pinHint}</p>
+<p id="pin-at" class="hint" aria-live="polite"></p>
 <input type="hidden" id="station-lat" name="lat" value="${p.lat ?? ''}">
 <input type="hidden" id="station-lon" name="lon" value="${p.lon ?? ''}">
 <p id="map-status" class="status" role="status"></p>

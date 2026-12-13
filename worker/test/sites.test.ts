@@ -7,7 +7,7 @@ import { test } from 'node:test';
 
 import worker from '../src/index.ts';
 import { FACETS_KEY, FINGERPRINT_SQL, FORCED_HOUR, SITES_CRON, SITES_KEY, buildSites, refreshSites, type Site } from '../src/sites.ts';
-import { PHOTOS_EXPORT_KEY, SITEMAP_KEY } from '../src/exports.ts';
+import { photosExportKey, sitemapKey } from '../src/exports.ts';
 import { LOCATION_ID } from '../src/locations.ts';
 import { STATION_ID } from '../src/types.ts';
 import { d1 } from './d1.ts';
@@ -274,8 +274,8 @@ test('the hourly cron writes the map, facets and export snapshots to R2', async 
   assert.equal(r2.puts(), 4);
   assert.equal((JSON.parse(r2.objects.get(SITES_KEY)!.body) as { sites: Site[] }).sites.length, 7);
   assert.equal((JSON.parse(r2.objects.get(FACETS_KEY)!.body) as { total: number }).total, 7);
-  assert.ok(r2.objects.has(PHOTOS_EXPORT_KEY));
-  assert.ok(r2.objects.has(SITEMAP_KEY));
+  assert.ok(r2.objects.has(photosExportKey('1', '1')));
+  assert.ok(r2.objects.has(sitemapKey('1', '1')));
 });
 
 const hour = (h: number) => new Date(Date.UTC(2000, 0, 2, h, 17));

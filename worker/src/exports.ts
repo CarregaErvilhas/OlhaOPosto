@@ -2,28 +2,36 @@
 //
 // Both endpoints scan whole tables (photos, stations, locations, evses), so
 // rebuilding them per Cloudflare PoP via Cache API alone multiplies D1 reads
-// across crawlers and approvals. Instead, the hourly cron stores snapshots in
-// R2 under `_internal/` and requests serve them from Cache API -> R2 (0 D1
-// reads), falling back to D1 only when the R2 object is absent (tests, first
-// deploy, or right after a takedown deleted it).
+// across crawlers and approvals. Instead, the hourly cron stores generation-
+// keyed snapshots in R2 under `_internal/` and requests serve them from
+// Cache API -> R2 (1 PK lookup in import_state, 0 table scans), falling back
+// to D1 only when the active generation's R2 object is absent.
+//
+// Every snapshot key includes `(export_gen, rev)` so:
+// - an in-flight R2 put or Cache API put from an older generation can NEVER
+//   become readable on the active key after a concurrent takedown bumps
+//   export_gen;
+// - hourly cron rebuilds advance `photos_rev` / `sitemap_rev` atomically via
+//   compare-and-set on `(export_gen, rev)`, switching every PoP immediately.
 import { listActiveLocations, listStations, type Env } from './data.ts';
 import { exportPhotos } from './photoapi.ts';
 import { listSitemapPhotos } from './photopage.ts';
 import { PHOTOS_EXPORT, SITEMAP } from './placecache.ts';
-import { purgeUrls, type PublishEnv } from './publish.ts';
+import { purgeUrls, queuePurge, type PublishEnv } from './publish.ts';
 import { FORCED_HOUR, type SitesEnv } from './sites.ts';
 import { sitemapXml } from './sitemap.ts';
 
-export const PHOTOS_EXPORT_KEY = '_internal/export/photos.json';
-export const SITEMAP_KEY = '_internal/sitemap.xml';
 const EXPORT_TTL = 86400;
 const EXPORT_VERSION = 1;
+
+export const photosExportKey = (gen: string, rev: string) => `_internal/export/photos.${gen}-${rev}.json`;
+export const sitemapKey = (gen: string, rev: string) => `_internal/sitemap.${gen}-${rev}.xml`;
 
 // Bumped atomically on takedown (takedown.ts), gallery relocation (relocate.ts)
 // and location alias (locationaliases.ts) so:
 // 1. PHOTOS_FINGERPRINT_SQL notices location_id and panoramax_id changes;
-// 2. snapshot writers check export_gen before and after r2.put, preventing an
-//    in-flight build from restoring records hidden by a concurrent takedown.
+// 2. active R2 and Cache API keys advance immediately, preventing any
+//    in-flight build from exposing records hidden by a concurrent takedown.
 export const EXPORT_GEN_SQL =
   `INSERT INTO import_state (key, value) VALUES ('export_gen', '1')
      ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`;
@@ -58,9 +66,50 @@ const r2Of = (env: SitesEnv) => env.PICTURES as Partial<R2Bucket> | undefined;
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
+export interface ExportToken {
+  gen: string;
+  rev: string;
+  token: string;
+}
+
+interface ExportState {
+  gen: string;
+  photosRev: string;
+  sitemapRev: string;
+  photosR2Key: string | null;
+  sitemapR2Key: string | null;
+  sitemapDirty: boolean;
+}
+
+async function readExportState(db: D1Database): Promise<ExportState> {
+  const { results } = await db.prepare(
+    `SELECT key, value FROM import_state
+      WHERE key IN ('export_gen', 'photos_rev', 'sitemap_rev', 'photos_r2_key', 'sitemap_r2_key', 'sitemap_dirty')`,
+  ).all<{ key: string; value: string }>();
+  const map = new Map(results.map((r) => [r.key, r.value]));
+  return {
+    gen: map.get('export_gen') ?? '0',
+    photosRev: map.get('photos_rev') ?? '0',
+    sitemapRev: map.get('sitemap_rev') ?? '0',
+    photosR2Key: map.get('photos_r2_key') || null,
+    sitemapR2Key: map.get('sitemap_r2_key') || null,
+    sitemapDirty: map.get('sitemap_dirty') === '1',
+  };
+}
+
 export async function readExportGen(db: D1Database): Promise<string> {
   const row = await db.prepare(`SELECT value FROM import_state WHERE key = 'export_gen'`).first<{ value: string }>();
   return row?.value ?? '0';
+}
+
+export async function readPhotosToken(db: D1Database): Promise<ExportToken> {
+  const s = await readExportState(db);
+  return { gen: s.gen, rev: s.photosRev, token: `${s.gen}-${s.photosRev}` };
+}
+
+export async function readSitemapToken(db: D1Database): Promise<ExportToken> {
+  const s = await readExportState(db);
+  return { gen: s.gen, rev: s.sitemapRev, token: `${s.gen}-${s.sitemapRev}` };
 }
 
 export async function isSitemapDirty(db: D1Database): Promise<boolean> {
@@ -72,24 +121,70 @@ export async function clearSitemapDirty(db: D1Database, expectedGen: string): Pr
   await db.prepare(
     `UPDATE import_state SET value = '0'
       WHERE key = 'sitemap_dirty'
-        AND EXISTS (SELECT 1 FROM import_state g WHERE g.key = 'export_gen' AND g.value = ?)`,
+        AND COALESCE((SELECT value FROM import_state WHERE key = 'export_gen'), '0') = ?`,
   ).bind(expectedGen).run();
 }
 
-// Writes a snapshot to R2 only if export_gen did not change while it was built
-// or while r2.put was in flight. If a concurrent takedown bumped export_gen
-// during r2.put, the just-written stale object is deleted immediately.
+// Writes a generation-scoped snapshot to R2 and atomically records its pointer
+// (and advances rev for cron builds) only when (export_gen, rev) still match
+// what the build started from. If a concurrent takedown or newer build won the
+// race, the just-written object is never exposed on the active key and is
+// deleted immediately.
 async function safePutSnapshot(
-  env: SitesEnv, key: string, body: string, genBefore: string,
+  env: SitesEnv,
+  kind: 'photos' | 'sitemap',
+  body: string,
+  genBefore: string,
+  curRev: string,
+  nextRev: string,
   options: { httpMetadata: R2HTTPMetadata; customMetadata?: Record<string, string> },
 ): Promise<boolean> {
   const r2 = r2Of(env);
   if (typeof r2?.put !== 'function') return false;
-  if ((await readExportGen(env.DB)) !== genBefore) return false;
+  const before = await readExportState(env.DB);
+  const actualRev = kind === 'photos' ? before.photosRev : before.sitemapRev;
+  if (before.gen !== genBefore || actualRev !== curRev) return false;
+
+  const key = kind === 'photos' ? photosExportKey(genBefore, nextRev) : sitemapKey(genBefore, nextRev);
+  const prevKey = kind === 'photos' ? before.photosR2Key : before.sitemapR2Key;
+  const revKey = kind === 'photos' ? 'photos_rev' : 'sitemap_rev';
+  const r2KeyName = kind === 'photos' ? 'photos_r2_key' : 'sitemap_r2_key';
+
   await r2.put(key, body, options);
-  if ((await readExportGen(env.DB)) !== genBefore) {
+
+  const guard =
+    `COALESCE((SELECT value FROM import_state WHERE key = 'export_gen'), '0') = ?3
+     AND COALESCE((SELECT value FROM import_state WHERE key = ?4), '0') = ?5`;
+  const stmts: D1PreparedStatement[] = [
+    env.DB.prepare(
+      `INSERT INTO import_state (key, value)
+        SELECT ?1, ?2 WHERE ${guard}
+            ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+    ).bind(r2KeyName, key, genBefore, revKey, curRev),
+  ];
+  if (kind === 'sitemap') {
+    stmts.push(env.DB.prepare(
+      `UPDATE import_state SET value = '0'
+        WHERE key = 'sitemap_dirty'
+          AND COALESCE((SELECT value FROM import_state WHERE key = 'export_gen'), '0') = ?1
+          AND COALESCE((SELECT value FROM import_state WHERE key = ?2), '0') = ?3`,
+    ).bind(genBefore, revKey, curRev));
+  }
+  if (nextRev !== curRev) {
+    stmts.push(env.DB.prepare(
+      `INSERT INTO import_state (key, value)
+        SELECT ?1, ?2 WHERE ${guard}
+            ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+    ).bind(revKey, nextRev, genBefore, revKey, curRev));
+  }
+  const results = await env.DB.batch(stmts);
+  const committed = (results[0]?.meta?.changes ?? 0) > 0;
+  if (!committed) {
     if (typeof r2.delete === 'function') await r2.delete(key).catch(() => {});
     return false;
+  }
+  if (prevKey && prevKey !== key && typeof r2.delete === 'function') {
+    await r2.delete(prevKey).catch(() => {});
   }
   return true;
 }
@@ -116,109 +211,144 @@ async function buildSitemap(env: Env): Promise<{ xml: string; gen: string }> {
   return { xml: sitemapXml(stations, locations, photos), gen };
 }
 
-// Writes _internal/export/photos.json to R2 with its fingerprint metadata.
-export async function writePhotosExport(env: SitesEnv): Promise<string> {
+// Writes a new revision of photos.json to R2 with its fingerprint metadata.
+export async function writePhotosExport(env: SitesEnv): Promise<boolean> {
+  const curRev = (await readExportState(env.DB)).photosRev;
+  const nextRev = String(Number(curRev) + 1);
   const { body, fingerprint, gen } = await buildPhotosExport(env);
-  await safePutSnapshot(env, PHOTOS_EXPORT_KEY, body, gen, {
+  return safePutSnapshot(env, 'photos', body, gen, curRev, nextRev, {
     httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: `public, max-age=${EXPORT_TTL}` },
     customMetadata: { fingerprint, gen },
   });
-  return body;
 }
 
-// Writes _internal/sitemap.xml to R2 and clears sitemap_dirty when stored cleanly.
-export async function writeSitemap(env: SitesEnv): Promise<string> {
+// Writes a new revision of sitemap.xml to R2 and clears sitemap_dirty when stored cleanly.
+export async function writeSitemap(env: SitesEnv): Promise<boolean> {
+  const curRev = (await readExportState(env.DB)).sitemapRev;
+  const nextRev = String(Number(curRev) + 1);
   const { xml, gen } = await buildSitemap(env);
-  const stored = await safePutSnapshot(env, SITEMAP_KEY, xml, gen, {
+  return safePutSnapshot(env, 'sitemap', xml, gen, curRev, nextRev, {
     httpMetadata: { contentType: 'application/xml; charset=utf-8', cacheControl: `public, max-age=${EXPORT_TTL}` },
     customMetadata: { gen },
   });
-  if (stored) await clearSitemapDirty(env.DB, gen).catch(() => {});
-  return xml;
 }
 
 // Hourly cron task (runs alongside refreshSites):
 // - rebuilds photos.json only when its fingerprint changed, missing, or at FORCED_HOUR;
 // - rebuilds sitemap.xml once a day at FORCED_HOUR, when missing, or when sitemap_dirty = '1'.
+// Each export runs under its own error boundary so a failure in one does not
+// block refreshing or purging the other.
 export async function refreshExports(
   env: SitesEnv & PublishEnv, at: Date, fetcher: Fetch = fetch,
 ): Promise<{ photos: boolean; sitemap: boolean }> {
   const r2 = r2Of(env);
   if (typeof r2?.head !== 'function' || typeof r2?.put !== 'function') return { photos: false, sitemap: false };
   const forced = at.getUTCHours() === FORCED_HOUR;
-  const [photosMeta, sitemapMeta, dirty] = await Promise.all([
-    r2.head(PHOTOS_EXPORT_KEY),
-    r2.head(SITEMAP_KEY),
-    isSitemapDirty(env.DB),
-  ]);
+  const state = await readExportState(env.DB);
+
   let photosRebuilt = false;
-  if (forced || !photosMeta?.customMetadata?.fingerprint) {
-    await writePhotosExport(env);
-    photosRebuilt = true;
-  } else {
-    const current = fingerprintOf(await env.DB.prepare(PHOTOS_FINGERPRINT_SQL).first());
-    if (photosMeta.customMetadata.fingerprint !== current) {
-      await writePhotosExport(env);
-      photosRebuilt = true;
+  try {
+    const photosMeta = await r2.head(photosExportKey(state.gen, state.photosRev));
+    let needPhotos = forced || !photosMeta?.customMetadata?.fingerprint;
+    if (!needPhotos) {
+      const current = fingerprintOf(await env.DB.prepare(PHOTOS_FINGERPRINT_SQL).first());
+      needPhotos = photosMeta!.customMetadata!.fingerprint !== current;
     }
+    if (needPhotos) photosRebuilt = await writePhotosExport(env);
+  } catch (err) {
+    console.error('refreshExports photos failed:', err);
   }
+
   let sitemapRebuilt = false;
-  if (forced || !sitemapMeta || dirty) {
-    await writeSitemap(env);
-    sitemapRebuilt = true;
+  try {
+    const sitemapMeta = await r2.head(sitemapKey(state.gen, state.sitemapRev));
+    if (forced || !sitemapMeta || state.sitemapDirty) {
+      sitemapRebuilt = await writeSitemap(env);
+    }
+  } catch (err) {
+    console.error('refreshExports sitemap failed:', err);
   }
+
   const toPurge = [
     ...(photosRebuilt ? [PHOTOS_EXPORT] : []),
     ...(sitemapRebuilt ? [SITEMAP] : []),
   ];
-  if (toPurge.length) await purgeUrls(env, toPurge, fetcher).catch(() => false);
+  if (toPurge.length) {
+    const purged = await purgeUrls(env, toPurge, fetcher).catch(() => false);
+    if (!purged && env.CF_ZONE_ID && env.CF_CACHE_PURGE_TOKEN) {
+      await queuePurge(env, toPurge, at).catch(() => {});
+    }
+  }
   return { photos: photosRebuilt, sitemap: sitemapRebuilt };
 }
 
-// Called on takedown (src/takedown.ts): deletes the precomputed R2 objects so
-// a hidden or removed photo disappears immediately across every data centre.
-// Propagates R2 errors so hideCopies records the failure and retries.
+// Called on takedown (src/takedown.ts): deletes the previously recorded R2
+// snapshot objects (export_gen was already bumped atomically, so no reader can
+// observe them anyway). Propagates R2 errors so hideCopies records the failure
+// and retries cleanup.
 export async function invalidateExports(env: SitesEnv, includeSitemap: boolean): Promise<void> {
   const r2 = r2Of(env);
   if (typeof r2?.delete !== 'function') return;
-  const keys = includeSitemap ? [PHOTOS_EXPORT_KEY, SITEMAP_KEY] : [PHOTOS_EXPORT_KEY];
-  await r2.delete(keys);
+  const state = await readExportState(env.DB);
+  const targets: { stateKey: string; r2Key: string }[] = [];
+  if (state.photosR2Key) targets.push({ stateKey: 'photos_r2_key', r2Key: state.photosR2Key });
+  if (includeSitemap && state.sitemapR2Key) targets.push({ stateKey: 'sitemap_r2_key', r2Key: state.sitemapR2Key });
+  if (!targets.length) return;
+  await r2.delete(targets.map((t) => t.r2Key));
+  await env.DB.batch(targets.map((t) =>
+    env.DB.prepare(`DELETE FROM import_state WHERE key = ?1 AND value = ?2`).bind(t.stateKey, t.r2Key),
+  ));
 }
 
-// Reads the cached body from R2 when available, or builds from D1 and stores
-// it back in R2 (guarded by export_gen) so subsequent PoPs read R2 instead of D1.
-export async function loadPhotosExportBody(env: SitesEnv, ctx?: ExecutionContext): Promise<string> {
+// Reads the active generation's cached body from R2 when available, or builds
+// from D1 and stores it back in R2 (guarded by export_gen + rev) so subsequent
+// PoPs read R2 instead of D1.
+export async function loadPhotosExportBody(
+  env: SitesEnv, ctx?: ExecutionContext, prefetched?: ExportToken,
+): Promise<{ body: string; token: string }> {
+  const cur = prefetched ?? await readPhotosToken(env.DB);
   const r2 = r2Of(env);
   if (typeof r2?.get === 'function') {
-    const obj = await r2.get(PHOTOS_EXPORT_KEY).catch(() => null);
-    if (obj) return obj.text();
+    try {
+      const obj = await r2.get(photosExportKey(cur.gen, cur.rev));
+      if (obj) return { body: await obj.text(), token: cur.token };
+    } catch {
+      // Fall back to D1 if R2 get or body read fails.
+    }
   }
   const { body, fingerprint, gen } = await buildPhotosExport(env);
   if (typeof r2?.put === 'function') {
-    const store = safePutSnapshot(env, PHOTOS_EXPORT_KEY, body, gen, {
+    const store = safePutSnapshot(env, 'photos', body, gen, cur.rev, cur.rev, {
       httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: `public, max-age=${EXPORT_TTL}` },
       customMetadata: { fingerprint, gen },
     }).catch(() => false);
     if (ctx?.waitUntil) ctx.waitUntil(store);
     else await store;
   }
-  return body;
+  return { body, token: `${gen}-${cur.rev}` };
 }
 
-export async function loadSitemapXml(env: SitesEnv, ctx?: ExecutionContext): Promise<string> {
+export async function loadSitemapXml(
+  env: SitesEnv, ctx?: ExecutionContext, prefetched?: ExportToken,
+): Promise<{ xml: string; token: string }> {
+  const cur = prefetched ?? await readSitemapToken(env.DB);
   const r2 = r2Of(env);
   if (typeof r2?.get === 'function') {
-    const obj = await r2.get(SITEMAP_KEY).catch(() => null);
-    if (obj) return obj.text();
+    try {
+      const obj = await r2.get(sitemapKey(cur.gen, cur.rev));
+      if (obj) return { xml: await obj.text(), token: cur.token };
+    } catch {
+      // Fall back to D1 if R2 get or body read fails.
+    }
   }
   const { xml, gen } = await buildSitemap(env);
   if (typeof r2?.put === 'function') {
-    const store = safePutSnapshot(env, SITEMAP_KEY, xml, gen, {
+    const store = safePutSnapshot(env, 'sitemap', xml, gen, cur.rev, cur.rev, {
       httpMetadata: { contentType: 'application/xml; charset=utf-8', cacheControl: `public, max-age=${EXPORT_TTL}` },
       customMetadata: { gen },
-    }).then((ok) => (ok ? clearSitemapDirty(env.DB, gen).catch(() => {}) : undefined)).catch(() => {});
+    }).catch(() => false);
     if (ctx?.waitUntil) ctx.waitUntil(store);
     else await store;
   }
-  return xml;
+  return { xml, token: `${gen}-${cur.rev}` };
 }

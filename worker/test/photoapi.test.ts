@@ -148,11 +148,10 @@ test('deletePhoto: the author removes their own published main photo end to end'
   const r = await deletePhoto(w.env as never, user('ana'), MAIN, {}, w.fetcher, NOW);
   assert.deepEqual(r, { ok: true });
   assert.deepEqual(photoRow(w, MAIN), { status: 'removed', refusal_reason: null, refusal_note: null, refused_by: null, approved_by: null });
-  // Static copies and precomputed R2 export snapshots are gone, the cache
-  // purged, Panoramax's upload set deleted (a photo sent before the galleries).
+  // Static copies are gone, the cache purged, Panoramax's upload set deleted
+  // (a photo sent before the galleries).
   assert.deepEqual(w.deleted.flat().sort(), [
     'EZC-AMD-00051.full.jpg', 'EZC-AMD-00051.jpg', 'EZC-AMD-00051.thumb.jpg',
-    '_internal/export/photos.json', '_internal/sitemap.xml',
   ]);
   assert.ok(w.calls.some((c) => c.url.includes('purge_cache') && c.method === 'POST'));
   assert.ok(w.calls.some((c) => c.url === 'https://pano.test/api/upload_sets/set-1' && c.method === 'DELETE'));
@@ -201,10 +200,9 @@ test('deletePhoto: a moderator removes any photo, with a reason the author sees'
   assert.equal(photoRow(w, GALLERY).status, 'published');
   assert.deepEqual(await deletePhoto(w.env as never, user('mod', 'moderator'), GALLERY, { reason: 'privacy', note: ' a face ' }, w.fetcher, NOW), { ok: true });
   assert.deepEqual(photoRow(w, GALLERY), { status: 'removed', refusal_reason: 'privacy', refusal_note: 'a face', refused_by: 'mod', approved_by: 'mod' });
-  // The gallery photo was not the main one: the main photo stays (only the
-  // precomputed R2 export snapshots are invalidated on takedown).
+  // The gallery photo was not the main one: the main photo stays.
   assert.deepEqual(await lostTargets(w.env as never), []);
-  assert.deepEqual(w.deleted, [['_internal/export/photos.json', '_internal/sitemap.xml']]);
+  assert.deepEqual(w.deleted, []);
   // Without a reason it is «other».
   assert.deepEqual(await deletePhoto(w.env as never, user('mod', 'moderator'), MAIN, {}, w.fetcher, NOW), { ok: true });
   assert.equal(photoRow(w, MAIN).refusal_reason, 'other');

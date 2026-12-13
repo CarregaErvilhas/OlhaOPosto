@@ -22,7 +22,7 @@ import { syncCredits } from './credit.ts';
 import { RETRY_AFTER, allowed, clientIp, type RateEnv } from './ratelimit.ts';
 import { filterStations, findEvse, getStation, isD1Error, isD1QuotaError, listMainPhotos, nearStations, recentPhotoStations, searchStations, type Env } from './data.ts';
 import { deletePhoto, getPhoto, optionalCaller } from './photoapi.ts';
-import { loadPhotosExportBody, loadSitemapXml, refreshExports } from './exports.ts';
+import { loadPhotosExportBody, loadSitemapXml, readPhotosToken, readSitemapToken, refreshExports } from './exports.ts';
 import { openApiSpec } from './openapi.ts';
 import { noPhotoData, noPhotoPage } from './nophoto.ts';
 import { ranking, type RankingRow } from './points.ts';
@@ -264,16 +264,20 @@ async function movePhotoJson(request: Request, env: Env & TakedownEnv, id: strin
   return json({ error: r.error, ...(r.candidates ? { candidates: r.candidates } : {}) }, r.status, 'no-store');
 }
 
-// The whole gallery, served from Cache API -> R2 (src/exports.ts) so PoP
-// misses never scan D1; a takedown deletes the R2 copy and purges this URL.
+// The whole gallery, served from generation-keyed Cache API -> R2 (src/exports.ts)
+// so PoP misses never scan D1 and an in-flight build can never refill a key
+// invalidated by a concurrent takedown.
 async function photosExportJson(request: Request, env: Env & RateEnv, ctx: ExecutionContext): Promise<Response> {
-  const key = new Request(new URL('/api/v1/photos.json', request.url));
+  const tok = await readPhotosToken(env.DB);
+  const key = new Request(new URL(`/__export/photos/${tok.token}`, request.url));
   const hit = typeof caches === 'undefined' ? undefined : await caches.default.match(key);
   if (hit) return hit;
   if (!(await allowed(env.SEARCH_LIMIT, clientIp(request)))) return tooMany('/api/v1/photos.json');
-  const body = await loadPhotosExportBody(env, ctx);
-  const res = new Response(body, { headers: { ...JSON_HEADERS, 'cache-control': 'public, max-age=86400' } });
-  if (typeof caches !== 'undefined') ctx.waitUntil(caches.default.put(key, res.clone()));
+  const loaded = await loadPhotosExportBody(env, ctx, tok);
+  const res = new Response(loaded.body, { headers: { ...JSON_HEADERS, 'cache-control': 'public, max-age=86400' } });
+  if (typeof caches !== 'undefined') {
+    ctx.waitUntil(caches.default.put(new Request(new URL(`/__export/photos/${loaded.token}`, request.url)), res.clone()));
+  }
   return res;
 }
 
@@ -398,17 +402,22 @@ async function rankingJson(env: Env, url: URL): Promise<Response> {
   });
 }
 
-// Served from Cache API -> R2 (src/exports.ts, rebuilt daily by cron and
-// cleared immediately on takedown) so crawler hits across PoPs read zero D1 rows.
+// Served from generation-keyed Cache API -> R2 (src/exports.ts, rebuilt daily
+// by cron and advanced immediately on takedown) so crawler hits across PoPs
+// avoid D1 table scans and in-flight builds never refill a stale key.
 async function sitemap(request: Request, env: Env & RateEnv, ctx: ExecutionContext): Promise<Response> {
-  const key = new Request(new URL('/sitemap.xml', request.url));
+  const tok = await readSitemapToken(env.DB);
+  const key = new Request(new URL(`/__export/sitemap/${tok.token}`, request.url));
   const hit = typeof caches === 'undefined' ? undefined : await caches.default.match(key);
   if (hit) return hit;
   if (!(await allowed(env.SEARCH_LIMIT, clientIp(request)))) return tooMany('/sitemap.xml');
-  const res = new Response(await loadSitemapXml(env, ctx), {
+  const loaded = await loadSitemapXml(env, ctx, tok);
+  const res = new Response(loaded.xml, {
     headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=86400' },
   });
-  if (typeof caches !== 'undefined') ctx.waitUntil(caches.default.put(key, res.clone()));
+  if (typeof caches !== 'undefined') {
+    ctx.waitUntil(caches.default.put(new Request(new URL(`/__export/sitemap/${loaded.token}`, request.url)), res.clone()));
+  }
   return res;
 }
 

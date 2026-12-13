@@ -26,7 +26,7 @@ import {
 } from './galleries.ts';
 import { REPORTS_LIMIT, hideCopies, openReports } from './takedown.ts';
 import type { TakedownEnv } from './takedown.ts';
-import { EXPORT_GEN_SQL } from './exports.ts';
+import { forgetPhoto } from './placecache.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 interface Stmt {
@@ -35,7 +35,10 @@ interface Stmt {
   all<T>(): Promise<{ results: T[] }>;
   run(): Promise<{ meta: { changes: number } }>;
 }
-const db = (env: GalleryEnv) => env.DB as unknown as { prepare(sql: string): Stmt };
+const db = (env: GalleryEnv) => env.DB as unknown as {
+  prepare(sql: string): Stmt;
+  batch(stmts: Stmt[]): Promise<{ meta: { changes: number } }[]>;
+};
 
 // Bumped inside the same transaction as any move, merge or location alias that
 // may leave a published photo in the wrong Panoramax gallery. The 6-hour cron
@@ -117,13 +120,22 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
       // The new picture carries the tags of where the photo was when it was
       // read: nothing is left for the tag swaps of moves, merges and credits
       // made before then. One made since keeps its swap, from those tags.
-      const res = await db(env).prepare(
-        `UPDATE photos SET panoramax_set = ?1, panoramax_id = ?2,
-                site_tag_old = CASE WHEN station_id IS ?4 THEN NULL ELSE ?4 END,
-                author_tag_old = CASE WHEN credit IS ?5 THEN NULL ELSE ?5 END
-          WHERE id = ?3 AND status = 'published'`,
-      ).bind(sent.upload_set, sent.picture_id, p.id, p.station_id, p.credit).run();
-      if (res.meta.changes !== 1) {
+      // Bump export_gen atomically in the same batch when the row updates so
+      // /api/v1/photos.json always notices the new panoramax_id.
+      const [res] = await db(env).batch([
+        db(env).prepare(
+          `UPDATE photos SET panoramax_set = ?1, panoramax_id = ?2,
+                  site_tag_old = CASE WHEN station_id IS ?4 THEN NULL ELSE ?4 END,
+                  author_tag_old = CASE WHEN credit IS ?5 THEN NULL ELSE ?5 END
+            WHERE id = ?3 AND status = 'published'`,
+        ).bind(sent.upload_set, sent.picture_id, p.id, p.station_id, p.credit),
+        db(env).prepare(
+          `INSERT INTO import_state (key, value)
+            SELECT 'export_gen', '1' WHERE changes() = 1
+                ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`,
+        ),
+      ]);
+      if ((res?.meta?.changes ?? 0) !== 1) {
         if (await deletePicture(env, fetcher, sent.picture_id)) continue;
         // Panoramax kept the new picture, and the old one is gone: the row
         // names the new one, so a removal deletes it and a «Keep» shows it,
@@ -141,9 +153,9 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
         `UPDATE photo_moves SET tags_synced_at = CASE WHEN id <= ?3 THEN COALESCE(tags_synced_at, ?1) ELSE NULL END
           WHERE photo_id = ?2`,
       ).bind(now.toISOString(), p.id, p.last_move ?? 0).run();
-      // Also bump export_gen so /api/v1/photos.json refreshes the photo's new
-      // panoramax_id on the next hourly cron run.
-      await db(env).prepare(EXPORT_GEN_SQL).run();
+      // Purge cached credit, station and location memos so they do not serve
+      // the deleted panoramax_id for up to PLACE_TTL (best-effort).
+      await forgetPhoto(env, p.id, fetcher);
       moved++;
     } catch {
       // The next run tries again: the row still names the old picture, and

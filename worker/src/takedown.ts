@@ -32,7 +32,7 @@ import { removeFromPanoramax, stagedKeys, type GalleryPhoto } from './galleries.
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, accountPath, esc, layout, privacyPath, stationPath, type Lang } from './pages.ts';
 import { PHOTO_ID } from './photopage.ts';
 import { turnstileOk, type PhotoEnv } from './photos.ts';
-import { pictureUrls, publishMain, purgeUrls, type PublishEnv } from './publish.ts';
+import { pictureUrls, publishMain, purgeUrls, queuePurge, type PublishEnv } from './publish.ts';
 import { canModerate, STAGING_PREFIX } from './moderation.ts';
 import { lostSectionFor } from './mains.ts';
 import { allowed, clientIp, type RateLimiter } from './ratelimit.ts';
@@ -409,8 +409,15 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
     memoUrl(SITE, HOME_RECENT_MEMO),
     ...(needSitemap ? [SITEMAP] : []),
   );
-  if (!(await purgeUrls(env, purge, fetcher))) failed.push('purge');
-  else if (!failed.includes('pictures') && !failed.includes('panoramax') && results.length) {
+  if (!(await purgeUrls(env, purge, fetcher))) {
+    failed.push('purge');
+    // SITEMAP is only included once (when hid or retrying a failed R2 delete),
+    // so if its edge purge failed, queue it for drainPurgeQueue to retry once
+    // without re-purging /sitemap.xml on every reconcile() attempt.
+    if (needSitemap && env.CF_ZONE_ID && env.CF_CACHE_PURGE_TOKEN) {
+      await queuePurge(env, [SITEMAP], now).catch(() => {});
+    }
+  } else if (!failed.includes('pictures') && !failed.includes('panoramax') && results.length) {
     // Every live row of this photo, also one chosen again while the copies
     // were being deleted (a Keep that republished it): its files are gone
     // too, and a lost row is what lands in «Sem foto principal».

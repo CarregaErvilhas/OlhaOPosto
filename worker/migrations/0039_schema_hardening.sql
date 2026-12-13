@@ -14,9 +14,9 @@
 --              partial index on approved_at
 --   review_queue  dropped (unused since proposals were retired in 0018)
 --
--- Deploy under Workers Paid (or outside the hourly import window) because the
--- one-time rebuild rewrites stations, locations, evses and photos (~150k-200k
--- rows written).
+-- Requires Workers Paid for deployment because the one-time rebuild rewrites
+-- stations, locations, evses and photos (~150k-200k rows written, above D1
+-- Free's 100k/day write cap). Pause the hourly station import during rollout.
 
 PRAGMA defer_foreign_keys = true;
 

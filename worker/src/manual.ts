@@ -111,6 +111,7 @@ ${toc('Índice', PT_TOC)}
 <ul>
 <li>«Sem GPS» ou «A … m do posto: pode ser de outro» (a mais de ${FAR_M} m): confirma pela imagem que é este posto.</li>
 <li>«Posto em construção»: vê as caras, as carrinhas e os letreiros com atenção.</li>
+<li>«Posto adicionado manualmente»: confirma no mapa que o posto existe no sítio indicado antes de aprovar.</li>
 <li>«Fotos publicadas aqui» abre as fotos já publicadas do local ou do posto, para comparar e evitar duplicados.</li>
 </ul></li>
 <li>Confirma que não há caras nem matrículas legíveis. Se houver, recusa com «${REASON_TEXT.pt.privacy}»: não há forma de desfocar aqui.</li>
@@ -350,6 +351,7 @@ ${toc('Contents', EN_TOC)}
 <ul>
 <li>“No GPS” or “… m from the station: it may be another one” (more than ${FAR_M} m): check from the picture that it is this station.</li>
 <li>“Station under construction”: look carefully at faces, vans and lettering.</li>
+<li>“Manually added station”: check on the map that the station exists where it says before approving.</li>
 <li>“Published photos here” opens the photos already published of the location or station, to compare and avoid duplicates.</li>
 </ul></li>
 <li>Check there are no readable faces or number plates. If there are, reject with “${REASON_TEXT.en.privacy}”: there is no way to blur here.</li>

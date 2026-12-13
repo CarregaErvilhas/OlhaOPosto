@@ -335,6 +335,16 @@ test('a new feed and a hidden photo shown again build too', async () => {
   assert.equal(await refreshSites(env, quiet), true);
 });
 
+test('a manual station added or rejected builds the map file too', async () => {
+  const { db, env } = await builtWorld();
+  assert.equal(await refreshSites(env, quiet), false);
+  db.sql.exec(`INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at)
+    VALUES ('MAN-AAAAAAAAAA', 'Novo', 38.7, -9.1, 'manual', 'active', 'u-0', '2026-12-12T01:00:00Z', '2026-12-12T01:00:00Z')`);
+  assert.equal(await refreshSites(env, quiet), true);
+  db.sql.exec(`UPDATE stations SET status = 'rejected', updated_at = '2026-12-12T02:00:00Z' WHERE id = 'MAN-AAAAAAAAAA'`);
+  assert.equal(await refreshSites(env, quiet), true);
+});
+
 test('the forced hour builds with nothing changed, and so does a file without a fingerprint or from an older version', async () => {
   const { r2, env } = await builtWorld();
   assert.equal(await refreshSites(env, hour(FORCED_HOUR)), true);
@@ -359,9 +369,11 @@ test('the file a request builds on first deploy carries its fingerprint', async 
 test('the check searches an index for every part, it never scans a table', () => {
   const plan = world().sql.prepare(`EXPLAIN QUERY PLAN ${FINGERPRINT_SQL}`).all() as { detail: string }[];
   const reads = plan.map((p) => p.detail).filter((d) => /^(SCAN|SEARCH) /.test(d) && d !== 'SCAN CONSTANT ROW');
-  assert.equal(reads.length, 6, reads.join('\n'));
+  assert.equal(reads.length, 7, reads.join('\n'));
   assert.ok(reads.every((d) => d.startsWith('SEARCH ')), reads.join('\n'));
   assert.ok(reads.some((d) => d.includes('selections_published')), reads.join('\n'));
+  // A manual station added or rejected changes the map file's fingerprint.
+  assert.ok(reads.some((d) => d.includes('stations_manual_changed')), reads.join('\n'));
 });
 
 test('wrangler.json has both crons, and the key can never be a photo link', () => {

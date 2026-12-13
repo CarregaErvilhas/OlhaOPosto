@@ -87,6 +87,7 @@ export const PRIVACY: Record<Lang, { title: string; description: string; body: s
 
 <h2>Dados dos postos</h2>
 <p>Os dados dos postos vêm de fontes públicas (NAP Portugal/MOBI.E e OpenStreetMap) e descrevem equipamentos e operadores, não pessoas. Se encontrares aqui um dado pessoal que não devia estar, escreve-nos e retiramo-lo.</p>
+<p>Com sessão iniciada, podes também adicionar um posto que não esteja no NAP nem no OpenStreetMap: guardamos o nome, a referência que escreveres, as coordenadas, a tua conta e a data. O posto é público, e os moderadores veem quem o adicionou e quando, para o reverem. O fundamento é prestar o serviço que pedes (artigo 6.º, n.º 1, alínea b) do RGPD).</p>
 
 <h2>Alterações</h2>
 <p>Quando esta política mudar, a versão nova fica nesta página. As versões anteriores estão no <a href="${LINKS.history}" target="_blank" rel="noopener">histórico do código</a>.</p>
@@ -160,6 +161,7 @@ export const PRIVACY: Record<Lang, { title: string; description: string; body: s
 
 <h2>Station data</h2>
 <p>Station data comes from public sources (NAP Portugal/MOBI.E and OpenStreetMap) and describes equipment and operators, not people. If you find personal data here that should not be, write to us and we will remove it.</p>
+<p>Signed in, you can also add a station that is neither in the NAP nor in OpenStreetMap: we keep the name, the reference you write, the coordinates, your account and the date. The station is public, and moderators see who added it and when, to review it. The legal basis is providing the service you ask for (GDPR Article 6(1)(b)).</p>
 
 <h2>Changes</h2>
 <p>When this policy changes, the new version is on this page. Earlier versions are in the <a href="${LINKS.history}" target="_blank" rel="noopener">code history</a>.</p>

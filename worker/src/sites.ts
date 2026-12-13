@@ -59,7 +59,10 @@ SELECT (SELECT value FROM import_state WHERE key = 'generated_at') AS feed,
        (SELECT MAX(rowid) FROM station_aliases) AS alias,
        (SELECT MAX(published_at) FROM selections WHERE published_at IS NOT NULL) AS published,
        (SELECT MAX(lost_at) FROM selections WHERE lost_at IS NOT NULL) AS lost,
-       (SELECT COUNT(*) FROM photos WHERE status = 'hidden') AS hidden`;
+       (SELECT COUNT(*) FROM photos WHERE status = 'hidden') AS hidden,
+       -- A manual station added, kept or rejected (the admin queue): its point
+       -- appears or goes with it. Reads the partial index's last entry.
+       (SELECT MAX(updated_at) FROM stations WHERE source = 'manual') AS manual`;
 // Bumped when the query or site format changes so the next hourly cron
 // rebuilds the R2 file without waiting for FORCED_HOUR.
 const SITES_VERSION = 2;

@@ -64,7 +64,7 @@ import type { OAuthEnv } from './oauth.ts';
 const oauth = () => import('./oauth.ts');
 const agentGrants = async (env: OAuthEnv) => (env.OAUTH_KV ? (await oauth()).agentGrants(env) : undefined);
 import {
-  API_MAX_RESULTS, compactCode, ftsQuery, hasFilters, MAX_QUERY, NEAR_MAX_M, osmStationId, parseFilters, parseNear, STATION_ID,
+  API_MAX_RESULTS, compactCode, ftsQuery, hasFilters, isPublic, MAX_QUERY, NEAR_MAX_M, osmStationId, parseFilters, parseNear, STATION_ID,
 } from './types.ts';
 
 // The API is for apps and agents, not for search results.
@@ -197,8 +197,8 @@ async function commentsJson(env: Env, id: string, url: URL): Promise<Response> {
     // CORS on the redirect too: the browser checks it before following.
     return new Response(null, { status: 301, headers: { location: `/api/v1/stations/${encodeURIComponent(alias)}/comments${url.search}`, 'cache-control': 'no-store', 'access-control-allow-origin': '*' } });
   }
-  const s = await env.DB.prepare(`SELECT source FROM stations WHERE id = ?`).bind(id).first<{ source: string }>();
-  if (!s) return notFound();
+  const s = await env.DB.prepare(`SELECT source, status FROM stations WHERE id = ?`).bind(id).first<{ source: string; status: string }>();
+  if (!s || !isPublic(s)) return notFound();
   return json(await commentsBody(url.origin, env, id, url.searchParams.get('limit')), 200, 'public, max-age=300');
 }
 
@@ -538,7 +538,12 @@ const secondsUntilUtcMidnight = (now = new Date()): number => {
 };
 
 function targetFromPath(pathname: string): string | undefined {
-  if (pathname === '/postos/sem-foto' || pathname === '/en/stations/without-photo') return undefined;
+  if (
+    pathname === '/postos/sem-foto'
+    || pathname === '/en/stations/without-photo'
+    || pathname === ADD_STATION_PATH.pt
+    || pathname === ADD_STATION_PATH.en
+  ) return undefined;
   const m = pathname.match(/^\/(?:postos|en\/stations|locais|en\/locations)\/([^/]+)$/);
   if (!m) return undefined;
   const id = param(m[1]);

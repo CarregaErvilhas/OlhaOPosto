@@ -25,7 +25,7 @@ export const STAFF_COOKIE = '__Host-oop_staff';
 export const staffCookie = (on: boolean) =>
   `${STAFF_COOKIE}=${on ? '1' : ''}; Path=/; Max-Age=${on ? SESSION_TTL : 0}; Secure; SameSite=Lax`;
 
-export const ALERT_KINDS = ['queue', 'comments', 'users', 'takedowns', 'noMain', 'missing'] as const;
+export const ALERT_KINDS = ['queue', 'comments', 'users', 'takedowns', 'noMain', 'missing', 'manual'] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 export type AlertCounts = Record<AlertKind, number>;
 
@@ -58,9 +58,10 @@ const COUNTS = `SELECT
   (SELECT COUNT(*) FROM selections WHERE lost_at IS NOT NULL AND lost_at > ?1) AS noMain,
   (SELECT COUNT(*) FROM comments c WHERE c.status IN ('pending', 'reported')
       AND CASE c.status WHEN 'pending' THEN c.created_at
-          ELSE (SELECT MAX(r.reported_at) FROM comment_reports r WHERE r.comment_id = c.id) END > ?1) AS comments`;
+          ELSE (SELECT MAX(r.reported_at) FROM comment_reports r WHERE r.comment_id = c.id) END > ?1) AS comments,
+  (SELECT COUNT(*) FROM stations WHERE source = 'manual' AND status = 'active' AND reviewed_at IS NULL AND added_at > ?1) AS manual`;
 
-const ZERO: AlertCounts = { queue: 0, comments: 0, users: 0, takedowns: 0, noMain: 0, missing: 0 };
+const ZERO: AlertCounts = { queue: 0, comments: 0, users: 0, takedowns: 0, noMain: 0, missing: 0, manual: 0 };
 
 export const alertTotal = (c: AlertCounts) => ALERT_KINDS.reduce((n, k) => n + c[k], 0);
 

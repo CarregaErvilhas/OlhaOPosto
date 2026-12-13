@@ -10,12 +10,16 @@ import { parseCoords } from './coords.js';
 const msg = JSON.parse(document.getElementById('add-station-msg')?.textContent || '{}');
 const M = /** @type {Record<string, string>} */ (msg);
 const PT_CENTER = /** @type {[number, number]} */ ([39.5, -8.0]);
+// Portugal with its islands, matching src/addstation.ts and public/mapsites.js.
+const inPortugal = (/** @type {number} */ lat, /** @type {number} */ lon) =>
+  lat >= 28 && lat <= 44.5 && lon >= -34 && lon <= -3.5;
 
 const $ = (/** @type {string} */ id) => /** @type {HTMLElement} */ (document.getElementById(id));
 const latInput = /** @type {HTMLInputElement} */ ($('station-lat'));
 const lonInput = /** @type {HTMLInputElement} */ ($('station-lon'));
 const placeInput = /** @type {HTMLInputElement} */ ($('place-q'));
 const placeButton = $('place-go');
+const nearButton = /** @type {HTMLButtonElement | null} */ (document.getElementById('place-near'));
 const status = $('map-status');
 const pinAt = $('pin-at');
 const form = /** @type {HTMLFormElement} */ ($('add-station-form'));
@@ -77,6 +81,7 @@ loadLeaflet().then((L) => {
         latInput.value = p.lat.toFixed(6);
         lonInput.value = p.lng.toFixed(6);
         pinAt.textContent = `${M.pinAt} ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;
+        say(inPortugal(p.lat, p.lng) ? '' : M.outside);
       });
     } else {
       marker.setLatLng([lat, lon]);
@@ -87,8 +92,35 @@ loadLeaflet().then((L) => {
   map.on('click', (/** @type {any} */ e) => {
     selection++;
     place(e.latlng.lat, e.latlng.lng, false);
-    say('');
+    say(inPortugal(e.latlng.lat, e.latlng.lng) ? '' : M.outside);
   });
+
+  if (nearButton && navigator.geolocation) {
+    nearButton.hidden = false;
+    nearButton.addEventListener('click', () => {
+      const gen = ++selection;
+      nearButton.disabled = true;
+      say(M.locating);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          nearButton.disabled = false;
+          if (gen !== selection) return;
+          const { latitude: lat, longitude: lon } = pos.coords;
+          if (!inPortugal(lat, lon)) {
+            say(M.outside);
+            return;
+          }
+          map.setView([lat, lon], Math.max(map.getZoom(), 17));
+          say(M.placeCentred);
+        },
+        () => {
+          nearButton.disabled = false;
+          if (gen === selection) say(M.locateFailed);
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+      );
+    });
+  }
 
   let asking = false;
   async function searchPlace() {
@@ -96,6 +128,11 @@ loadLeaflet().then((L) => {
     if (!q || asking) return;
     const coords = parseCoords(q);
     if (coords) {
+      selection++;
+      if (!inPortugal(coords.lat, coords.lon)) {
+        say(M.outside);
+        return;
+      }
       place(coords.lat, coords.lon, true);
       say('');
       return;
@@ -112,8 +149,14 @@ loadLeaflet().then((L) => {
         return;
       }
       if (hit) {
-        place(hit.lat, hit.lon, true);
-        say('');
+        // Centre the map without dropping the pin on a town/street centroid:
+        // the person still taps the station's exact spot.
+        if (hit.bbox) {
+          map.fitBounds([[hit.bbox.south, hit.bbox.west], [hit.bbox.north, hit.bbox.east]], { maxZoom: 17, padding: [16, 16] });
+        } else {
+          map.setView([hit.lat, hit.lon], Math.max(map.getZoom(), 16));
+        }
+        say(M.placeCentred);
       } else {
         say(M.notFound);
       }
@@ -126,16 +169,22 @@ loadLeaflet().then((L) => {
   }
   placeButton.addEventListener('click', searchPlace);
   placeInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
       searchPlace();
     }
   });
 
   form.addEventListener('submit', (e) => {
-    if (hasPin()) return;
-    e.preventDefault();
-    say(M.noCoords);
+    if (!hasPin()) {
+      e.preventDefault();
+      say(M.noCoords);
+      return;
+    }
+    if (!inPortugal(Number(latInput.value), Number(lonInput.value))) {
+      e.preventDefault();
+      say(M.outside);
+    }
   });
   say('');
 }).catch(() => say(M.failed));

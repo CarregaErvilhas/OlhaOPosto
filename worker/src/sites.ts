@@ -66,10 +66,11 @@ SELECT (SELECT value FROM import_state WHERE key = 'generated_at') AS feed,
        -- could commit below an already-built one and stay unseen.
        (SELECT value FROM import_state WHERE key = 'manual_changed') AS manual`;
 
-// Written in the same transaction as the station change, so the hourly cron
-// always notices it. Value only ever grows: no ordering by request time.
+// Written in the same transaction right after a manual station insert/reject,
+// so the hourly cron always notices it. Guarded by changes() = 1 so a no-op
+// (rate limit or stale reject) does not force a full-table map rebuild.
 export const MANUAL_CHANGED_SQL =
-  `INSERT INTO import_state (key, value) VALUES ('manual_changed', '1')
+  `INSERT INTO import_state (key, value) SELECT 'manual_changed', '1' WHERE changes() = 1
      ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
 // Bumped when the query or site format changes so the next hourly cron
 // rebuilds the R2 file without waiting for FORCED_HOUR.

@@ -7,9 +7,10 @@ import { test } from 'node:test';
 import { addStationAction, addStationPage, manualStationId } from '../src/addstation.ts';
 import { keepManualStation, manualQueueHtml, rejectManualStation } from '../src/manualqueue.ts';
 import { rekey } from '../src/aliases.ts';
-import { getStation } from '../src/data.ts';
+import { getStation, listStations } from '../src/data.ts';
+import { searchBody, stationBody } from '../src/bodies.ts';
 import worker from '../src/index.ts';
-import { searchPage, stationPage } from '../src/pages.ts';
+import { homePage, searchPage, stationPage } from '../src/pages.ts';
 import { uploadPage } from '../src/upload.ts';
 import { tokenHash } from '../src/auth.ts';
 import { d1 } from './d1.ts';
@@ -30,13 +31,16 @@ async function seed(db: ReturnType<typeof d1>) {
   `);
 }
 
-test('the add page: sign-in when signed out, the map form with escaped values when signed in', () => {
-  const out = addStationPage('pt', { user: null, enabled: true });
-  assert.match(out, /\/auth\/osm\/login\?next=%2Fpostos%2Fadicionar/);
+test('the add page: sign-in preserves ?nome= and pin coords, the map form escapes values and styles inputs', () => {
+  const out = addStationPage('pt', { user: null, enabled: true, name: 'Continente', lat: 38.7, lon: -9.1 });
+  assert.match(out, /\/auth\/osm\/login\?next=%2Fpostos%2Fadicionar%3Fnome%3DContinente%26lat%3D38\.7%26lon%3D-9\.1/);
+  assert.match(out, /\/en\/stations\/add\?nome=Continente&amp;lat=38\.7&amp;lon=-9\.1/);
   assert.doesNotMatch(out, /addstation\.js/);
   const inn = addStationPage('en', {
     user: { id: 'ana', name: 'Ana', role: 'contributor' }, enabled: true, name: '<b>X</b>',
   });
+  assert.match(inn, /class="add-station-form"/);
+  assert.match(inn, /id="place-near"/);
   assert.match(inn, /id="add-map"/);
   assert.match(inn, /addstation\.js/);
   assert.match(inn, /&lt;b&gt;X&lt;\/b&gt;/);
@@ -105,14 +109,17 @@ test('add a station: signed out goes to sign-in; bad name, no pin and a pin outs
   const env = { DB: db } as never;
   const noName = await addStationAction(post('/postos/adicionar', { lang: 'pt', lat: '38.7', lon: '-9.1' }), env);
   assert.match(noName.headers.get('location')!, /erro=name/);
+  assert.match(noName.headers.get('location')!, /lat=38\.7&lon=-9\.1/);
   const noPin = await addStationAction(post('/postos/adicionar', { lang: 'en', name: 'X' }), env);
-  assert.match(noPin.headers.get('location')!, /^\/en\/stations\/add\?erro=coords/);
+  assert.match(noPin.headers.get('location')!, /^\/en\/stations\/add\?.*erro=coords/);
+  const blankPin = await addStationAction(post('/postos/adicionar', { lang: 'pt', name: 'X', lat: '  ', lon: '  ' }), env);
+  assert.match(blankPin.headers.get('location')!, /erro=coords/);
   const outside = await addStationAction(post('/postos/adicionar', { lang: 'pt', name: 'X', lat: '48.8', lon: '2.3' }), env);
   assert.match(outside.headers.get('location')!, /erro=outside/);
   assert.equal(db.sql.prepare('SELECT COUNT(*) AS n FROM stations').get()!.n, 0);
 });
 
-test('add a station: at most ten a day per person', async () => {
+test('add a station: at most ten a day per person, and hitting the cap does not bump manual_changed', async () => {
   const db = d1();
   await seed(db);
   for (let i = 0; i < 10; i++) {
@@ -122,6 +129,8 @@ test('add a station: at most ten a day per person', async () => {
   const res = await addStationAction(post('/postos/adicionar', { lang: 'pt', name: 'Mais', lat: '38.7', lon: '-9.1' }, ANA),
     { DB: db } as never, new Date('2026-12-12T10:00:00Z'));
   assert.match(res.headers.get('location')!, /erro=limit/);
+  assert.match(res.headers.get('location')!, /nome=Mais/);
+  assert.equal(db.sql.prepare(`SELECT value FROM import_state WHERE key = 'manual_changed'`).get(), undefined);
 });
 
 test('the manual queue: moderators see the stations and a suggestion; others get 403', async () => {
@@ -194,9 +203,11 @@ test('a manual station with a published photo is not rejected until it is remove
     { DB: db } as never, async () => new Response('{}'), new Date('2026-12-12T11:00:00Z'));
   assert.match(res.headers.get('location')!, /erro=photos/);
   assert.equal(db.sql.prepare('SELECT status FROM stations WHERE id = ?').get('MAN-BBBBBBBBBB')!.status, 'active');
+  // A blocked reject does not bump the map's manual_changed marker.
+  assert.equal(db.sql.prepare(`SELECT value FROM import_state WHERE key = 'manual_changed'`).get(), undefined);
 });
 
-test('merging a manual station into the NAP station that appeared moves its photos and aliases the id', async () => {
+test('merging a manual station into the NAP station that appeared moves its photos, sets reviewed_* and aliases the id', async () => {
   const db = d1();
   await seed(db);
   const P = '33333333-3333-3333-3333-333333333333';
@@ -213,9 +224,120 @@ test('merging a manual station into the NAP station that appeared moves its phot
     async () => new Response('{}'));
   assert.equal(res.headers.get('location'), '/admin/postos-manuais?ok=merged');
   assert.equal(db.sql.prepare('SELECT station_id FROM photos WHERE id = ?').get(P)!.station_id, 'EZC-AMD-00051');
-  assert.equal(db.sql.prepare('SELECT status FROM stations WHERE id = ?').get('MAN-AAAAAAAAAA')!.status, 'merged');
+  const merged = db.sql.prepare('SELECT status, reviewed_by, reviewed_at FROM stations WHERE id = ?').get('MAN-AAAAAAAAAA') as Record<string, unknown>;
+  assert.deepEqual({ ...merged }, { status: 'merged', reviewed_by: 'mod', reviewed_at: '2026-12-12T12:00:00.000Z' });
   assert.deepEqual(db.sql.prepare('SELECT old_id, new_id FROM station_aliases').all().map((r) => [r.old_id, r.new_id]),
     [['MAN-AAAAAAAAAA', 'EZC-AMD-00051']]);
+});
+
+test('keeping a manual station with an approved photo publishes it as main right away', async () => {
+  const db = d1();
+  await seed(db);
+  const P = '55555555-5555-5555-5555-555555555555';
+  db.sql.exec(`
+    INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at) VALUES
+      ('MAN-CCCCCCCCCC', 'Posto Foto', 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', 'x');
+    INSERT INTO photos (id, station_id, uploader_id, credit, status, panoramax_id, approved_at, created_at)
+      VALUES ('${P}', 'MAN-CCCCCCCCCC', 'ana', 'Ana', 'published', 'pano-1', '2026-12-12T02:00:00Z', '2026-12-12T01:00:00Z');
+  `);
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  const staged = new Map<string, Uint8Array>([
+    [`${P}/main.jpg`, jpeg], [`${P}/thumb.jpg`, jpeg], [`${P}/full.jpg`, jpeg],
+  ]);
+  const published = new Map<string, Uint8Array>();
+  const env = {
+    DB: db,
+    STAGING: { get: async (k: string) => (staged.has(k) ? { arrayBuffer: async () => staged.get(k)!.buffer } : null) },
+    PICTURES: { put: async (k: string, b: Uint8Array) => { published.set(k, b); } },
+  };
+  const res = await keepManualStation(post('/admin/postos-manuais/manter', { lang: 'pt', id: 'MAN-CCCCCCCCCC' }),
+    env as never, new Date('2026-12-12T11:00:00Z'), async () => new Response('{}'));
+  assert.match(res.headers.get('location')!, /ok=kept/);
+  const sel = db.sql.prepare('SELECT target, photo_id, published_at FROM selections WHERE target = ?').get('MAN-CCCCCCCCCC') as Record<string, unknown>;
+  assert.equal(sel.photo_id, P);
+  assert.ok(sel.published_at);
+  assert.ok(published.has('MAN-CCCCCCCCCC.jpg'));
+});
+
+test('keeping a manual station reports when publishing its main photo fails and links to manual selection', async () => {
+  const db = d1();
+  await seed(db);
+  const P = '77777777-7777-7777-7777-777777777777';
+  db.sql.exec(`
+    INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at) VALUES
+      ('MAN-DDDDDDDDDD', 'Posto Falha', 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', 'x');
+    INSERT INTO photos (id, station_id, uploader_id, credit, status, panoramax_id, approved_at, created_at)
+      VALUES ('${P}', 'MAN-DDDDDDDDDD', 'ana', 'Ana', 'published', 'pano-2', '2026-12-12T02:00:00Z', '2026-12-12T01:00:00Z');
+  `);
+  // Missing staged files cause publishMain to throw.
+  const env = {
+    DB: db,
+    STAGING: { get: async () => null },
+    PICTURES: { put: async () => {} },
+  };
+  const res = await keepManualStation(post('/admin/postos-manuais/manter', { lang: 'pt', id: 'MAN-DDDDDDDDDD' }),
+    env as never, new Date('2026-12-12T11:00:00Z'), async () => new Response('{}'));
+  const loc = res.headers.get('location')!;
+  assert.match(loc, /ok=kept/);
+  assert.match(loc, /sem_link=1/);
+  assert.match(loc, /posto=MAN-DDDDDDDDDD/);
+  const pageRes = await manualQueueHtml('pt', get(loc), { DB: db } as never, {});
+  const html = await pageRes.text();
+  assert.match(html, /não foi possível publicar a foto principal/);
+  assert.match(html, /\/admin\/fotos\?posto=MAN-DDDDDDDDDD/);
+});
+
+test('manual queue: lowercase ref and full station id suggestions, OSM coords link, rejected count notice, and published photo link', async () => {
+  const db = d1();
+  await seed(db);
+  db.sql.exec(`
+    INSERT INTO stations (id, name, codes, lat, lon, source, status, added_by, added_at, updated_at) VALUES
+      ('MAN-1111111111', 'Posto Lower', 'amd-00051', 41.0, -8.0, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', 'x'),
+      ('MAN-2222222222', 'Posto FullId', 'ezc-amd-00051', 41.5, -8.5, 'manual', 'active', 'ana', '2026-12-12T02:00:00Z', 'x'),
+      ('MAN-3333333333', 'Posto OsmRef', 'osm-W999', 41.8, -8.8, 'manual', 'active', 'ana', '2026-12-12T03:00:00Z', 'x');
+    INSERT INTO stations (id, code, name, lat, lon, source, status, updated_at) VALUES
+      ('EZC-AMD-00051', 'AMD-00051', 'NAP Longe', 38.7, -9.1, 'nap', 'active', 'x'),
+      ('OSM-w999', NULL, 'OSM Longe', 38.8, -9.2, 'osm', 'active', 'x');
+    INSERT INTO photos (id, station_id, uploader_id, credit, status, approved_at, created_at)
+      VALUES ('66666666-6666-6666-6666-666666666666', 'MAN-2222222222', 'ana', 'Ana', 'published', '2026-12-12', '2026-12-12');
+  `);
+  const res = await manualQueueHtml('pt', get('/admin/postos-manuais?ok=rejected&fotos=2'), { DB: db } as never, {});
+  const html = await res.text();
+  assert.match(html, /2 fotos por aprovar recusadas/);
+  assert.match(html, /openstreetmap\.org\/\?mlat=41&amp;mlon=-8/);
+  assert.equal((html.match(/value="EZC-AMD-00051"/g) ?? []).length, 2);
+  assert.match(html, /value="OSM-w999"/);
+  assert.match(html, /\/admin\/fotos\?posto=MAN-2222222222/);
+});
+
+test('API, sitemap, comments, search and recent list reflect manual station state', async () => {
+  const db = d1();
+  await seed(db);
+  db.sql.exec(`
+    INSERT INTO stations (id, name, codes, lat, lon, source, status, added_by, added_at, reviewed_at, updated_at) VALUES
+      ('MAN-PEND000001', 'Pendente', 'REF-1', 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', NULL, '2026-12-12T01:00:00Z'),
+      ('MAN-KEPT000002', 'Mantido', NULL, 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', '2026-12-12T02:00:00Z', '2026-12-12T02:00:00Z'),
+      ('MAN-REJ0000003', 'Recusado', NULL, 38.7, -9.1, 'manual', 'rejected', 'ana', '2026-12-12T01:00:00Z', '2026-12-12T02:00:00Z', '2026-12-12T02:00:00Z');
+  `);
+  const pend = (await getStation({ DB: db as never }, 'MAN-PEND000001'))!;
+  const kept = (await getStation({ DB: db as never }, 'MAN-KEPT000002'))!;
+  assert.equal(stationBody(pend).manual, 'pending');
+  assert.equal(stationBody(pend).reference, 'REF-1');
+  assert.equal(stationBody(kept).manual, 'reviewed');
+  assert.equal(searchBody(pend.station).manual, 'pending');
+  assert.equal(searchBody(kept.station).manual, 'reviewed');
+  // Sitemap includes reviewed manual stations, excludes pending and rejected ones.
+  const listed = (await listStations({ DB: db as never })).map((s) => s.id);
+  assert.deepEqual(listed, ['MAN-KEPT000002']);
+  // Comments endpoint returns 404 for rejected manual stations.
+  const commentsRes = await worker.fetch(new Request(`${SITE}/api/v1/stations/MAN-REJ0000003/comments`), { DB: db } as never, {} as never);
+  assert.equal(commentsRes.status, 404);
+  // Search results and home recent list mark manual stations.
+  assert.match(searchPage('pt', 'Pendente', [pend.station], 20), /Adicionado manualmente/);
+  assert.match(homePage('pt', [{
+    id: 'MAN-KEPT000002', name: 'Mantido', municipality: null, source: 'manual', status: 'active',
+    photos: [{ id: 'p1', credit: 'Ana', panoramax_id: 'pano-1' }],
+  }]), /Adicionado manualmente/);
 });
 
 test('a NAP station is not re-keyed into an unreviewed manual one', async () => {

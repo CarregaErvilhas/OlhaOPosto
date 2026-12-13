@@ -83,7 +83,8 @@ const T = {
     intro: `Fotos à espera de decisão, da mais antiga para a mais recente. Aprovar põe a foto, pública, na galeria do posto ou do local no Panoramax; recusar apaga-a do armazenamento privado. Fotos a mais de ${FAR_M} m do posto ou sem GPS podem ser de outro posto: confirma antes de aprovar.`,
     empty: 'Não há fotos à espera.',
     building: 'Posto em construção: numa obra há trabalhadores e carrinhas com o nome da empresa. Vê as caras e os letreiros com atenção antes de aprovar.',
-    manualStation: 'Posto adicionado manualmente: confirma no mapa se o posto existe no sítio indicado antes de aprovar.',
+    manualStation: 'Posto adicionado manualmente (ainda por rever): confirma no mapa se o posto existe no sítio indicado antes de aprovar.',
+    rejectedStation: 'Este posto manual já foi recusado: esta foto não pode ser aprovada, só recusada.',
     station: 'Posto',
     socket: 'Tomada',
     category: 'Categoria',
@@ -171,7 +172,8 @@ const T = {
     intro: `Photos waiting for a decision, oldest first. Approving puts the photo, public, in the gallery of its station or location on Panoramax; rejecting deletes it from the private storage. Photos more than ${FAR_M} m from the station, or without GPS, may be of another station: check before approving.`,
     empty: 'No photos waiting.',
     building: 'Station under construction: building sites have workers, and vans with the company name. Check faces and lettering carefully before approving.',
-    manualStation: 'Manually added station: check on the map that the station exists where it says before approving.',
+    manualStation: 'Manually added station (waiting for review): check on the map that the station exists where it says before approving.',
+    rejectedStation: 'This manual station was already rejected: this photo can only be rejected, not approved.',
     station: 'Station',
     socket: 'Socket',
     category: 'Category',
@@ -272,6 +274,7 @@ export interface QueueRow {
   station_status?: string;
   station_source?: string;
   station_lifecycle?: string | null;
+  station_reviewed_at?: string | null;
   // «Local»: the photo's location and part; the station's own location (the
   // hub, else the station area), where a move to «Local» goes; and the name.
   location_id?: string | null;
@@ -360,7 +363,11 @@ function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = [], siblings: Qu
   const pick = `<label class="choice bulk-pick" hidden><input type="checkbox" name="photo" value="${esc(r.id)}" form="bulk-approve"> ${t.bulk.pick}</label>`;
   const why = failed ? `<p class="notice" role="alert">${t.bulk.why[failed]}</p>` : '';
   const building = r.station_source === 'osm' && r.station_lifecycle !== 'operating' ? `<p class="notice">${t.building}</p>` : '';
-  const manual = r.station_source === 'manual' ? `<p class="notice">${t.manualStation}</p>` : '';
+  const manual = r.station_status === 'rejected'
+    ? `<p class="notice" role="alert">${t.rejectedStation}</p>`
+    : r.station_source === 'manual' && !r.station_reviewed_at
+      ? `<p class="notice">${t.manualStation}</p>`
+      : '';
   const place = building + manual;
   const warn = place + (r.distance_m === null
     ? `<p class="notice">${t.noGps}</p>`
@@ -544,7 +551,7 @@ export async function queueHtml(lang: Lang, request: Request, env: PhotoEnv, hea
     `SELECT p.id, p.station_id, s.name AS station_name, s.operator, p.evse_compact, p.kind, p.location_id, p.part,
             s.location_id AS st_location,
             (SELECT name FROM locations l WHERE l.id = coalesce(p.location_id, s.location_id)) AS location_name, p.credit,
-            p.taken_at, p.exif_lat, p.exif_lon, p.distance_m, p.created_at, s.status AS station_status, s.source AS station_source, s.lifecycle AS station_lifecycle
+            p.taken_at, p.exif_lat, p.exif_lon, p.distance_m, p.created_at, s.status AS station_status, s.source AS station_source, s.lifecycle AS station_lifecycle, s.reviewed_at AS station_reviewed_at
        FROM photos p JOIN stations s ON s.id = p.station_id
       WHERE p.status = 'pending'${filter ? ` AND ${categorySql('p')} = ?` : ''}
       ORDER BY p.created_at

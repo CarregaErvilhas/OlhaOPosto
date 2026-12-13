@@ -1120,7 +1120,7 @@ const TRIAGE_LINKS: [AlertKind, Record<Lang, string>, StaffLabel][] = [
 const CATALOGUE_LINKS: [AlertKind | null, Record<Lang, string>, StaffLabel][] = [
   [null, { pt: '/admin/fotos', en: '/en/admin/photos' }, 'placePhotos'],
   ['missing', { pt: '/admin/postos-fora-do-nap', en: '/en/admin/stations-missing' }, 'missingStations'],
-  [null, { pt: '/admin/postos-manuais', en: '/en/admin/manual-stations' }, 'manualStations'],
+  ['manual', { pt: '/admin/postos-manuais', en: '/en/admin/manual-stations' }, 'manualStations'],
   [null, { pt: '/admin/locais-mudados', en: '/en/admin/changed-locations' }, 'changedLocations'],
 ];
 
@@ -1276,9 +1276,11 @@ function recentList(lang: Lang, stations: RecentStation[]): string {
 ${stations.map((s) => {
     const line = [s.name, s.municipality].filter(Boolean).join(' · ');
     const authors = [...new Set(s.photos.map((p) => p.credit ?? BRAND))];
-    const chip = fromOsm(s)
-      ? ` <span class="chip warn">${osmChip(t, s)}</span>`
-      : s.status === 'missing_from_nap' ? ` <span class="chip warn">${t.outNap}</span>` : '';
+    const chip = fromManual(s)
+      ? ` <span class="chip">${t.manualChip}</span>`
+      : fromOsm(s)
+        ? ` <span class="chip warn">${osmChip(t, s)}</span>`
+        : s.status === 'missing_from_nap' ? ` <span class="chip warn">${t.outNap}</span>` : '';
     return `<li>
   <a class="mono" href="${stationPath(lang, s.id)}">${esc(s.id)}</a>${chip}
   ${line ? `<div>${nap(lang, line)}</div>` : ''}
@@ -1320,7 +1322,7 @@ function resultItem(lang: Lang, r: SearchRow): string {
   const line = [r.name, place].filter(Boolean).join(' · ');
   return `<li class="result">
     <a class="result-link" href="${stationPath(lang, r.id)}"><span class="mono">${esc(r.id)}</span>${line ? `<span class="result-name">${nap(lang, line)}</span>` : ''}</a>
-    <div class="meta">${r.operator ? nap(lang, r.operator) : t.unknownOperator}${r.status === 'missing_from_nap' ? ` · ${t.outNap}` : ''}${fromOsm(r) ? ` · ${osmChip(t, r)}` : ''}</div>
+    <div class="meta">${r.operator ? nap(lang, r.operator) : fromManual(r) ? t.manualChip : t.unknownOperator}${r.status === 'missing_from_nap' ? ` · ${t.outNap}` : ''}${fromOsm(r) ? ` · ${osmChip(t, r)}` : ''}${r.operator && fromManual(r) ? ` · ${t.manualChip}` : ''}</div>
   </li>`;
 }
 

@@ -197,9 +197,9 @@ export async function findEvse(env: Env, raw: string): Promise<EvseMatch[]> {
   return results;
 }
 
-// Every public NAP station with the last time its page could have changed: its own
-// row, any of its sockets, a photo approved or a main photo published. Indexed
-// lookups per station; the Worker caches the result for a day (index.ts).
+// Every public indexable station (NAP, plus kept manual stations) with the last
+// time its page could have changed: its own row, any of its sockets, a photo
+// approved or a main photo published. Indexed lookups per station; cached a day.
 export async function listStations(env: Env): Promise<{ id: string; lastmod: string }[]> {
   const { results } = await env.DB.prepare(
     `SELECT s.id,
@@ -208,7 +208,8 @@ export async function listStations(env: Env): Promise<{ id: string; lastmod: str
                 coalesce((SELECT max(p.approved_at) FROM photos p WHERE p.station_id = s.id AND p.status = 'published'), ''),
                 coalesce((SELECT max(sel.published_at) FROM selections sel WHERE sel.station_id = s.id), '')) AS lastmod
        FROM stations s
-      WHERE s.status IN ${PUBLIC_SQL} AND s.source = 'nap'
+      WHERE s.status IN ${PUBLIC_SQL}
+        AND (s.source = 'nap' OR (s.source = 'manual' AND s.status = 'active' AND s.reviewed_at IS NOT NULL))
       ORDER BY s.id`,
   ).all<{ id: string; lastmod: string }>();
   return results;
@@ -243,7 +244,7 @@ export function filterSql(f: StationFilters): { sql: string; binds: string[] } {
 }
 
 const PUBLIC = `s.status IN ${PUBLIC_SQL}`;
-const SEARCH_COLUMNS = 's.id, s.name, s.opc, s.operator, s.address, s.municipality, s.region, s.lat, s.lon, s.status, s.source, s.lifecycle';
+const SEARCH_COLUMNS = 's.id, s.name, s.opc, s.operator, s.address, s.municipality, s.region, s.lat, s.lon, s.status, s.source, s.lifecycle, s.reviewed_at';
 
 // Public stations whose code, name, address, town or operator match every
 // word typed, best match first (FTS5 bm25). Reads the index entries that match

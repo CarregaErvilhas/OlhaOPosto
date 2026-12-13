@@ -221,9 +221,10 @@ test('constructionSql: lifecycle, charge_points and the NAP flag on the real sch
     { id: 'HRZ-PTL-00007', source: 'nap', status: 'missing_from_nap', lifecycle: 'operating', osm_stalls: null, access: null },
     { id: 'OSM-w1', source: 'osm', status: 'active', lifecycle: 'operating', osm_stalls: 'node/2', access: 'customers' },
   ]);
-  // The CHECKs hold.
-  assert.throws(() => db.sql.exec(`UPDATE stations SET access = 'private' WHERE id = 'OSM-w1'`));
-  assert.throws(() => db.sql.exec(`UPDATE stations SET lifecycle = 'planned' WHERE id = 'OSM-w1'`));
+  // Enum validation lives in TypeScript (0039 removed enum CHECKs on stations
+  // so adding future sources/statuses never forces another table rebuild).
+  assert.deepEqual(toConstructionRows([operating('OSM-w2', { lifecycle: 'planned' })]), []);
+  assert.equal(toConstructionRows([operating('OSM-w2', { access: 'private' })])[0].access, null);
 });
 
 test('several NAP stations on the charge_points: no automatic merge, even when a code singles one out', () => {

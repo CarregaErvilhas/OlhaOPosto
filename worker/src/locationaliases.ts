@@ -14,6 +14,7 @@ import { esc, type Lang } from './pages.ts';
 import type { PhotoEnv } from './photos.ts';
 import { chooseMain, purgeUrls, type PublishEnv } from './publish.ts';
 import { placeUrls } from './placecache.ts';
+import { RELOCATE_PENDING_SQL } from './relocate.ts';
 import { canModerate } from './moderation.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -143,6 +144,7 @@ export async function confirmRedrawn(request: Request, env: PublishEnv, fetcher:
         `UPDATE galleries SET ref = ?1 WHERE kind = 'location' AND ref = ?2
            AND NOT EXISTS (SELECT 1 FROM galleries g WHERE g.kind = 'location' AND g.ref = ?1)`,
       ).bind(newId, oldId),
+      D.prepare(RELOCATE_PENDING_SQL),
     ]);
   } catch {
     return back('stale');

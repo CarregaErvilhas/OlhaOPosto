@@ -9,7 +9,8 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import worker from '../src/index.ts';
 import { SESSION_COOKIE, tokenHash } from '../src/auth.ts';
-import { filterStations, recentPhotoStations, socketsWithoutPhoto } from '../src/data.ts';
+import { filterStations, findEvse, recentPhotoStations, socketsWithoutPhoto } from '../src/data.ts';
+import { relocatePhotos } from '../src/relocate.ts';
 import { FACETS_KEY, writeSites } from '../src/sites.ts';
 import { noPhotoData } from '../src/nophoto.ts';
 import { alertCounts, cachedAlertCounts } from '../src/alerts.ts';
@@ -265,6 +266,20 @@ test('hot-path and admin queries use their indexes on a 2,000-station analyzed D
   const sweep = traced.ran.find((r) => r.query.includes('FROM photos'))!;
   assert.ok(sweep.plan.some((d) => d.includes('photos_status_created')), sweep.plan.join('\n'));
   for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], `${r.query}\n${r.plan.join('\n')}`);
+
+  // 9. findEvse uses the partial evses_evse_compact index.
+  traced.ran.length = 0;
+  await findEvse(env, 'PTEDPE1');
+  assert.ok(traced.ran[0].plan.some((d) => d.includes('evses_evse_compact')), traced.ran[0].plan.join('\n'));
+  for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], `${r.query}\n${r.plan.join('\n')}`);
+
+  // 10. relocatePhotos skips the full photos scan when relocate_pending is '0'.
+  db.prepare(`UPDATE import_state SET value = '0' WHERE key = 'relocate_pending'`).run();
+  traced.ran.length = 0;
+  const relocated = await relocatePhotos({ DB: traced, PANORAMAX_TOKEN: 't', STAGING: {} } as never);
+  assert.equal(relocated, 0);
+  assert.equal(traced.ran.length, 1);
+  assert.ok(traced.ran[0].query.includes('import_state'), traced.ran[0].query);
 });
 
 test('uploads page (/conta/envios) uses selections_photo covering index for prolific uploader', async () => {
@@ -409,4 +424,84 @@ test('static SQL guardrails: no index-defeating cursor concatenation and clean A
     assert.ok(srcFiles.includes(entry.file), `stale ALLOWED_SCANS file: ${entry.file}`);
     assert.ok(entry.reason.length >= 15, `missing reason for ALLOWED_SCANS entry ${entry.id}`);
   }
+});
+
+test('migration guardrails: no table rebuilds or enum CHECKs on large tables after 0039', () => {
+  const migDir = join(import.meta.dirname, '..', 'migrations');
+  const files = readdirSync(migDir).filter((f) => f.endsWith('.sql')).sort();
+  const largeTables = ['stations', 'photos', 'evses', 'locations'];
+  for (const f of files) {
+    const num = Number(f.slice(0, 4));
+    if (!(num > 39)) continue;
+    const sql = readFileSync(join(migDir, f), 'utf8').replace(/--[^\n]*/g, '');
+    for (const tbl of largeTables) {
+      assert.equal(
+        new RegExp(`\\bDROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?${tbl}\\b`, 'i').test(sql),
+        false,
+        `${f} drops large table "${tbl}"; avoid table rebuilds on D1`,
+      );
+      assert.equal(
+        new RegExp(`\\bALTER\\s+TABLE\\s+${tbl}\\s+ADD\\s+COLUMN\\b[^;]*\\bCHECK\\s*\\([^;]*\\bIN\\s*\\(`, 'i').test(sql),
+        false,
+        `${f} adds an enum CHECK constraint on large table "${tbl}"; validate enums in TypeScript`,
+      );
+    }
+  }
+});
+
+test('published_photos O(1) counter trigger stays accurate across inserts, transitions and deletes', () => {
+  const { db } = buildAnalyzedDb();
+  const count = () => Number((db.prepare(`SELECT value FROM import_state WHERE key = 'published_photos'`).get() as { value: string }).value);
+  const actual = () => Number((db.prepare(`SELECT COUNT(*) AS n FROM photos WHERE status = 'published'`).get() as { n: number }).n);
+  assert.equal(count(), actual());
+
+  db.prepare(`INSERT INTO photos (id, station_id, status, created_at) VALUES ('cnt-1', 'EDP-LSB-00001', 'pending', '2026-12-10T00:00:00Z')`).run();
+  assert.equal(count(), actual());
+  db.prepare(`UPDATE photos SET status = 'published' WHERE id = 'cnt-1'`).run();
+  assert.equal(count(), actual());
+  db.prepare(`UPDATE photos SET status = 'hidden' WHERE id = 'cnt-1'`).run();
+  assert.equal(count(), actual());
+  db.prepare(`UPDATE photos SET status = 'published' WHERE id = 'cnt-1'`).run();
+  assert.equal(count(), actual());
+  db.prepare(`DELETE FROM photos WHERE id = 'cnt-1'`).run();
+  assert.equal(count(), actual());
+});
+
+test('station, location and credit HTML pages reuse Cache API memo (zero D1 queries on repeat hits)', async (t) => {
+  const store = new Map<string, Response>();
+  (globalThis as { caches?: unknown }).caches = {
+    default: {
+      async match(req: Request) { return store.get(req.url)?.clone(); },
+      async put(req: Request, res: Response) { store.set(req.url, res); },
+    },
+  };
+  t.after(() => { delete (globalThis as { caches?: unknown }).caches; });
+
+  const { db } = buildAnalyzedDb();
+  const traced = tracedDb(db);
+
+  // Station page: first hit reads D1, second hit (and JSON API) reuses memo.
+  traced.ran.length = 0;
+  assert.equal((await worker.fetch(new Request(`${SITE}/postos/EDP-LSB-00001`), { DB: traced } as never, {} as never)).status, 200);
+  const afterStation = traced.ran.length;
+  assert.ok(afterStation > 0);
+  assert.equal((await worker.fetch(new Request(`${SITE}/postos/EDP-LSB-00001`), { DB: traced } as never, {} as never)).status, 200);
+  assert.equal((await worker.fetch(new Request(`${SITE}/api/v1/stations/EDP-LSB-00001`), { DB: traced } as never, {} as never)).status, 200);
+  assert.equal(traced.ran.length, afterStation, 'repeat station HTML and JSON hits should reuse memo');
+
+  // Location page: second hit reuses memo.
+  traced.ran.length = 0;
+  assert.equal((await worker.fetch(new Request(`${SITE}/locais/HUB-w0`), { DB: traced } as never, {} as never)).status, 200);
+  const afterLocation = traced.ran.length;
+  assert.ok(afterLocation > 0);
+  assert.equal((await worker.fetch(new Request(`${SITE}/locais/HUB-w0`), { DB: traced } as never, {} as never)).status, 200);
+  assert.equal(traced.ran.length, afterLocation, 'repeat location HTML hit should reuse memo');
+
+  // Credit page: second hit reuses memo.
+  traced.ran.length = 0;
+  assert.equal((await worker.fetch(new Request(`${SITE}/p/00000000-0000-4000-8000-000000000001`), { DB: traced } as never, {} as never)).status, 200);
+  const afterCredit = traced.ran.length;
+  assert.ok(afterCredit > 0);
+  assert.equal((await worker.fetch(new Request(`${SITE}/p/00000000-0000-4000-8000-000000000001`), { DB: traced } as never, {} as never)).status, 200);
+  assert.equal(traced.ran.length, afterCredit, 'repeat credit HTML hit should reuse memo');
 });

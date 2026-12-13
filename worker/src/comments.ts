@@ -86,12 +86,19 @@ export async function stationComments(env: { DB: unknown }, stationId: string, l
 
 export const commentsMemoKey = (stationId: string, limit: number) => `comments/${stationId}/${limit}`;
 
+// Station comments cached per data centre, shared by the HTML page and API.
+export function cachedStationComments(
+  origin: string, env: { DB: unknown }, stationId: string, limit: number,
+): Promise<{ count: number; results: PublicComment[] }> {
+  return memo(origin, commentsMemoKey(stationId, limit), API_TTL, () => stationComments(env, stationId, limit));
+}
+
 // GET /api/v1/stations/{id}/comments?limit=N: the station's published
 // comments, newest first. The caller follows aliases first (src/index.ts).
 export async function commentsBody(origin: string, env: { DB: unknown }, stationId: string, limitRaw: string | null) {
   const n = Number(limitRaw ?? 20);
   const limit = Number.isInteger(n) && n >= 1 && n <= API_COMMENTS_MAX ? n : 20;
-  const got = await memo(origin, commentsMemoKey(stationId, limit), API_TTL, () => stationComments(env, stationId, limit));
+  const got = await cachedStationComments(origin, env, stationId, limit);
   return {
     station: stationId,
     count: got.count,
@@ -100,11 +107,11 @@ export async function commentsBody(origin: string, env: { DB: unknown }, station
   };
 }
 
-// The API memo in this data centre, for the limits the postos site and the
-// default use; other data centres see the change within API_TTL.
+// The memo in this data centre, for the limits the postos site, the default
+// API and the station HTML page use; other data centres see the change within API_TTL.
 async function purge(origin: string, stationId: string) {
   if (typeof caches === 'undefined') return;
-  await Promise.all([3, 20].map((l) => caches.default.delete(memoUrl(origin, commentsMemoKey(stationId, l))).catch(() => false)));
+  await Promise.all([3, 20, STATION_COMMENTS].map((l) => caches.default.delete(memoUrl(origin, commentsMemoKey(stationId, l))).catch(() => false)));
 }
 
 // --- texts ---

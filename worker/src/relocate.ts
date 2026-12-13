@@ -30,10 +30,18 @@ import type { TakedownEnv } from './takedown.ts';
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 interface Stmt {
   bind(...values: unknown[]): Stmt;
+  first<T>(): Promise<T | null>;
   all<T>(): Promise<{ results: T[] }>;
   run(): Promise<{ meta: { changes: number } }>;
 }
 const db = (env: GalleryEnv) => env.DB as unknown as { prepare(sql: string): Stmt };
+
+// Bumped inside the same transaction as any move, merge or location alias that
+// may leave a published photo in the wrong Panoramax gallery. The 6-hour cron
+// reads this 1-row key first and skips the photos scan when it is '0'.
+export const RELOCATE_PENDING_SQL =
+  `INSERT INTO import_state (key, value) VALUES ('relocate_pending', '1')
+     ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`;
 
 // About 5 external requests each: the old picture (its sequence, the delete),
 // the file and its completion, and the new gallery when it has none yet.
@@ -72,8 +80,17 @@ export async function misplacedPhotos(env: GalleryEnv, limit: number, reported: 
 // Returns how many photos are now in their gallery.
 export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fetch = fetch, now = new Date()): Promise<number> {
   if (!env.PANORAMAX_TOKEN || !env.STAGING) return 0;
+  // 1-row check: skip the full published-photos scan when no move/merge/alias
+  // happened since the last clean run.
+  const pending = await db(env).prepare(`SELECT value FROM import_state WHERE key = 'relocate_pending'`).first<{ value: string }>();
+  if (!pending || pending.value === '0') return 0;
   // Panoramax is asked for its reports only when there is work.
-  if (!(await misplacedPhotos(env, 1)).length) return 0;
+  if (!(await misplacedPhotos(env, 1)).length) {
+    // Compare-and-set: only clear if nothing bumped the counter meanwhile.
+    await db(env).prepare(`UPDATE import_state SET value = '0' WHERE key = 'relocate_pending' AND value = ?`)
+      .bind(pending.value).run();
+    return 0;
+  }
   const reports = await openReports(env, fetcher);
   // A full page may leave out the oldest reports: nothing moves until it is
   // shorter.

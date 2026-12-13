@@ -37,7 +37,9 @@ import { canModerate, STAGING_PREFIX } from './moderation.ts';
 import { lostSectionFor } from './mains.ts';
 import { allowed, clientIp, type RateLimiter } from './ratelimit.ts';
 import { HOME_RECENT_MEMO, MAIN_PHOTOS_MEMO, memoUrl } from './memo.ts';
-import { SITEMAP, placeUrls, placesOfPhoto } from './placecache.ts';
+import { PHOTOS_EXPORT, SITEMAP, placeUrls, placesOfPhoto } from './placecache.ts';
+import { invalidateExports } from './exports.ts';
+import type { SitesEnv } from './sites.ts';
 import { compactCode, STATION_ID } from './types.ts';
 import { warn } from './tasks.ts';
 
@@ -371,10 +373,15 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
   }
   // A main photo is also in the Worker's copy of /api/v1/main-photos (src/memo.ts).
   if (results.length) purge.push(memoUrl(SITE, MAIN_PHOTOS_MEMO));
-  // And the JSON of the places that show it (src/placecache.ts), plus the home
-  // page's recent list and sitemap when this call hid it: a retry does not
-  // rebuild the sitemap again.
+  // Delete the precomputed R2 export snapshots so a hidden/removed photo
+  // disappears immediately from /api/v1/photos.json (and /sitemap.xml when
+  // this call hid it) across every data centre.
+  await invalidateExports(env as unknown as SitesEnv, hid);
+  // And the cached memos of the places that show it (src/placecache.ts),
+  // the gallery export, the home page's recent list and sitemap when this
+  // call hid it: a retry does not rebuild the sitemap again.
   purge.push(
+    PHOTOS_EXPORT,
     ...placeUrls(await placesOfPhoto(env, photoId).catch(() => ({}))),
     memoUrl(SITE, HOME_RECENT_MEMO),
     ...(hid ? [SITEMAP] : []),

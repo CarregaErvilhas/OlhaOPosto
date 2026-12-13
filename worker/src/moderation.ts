@@ -73,7 +73,10 @@ interface StagingObject {
   body: ReadableStream;
   httpEtag: string;
 }
-const db = (env: PhotoEnv) => env.DB as unknown as { prepare(sql: string): Stmt };
+const db = (env: PhotoEnv) => env.DB as unknown as {
+  prepare(sql: string): Stmt;
+  batch(stmts: Stmt[]): Promise<{ meta: { changes: number } }[]>;
+};
 const staging = (env: PhotoEnv) =>
   env.STAGING as unknown as { get(key: string): Promise<StagingObject | null>; delete(keys: string[]): Promise<void> };
 
@@ -877,14 +880,21 @@ export async function approvePhoto(
 export async function putBack(env: PhotoEnv, fetcher: Fetch, photo: Parameters<typeof sendToGallery>[2], oldId: string, now: Date): Promise<void> {
   try {
     const sent = await sendToGallery(env, fetcher, photo, now);
-    const res = await db(env).prepare(
-      `UPDATE photos SET panoramax_set = ?, panoramax_id = ? WHERE id = ? AND status = 'published' AND panoramax_id = ?`,
-    ).bind(sent.upload_set, sent.picture_id, photo.id, oldId).run();
+    const [res] = await db(env).batch([
+      db(env).prepare(
+        `UPDATE photos SET panoramax_set = ?, panoramax_id = ? WHERE id = ? AND status = 'published' AND panoramax_id = ?`,
+      ).bind(sent.upload_set, sent.picture_id, photo.id, oldId),
+      db(env).prepare(
+        `INSERT INTO import_state (key, value)
+          SELECT 'relocate_pending', '1' WHERE changes() = 1
+              ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`,
+      ),
+    ]);
     // Nothing changed: another putBack may have written this very picture on
     // the row (one gallery holds a file once, so two putBacks of the same
     // photo get the same picture). It goes only when the row is now in
     // another gallery, where this picture can never be its.
-    if (res.meta.changes !== 1) {
+    if ((res?.meta?.changes ?? 0) !== 1) {
       const row = await db(env).prepare('SELECT panoramax_set FROM photos WHERE id = ?').bind(photo.id)
         .first<{ panoramax_set: string | null }>();
       if (row && row.panoramax_set !== sent.upload_set) await deletePicture(env, fetcher, sent.picture_id);

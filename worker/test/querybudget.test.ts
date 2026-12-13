@@ -426,24 +426,114 @@ test('static SQL guardrails: no index-defeating cursor concatenation and clean A
   }
 });
 
-const LARGE_TABLES = ['stations', 'photos', 'evses', 'locations'];
+const LARGE_TABLES = new Set(['stations', 'photos', 'evses', 'locations']);
+
+interface SqlToken {
+  kind: 'word' | 'ident' | 'string' | 'punct';
+  value: string;
+}
+
+// Minimal SQLite lexer: skips comments (preserving token separation so
+// `DROP/**/TABLE` stays two tokens), keeps string literals opaque, and unwraps
+// quoted identifiers ("...", `...`, [...]). Avoids dynamic RegExp construction.
+function tokenizeSql(sql: string): SqlToken[] {
+  const tokens: SqlToken[] = [];
+  let i = 0;
+  const n = sql.length;
+  while (i < n) {
+    const ch = sql[i];
+    if (ch <= ' ') { i++; continue; }
+    if (ch === '-' && sql[i + 1] === '-') {
+      i += 2;
+      while (i < n && sql[i] !== '\n') i++;
+      continue;
+    }
+    if (ch === '/' && sql[i + 1] === '*') {
+      i += 2;
+      while (i < n && !(sql[i] === '*' && sql[i + 1] === '/')) i++;
+      i += 2;
+      continue;
+    }
+    if (ch === '\'') {
+      i++;
+      while (i < n) {
+        if (sql[i] === '\'' && sql[i + 1] === '\'') { i += 2; continue; }
+        if (sql[i] === '\'') { i++; break; }
+        i++;
+      }
+      tokens.push({ kind: 'string', value: '' });
+      continue;
+    }
+    if (ch === '"' || ch === '`' || ch === '[') {
+      const close = ch === '[' ? ']' : ch;
+      i++;
+      let out = '';
+      while (i < n) {
+        if (sql[i] === close && close !== ']' && sql[i + 1] === close) { out += close; i += 2; continue; }
+        if (sql[i] === close) { i++; break; }
+        out += sql[i++];
+      }
+      tokens.push({ kind: 'ident', value: out });
+      continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      const start = i++;
+      while (i < n && /[A-Za-z0-9_]/.test(sql[i])) i++;
+      tokens.push({ kind: 'word', value: sql.slice(start, i) });
+      continue;
+    }
+    tokens.push({ kind: 'punct', value: ch });
+    i++;
+  }
+  return tokens;
+}
+
+const isWord = (t: SqlToken | undefined, kw: string) => t?.kind === 'word' && t.value.toUpperCase() === kw;
+const isName = (t: SqlToken | undefined) => t?.kind === 'word' || t?.kind === 'ident';
+
+// Parses an optional `schema.` prefix and returns the table name + next index.
+function readTableName(tokens: SqlToken[], idx: number): { table: string; next: number } | null {
+  if (!isName(tokens[idx])) return null;
+  if (tokens[idx + 1]?.kind === 'punct' && tokens[idx + 1].value === '.' && isName(tokens[idx + 2])) {
+    return { table: tokens[idx + 2].value.toLowerCase(), next: idx + 3 };
+  }
+  return { table: tokens[idx].value.toLowerCase(), next: idx + 1 };
+}
 
 function findMigrationViolations(name: string, rawSql: string): string[] {
-  // Strip comments and neutralise SQL single-quoted string literals (keeping ''
-  // intact so CHECK (... IN ('', '')) still matches while stored text like
-  // 'DROP TABLE photos' does not trigger false positives).
-  const sql = rawSql
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/--[^\n]*/g, '')
-    .replace(/'(?:''|[^'])*'/g, "''");
+  const tokens = tokenizeSql(rawSql);
   const violations: string[] = [];
-  for (const tbl of LARGE_TABLES) {
-    const ident = `(?:(?<![A-Za-z0-9_])${tbl}(?![A-Za-z0-9_])|["\`\\[]${tbl}["\`\\]])`;
-    if (new RegExp(`\\bDROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?${ident}`, 'i').test(sql)) {
-      violations.push(`${name} drops large table "${tbl}"; avoid table rebuilds on D1`);
-    }
-    if (new RegExp(`\\bALTER\\s+TABLE\\s+${ident}\\s+ADD\\s+(?:COLUMN\\s+)?[^;]*\\bCHECK\\s*\\([^;]*\\bIN\\s*\\(`, 'i').test(sql)) {
-      violations.push(`${name} adds an enum CHECK constraint on large table "${tbl}"; validate enums in TypeScript`);
+  // Split into semicolon-delimited statements.
+  let start = 0;
+  for (let i = 0; i <= tokens.length; i++) {
+    if (i < tokens.length && !(tokens[i].kind === 'punct' && tokens[i].value === ';')) continue;
+    const stmt = tokens.slice(start, i);
+    start = i + 1;
+    if (!stmt.length) continue;
+
+    if (isWord(stmt[0], 'DROP') && isWord(stmt[1], 'TABLE')) {
+      let pos = 2;
+      if (isWord(stmt[pos], 'IF') && isWord(stmt[pos + 1], 'EXISTS')) pos += 2;
+      const target = readTableName(stmt, pos);
+      if (target && LARGE_TABLES.has(target.table)) {
+        violations.push(`${name} drops large table "${target.table}"; avoid table rebuilds on D1`);
+      }
+    } else if (isWord(stmt[0], 'ALTER') && isWord(stmt[1], 'TABLE')) {
+      const target = readTableName(stmt, 2);
+      if (target && LARGE_TABLES.has(target.table) && isWord(stmt[target.next], 'ADD')) {
+        // Look for CHECK (... IN (...)) anywhere in the ADD [COLUMN] clause.
+        for (let k = target.next + 1; k < stmt.length; k++) {
+          if (isWord(stmt[k], 'CHECK') && stmt[k + 1]?.kind === 'punct' && stmt[k + 1].value === '(') {
+            for (let m = k + 2; m < stmt.length; m++) {
+              if (isWord(stmt[m], 'IN') && stmt[m + 1]?.kind === 'punct' && stmt[m + 1].value === '(') {
+                violations.push(`${name} adds an enum CHECK constraint on large table "${target.table}"; validate enums in TypeScript`);
+                k = stmt.length;
+                break;
+              }
+            }
+          }
+        }
+      }
     }
   }
   return violations;
@@ -459,14 +549,17 @@ test('migration guardrails: no table rebuilds or enum CHECKs on large tables aft
     assert.deepEqual(violations, [], violations.join('\n'));
   }
 
-  // Verify detector handles unquoted/quoted identifiers, optional COLUMN keyword,
-  // and ignores commands inside SQL string literals without false positives.
+  // Verify detector handles unquoted/quoted/schema-qualified identifiers, comment-separated
+  // keywords, optional COLUMN keyword, and ignores commands inside SQL string literals.
   assert.equal(findMigrationViolations('0040.sql', 'DROP TABLE photos;').length, 1);
   assert.equal(findMigrationViolations('0040.sql', 'DROP TABLE IF EXISTS "photos";').length, 1);
   assert.equal(findMigrationViolations('0040.sql', 'DROP TABLE `stations`;').length, 1);
   assert.equal(findMigrationViolations('0040.sql', 'DROP TABLE [evses];').length, 1);
+  assert.equal(findMigrationViolations('0040.sql', 'DROP TABLE main.photos;').length, 1);
+  assert.equal(findMigrationViolations('0040.sql', 'DROP/**/TABLE photos;').length, 1);
   assert.equal(findMigrationViolations('0040.sql', 'ALTER TABLE "photos" ADD COLUMN x TEXT CHECK (x IN (\'a\', \'b\'));').length, 1);
   assert.equal(findMigrationViolations('0040.sql', 'ALTER TABLE photos ADD kind_v2 TEXT CHECK (kind_v2 IN (\'photo\', \'plate\'));').length, 1);
+  assert.equal(findMigrationViolations('0040.sql', 'ALTER TABLE main.photos ADD COLUMN kind_v2 TEXT CHECK (kind_v2 IN (\'photo\', \'plate\'));').length, 1);
   assert.equal(findMigrationViolations('0040.sql', 'ALTER TABLE [locations] ADD COLUMN x TEXT CHECK (x IN (\'a\'));').length, 1);
   assert.deepEqual(findMigrationViolations('0040.sql', 'DROP TABLE photos_copy; ALTER TABLE photos ADD COLUMN note TEXT;'), []);
   assert.deepEqual(findMigrationViolations('0040.sql', 'ALTER TABLE review_queue ADD COLUMN x TEXT CHECK (x IN (\'a\'));'), []);

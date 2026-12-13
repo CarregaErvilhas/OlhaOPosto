@@ -1,18 +1,18 @@
 // R2-backed precomputed exports (/api/v1/photos.json and /sitemap.xml):
-// verifies fingerprint-gated cron builds, generation-keyed R2 & Cache API
-// serving (1 PK lookup in import_state, 0 table scans), error isolation,
-// purge-queue fallback, and race-free invalidation on takedown.
+// verifies fingerprint-gated cron builds (including station metadata imports),
+// private STAGING bucket storage, attempt-scoped object keys + pointer CAS,
+// generation-keyed Cache API serving (1 PK lookup in import_state, 0 table
+// scans), error isolation, purge-queue fallback, and race-free takedown cleanup.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import worker from '../src/index.ts';
 import {
-  EXPORT_GEN_SQL, PHOTOS_FINGERPRINT_SQL, STALE_KEY_PREFIX, photosExportKey, sitemapKey,
+  EXPORT_GEN_SQL, PHOTOS_FINGERPRINT_SQL, STALE_KEY_PREFIX, photosExportPrefix, sitemapPrefix,
   invalidateExports, loadPhotosExportBody, loadSitemapXml, refreshExports, writePhotosExport, writeSitemap,
 } from '../src/exports.ts';
 import { changeCredit } from '../src/credit.ts';
 import { hideCopies } from '../src/takedown.ts';
-import { PICTURES } from '../src/pages.ts';
 import { FORCED_HOUR } from '../src/sites.ts';
 import { d1 } from './d1.ts';
 
@@ -57,15 +57,18 @@ function world() {
   return db;
 }
 
+const stateVal = (db: ReturnType<typeof d1>, key: string) =>
+  (db.sql.prepare(`SELECT value FROM import_state WHERE key = ?`).get(key) as { value: string } | undefined)?.value;
+
 test('PHOTOS_FINGERPRINT_SQL searches an index for every subquery (never scans a table)', () => {
   const db = world();
   const plan = db.sql.prepare(`EXPLAIN QUERY PLAN ${PHOTOS_FINGERPRINT_SQL}`).all() as { detail: string }[];
   const ops = plan.map((p) => p.detail).filter((d) => /^(SCAN|SEARCH) /.test(d) && d !== 'SCAN CONSTANT ROW');
-  assert.equal(ops.length, 9, ops.join('\n'));
+  assert.equal(ops.length, 11, ops.join('\n'));
   assert.ok(ops.every((d) => d.startsWith('SEARCH ')), ops.join('\n'));
 });
 
-test('refreshExports builds once, skips when unchanged, rebuilds photos on publish and sitemap on FORCED_HOUR', async () => {
+test('refreshExports builds once, skips when unchanged, rebuilds photos on publish/station-import and sitemap on FORCED_HOUR', async () => {
   const db = world();
   const r2 = bucket();
   const purges: string[][] = [];
@@ -73,13 +76,17 @@ test('refreshExports builds once, skips when unchanged, rebuilds photos on publi
     if (url.includes('/purge_cache')) purges.push(JSON.parse(String(init!.body)).files);
     return new Response('{}');
   };
-  const env = { DB: db, PICTURES: r2, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 't' } as never;
+  const env = { DB: db, STAGING: r2, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 't' } as never;
 
   // First run: both missing, both built (export_gen = 1, rev 0 -> 1).
   assert.deepEqual(await refreshExports(env, quiet, fetcher), { photos: true, sitemap: true });
   assert.equal(r2.puts(), 2);
-  assert.ok(r2.objects.has(photosExportKey('1', '1')));
-  assert.ok(r2.objects.has(sitemapKey('1', '1')));
+  const firstPhotosKey = stateVal(db, 'photos_r2_key')!;
+  const firstSitemapKey = stateVal(db, 'sitemap_r2_key')!;
+  assert.ok(firstPhotosKey.startsWith(photosExportPrefix('1', '1')));
+  assert.ok(firstSitemapKey.startsWith(sitemapPrefix('1', '1')));
+  assert.ok(r2.objects.has(firstPhotosKey));
+  assert.ok(r2.objects.has(firstSitemapKey));
   assert.deepEqual(purges, [[`${SITE}/api/v1/photos.json`, `${SITE}/sitemap.xml`]]);
 
   // Quiet hour with no changes: neither rebuilt.
@@ -88,32 +95,45 @@ test('refreshExports builds once, skips when unchanged, rebuilds photos on publi
   assert.equal(r2.puts(), 2);
   assert.deepEqual(purges, []);
 
-  // A new published photo flips the O(1) counter + approved_at -> rebuilds photos.json only (rev 1 -> 2, old key deleted).
+  // A new published photo flips the O(1) counter + approved_at -> rebuilds photos.json only (old key deleted).
   db.sql.exec(`
     INSERT INTO photos (id, station_id, uploader_id, panoramax_set, panoramax_id, credit, status, approved_by, approved_at, created_at)
     VALUES ('p2', 'EDP-LSB-00001', 'u1', 's1', 'pano-2', 'Ana', 'published', 'u1', '2026-12-03T00:00:00Z', '2026-12-03T00:00:00Z');
   `);
   assert.deepEqual(await refreshExports(env, quiet, fetcher), { photos: true, sitemap: false });
-  assert.equal(r2.objects.has(photosExportKey('1', '1')), false, 'superseded photos snapshot should be cleaned up');
-  assert.equal((JSON.parse(r2.objects.get(photosExportKey('1', '2'))!.body) as { count: number }).count, 2);
-  assert.deepEqual(purges, [[`${SITE}/api/v1/photos.json`, `${PICTURES}/${photosExportKey('1', '1')}`]]);
+  assert.equal(r2.objects.has(firstPhotosKey), false, 'superseded photos snapshot should be cleaned up');
+  const secondPhotosKey = stateVal(db, 'photos_r2_key')!;
+  assert.ok(secondPhotosKey.startsWith(photosExportPrefix('1', '2')));
+  assert.equal((JSON.parse(r2.objects.get(secondPhotosKey)!.body) as { count: number }).count, 2);
+  assert.deepEqual(purges, [[`${SITE}/api/v1/photos.json`]]);
 
-  // FORCED_HOUR rebuilds both and purges both retired pictures.* snapshot URLs.
+  // Station-only metadata import updates stations_applied (even without photo changes) -> rebuilds photos.json.
+  purges.length = 0;
+  db.sql.exec(`
+    UPDATE stations SET name = 'Lisboa Centro' WHERE id = 'EDP-LSB-00001';
+    INSERT INTO import_state (key, value) VALUES ('stations_applied', '2026-12-13T12:00:00Z')
+      ON CONFLICT (key) DO UPDATE SET value = excluded.value;
+  `);
+  assert.deepEqual(await refreshExports(env, quiet, fetcher), { photos: true, sitemap: false });
+  const thirdPhotosKey = stateVal(db, 'photos_r2_key')!;
+  assert.ok(thirdPhotosKey.startsWith(photosExportPrefix('1', '3')));
+  assert.equal(r2.objects.has(secondPhotosKey), false);
+  assert.deepEqual(purges, [[`${SITE}/api/v1/photos.json`]]);
+
+  // FORCED_HOUR rebuilds both.
   purges.length = 0;
   assert.deepEqual(await refreshExports(env, forced, fetcher), { photos: true, sitemap: true });
-  assert.ok(r2.objects.has(photosExportKey('1', '3')));
-  assert.ok(r2.objects.has(sitemapKey('1', '2')));
-  assert.deepEqual(purges, [[
-    `${SITE}/api/v1/photos.json`,
-    `${SITE}/sitemap.xml`,
-    `${PICTURES}/${photosExportKey('1', '2')}`,
-    `${PICTURES}/${sitemapKey('1', '1')}`,
-  ]]);
+  assert.ok(stateVal(db, 'photos_r2_key')!.startsWith(photosExportPrefix('1', '4')));
+  assert.ok(stateVal(db, 'sitemap_r2_key')!.startsWith(sitemapPrefix('1', '2')));
+  assert.deepEqual(purges, [[`${SITE}/api/v1/photos.json`, `${SITE}/sitemap.xml`]]);
 });
 
 test('refreshExports isolates photos/sitemap errors and queues failed edge purges in purge_queue', async () => {
   const db = world();
   const r2 = bucket();
+  await refreshExports({ DB: db, STAGING: r2 } as never, quiet);
+  // Make photos.head fail while sitemap is dirty so sitemap still refreshes.
+  db.sql.exec(`UPDATE import_state SET value = '1' WHERE key = 'sitemap_dirty'`);
   let failPhotosHead = true;
   const flakyR2 = {
     ...r2,
@@ -123,38 +143,40 @@ test('refreshExports isolates photos/sitemap errors and queues failed edge purge
     },
   };
   const failingPurge = async () => new Response('err', { status: 500 });
-  const env = { DB: db, PICTURES: flakyR2, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 't' } as never;
+  const env = { DB: db, STAGING: flakyR2, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 't' } as never;
 
-  // Photos throws, sitemap still succeeds and queues /sitemap.xml when purge fails.
   assert.deepEqual(await refreshExports(env, quiet, failingPurge), { photos: false, sitemap: true });
-  assert.ok(r2.objects.has(sitemapKey('1', '1')));
   const queued = (db.sql.prepare(`SELECT url FROM purge_queue ORDER BY url`).all() as { url: string }[]).map((r) => r.url);
   assert.deepEqual(queued, [`${SITE}/sitemap.xml`]);
 
-  // Once photos recovers, it builds and queues /api/v1/photos.json without rebuilding sitemap.
+  // Once photos recovers and a new photo exists, it builds and queues /api/v1/photos.json without rebuilding sitemap.
   failPhotosHead = false;
+  db.sql.exec(`
+    INSERT INTO photos (id, station_id, uploader_id, panoramax_set, panoramax_id, credit, status, approved_by, approved_at, created_at)
+    VALUES ('p2', 'EDP-LSB-00001', 'u1', 's1', 'pano-2', 'Ana', 'published', 'u1', '2026-12-03T00:00:00Z', '2026-12-03T00:00:00Z');
+  `);
   assert.deepEqual(await refreshExports(env, quiet, failingPurge), { photos: true, sitemap: false });
   const queued2 = (db.sql.prepare(`SELECT url FROM purge_queue ORDER BY url`).all() as { url: string }[]).map((r) => r.url);
   assert.deepEqual(queued2, [`${SITE}/api/v1/photos.json`, `${SITE}/sitemap.xml`]);
 });
 
-test('/api/v1/photos.json and /sitemap.xml serve from R2 without scanning tables, and fall back if R2 body read fails', async () => {
+test('/api/v1/photos.json and /sitemap.xml serve from STAGING R2 without scanning tables, and fall back if R2 body read fails', async () => {
   const db = world();
   const r2 = bucket();
-  await refreshExports({ DB: db, PICTURES: r2 } as never, quiet);
+  await refreshExports({ DB: db, STAGING: r2 } as never, quiet);
 
-  // Only import_state PK lookup is allowed when R2 holds the active snapshots.
+  // Only import_state PK lookup is allowed when STAGING R2 holds the active snapshots.
   const onlyImportStateDb = {
     prepare(sql: string) {
       if (!sql.includes('import_state')) throw new Error(`unexpected D1 query: ${sql}`);
       return db.prepare(sql);
     },
   };
-  const pRes = await worker.fetch(new Request(`${SITE}/api/v1/photos.json`), { DB: onlyImportStateDb, PICTURES: r2 } as never, { waitUntil() {} } as never);
+  const pRes = await worker.fetch(new Request(`${SITE}/api/v1/photos.json`), { DB: onlyImportStateDb, STAGING: r2 } as never, { waitUntil() {} } as never);
   assert.equal(pRes.status, 200);
   assert.equal((await pRes.json() as { count: number }).count, 1);
 
-  const sRes = await worker.fetch(new Request(`${SITE}/sitemap.xml`), { DB: onlyImportStateDb, PICTURES: r2 } as never, { waitUntil() {} } as never);
+  const sRes = await worker.fetch(new Request(`${SITE}/sitemap.xml`), { DB: onlyImportStateDb, STAGING: r2 } as never, { waitUntil() {} } as never);
   assert.equal(sRes.status, 200);
   assert.match(await sRes.text(), /\/p\/p1</);
 
@@ -163,22 +185,22 @@ test('/api/v1/photos.json and /sitemap.xml serve from R2 without scanning tables
     ...r2,
     async get() { return { text: async () => { throw new Error('stream read failed'); } }; },
   };
-  const pFallback = await worker.fetch(new Request(`${SITE}/api/v1/photos.json`), { DB: db, PICTURES: brokenBodyR2 } as never, { waitUntil() {} } as never);
+  const pFallback = await worker.fetch(new Request(`${SITE}/api/v1/photos.json`), { DB: db, STAGING: brokenBodyR2 } as never, { waitUntil() {} } as never);
   assert.equal(pFallback.status, 200);
   assert.equal((await pFallback.json() as { count: number }).count, 1);
 
-  const sFallback = await worker.fetch(new Request(`${SITE}/sitemap.xml`), { DB: db, PICTURES: brokenBodyR2 } as never, { waitUntil() {} } as never);
+  const sFallback = await worker.fetch(new Request(`${SITE}/sitemap.xml`), { DB: db, STAGING: brokenBodyR2 } as never, { waitUntil() {} } as never);
   assert.equal(sFallback.status, 200);
   assert.match(await sFallback.text(), /\/p\/p1</);
 
-  // Takedown bumps export_gen and deletes recorded R2 snapshots; next request rebuilds cleanly from D1.
+  // Takedown bumps export_gen and deletes recorded STAGING R2 snapshots; next request rebuilds cleanly from D1.
   db.sql.exec(`UPDATE photos SET status = 'hidden' WHERE id = 'p1'; ${EXPORT_GEN_SQL};`);
-  await invalidateExports({ DB: db, PICTURES: r2 } as never, true);
+  await invalidateExports({ DB: db, STAGING: r2 } as never, true, stateVal(db, 'export_gen'));
   assert.equal(r2.objects.size, 0);
 
-  const pAfter = await worker.fetch(new Request(`${SITE}/api/v1/photos.json`), { DB: db, PICTURES: r2 } as never, { waitUntil(p: Promise<unknown>) { void p; } } as never);
+  const pAfter = await worker.fetch(new Request(`${SITE}/api/v1/photos.json`), { DB: db, STAGING: r2 } as never, { waitUntil(p: Promise<unknown>) { void p; } } as never);
   assert.equal((await pAfter.json() as { count: number }).count, 0);
-  const sAfter = await worker.fetch(new Request(`${SITE}/sitemap.xml`), { DB: db, PICTURES: r2 } as never, { waitUntil(p: Promise<unknown>) { void p; } } as never);
+  const sAfter = await worker.fetch(new Request(`${SITE}/sitemap.xml`), { DB: db, STAGING: r2 } as never, { waitUntil(p: Promise<unknown>) { void p; } } as never);
   assert.doesNotMatch(await sAfter.text(), /\/p\/p1</);
 });
 
@@ -197,34 +219,28 @@ test('generation-keyed Cache API prevents an in-flight response from refilling a
   const deferredPuts: Promise<unknown>[] = [];
   const ctx = { waitUntil(p: Promise<unknown>) { deferredPuts.push(p); } } as never;
 
-  // Request 1 starts before takedown (export_gen = 0) and queues its Cache API put.
-  const r1 = await worker.fetch(new Request(`${SITE}/api/v1/photos.json`), { DB: db, PICTURES: r2 } as never, ctx);
+  const r1 = await worker.fetch(new Request(`${SITE}/api/v1/photos.json`), { DB: db, STAGING: r2 } as never, ctx);
   assert.equal((await r1.json() as { count: number }).count, 1);
 
-  // Takedown bumps export_gen to 1 BEFORE Request 1's deferred cache put settles.
   db.sql.exec(`UPDATE photos SET status = 'hidden' WHERE id = 'p1'; ${EXPORT_GEN_SQL};`);
   await Promise.all(deferredPuts);
 
-  // Request 2 reads export_gen = 1, misses Request 1's stale cache entry (keyed by gen 0),
-  // and immediately returns 0 photos.
-  const r2Res = await worker.fetch(new Request(`${SITE}/api/v1/photos.json`), { DB: db, PICTURES: r2 } as never, { waitUntil() {} } as never);
+  const r2Res = await worker.fetch(new Request(`${SITE}/api/v1/photos.json`), { DB: db, STAGING: r2 } as never, { waitUntil() {} } as never);
   assert.equal((await r2Res.json() as { count: number }).count, 0);
 });
 
-test('export_gen prevents stale snapshot builds from ever exposing hidden records and triggers refresh after relocation/alias', async () => {
+test('export_gen prevents stale snapshot builds from exposing hidden records and triggers refresh after relocation/alias', async () => {
   const db = world();
   const r2 = bucket();
-  await refreshExports({ DB: db, PICTURES: r2 } as never, quiet);
+  await refreshExports({ DB: db, STAGING: r2 } as never, quiet);
 
-  // Bumping export_gen (as relocatePhotos and confirmRedrawn do) advances the active
-  // snapshot keys so both photos.json and sitemap.xml refresh on the next cron run.
+  // Bumping export_gen advances the active snapshot keys so both exports refresh.
   db.sql.exec(EXPORT_GEN_SQL);
-  assert.deepEqual(await refreshExports({ DB: db, PICTURES: r2 } as never, quiet), { photos: true, sitemap: true });
+  assert.deepEqual(await refreshExports({ DB: db, STAGING: r2 } as never, quiet), { photos: true, sitemap: true });
 
-  // Simulate a takedown bumping export_gen while r2.put is in flight:
-  // safePutSnapshot writes to the old generation key (never readable under the new gen)
-  // and deletes the orphaned object immediately when CAS fails.
+  // Simulate a takedown bumping export_gen while r2.put is in flight.
   r2.objects.clear();
+  db.sql.exec(`DELETE FROM import_state WHERE key IN ('photos_r2_key', 'sitemap_r2_key')`);
   let bumpedDuringPut = false;
   const racingR2 = {
     ...r2,
@@ -236,28 +252,67 @@ test('export_gen prevents stale snapshot builds from ever exposing hidden record
       }
     },
   };
-  await loadPhotosExportBody({ DB: db, PICTURES: racingR2 } as never);
+  await loadPhotosExportBody({ DB: db, STAGING: racingR2 } as never);
   assert.equal(r2.objects.size, 0, 'stale photos.json must not remain in R2');
 
   bumpedDuringPut = false;
-  await loadSitemapXml({ DB: db, PICTURES: racingR2 } as never);
+  await loadSitemapXml({ DB: db, STAGING: racingR2 } as never);
   assert.equal(r2.objects.size, 0, 'stale sitemap.xml must not remain in R2');
 
-  // Same protection on cron writers.
   bumpedDuringPut = false;
-  assert.equal(await writePhotosExport({ DB: db, PICTURES: racingR2 } as never), false);
+  assert.equal(await writePhotosExport({ DB: db, STAGING: racingR2 } as never), false);
   assert.equal(r2.objects.size, 0);
 
   bumpedDuringPut = false;
-  assert.equal(await writeSitemap({ DB: db, PICTURES: racingR2 } as never), false);
+  assert.equal(await writeSitemap({ DB: db, STAGING: racingR2 } as never), false);
   assert.equal(r2.objects.size, 0);
+});
+
+test('attempt-specific keys and pointer CAS: failed concurrent upload never deletes a committed snapshot', async () => {
+  const db = world();
+  const r2 = bucket();
+
+  // Attempt 1 commits cleanly.
+  await loadPhotosExportBody({ DB: db, STAGING: r2 } as never);
+  const committedKey = stateVal(db, 'photos_r2_key')!;
+  assert.ok(r2.objects.has(committedKey));
+
+  // Attempt 2 misses (e.g. raced before commit), uploads its own attempt key, and its DB.batch rejects.
+  const failingBatchDb = {
+    prepare: db.prepare,
+    async batch() { throw new Error('D1 batch failed'); },
+  };
+  await loadPhotosExportBody(
+    { DB: failingBatchDb, STAGING: r2 } as never,
+    undefined,
+    { gen: '1', rev: '0', token: '1-0', r2Key: null },
+  );
+  // Attempt 2 cleaned up ONLY its own attempt key; Attempt 1's committed object is still intact.
+  assert.equal(r2.objects.has(committedKey), true);
+  assert.equal(r2.objects.size, 1);
+});
+
+test('invalidateExports with maxGen preserves a clean snapshot already built in the new generation', async () => {
+  const db = world();
+  const r2 = bucket();
+  await refreshExports({ DB: db, STAGING: r2 } as never, quiet);
+
+  // Takedown bumps export_gen to 2; before invalidateExports runs, a request builds a clean gen-2 snapshot.
+  db.sql.exec(`UPDATE photos SET status = 'hidden' WHERE id = 'p1'; ${EXPORT_GEN_SQL};`);
+  await loadPhotosExportBody({ DB: db, STAGING: r2 } as never);
+  const cleanGen2Key = stateVal(db, 'photos_r2_key')!;
+  assert.ok(cleanGen2Key.startsWith(photosExportPrefix('2', '1')));
+
+  await invalidateExports({ DB: db, STAGING: r2 } as never, true, '2');
+  assert.equal(r2.objects.has(cleanGen2Key), true, 'clean gen-2 snapshot must not be deleted by gen-2 takedown');
+  assert.equal(stateVal(db, 'photos_r2_key'), cleanGen2Key);
 });
 
 test('failed sitemap R2 delete is recorded and retried by hideCopies; failed sitemap edge purge is queued', async () => {
   const db = world();
   const r2 = bucket();
-  await refreshExports({ DB: db, PICTURES: r2 } as never, quiet);
-  const activeSitemap = sitemapKey('1', '1');
+  await refreshExports({ DB: db, STAGING: r2 } as never, quiet);
+  const activeSitemap = stateVal(db, 'sitemap_r2_key')!;
   assert.equal(r2.objects.has(activeSitemap), true);
 
   let failDelete = true;
@@ -277,16 +332,16 @@ test('failed sitemap R2 delete is recorded and retried by hideCopies; failed sit
     }
     return new Response('{}');
   };
-  const env = { DB: db, PICTURES: flakyR2, PANORAMAX_TOKEN: 't', CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 'c' } as never;
+  const env = { DB: db, STAGING: flakyR2, PANORAMAX_TOKEN: 't', CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 'c' } as never;
 
   // First attempt: hides photo, R2 delete fails -> recorded in `failed`, sitemap_dirty stays '1'.
   const f1 = await hideCopies(env, 'p1', fetcher);
   assert.ok(f1.includes('pictures'));
   assert.equal(r2.objects.has(activeSitemap), true);
-  assert.equal((db.sql.prepare(`SELECT value FROM import_state WHERE key = 'sitemap_dirty'`).get() as { value: string }).value, '1');
+  assert.equal(stateVal(db, 'sitemap_dirty'), '1');
 
   // Retry (now hid === false): R2 delete succeeds, edge purge fails -> sitemap_dirty clears
-  // AND /sitemap.xml + deleted pictures.* snapshot object URLs are queued in purge_queue.
+  // AND /sitemap.xml is queued in purge_queue for drainPurgeQueue.
   failDelete = false;
   failPurge = true;
   purges.length = 0;
@@ -294,25 +349,18 @@ test('failed sitemap R2 delete is recorded and retried by hideCopies; failed sit
   assert.deepEqual(f2, ['purge']);
   assert.equal(r2.objects.has(activeSitemap), false);
   assert.ok(purges[0].includes(`${SITE}/sitemap.xml`));
-  assert.ok(purges[0].includes(`${PICTURES}/${activeSitemap}`));
-  assert.ok(purges[0].includes(`${PICTURES}/${photosExportKey('1', '1')}`));
-  assert.equal((db.sql.prepare(`SELECT value FROM import_state WHERE key = 'sitemap_dirty'`).get() as { value: string }).value, '0');
+  assert.equal(stateVal(db, 'sitemap_dirty'), '0');
   const queued = (db.sql.prepare(`SELECT url FROM purge_queue ORDER BY url`).all() as { url: string }[]).map((r) => r.url);
-  assert.deepEqual(queued, [
-    `${SITE}/sitemap.xml`,
-    `${PICTURES}/${photosExportKey('1', '1')}`,
-    `${PICTURES}/${activeSitemap}`,
-  ]);
+  assert.deepEqual(queued, [`${SITE}/sitemap.xml`]);
 });
 
-test('failed superseded snapshot deletions stay queued in export_stale_keys until R2 recovers', async () => {
+test('failed superseded snapshot deletions stay queued in export_stale:<key> until R2 recovers', async () => {
   const db = world();
   const r2 = bucket();
-  await refreshExports({ DB: db, PICTURES: r2 } as never, quiet);
-  const oldSitemap = sitemapKey('1', '1');
+  await refreshExports({ DB: db, STAGING: r2 } as never, quiet);
+  const oldSitemap = stateVal(db, 'sitemap_r2_key')!;
   assert.equal(r2.objects.has(oldSitemap), true);
 
-  // Takedown bumps export_gen, but R2 delete fails.
   let failDelete = true;
   const flakyR2 = {
     ...r2,
@@ -321,55 +369,34 @@ test('failed superseded snapshot deletions stay queued in export_stale_keys unti
       await r2.delete(keys);
     },
   };
-  const env = { DB: db, PICTURES: flakyR2, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 't' } as never;
-  const purges: string[][] = [];
-  const fetcher = async (url: string, init?: RequestInit) => {
-    if (url.includes('/purge_cache')) purges.push(JSON.parse(String(init!.body)).files);
-    return new Response('{}');
-  };
+  const env = { DB: db, STAGING: flakyR2, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 't' } as never;
+  const fetcher = async () => new Response('{}');
 
   db.sql.exec(`UPDATE photos SET status = 'hidden' WHERE id = 'p1'; ${EXPORT_GEN_SQL};`);
-  // Clean rebuild succeeds while R2 delete is still failing -> old key is recorded as its own atomic row.
+  // Clean rebuild succeeds while R2 delete is still failing -> old key is recorded atomically in the commit batch.
   assert.deepEqual(await refreshExports(env, quiet, fetcher), { photos: true, sitemap: true });
   assert.equal(r2.objects.has(oldSitemap), true, 'old object still exists until R2 delete recovers');
-  const stale = db.sql.prepare(`SELECT key FROM import_state WHERE key = ?`).get(STALE_KEY_PREFIX + oldSitemap);
-  assert.ok(stale, 'expected atomic export_stale:<key> row');
+  assert.ok(db.sql.prepare(`SELECT key FROM import_state WHERE key = ?`).get(STALE_KEY_PREFIX + oldSitemap));
 
-  // Once R2 recovers, the next hourly refresh deletes the queued stale keys and purges their pictures.* URLs.
+  // Once R2 recovers, the next hourly refresh deletes the queued stale keys.
   failDelete = false;
-  purges.length = 0;
   await refreshExports(env, quiet, fetcher);
   assert.equal(r2.objects.has(oldSitemap), false);
   assert.equal(db.sql.prepare(`SELECT key FROM import_state WHERE key = ?`).get(STALE_KEY_PREFIX + oldSitemap), undefined);
-  assert.ok(purges.flat().includes(`${PICTURES}/${oldSitemap}`));
-});
-
-test('failed D1 pointer commit cleans up uploaded R2 snapshot object', async () => {
-  const db = world();
-  const r2 = bucket();
-  const failingBatchDb = {
-    prepare: db.prepare,
-    async batch() { throw new Error('D1 batch failed'); },
-  };
-  await loadPhotosExportBody({ DB: failingBatchDb, PICTURES: r2 } as never);
-  assert.equal(r2.puts(), 1);
-  assert.equal(r2.objects.size, 0, 'orphaned upload must be deleted when DB.batch rejects');
 });
 
 test('credit edit bumps export_gen atomically so photos.json rebuilds even after author_tag_old clears', async () => {
   const db = world();
   const r2 = bucket();
-  await refreshExports({ DB: db, PICTURES: r2 } as never, quiet);
+  await refreshExports({ DB: db, STAGING: r2 } as never, quiet);
 
   const res = await changeCredit(db as never, 'u1', 'Novo Nome', new Date('2026-12-13T10:00:00Z'));
   assert.deepEqual(res, { credit: 'Novo Nome' });
-  // Simulate Panoramax author-tag sync finishing before the next hourly cron run.
   db.sql.exec(`UPDATE photos SET author_tag_old = NULL WHERE id = 'p1'`);
 
-  // Because setCredit bumped export_gen atomically, refreshExports still rebuilds photos.json.
-  const ran = await refreshExports({ DB: db, PICTURES: r2 } as never, quiet);
+  const ran = await refreshExports({ DB: db, STAGING: r2 } as never, quiet);
   assert.equal(ran.photos, true);
-  const latestKey = (db.sql.prepare(`SELECT value FROM import_state WHERE key = 'photos_r2_key'`).get() as { value: string }).value;
+  const latestKey = stateVal(db, 'photos_r2_key')!;
   const body = JSON.parse(r2.objects.get(latestKey)!.body) as { photos: { credit: string }[] };
   assert.equal(body.photos[0].credit, 'Novo Nome');
 });

@@ -38,9 +38,8 @@ import { lostSectionFor } from './mains.ts';
 import { allowed, clientIp, type RateLimiter } from './ratelimit.ts';
 import { HOME_RECENT_MEMO, MAIN_PHOTOS_MEMO, memoUrl } from './memo.ts';
 import { PHOTOS_EXPORT, SITEMAP, placeUrls, placesOfPhoto } from './placecache.ts';
-import { EXPORT_GEN_SQL, clearSitemapDirty, invalidateExports, isSitemapDirty, readExportGen } from './exports.ts';
+import { EXPORT_GEN_SQL, clearSitemapDirty, invalidateExports, isSitemapDirty, readExportGen, type ExportsEnv } from './exports.ts';
 import { RELOCATE_PENDING_SQL } from './relocate.ts';
-import type { SitesEnv } from './sites.ts';
 import { compactCode, STATION_ID } from './types.ts';
 import { warn } from './tasks.ts';
 
@@ -390,38 +389,31 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
   }
   // A main photo is also in the Worker's copy of /api/v1/main-photos (src/memo.ts).
   if (results.length) purge.push(memoUrl(SITE, MAIN_PHOTOS_MEMO));
-  // Delete the precomputed R2 export snapshots so a hidden/removed photo
-  // disappears immediately from /api/v1/photos.json (and /sitemap.xml when
-  // hidden or still dirty from an earlier failed delete). Failures propagate
-  // into `failed` so reconcile() retries both the delete and the purge.
-  let deletedExports: string[] = [];
+  // Delete precomputed R2 export snapshots older than `gen` (stored in the
+  // private STAGING bucket) so a hidden/removed photo disappears immediately
+  // without deleting a clean snapshot already built in generation >= gen.
+  // Failures propagate into `failed` so reconcile() retries both delete and purge.
   try {
-    deletedExports = await invalidateExports(env as unknown as SitesEnv, needSitemap);
+    await invalidateExports(env as unknown as ExportsEnv, needSitemap, gen);
     if (needSitemap) await clearSitemapDirty(env.DB as unknown as D1Database, gen);
   } catch {
     failed.push('pictures');
   }
-  // Also purge the deleted R2 snapshot objects on pictures.* so their 30-day
-  // Cache Rule copies do not retain metadata of the hidden photo.
-  const exportObjectUrls = deletedExports.map((k) => `${PICTURES}/${k}`);
   // And the cached memos of the places that show it (src/placecache.ts),
   // the gallery export, the home page's recent list and sitemap when this
   // call hid it (or a previous sitemap invalidation failed).
   purge.push(
     PHOTOS_EXPORT,
-    ...exportObjectUrls,
     ...placeUrls(await placesOfPhoto(env, photoId).catch(() => ({}))),
     memoUrl(SITE, HOME_RECENT_MEMO),
     ...(needSitemap ? [SITEMAP] : []),
   );
   if (!(await purgeUrls(env, purge, fetcher))) {
     failed.push('purge');
-    // SITEMAP and deleted R2 snapshot object URLs are only included once
-    // (when hid or retrying a failed R2 delete), so queue them for
-    // drainPurgeQueue to retry if Cloudflare's purge API failed.
-    const retryLater = [...exportObjectUrls, ...(needSitemap ? [SITEMAP] : [])];
-    if (retryLater.length && env.CF_ZONE_ID && env.CF_CACHE_PURGE_TOKEN) {
-      await queuePurge(env, retryLater, now).catch(() => {});
+    // SITEMAP is only included once (when hid or retrying a failed R2 delete),
+    // so queue it for drainPurgeQueue to retry if Cloudflare's purge API failed.
+    if (needSitemap && env.CF_ZONE_ID && env.CF_CACHE_PURGE_TOKEN) {
+      await queuePurge(env, [SITEMAP], now).catch(() => {});
     }
   } else if (!failed.includes('pictures') && !failed.includes('panoramax') && results.length) {
     // Every live row of this photo, also one chosen again while the copies

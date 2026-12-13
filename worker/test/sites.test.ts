@@ -7,7 +7,7 @@ import { test } from 'node:test';
 
 import worker from '../src/index.ts';
 import { FACETS_KEY, FINGERPRINT_SQL, FORCED_HOUR, SITES_CRON, SITES_KEY, buildSites, refreshSites, type Site } from '../src/sites.ts';
-import { photosExportKey, sitemapKey } from '../src/exports.ts';
+import { photosExportPrefix, sitemapPrefix } from '../src/exports.ts';
 import { LOCATION_ID } from '../src/locations.ts';
 import { STATION_ID } from '../src/types.ts';
 import { d1 } from './d1.ts';
@@ -267,15 +267,17 @@ test('GET /api/v1/sites: the Cache API answers without R2 or D1, whatever the qu
 test('the hourly cron writes the map, facets and export snapshots to R2', async () => {
   const db = counted(world());
   const r2 = bucket();
+  const staging = bucket();
   const run: Promise<unknown>[] = [];
-  await worker.scheduled({ cron: SITES_CRON, scheduledTime: NOW.getTime() } as never, { DB: db.DB, PICTURES: r2 } as never,
+  await worker.scheduled({ cron: SITES_CRON, scheduledTime: NOW.getTime() } as never, { DB: db.DB, PICTURES: r2, STAGING: staging } as never,
     { waitUntil: (p: Promise<unknown>) => { run.push(p); } } as never);
   await Promise.all(run);
-  assert.equal(r2.puts(), 4);
+  assert.equal(r2.puts(), 2);
+  assert.equal(staging.puts(), 2);
   assert.equal((JSON.parse(r2.objects.get(SITES_KEY)!.body) as { sites: Site[] }).sites.length, 7);
   assert.equal((JSON.parse(r2.objects.get(FACETS_KEY)!.body) as { total: number }).total, 7);
-  assert.ok(r2.objects.has(photosExportKey('1', '1')));
-  assert.ok(r2.objects.has(sitemapKey('1', '1')));
+  assert.ok([...staging.objects.keys()].some((k) => k.startsWith(photosExportPrefix('1', '1'))));
+  assert.ok([...staging.objects.keys()].some((k) => k.startsWith(sitemapPrefix('1', '1'))));
 });
 
 const hour = (h: number) => new Date(Date.UTC(2000, 0, 2, h, 17));

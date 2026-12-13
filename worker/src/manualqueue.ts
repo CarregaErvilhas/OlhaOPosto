@@ -12,7 +12,7 @@ import { ALIAS_ACTION } from './aliases.ts';
 import { placeMemoUrls, placeUrls } from './placecache.ts';
 import { publishMain, purgeUrls, type PublishEnv } from './publish.ts';
 import { MANUAL_CHANGED_SQL } from './sites.ts';
-import { boundingBox, distanceM, STATION_ID } from './types.ts';
+import { boundingBox, distanceM, osmStationId, STATION_ID } from './types.ts';
 
 // The slices of D1 used here, so this file typechecks with both the Worker's
 // D1Database and the tests' stand-in.
@@ -168,8 +168,10 @@ type Candidate = { id: string; source: string; lat: number; lon: number };
 type BoxHit = Candidate & { box: number };
 type CodeHit = Candidate & { code: string };
 
-const refTokens = (codes: string | null) =>
-  [...new Set((codes ?? '').split(/[\s,;]+/).map((c) => c.trim().toUpperCase()).filter(Boolean))];
+const refTokens = (codes: string | null) => [...new Set(
+  (codes ?? '').split(/[\s,;]+/).map((c) => c.trim()).filter(Boolean)
+    .flatMap((c) => [c, c.toUpperCase(), osmStationId(c)].filter((v): v is string => Boolean(v))),
+)];
 
 // The NAP/OSM station each manual one probably became, if any: the same at any
 // distance by MOBI.E code or station id, else the nearest within MANUAL_SUGGEST_M.

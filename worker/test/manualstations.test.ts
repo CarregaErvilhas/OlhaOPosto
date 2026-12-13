@@ -293,9 +293,11 @@ test('manual queue: lowercase ref and full station id suggestions, OSM coords li
   db.sql.exec(`
     INSERT INTO stations (id, name, codes, lat, lon, source, status, added_by, added_at, updated_at) VALUES
       ('MAN-1111111111', 'Posto Lower', 'amd-00051', 41.0, -8.0, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', 'x'),
-      ('MAN-2222222222', 'Posto FullId', 'ezc-amd-00051', 41.5, -8.5, 'manual', 'active', 'ana', '2026-12-12T02:00:00Z', 'x');
+      ('MAN-2222222222', 'Posto FullId', 'ezc-amd-00051', 41.5, -8.5, 'manual', 'active', 'ana', '2026-12-12T02:00:00Z', 'x'),
+      ('MAN-3333333333', 'Posto OsmRef', 'osm-W999', 41.8, -8.8, 'manual', 'active', 'ana', '2026-12-12T03:00:00Z', 'x');
     INSERT INTO stations (id, code, name, lat, lon, source, status, updated_at) VALUES
-      ('EZC-AMD-00051', 'AMD-00051', 'NAP Longe', 38.7, -9.1, 'nap', 'active', 'x');
+      ('EZC-AMD-00051', 'AMD-00051', 'NAP Longe', 38.7, -9.1, 'nap', 'active', 'x'),
+      ('OSM-w999', NULL, 'OSM Longe', 38.8, -9.2, 'osm', 'active', 'x');
     INSERT INTO photos (id, station_id, uploader_id, credit, status, approved_at, created_at)
       VALUES ('66666666-6666-6666-6666-666666666666', 'MAN-2222222222', 'ana', 'Ana', 'published', '2026-12-12', '2026-12-12');
   `);
@@ -304,6 +306,7 @@ test('manual queue: lowercase ref and full station id suggestions, OSM coords li
   assert.match(html, /2 fotos por aprovar recusadas/);
   assert.match(html, /openstreetmap\.org\/\?mlat=41&amp;mlon=-8/);
   assert.equal((html.match(/value="EZC-AMD-00051"/g) ?? []).length, 2);
+  assert.match(html, /value="OSM-w999"/);
   assert.match(html, /\/admin\/fotos\?posto=MAN-2222222222/);
 });
 

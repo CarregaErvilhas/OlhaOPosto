@@ -38,7 +38,8 @@ import { lostSectionFor } from './mains.ts';
 import { allowed, clientIp, type RateLimiter } from './ratelimit.ts';
 import { HOME_RECENT_MEMO, MAIN_PHOTOS_MEMO, memoUrl } from './memo.ts';
 import { PHOTOS_EXPORT, SITEMAP, placeUrls, placesOfPhoto } from './placecache.ts';
-import { invalidateExports } from './exports.ts';
+import { EXPORT_GEN_SQL, clearSitemapDirty, invalidateExports, isSitemapDirty, readExportGen } from './exports.ts';
+import { RELOCATE_PENDING_SQL } from './relocate.ts';
 import type { SitesEnv } from './sites.ts';
 import { compactCode, STATION_ID } from './types.ts';
 import { warn } from './tasks.ts';
@@ -90,7 +91,11 @@ interface Stmt {
   all<T>(): Promise<{ results: T[] }>;
   run(): Promise<{ meta: { changes: number } }>;
 }
-const db = (env: PhotoEnv) => env.DB as unknown as { prepare(sql: string): Stmt };
+interface Db {
+  prepare(sql: string): Stmt;
+  batch(stmts: Stmt[]): Promise<{ meta?: { changes?: number } }[]>;
+}
+const db = (env: PhotoEnv) => env.DB as unknown as Db;
 interface Buckets {
   delete(keys: string[]): Promise<void>;
 }
@@ -337,8 +342,20 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
   const photo = await db(env).prepare(`SELECT panoramax_id FROM photos WHERE id = ?`)
     .bind(photoId).first<{ panoramax_id: string | null }>();
   // D1 first: every read filters on `published`, so pages and the API stop
-  // showing it on their next cache miss.
-  const hid = (await db(env).prepare(`UPDATE photos SET status = 'hidden' WHERE id = ? AND status = 'published'`).bind(photoId).run()).meta.changes === 1;
+  // showing it on their next cache miss. Mark sitemap_dirty (only when this
+  // call actually hid the photo) and bump export_gen in the same batch so any
+  // in-flight R2 export/sitemap build aborts instead of restoring this photo.
+  const [hideRes] = await db(env).batch([
+    db(env).prepare(`UPDATE photos SET status = 'hidden' WHERE id = ? AND status = 'published'`).bind(photoId),
+    db(env).prepare(
+      `INSERT INTO import_state (key, value) SELECT 'sitemap_dirty', '1' WHERE changes() = 1
+         ON CONFLICT (key) DO UPDATE SET value = '1'`,
+    ),
+    db(env).prepare(EXPORT_GEN_SQL),
+  ]);
+  const hid = (hideRes?.meta?.changes ?? 0) === 1;
+  const gen = await readExportGen(env.DB as unknown as D1Database);
+  const needSitemap = hid || await isSitemapDirty(env.DB as unknown as D1Database);
 
   // Panoramax: the picture, as the report trigger does (and keep undoes).
   if (photo?.panoramax_id) {
@@ -375,16 +392,22 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
   if (results.length) purge.push(memoUrl(SITE, MAIN_PHOTOS_MEMO));
   // Delete the precomputed R2 export snapshots so a hidden/removed photo
   // disappears immediately from /api/v1/photos.json (and /sitemap.xml when
-  // this call hid it) across every data centre.
-  await invalidateExports(env as unknown as SitesEnv, hid);
+  // hidden or still dirty from an earlier failed delete). Failures propagate
+  // into `failed` so reconcile() retries both the delete and the purge.
+  try {
+    await invalidateExports(env as unknown as SitesEnv, needSitemap);
+    if (needSitemap) await clearSitemapDirty(env.DB as unknown as D1Database, gen);
+  } catch {
+    failed.push('pictures');
+  }
   // And the cached memos of the places that show it (src/placecache.ts),
   // the gallery export, the home page's recent list and sitemap when this
-  // call hid it: a retry does not rebuild the sitemap again.
+  // call hid it (or a previous sitemap invalidation failed).
   purge.push(
     PHOTOS_EXPORT,
     ...placeUrls(await placesOfPhoto(env, photoId).catch(() => ({}))),
     memoUrl(SITE, HOME_RECENT_MEMO),
-    ...(hid ? [SITEMAP] : []),
+    ...(needSitemap ? [SITEMAP] : []),
   );
   if (!(await purgeUrls(env, purge, fetcher))) failed.push('purge');
   else if (!failed.includes('pictures') && !failed.includes('panoramax') && results.length) {
@@ -751,8 +774,13 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
     method: 'PATCH', headers: { ...authed(env), ...json }, body: JSON.stringify({ visibility: 'anyone' }),
   }).catch(() => null);
   if (!vis?.ok) return back('erro=panoramax');
-  const res = await db(env).prepare(`UPDATE photos SET status = 'published' WHERE id = ? AND status = 'hidden'`).bind(photo.id).run();
-  if (res.meta.changes === 1) {
+  const [res] = await db(env).batch([
+    db(env).prepare(`UPDATE photos SET status = 'published' WHERE id = ? AND status = 'hidden'`).bind(photo.id),
+    // A merge or alias may have moved this photo while it was hidden; schedule
+    // relocatePhotos in the same transaction so it reaches the new gallery.
+    db(env).prepare(RELOCATE_PENDING_SQL),
+  ]);
+  if ((res?.meta?.changes ?? 0) === 1) {
     // A hide that half-failed leaves selection rows whose files may be gone:
     // mark them lost too, so publishMain writes every link of this photo again.
     await db(env).prepare(`UPDATE selections SET lost_at = COALESCE(lost_at, ?), published_at = NULL WHERE photo_id = ?`)

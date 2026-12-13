@@ -249,10 +249,18 @@ VALUES ('published_photos', CAST((SELECT COUNT(*) FROM photos WHERE status = 'pu
 ON CONFLICT (key) DO UPDATE SET value = excluded.value;
 
 -- Run relocatePhotos once after deploy to catch any legacy misplaced photos,
--- then skip the scan until a move, merge or location alias bumps this counter.
+-- then skip the scan until a move, merge, keep or location alias bumps this counter.
 INSERT INTO import_state (key, value)
 VALUES ('relocate_pending', '1')
 ON CONFLICT (key) DO UPDATE SET value = excluded.value;
+
+-- Monotonic export generation counter (bumped on takedown, relocation and
+-- location alias) and sitemap dirty marker so stale snapshot builds never
+-- overwrite an invalidation and failed sitemap deletes are retried.
+INSERT INTO import_state (key, value) VALUES ('export_gen', '1')
+ON CONFLICT (key) DO NOTHING;
+INSERT INTO import_state (key, value) VALUES ('sitemap_dirty', '0')
+ON CONFLICT (key) DO NOTHING;
 
 CREATE TRIGGER photos_pub_count_insert AFTER INSERT ON photos WHEN new.status = 'published' BEGIN
   INSERT INTO import_state (key, value) VALUES ('published_photos', '1')

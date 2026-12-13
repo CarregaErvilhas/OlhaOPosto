@@ -26,6 +26,7 @@ import {
 } from './galleries.ts';
 import { REPORTS_LIMIT, hideCopies, openReports } from './takedown.ts';
 import type { TakedownEnv } from './takedown.ts';
+import { EXPORT_GEN_SQL } from './exports.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 interface Stmt {
@@ -140,6 +141,9 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
         `UPDATE photo_moves SET tags_synced_at = CASE WHEN id <= ?3 THEN COALESCE(tags_synced_at, ?1) ELSE NULL END
           WHERE photo_id = ?2`,
       ).bind(now.toISOString(), p.id, p.last_move ?? 0).run();
+      // Also bump export_gen so /api/v1/photos.json refreshes the photo's new
+      // panoramax_id on the next hourly cron run.
+      await db(env).prepare(EXPORT_GEN_SQL).run();
       moved++;
     } catch {
       // The next run tries again: the row still names the old picture, and

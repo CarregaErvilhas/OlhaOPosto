@@ -216,7 +216,7 @@ export async function movePhoto(
         `UPDATE selections SET lost_at = ?, published_at = NULL
           WHERE photo_id = ? AND lost_at IS NULL AND target IN (${lost.map(() => '?').join(', ')}) AND changes() = 1`,
       ).bind(nowIso, id, ...lost)] : []),
-      ...(photo.status !== 'pending' && (photo.station_id !== to.station_id || photo.location_id !== to.location_id)
+      ...(photo.station_id !== to.station_id || photo.location_id !== to.location_id
         ? [db(env).prepare(RELOCATE_PENDING_SQL)]
         : []),
     ]);

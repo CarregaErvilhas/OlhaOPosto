@@ -6,8 +6,10 @@ import { test } from 'node:test';
 
 import worker from '../src/index.ts';
 import {
-  PHOTOS_EXPORT_KEY, PHOTOS_FINGERPRINT_SQL, SITEMAP_KEY, invalidateExports, refreshExports,
+  EXPORT_GEN_SQL, PHOTOS_EXPORT_KEY, PHOTOS_FINGERPRINT_SQL, SITEMAP_KEY,
+  invalidateExports, loadPhotosExportBody, loadSitemapXml, refreshExports, writePhotosExport, writeSitemap,
 } from '../src/exports.ts';
+import { hideCopies } from '../src/takedown.ts';
 import { FORCED_HOUR } from '../src/sites.ts';
 import { d1 } from './d1.ts';
 
@@ -56,7 +58,7 @@ test('PHOTOS_FINGERPRINT_SQL searches an index for every subquery (never scans a
   const db = world();
   const plan = db.sql.prepare(`EXPLAIN QUERY PLAN ${PHOTOS_FINGERPRINT_SQL}`).all() as { detail: string }[];
   const ops = plan.map((p) => p.detail).filter((d) => /^(SCAN|SEARCH) /.test(d) && d !== 'SCAN CONSTANT ROW');
-  assert.equal(ops.length, 8, ops.join('\n'));
+  assert.equal(ops.length, 9, ops.join('\n'));
   assert.ok(ops.every((d) => d.startsWith('SEARCH ')), ops.join('\n'));
 });
 
@@ -121,4 +123,81 @@ test('/api/v1/photos.json and /sitemap.xml serve from R2 with zero D1 reads, and
   assert.equal((await pAfter.json() as { count: number }).count, 0);
   const sAfter = await worker.fetch(new Request(`${SITE}/sitemap.xml`), { DB: db, PICTURES: r2 } as never, { waitUntil(p: Promise<unknown>) { void p; } } as never);
   assert.doesNotMatch(await sAfter.text(), /\/p\/p1</);
+});
+
+test('export_gen prevents stale snapshot builds from restoring hidden records and triggers refresh after relocation/alias', async () => {
+  const db = world();
+  const r2 = bucket();
+  await refreshExports({ DB: db, PICTURES: r2 } as never, quiet);
+
+  // Bumping export_gen (as relocatePhotos and confirmRedrawn do) triggers photos.json rebuild.
+  db.sql.exec(EXPORT_GEN_SQL);
+  assert.deepEqual(await refreshExports({ DB: db, PICTURES: r2 } as never, quiet), { photos: true, sitemap: false });
+
+  // Simulate a takedown bumping export_gen while r2.put is in flight:
+  // safePutSnapshot deletes the just-written stale object immediately.
+  r2.objects.clear();
+  let bumpedDuringPut = false;
+  const racingR2 = {
+    ...r2,
+    async put(key: string, body: string, opts?: { customMetadata?: Record<string, string> }) {
+      await r2.put(key, body, opts);
+      if (!bumpedDuringPut) {
+        bumpedDuringPut = true;
+        db.sql.exec(`UPDATE photos SET status = 'hidden' WHERE id = 'p1'; ${EXPORT_GEN_SQL};`);
+      }
+    },
+  };
+  await loadPhotosExportBody({ DB: db, PICTURES: racingR2 } as never);
+  assert.equal(r2.objects.has(PHOTOS_EXPORT_KEY), false, 'stale photos.json must not remain in R2');
+
+  bumpedDuringPut = false;
+  await loadSitemapXml({ DB: db, PICTURES: racingR2 } as never);
+  assert.equal(r2.objects.has(SITEMAP_KEY), false, 'stale sitemap.xml must not remain in R2');
+
+  // Same protection on cron writers.
+  bumpedDuringPut = false;
+  await writePhotosExport({ DB: db, PICTURES: racingR2 } as never);
+  assert.equal(r2.objects.has(PHOTOS_EXPORT_KEY), false);
+
+  bumpedDuringPut = false;
+  await writeSitemap({ DB: db, PICTURES: racingR2 } as never);
+  assert.equal(r2.objects.has(SITEMAP_KEY), false);
+});
+
+test('failed sitemap R2 delete is recorded by hideCopies and retried even when hid is false', async () => {
+  const db = world();
+  const r2 = bucket();
+  await refreshExports({ DB: db, PICTURES: r2 } as never, quiet);
+  assert.equal(r2.objects.has(SITEMAP_KEY), true);
+
+  let failDelete = true;
+  const flakyR2 = {
+    ...r2,
+    async delete(keys: string | string[]) {
+      if (failDelete) throw new Error('R2 delete failed');
+      await r2.delete(keys);
+    },
+  };
+  const purges: string[][] = [];
+  const fetcher = async (url: string, init?: RequestInit) => {
+    if (url.includes('/purge_cache')) purges.push(JSON.parse(String(init!.body)).files);
+    return new Response('{}');
+  };
+  const env = { DB: db, PICTURES: flakyR2, PANORAMAX_TOKEN: 't', CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 'c' } as never;
+
+  // First attempt: hides photo, R2 delete fails -> recorded in `failed`, sitemap_dirty stays '1'.
+  const f1 = await hideCopies(env, 'p1', fetcher);
+  assert.ok(f1.includes('pictures'));
+  assert.equal(r2.objects.has(SITEMAP_KEY), true);
+  assert.equal((db.sql.prepare(`SELECT value FROM import_state WHERE key = 'sitemap_dirty'`).get() as { value: string }).value, '1');
+
+  // Retry (now hid === false): still deletes SITEMAP_KEY and purges /sitemap.xml, then clears sitemap_dirty.
+  failDelete = false;
+  purges.length = 0;
+  const f2 = await hideCopies(env, 'p1', fetcher);
+  assert.deepEqual(f2, []);
+  assert.equal(r2.objects.has(SITEMAP_KEY), false);
+  assert.ok(purges[0].includes(`${SITE}/sitemap.xml`));
+  assert.equal((db.sql.prepare(`SELECT value FROM import_state WHERE key = 'sitemap_dirty'`).get() as { value: string }).value, '0');
 });

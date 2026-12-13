@@ -46,6 +46,7 @@ const T = {
     mapLabel: 'Mapa. Toca no lugar do posto para pôr o pino.',
     mapNote: 'O mapa carrega os mosaicos do OpenStreetMap, que recebe o teu endereço IP, como qualquer site que os mostre.',
     pinHint: 'Toca no mapa (ou arrasta o pino) para marcar o posto.',
+    pinCenter: 'Pôr pino no centro do mapa',
     submit: 'Adicionar posto',
     cancel: 'Cancelar',
     back: 'Voltar ao envio',
@@ -91,6 +92,7 @@ const T = {
     mapLabel: 'Map. Tap the station’s spot to put the pin.',
     mapNote: 'The map loads its tiles from OpenStreetMap, which receives your IP address, like any site that shows them.',
     pinHint: 'Tap the map (or drag the pin) to mark the station.',
+    pinCenter: 'Put pin at map centre',
     submit: 'Add station',
     cancel: 'Cancel',
     back: 'Back to upload',
@@ -180,6 +182,7 @@ ${errHtml}
 </div>
 <p class="hint">${t.mapNote}</p>
 <div id="add-map" class="map" role="region" aria-label="${esc(t.mapLabel)}"></div>
+<p class="zone-tools"><button type="button" id="pin-center" class="button secondary" hidden>${t.pinCenter}</button></p>
 <p id="pin-hint" class="hint">${t.pinHint}</p>
 <p id="pin-at" class="hint" aria-live="polite"></p>
 <input type="hidden" id="station-lat" name="lat" value="${p.lat ?? ''}">

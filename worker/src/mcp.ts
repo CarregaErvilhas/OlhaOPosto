@@ -578,5 +578,6 @@ async function directHit(env: McpEnv, q: string) {
   return searchBody({
     id: s.id, name: s.name, opc: s.opc, operator: s.operator, address: s.address,
     municipality: s.municipality, region: s.region, lat: s.lat, lon: s.lon, status: s.status, source: s.source, lifecycle: s.lifecycle,
+    reviewed_at: s.reviewed_at,
   });
 }

@@ -20,6 +20,7 @@ const lonInput = /** @type {HTMLInputElement} */ ($('station-lon'));
 const placeInput = /** @type {HTMLInputElement} */ ($('place-q'));
 const placeButton = $('place-go');
 const nearButton = /** @type {HTMLButtonElement | null} */ (document.getElementById('place-near'));
+const pinCenterButton = /** @type {HTMLButtonElement | null} */ (document.getElementById('pin-center'));
 const status = $('map-status');
 const pinAt = $('pin-at');
 const form = /** @type {HTMLFormElement} */ ($('add-station-form'));
@@ -94,6 +95,20 @@ loadLeaflet().then((L) => {
     place(e.latlng.lat, e.latlng.lng, false);
     say(inPortugal(e.latlng.lat, e.latlng.lng) ? '' : M.outside);
   });
+
+  if (pinCenterButton) {
+    pinCenterButton.hidden = false;
+    pinCenterButton.addEventListener('click', () => {
+      const c = map.getCenter();
+      selection++;
+      if (!inPortugal(c.lat, c.lng)) {
+        say(M.outside);
+        return;
+      }
+      place(c.lat, c.lng, false);
+      say('');
+    });
+  }
 
   if (nearButton && navigator.geolocation) {
     nearButton.hidden = false;

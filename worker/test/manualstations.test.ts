@@ -41,6 +41,7 @@ test('the add page: sign-in preserves ?nome= and pin coords, the map form escape
   });
   assert.match(inn, /class="add-station-form"/);
   assert.match(inn, /id="place-near"/);
+  assert.match(inn, /id="pin-center"/);
   assert.match(inn, /id="add-map"/);
   assert.match(inn, /addstation\.js/);
   assert.match(inn, /&lt;b&gt;X&lt;\/b&gt;/);
@@ -285,6 +286,25 @@ test('keeping a manual station reports when publishing its main photo fails and 
   const html = await pageRes.text();
   assert.match(html, /não foi possível publicar a foto principal/);
   assert.match(html, /\/admin\/fotos\?posto=MAN-DDDDDDDDDD/);
+});
+
+test('keeping a manual station when publishMain returns empty without a live main reports incomplete publication', async () => {
+  const db = d1();
+  await seed(db);
+  const P = '88888888-8888-8888-8888-888888888888';
+  db.sql.exec(`
+    INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at) VALUES
+      ('MAN-EEEEEEEEEE', 'Posto Claim', 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', 'x');
+    INSERT INTO photos (id, station_id, uploader_id, credit, status, panoramax_id, approved_at, created_at)
+      VALUES ('${P}', 'MAN-EEEEEEEEEE', 'ana', 'Ana', 'published', 'pano-3', '2026-12-12T02:00:00Z', '2026-12-12T01:00:00Z');
+  `);
+  // Without STAGING/PICTURES, publishMain returns [] without throwing and no live main exists.
+  const res = await keepManualStation(post('/admin/postos-manuais/manter', { lang: 'pt', id: 'MAN-EEEEEEEEEE' }),
+    { DB: db } as never, new Date('2026-12-12T11:00:00Z'), async () => new Response('{}'));
+  const loc = res.headers.get('location')!;
+  assert.match(loc, /ok=kept/);
+  assert.match(loc, /sem_link=1/);
+  assert.match(loc, /posto=MAN-EEEEEEEEEE/);
 });
 
 test('manual queue: lowercase ref and full station id suggestions, OSM coords link, rejected count notice, and published photo link', async () => {

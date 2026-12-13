@@ -347,7 +347,13 @@ export async function keepManualStation(
   let mainFailed = false;
   if (first) {
     try {
-      await publishMain(env as PublishEnv, first.id, got.user.id, fetcher, now);
+      const targets = await publishMain(env as PublishEnv, first.id, got.user.id, fetcher, now);
+      if (!targets.includes(got.id)) {
+        const live = await db(env).prepare(
+          `SELECT 1 AS ok FROM selections WHERE target = ? AND published_at IS NOT NULL AND lost_at IS NULL`,
+        ).bind(got.id).first<{ ok: number }>();
+        if (!live) mainFailed = true;
+      }
     } catch {
       mainFailed = true;
     }

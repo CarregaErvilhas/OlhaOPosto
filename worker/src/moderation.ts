@@ -812,7 +812,15 @@ export async function approvePhoto(
       .bind(sent.picture_id, id).first();
     if (other) return 'duplicate';
   }
-  const takeOut = () => deletePicture(env, fetcher, sent.picture_id);
+  // A rejection may have finished while the picture was being sent: it could
+  // not see it, so taking it out is the last chance. One retry, and the id in
+  // the logs if Panoramax keeps refusing (nothing else records it).
+  const takeOut = async () => {
+    if (await deletePicture(env, fetcher, sent.picture_id)) return true;
+    if (await deletePicture(env, fetcher, sent.picture_id)) return true;
+    console.warn(`approvePhoto ${id}: picture ${sent.picture_id} may still be in its gallery`);
+    return false;
+  };
   // A failed re-read counts as pending: D1 is then down, and nobody else
   // could decide.
   const status = () => db(env).prepare('SELECT status FROM photos WHERE id = ?').bind(id)

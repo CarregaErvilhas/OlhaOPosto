@@ -207,6 +207,20 @@ test('submitPhoto: a good upload waits in staging and D1, and Panoramax gets not
   assert.ok(f.licenseSet());
 });
 
+test('submitPhoto: a station merged before the row is written takes no photo', async () => {
+  const f = await fakes();
+  const prepare = f.env.DB.prepare.bind(f.env.DB);
+  // The merge commits after the station was read, before the INSERT.
+  f.env.DB.prepare = (sql: string) => {
+    if (sql.includes('INSERT INTO photos')) f.db.sql.exec(`UPDATE stations SET status = 'merged'`);
+    return prepare(sql);
+  };
+  const { status, body } = await run(f, upload());
+  assert.deepEqual({ status, body }, { status: 400, body: { error: 'bad_target' } });
+  assert.equal(f.rows().size, 0);
+  assert.equal(f.r2.size, 0);
+});
+
 test('submitPhoto: the same file twice is refused at once', async () => {
   const f = await fakes();
   assert.equal((await run(f, upload())).status, 201);

@@ -276,9 +276,10 @@ export async function rekey(
   const manual = oldRow?.source === 'manual' && oldRow.status === 'active';
   if (!oldRow || (oldRow.status !== 'missing_from_nap' && !building && !manual)) return back('erro=bad');
 
-  const newRow = await db(env).prepare(`SELECT source, status FROM stations WHERE id = ?`).bind(nw).first<{ source: string; status: string }>();
+  const newRow = await db(env).prepare(`SELECT source, status, reviewed_at FROM stations WHERE id = ?`)
+    .bind(nw).first<{ source: string; status: string; reviewed_at: string | null }>();
   if (!newRow) return back('erro=missing');
-  const usable = (source: string, status: string) => building
+  const usable = (source: string, status: string, reviewed: string | null) => building
     // A station under construction only merges into an active NAP station.
     ? source === 'nap' && status === 'active'
     // A manual station merges into whatever replaced it: an active NAP
@@ -287,8 +288,10 @@ export async function rekey(
     : manual
       ? (source === 'nap' && status === 'active')
         || (source === 'osm' && (status === 'active' || status === 'missing_from_osm'))
-      : status === 'active' || status === 'missing_from_nap';
-  if (!usable(newRow.source, newRow.status)) return back('erro=missing');
+      // A NAP re-key (or a missing one): never into an unreviewed manual
+      // station, which can still be rejected and leave the redirect at a 404.
+      : (status === 'active' || status === 'missing_from_nap') && !(source === 'manual' && !reviewed);
+  if (!usable(newRow.source, newRow.status, newRow.reviewed_at)) return back('erro=missing');
 
   const existing = await getStationAlias(env, old);
   if (existing) return back('erro=stale');

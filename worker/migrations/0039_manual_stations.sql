@@ -28,6 +28,11 @@
 -- day. stations_fts is NOT rebuilt: the rowids and every indexed column come
 -- back exactly the same, so its index still matches the content table (the
 -- integrity check at the end proves it); only its triggers are recreated.
+--
+-- A Worker rollback after manual rows exist is not safe: the previous Worker
+-- has no manual-review rule (a nearby trusted upload could publish there, and
+-- the page of a pending one is indexed). Roll forward, or stop uploads to
+-- MAN-… ids first.
 PRAGMA defer_foreign_keys = true;
 
 CREATE TABLE stations_copy AS SELECT

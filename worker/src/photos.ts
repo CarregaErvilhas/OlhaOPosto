@@ -342,12 +342,17 @@ export async function submitPhoto(
   // plan, an outage) nothing exists yet in staging or Panoramax: say so with
   // its own code instead of a bare 500, so the sender knows to retry later.
   try {
-    await env.DB.prepare(
+    // The station was read above, but a merge or a rejection may have committed
+    // since: the row is only written while it is still public, in the same
+    // statement. Otherwise the photo would hang off a merged or rejected id.
+    const ins = await env.DB.prepare(
       `INSERT INTO photos (id, station_id, evse_compact, kind, location_id, part, uploader_id, taken_at, exif_lat, exif_lon, distance_m,
          credit, status, created_at, full_sha256)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?)`,
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?
+        WHERE EXISTS (SELECT 1 FROM stations WHERE id = ? AND status IN ${PUBLIC_SQL})`,
     ).bind(id, meta.station, evse, meta.kind, meta.location, meta.part, user.id, meta.taken_at, meta.exif_lat, meta.exif_lon,
-      distance, user.name, createdAt, sha).run();
+      distance, user.name, createdAt, sha, meta.station).run() as { meta?: { changes?: number } };
+    if ((ins.meta?.changes ?? 0) !== 1) return reply(400, { error: 'bad_target' });
   } catch (err) {
     // The same file got in a moment ago (photos_full_sha256 is unique).
     if (/UNIQUE constraint failed: photos\.full_sha256/.test(String(err))) return reply(409, { error: 'duplicate' });

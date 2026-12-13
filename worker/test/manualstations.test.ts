@@ -218,6 +218,22 @@ test('merging a manual station into the NAP station that appeared moves its phot
     [['MAN-AAAAAAAAAA', 'EZC-AMD-00051']]);
 });
 
+test('a NAP station is not re-keyed into an unreviewed manual one', async () => {
+  const db = d1();
+  await seed(db);
+  db.sql.exec(`
+    INSERT INTO stations (id, code, name, lat, lon, source, status, updated_at) VALUES
+      ('EZC-AMD-00051', 'AMD-00051', 'Fora', 38.7, -9.1, 'nap', 'missing_from_nap', 'x');
+    INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at) VALUES
+      ('MAN-AAAAAAAAAA', 'Manual', 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', 'x');
+  `);
+  const res = await rekey(post('/admin/rekey', { old: 'EZC-AMD-00051', new: 'MAN-AAAAAAAAAA', lang: 'pt' }),
+    { DB: db, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 'c' } as never, new Date('2026-12-12T12:00:00Z'),
+    async () => new Response('{}'));
+  assert.match(res.headers.get('location')!, /erro=missing/);
+  assert.equal(db.sql.prepare('SELECT COUNT(*) AS n FROM station_aliases').get()!.n, 0);
+});
+
 test('a manual station never merges into another manual one', async () => {
   const db = d1();
   await seed(db);

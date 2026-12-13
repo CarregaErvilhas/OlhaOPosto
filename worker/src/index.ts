@@ -275,7 +275,7 @@ async function photosExportJson(request: Request, env: Env & RateEnv, ctx: Execu
   if (!(await allowed(env.SEARCH_LIMIT, clientIp(request)))) return tooMany('/api/v1/photos.json');
   const loaded = await loadPhotosExportBody(env, ctx, tok);
   const res = new Response(loaded.body, { headers: { ...JSON_HEADERS, 'cache-control': 'public, max-age=86400' } });
-  if (typeof caches !== 'undefined') {
+  if (typeof caches !== 'undefined' && loaded.token) {
     ctx.waitUntil(caches.default.put(new Request(new URL(`/__export/photos/${loaded.token}`, request.url)), res.clone()));
   }
   return res;
@@ -415,7 +415,7 @@ async function sitemap(request: Request, env: Env & RateEnv, ctx: ExecutionConte
   const res = new Response(loaded.xml, {
     headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=86400' },
   });
-  if (typeof caches !== 'undefined') {
+  if (typeof caches !== 'undefined' && loaded.token) {
     ctx.waitUntil(caches.default.put(new Request(new URL(`/__export/sitemap/${loaded.token}`, request.url)), res.clone()));
   }
   return res;

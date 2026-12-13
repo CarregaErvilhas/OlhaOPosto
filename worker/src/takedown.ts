@@ -38,8 +38,7 @@ import { lostSectionFor } from './mains.ts';
 import { allowed, clientIp, type RateLimiter } from './ratelimit.ts';
 import { HOME_RECENT_MEMO, MAIN_PHOTOS_MEMO, memoUrl } from './memo.ts';
 import { PHOTOS_EXPORT, SITEMAP, placeUrls, placesOfPhoto } from './placecache.ts';
-import { EXPORT_GEN_SQL, clearSitemapDirty, invalidateExports, isSitemapDirty, readExportGen, type ExportsEnv } from './exports.ts';
-import { RELOCATE_PENDING_SQL } from './relocate.ts';
+import { EXPORT_GEN_IF_CHANGED_SQL, EXPORT_GEN_SQL, clearSitemapDirty, invalidateExports, isSitemapDirty, readExportGen, type ExportsEnv } from './exports.ts';
 import { compactCode, STATION_ID } from './types.ts';
 import { warn } from './tasks.ts';
 
@@ -392,12 +391,13 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
   // Delete precomputed R2 export snapshots older than `gen` (stored in the
   // private STAGING bucket) so a hidden/removed photo disappears immediately
   // without deleting a clean snapshot already built in generation >= gen.
-  // Failures propagate into `failed` so reconcile() retries both delete and purge.
+  // Recorded separately as 'exports' so private snapshot cleanup never blocks
+  // marking a main-photo selection as lost once its public copies are cleared.
   try {
     await invalidateExports(env as unknown as ExportsEnv, needSitemap, gen);
     if (needSitemap) await clearSitemapDirty(env.DB as unknown as D1Database, gen);
   } catch {
-    failed.push('pictures');
+    failed.push('exports');
   }
   // And the cached memos of the places that show it (src/placecache.ts),
   // the gallery export, the home page's recent list and sitemap when this
@@ -782,8 +782,14 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
   const [res] = await db(env).batch([
     db(env).prepare(`UPDATE photos SET status = 'published' WHERE id = ? AND status = 'hidden'`).bind(photo.id),
     // A merge or alias may have moved this photo while it was hidden; schedule
-    // relocatePhotos in the same transaction so it reaches the new gallery.
-    db(env).prepare(RELOCATE_PENDING_SQL),
+    // relocatePhotos and advance export_gen in the same transaction (only when
+    // status actually changed) so galleries, photos.json and sitemap refresh.
+    db(env).prepare(
+      `INSERT INTO import_state (key, value)
+        SELECT 'relocate_pending', '1' WHERE changes() = 1
+            ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`,
+    ),
+    db(env).prepare(EXPORT_GEN_IF_CHANGED_SQL),
   ]);
   if ((res?.meta?.changes ?? 0) === 1) {
     // A hide that half-failed leaves selection rows whose files may be gone:

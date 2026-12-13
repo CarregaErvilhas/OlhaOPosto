@@ -407,19 +407,24 @@ export async function invalidateExports(
 }
 
 // Reads the active generation's cached body from STAGING R2 when available, or
-// builds from D1 and stores it back in R2 (guarded by export_gen + rev + pointer)
-// so subsequent PoPs read R2 instead of D1.
+// builds from D1. When an active snapshot already existed for (gen, rev) and
+// reading it failed transiently, returns the fresh D1 body WITHOUT overwriting
+// R2 or Cache API under the existing token (so other PoPs are never stuck on
+// stale content with the same token). Only fills R2 + Cache API on a genuine
+// missing-snapshot miss.
 export async function loadPhotosExportBody(
   env: ExportsEnv, ctx?: ExecutionContext, prefetched?: ExportToken,
-): Promise<{ body: string; token: string }> {
+): Promise<{ body: string; token: string | null }> {
   const cur = prefetched ?? await readPhotosToken(env.DB);
   const r2 = r2Of(env);
-  if (typeof r2?.get === 'function' && cur.r2Key?.startsWith(photosExportPrefix(cur.gen, cur.rev))) {
+  const hasActive = Boolean(cur.r2Key?.startsWith(photosExportPrefix(cur.gen, cur.rev)));
+  if (typeof r2?.get === 'function' && hasActive) {
     try {
-      const obj = await r2.get(cur.r2Key);
+      const obj = await r2.get(cur.r2Key!);
       if (obj) return { body: await obj.text(), token: cur.token };
     } catch {
-      // Fall back to D1 if R2 get or body read fails.
+      const { body } = await buildPhotosExport(env);
+      return { body, token: null };
     }
   }
   const { body, fingerprint, gen } = await buildPhotosExport(env);
@@ -436,15 +441,17 @@ export async function loadPhotosExportBody(
 
 export async function loadSitemapXml(
   env: ExportsEnv, ctx?: ExecutionContext, prefetched?: ExportToken,
-): Promise<{ xml: string; token: string }> {
+): Promise<{ xml: string; token: string | null }> {
   const cur = prefetched ?? await readSitemapToken(env.DB);
   const r2 = r2Of(env);
-  if (typeof r2?.get === 'function' && cur.r2Key?.startsWith(sitemapPrefix(cur.gen, cur.rev))) {
+  const hasActive = Boolean(cur.r2Key?.startsWith(sitemapPrefix(cur.gen, cur.rev)));
+  if (typeof r2?.get === 'function' && hasActive) {
     try {
-      const obj = await r2.get(cur.r2Key);
+      const obj = await r2.get(cur.r2Key!);
       if (obj) return { xml: await obj.text(), token: cur.token };
     } catch {
-      // Fall back to D1 if R2 get or body read fails.
+      const { xml } = await buildSitemap(env);
+      return { xml, token: null };
     }
   }
   const { xml, gen } = await buildSitemap(env);

@@ -33,6 +33,7 @@ import { dissolvedSectionFor } from './dissolved.ts';
 import { flaggedSectionFor } from './flags.ts';
 import { CATEGORY, MOVABLE, PARTS, PART_NAME, categoryIcon, categoryOf, categorySql, isMovable, isPart, type Movable } from './categories.ts';
 import { locationPath } from './locations.ts';
+import { EXPORT_GEN_IF_CHANGED_SQL } from './exports.ts';
 import { movePhoto } from './move.ts';
 import { warn } from './tasks.ts';
 
@@ -889,6 +890,7 @@ export async function putBack(env: PhotoEnv, fetcher: Fetch, photo: Parameters<t
           SELECT 'relocate_pending', '1' WHERE changes() = 1
               ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`,
       ),
+      db(env).prepare(EXPORT_GEN_IF_CHANGED_SQL),
     ]);
     // Nothing changed: another putBack may have written this very picture on
     // the row (one gallery holds a file once, so two putBacks of the same

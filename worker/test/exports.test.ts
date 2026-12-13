@@ -180,7 +180,9 @@ test('/api/v1/photos.json and /sitemap.xml serve from STAGING R2 without scannin
   assert.equal(sRes.status, 200);
   assert.match(await sRes.text(), /\/p\/p1</);
 
-  // R2 obj.text() failure falls back cleanly to D1 instead of returning 500.
+  // R2 obj.text() failure falls back cleanly to D1 without replacing the active R2 snapshot.
+  const putsBefore = r2.puts();
+  const keyBefore = stateVal(db, 'photos_r2_key');
   const brokenBodyR2 = {
     ...r2,
     async get() { return { text: async () => { throw new Error('stream read failed'); } }; },
@@ -188,6 +190,8 @@ test('/api/v1/photos.json and /sitemap.xml serve from STAGING R2 without scannin
   const pFallback = await worker.fetch(new Request(`${SITE}/api/v1/photos.json`), { DB: db, STAGING: brokenBodyR2 } as never, { waitUntil() {} } as never);
   assert.equal(pFallback.status, 200);
   assert.equal((await pFallback.json() as { count: number }).count, 1);
+  assert.equal(r2.puts(), putsBefore, 'R2 read-error fallback must not overwrite the active snapshot under the same token');
+  assert.equal(stateVal(db, 'photos_r2_key'), keyBefore);
 
   const sFallback = await worker.fetch(new Request(`${SITE}/sitemap.xml`), { DB: db, STAGING: brokenBodyR2 } as never, { waitUntil() {} } as never);
   assert.equal(sFallback.status, 200);
@@ -334,9 +338,11 @@ test('failed sitemap R2 delete is recorded and retried by hideCopies; failed sit
   };
   const env = { DB: db, STAGING: flakyR2, PANORAMAX_TOKEN: 't', CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 'c' } as never;
 
-  // First attempt: hides photo, R2 delete fails -> recorded in `failed`, sitemap_dirty stays '1'.
+  // First attempt: hides photo, STAGING R2 delete fails -> recorded as 'exports'
+  // (not 'pictures', so public main-photo replacement is not blocked), sitemap_dirty stays '1'.
   const f1 = await hideCopies(env, 'p1', fetcher);
-  assert.ok(f1.includes('pictures'));
+  assert.ok(f1.includes('exports'));
+  assert.equal(f1.includes('pictures'), false);
   assert.equal(r2.objects.has(activeSitemap), true);
   assert.equal(stateVal(db, 'sitemap_dirty'), '1');
 

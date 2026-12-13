@@ -13,8 +13,10 @@
 //   export_gen;
 // - hourly cron rebuilds advance `photos_rev` / `sitemap_rev` atomically via
 //   compare-and-set on `(export_gen, rev)`, switching every PoP immediately;
-// - failed R2 deletions of superseded snapshots are tracked in `export_stale_keys`
-//   and retried by takedown reconciliation and the hourly cron.
+// - failed R2 deletions of superseded snapshots are tracked one row per key
+//   under `export_stale:<key>` in `import_state` (atomic under concurrency)
+//   and retried by takedown reconciliation and the hourly cron, and retired
+//   snapshot URLs on `pictures.*` are purged (or queued in `purge_queue`).
 import { listActiveLocations, listStations, type Env } from './data.ts';
 import { PICTURES } from './pages.ts';
 import { exportPhotos } from './photoapi.ts';
@@ -26,6 +28,10 @@ import { sitemapXml } from './sitemap.ts';
 
 const EXPORT_TTL = 86400;
 const EXPORT_VERSION = 1;
+// One import_state row per obsolete R2 key (`export_stale:<r2Key>`) so concurrent
+// record/remove operations never overwrite each other. Range end `;` is ASCII ':' + 1.
+export const STALE_KEY_PREFIX = 'export_stale:';
+const STALE_KEY_END = 'export_stale;';
 
 export const photosExportKey = (gen: string, rev: string) => `_internal/export/photos.${gen}-${rev}.json`;
 export const sitemapKey = (gen: string, rev: string) => `_internal/sitemap.${gen}-${rev}.xml`;
@@ -88,23 +94,12 @@ interface ExportState {
   photosR2Key: string | null;
   sitemapR2Key: string | null;
   sitemapDirty: boolean;
-  staleKeys: string[];
-}
-
-function parseStaleKeys(raw: string | undefined): string[] {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string' && x.length > 0) : [];
-  } catch {
-    return [];
-  }
 }
 
 async function readExportState(db: D1Database): Promise<ExportState> {
   const { results } = await db.prepare(
     `SELECT key, value FROM import_state
-      WHERE key IN ('export_gen', 'photos_rev', 'sitemap_rev', 'photos_r2_key', 'sitemap_r2_key', 'sitemap_dirty', 'export_stale_keys')`,
+      WHERE key IN ('export_gen', 'photos_rev', 'sitemap_rev', 'photos_r2_key', 'sitemap_r2_key', 'sitemap_dirty')`,
   ).all<{ key: string; value: string }>();
   const map = new Map(results.map((r) => [r.key, r.value]));
   return {
@@ -114,33 +109,24 @@ async function readExportState(db: D1Database): Promise<ExportState> {
     photosR2Key: map.get('photos_r2_key') || null,
     sitemapR2Key: map.get('sitemap_r2_key') || null,
     sitemapDirty: map.get('sitemap_dirty') === '1',
-    staleKeys: parseStaleKeys(map.get('export_stale_keys')),
   };
 }
 
-async function recordStaleKey(db: D1Database, key: string): Promise<void> {
-  const row = await db.prepare(`SELECT value FROM import_state WHERE key = 'export_stale_keys'`).first<{ value: string }>();
-  const current = parseStaleKeys(row?.value);
-  if (current.includes(key)) return;
-  const next = JSON.stringify([...current, key]);
-  await db.prepare(
-    `INSERT INTO import_state (key, value) VALUES ('export_stale_keys', ?)
-       ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-  ).bind(next).run();
+async function listStaleKeys(db: D1Database): Promise<string[]> {
+  const { results } = await db.prepare(
+    `SELECT key FROM import_state WHERE key >= ?1 AND key < ?2`,
+  ).bind(STALE_KEY_PREFIX, STALE_KEY_END).all<{ key: string }>();
+  return results.map((r) => r.key.slice(STALE_KEY_PREFIX.length)).filter((k) => k.length > 0);
 }
 
-async function removeStaleKeys(db: D1Database, removed: string[]): Promise<void> {
-  if (!removed.length) return;
-  const row = await db.prepare(`SELECT value FROM import_state WHERE key = 'export_stale_keys'`).first<{ value: string }>();
-  const remaining = parseStaleKeys(row?.value).filter((k) => !removed.includes(k));
-  if (remaining.length) {
-    await db.prepare(
-      `INSERT INTO import_state (key, value) VALUES ('export_stale_keys', ?)
-         ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-    ).bind(JSON.stringify(remaining)).run();
-  } else {
-    await db.prepare(`DELETE FROM import_state WHERE key = 'export_stale_keys'`).run();
-  }
+async function recordStaleKey(db: D1Database, key: string): Promise<void> {
+  await db.prepare(`INSERT OR IGNORE INTO import_state (key, value) VALUES (?, '1')`)
+    .bind(STALE_KEY_PREFIX + key).run();
+}
+
+async function removeStaleKeys(db: D1Database, keys: string[]): Promise<void> {
+  if (!keys.length) return;
+  await db.batch(keys.map((k) => db.prepare(`DELETE FROM import_state WHERE key = ?`).bind(STALE_KEY_PREFIX + k)));
 }
 
 export async function readExportGen(db: D1Database): Promise<string> {
@@ -171,11 +157,16 @@ export async function clearSitemapDirty(db: D1Database, expectedGen: string): Pr
   ).bind(expectedGen).run();
 }
 
+interface PutResult {
+  stored: boolean;
+  retiredKey: string | null;
+}
+
 // Writes a generation-scoped snapshot to R2 and atomically records its pointer
 // (and advances rev for cron builds) only when (export_gen, rev) still match
-// what the build started from. If a concurrent takedown or newer build won the
-// race, the just-written object is never exposed on the active key and is
-// deleted immediately (or queued in export_stale_keys if R2 delete fails).
+// what the build started from. If a concurrent takedown, newer build, or D1
+// commit failure interrupts publication, the uploaded key is deleted (or
+// recorded atomically under `export_stale:<key>` for retry).
 async function safePutSnapshot(
   env: SitesEnv,
   kind: 'photos' | 'sitemap',
@@ -184,12 +175,12 @@ async function safePutSnapshot(
   curRev: string,
   nextRev: string,
   options: { httpMetadata: R2HTTPMetadata; customMetadata?: Record<string, string> },
-): Promise<boolean> {
+): Promise<PutResult> {
   const r2 = r2Of(env);
-  if (typeof r2?.put !== 'function') return false;
+  if (typeof r2?.put !== 'function') return { stored: false, retiredKey: null };
   const before = await readExportState(env.DB);
   const actualRev = kind === 'photos' ? before.photosRev : before.sitemapRev;
-  if (before.gen !== genBefore || actualRev !== curRev) return false;
+  if (before.gen !== genBefore || actualRev !== curRev) return { stored: false, retiredKey: null };
 
   const key = kind === 'photos' ? photosExportKey(genBefore, nextRev) : sitemapKey(genBefore, nextRev);
   const prevKey = kind === 'photos' ? before.photosR2Key : before.sitemapR2Key;
@@ -223,18 +214,41 @@ async function safePutSnapshot(
             ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
     ).bind(revKey, nextRev, genBefore, revKey, curRev));
   }
-  const results = await env.DB.batch(stmts);
+
+  let results: { meta?: { changes?: number } }[];
+  try {
+    results = await env.DB.batch(stmts);
+  } catch (err) {
+    // D1 batch rolled back, but R2 already holds `key`: clean it up or queue it.
+    if (typeof r2.delete === 'function') {
+      try { await r2.delete(key); } catch { await recordStaleKey(env.DB, key).catch(() => {}); }
+    } else {
+      await recordStaleKey(env.DB, key).catch(() => {});
+    }
+    throw err;
+  }
+
   const committed = (results[0]?.meta?.changes ?? 0) > 0;
   if (!committed) {
     if (typeof r2.delete === 'function') {
       try { await r2.delete(key); } catch { await recordStaleKey(env.DB, key).catch(() => {}); }
     }
-    return false;
+    return { stored: false, retiredKey: null };
   }
-  if (prevKey && prevKey !== key && typeof r2.delete === 'function') {
-    try { await r2.delete(prevKey); } catch { await recordStaleKey(env.DB, prevKey).catch(() => {}); }
+  let retiredKey: string | null = null;
+  if (prevKey && prevKey !== key) {
+    if (typeof r2.delete === 'function') {
+      try {
+        await r2.delete(prevKey);
+        retiredKey = prevKey;
+      } catch {
+        await recordStaleKey(env.DB, prevKey).catch(() => {});
+      }
+    } else {
+      await recordStaleKey(env.DB, prevKey).catch(() => {});
+    }
   }
-  return true;
+  return { stored: true, retiredKey };
 }
 
 async function buildPhotosExport(env: Env): Promise<{ body: string; fingerprint: string; gen: string }> {
@@ -259,8 +273,7 @@ async function buildSitemap(env: Env): Promise<{ xml: string; gen: string }> {
   return { xml: sitemapXml(stations, locations, photos), gen };
 }
 
-// Writes a new revision of photos.json to R2 with its fingerprint metadata.
-export async function writePhotosExport(env: SitesEnv): Promise<boolean> {
+async function writePhotosExportInternal(env: SitesEnv): Promise<PutResult> {
   const curRev = (await readExportState(env.DB)).photosRev;
   const nextRev = String(Number(curRev) + 1);
   const { body, fingerprint, gen } = await buildPhotosExport(env);
@@ -270,8 +283,7 @@ export async function writePhotosExport(env: SitesEnv): Promise<boolean> {
   });
 }
 
-// Writes a new revision of sitemap.xml to R2 and clears sitemap_dirty when stored cleanly.
-export async function writeSitemap(env: SitesEnv): Promise<boolean> {
+async function writeSitemapInternal(env: SitesEnv): Promise<PutResult> {
   const curRev = (await readExportState(env.DB)).sitemapRev;
   const nextRev = String(Number(curRev) + 1);
   const { xml, gen } = await buildSitemap(env);
@@ -281,10 +293,21 @@ export async function writeSitemap(env: SitesEnv): Promise<boolean> {
   });
 }
 
+// Writes a new revision of photos.json to R2 with its fingerprint metadata.
+export async function writePhotosExport(env: SitesEnv): Promise<boolean> {
+  return (await writePhotosExportInternal(env)).stored;
+}
+
+// Writes a new revision of sitemap.xml to R2 and clears sitemap_dirty when stored cleanly.
+export async function writeSitemap(env: SitesEnv): Promise<boolean> {
+  return (await writeSitemapInternal(env)).stored;
+}
+
 // Hourly cron task (runs alongside refreshSites):
 // - rebuilds photos.json only when its fingerprint changed, missing, or at FORCED_HOUR;
 // - rebuilds sitemap.xml once a day at FORCED_HOUR, when missing, or when sitemap_dirty = '1';
-// - retries deleting any obsolete snapshot keys recorded in export_stale_keys.
+// - retries deleting any obsolete snapshot keys recorded under `export_stale:*`;
+// - purges public URLs (including retired snapshot objects on `pictures.*`), queueing failures.
 // Each export runs under its own error boundary so a failure in one does not
 // block refreshing or purging the other.
 export async function refreshExports(
@@ -294,6 +317,7 @@ export async function refreshExports(
   if (typeof r2?.head !== 'function' || typeof r2?.put !== 'function') return { photos: false, sitemap: false };
   const forced = at.getUTCHours() === FORCED_HOUR;
   const state = await readExportState(env.DB);
+  const retiredKeys: string[] = [];
 
   let photosRebuilt = false;
   try {
@@ -303,7 +327,11 @@ export async function refreshExports(
       const current = fingerprintOf(await env.DB.prepare(PHOTOS_FINGERPRINT_SQL).first());
       needPhotos = photosMeta!.customMetadata!.fingerprint !== current;
     }
-    if (needPhotos) photosRebuilt = await writePhotosExport(env);
+    if (needPhotos) {
+      const res = await writePhotosExportInternal(env);
+      photosRebuilt = res.stored;
+      if (res.retiredKey) retiredKeys.push(res.retiredKey);
+    }
   } catch (err) {
     console.error('refreshExports photos failed:', err);
   }
@@ -312,20 +340,21 @@ export async function refreshExports(
   try {
     const sitemapMeta = await r2.head(sitemapKey(state.gen, state.sitemapRev));
     if (forced || !sitemapMeta || state.sitemapDirty) {
-      sitemapRebuilt = await writeSitemap(env);
+      const res = await writeSitemapInternal(env);
+      sitemapRebuilt = res.stored;
+      if (res.retiredKey) retiredKeys.push(res.retiredKey);
     }
   } catch (err) {
     console.error('refreshExports sitemap failed:', err);
   }
 
-  let cleanedStale: string[] = [];
   if (typeof r2.delete === 'function') {
     try {
-      const latestStale = (await readExportState(env.DB)).staleKeys;
-      if (latestStale.length) {
-        await r2.delete(latestStale);
-        await removeStaleKeys(env.DB, latestStale);
-        cleanedStale = latestStale;
+      const stale = await listStaleKeys(env.DB);
+      if (stale.length) {
+        await r2.delete(stale);
+        await removeStaleKeys(env.DB, stale);
+        retiredKeys.push(...stale);
       }
     } catch (err) {
       console.error('refreshExports stale cleanup failed:', err);
@@ -335,7 +364,7 @@ export async function refreshExports(
   const toPurge = [
     ...(photosRebuilt ? [PHOTOS_EXPORT] : []),
     ...(sitemapRebuilt ? [SITEMAP] : []),
-    ...cleanedStale.map((k) => `${PICTURES}/${k}`),
+    ...[...new Set(retiredKeys)].map((k) => `${PICTURES}/${k}`),
   ];
   if (toPurge.length) {
     const purged = await purgeUrls(env, toPurge, fetcher).catch(() => false);
@@ -353,11 +382,11 @@ export async function refreshExports(
 export async function invalidateExports(env: SitesEnv, includeSitemap: boolean): Promise<string[]> {
   const r2 = r2Of(env);
   if (typeof r2?.delete !== 'function') return [];
-  const state = await readExportState(env.DB);
+  const [state, staleKeys] = await Promise.all([readExportState(env.DB), listStaleKeys(env.DB)]);
   const targets: { stateKey: string; r2Key: string }[] = [];
   if (state.photosR2Key) targets.push({ stateKey: 'photos_r2_key', r2Key: state.photosR2Key });
   if (includeSitemap && state.sitemapR2Key) targets.push({ stateKey: 'sitemap_r2_key', r2Key: state.sitemapR2Key });
-  const keysToDelete = [...new Set([...targets.map((t) => t.r2Key), ...state.staleKeys])];
+  const keysToDelete = [...new Set([...targets.map((t) => t.r2Key), ...staleKeys])];
   if (!keysToDelete.length) return [];
   await r2.delete(keysToDelete);
   if (targets.length) {
@@ -365,15 +394,20 @@ export async function invalidateExports(env: SitesEnv, includeSitemap: boolean):
       env.DB.prepare(`DELETE FROM import_state WHERE key = ?1 AND value = ?2`).bind(t.stateKey, t.r2Key),
     ));
   }
-  await removeStaleKeys(env.DB, state.staleKeys);
+  await removeStaleKeys(env.DB, staleKeys);
   return keysToDelete;
+}
+
+async function queueRetiredPurge(env: SitesEnv & Partial<PublishEnv>, retiredKey: string | null): Promise<void> {
+  if (!retiredKey || !env.CF_ZONE_ID || !env.CF_CACHE_PURGE_TOKEN) return;
+  await queuePurge(env as PublishEnv, [`${PICTURES}/${retiredKey}`], new Date()).catch(() => {});
 }
 
 // Reads the active generation's cached body from R2 when available, or builds
 // from D1 and stores it back in R2 (guarded by export_gen + rev) so subsequent
 // PoPs read R2 instead of D1.
 export async function loadPhotosExportBody(
-  env: SitesEnv, ctx?: ExecutionContext, prefetched?: ExportToken,
+  env: SitesEnv & Partial<PublishEnv>, ctx?: ExecutionContext, prefetched?: ExportToken,
 ): Promise<{ body: string; token: string }> {
   const cur = prefetched ?? await readPhotosToken(env.DB);
   const r2 = r2Of(env);
@@ -390,7 +424,7 @@ export async function loadPhotosExportBody(
     const store = safePutSnapshot(env, 'photos', body, gen, cur.rev, cur.rev, {
       httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: `public, max-age=${EXPORT_TTL}` },
       customMetadata: { fingerprint, gen },
-    }).catch(() => false);
+    }).then((r) => queueRetiredPurge(env, r.retiredKey)).catch(() => {});
     if (ctx?.waitUntil) ctx.waitUntil(store);
     else await store;
   }
@@ -398,7 +432,7 @@ export async function loadPhotosExportBody(
 }
 
 export async function loadSitemapXml(
-  env: SitesEnv, ctx?: ExecutionContext, prefetched?: ExportToken,
+  env: SitesEnv & Partial<PublishEnv>, ctx?: ExecutionContext, prefetched?: ExportToken,
 ): Promise<{ xml: string; token: string }> {
   const cur = prefetched ?? await readSitemapToken(env.DB);
   const r2 = r2Of(env);
@@ -415,7 +449,7 @@ export async function loadSitemapXml(
     const store = safePutSnapshot(env, 'sitemap', xml, gen, cur.rev, cur.rev, {
       httpMetadata: { contentType: 'application/xml; charset=utf-8', cacheControl: `public, max-age=${EXPORT_TTL}` },
       customMetadata: { gen },
-    }).catch(() => false);
+    }).then((r) => queueRetiredPurge(env, r.retiredKey)).catch(() => {});
     if (ctx?.waitUntil) ctx.waitUntil(store);
     else await store;
   }

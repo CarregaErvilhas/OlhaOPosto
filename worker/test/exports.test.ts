@@ -7,7 +7,7 @@ import { test } from 'node:test';
 
 import worker from '../src/index.ts';
 import {
-  EXPORT_GEN_SQL, PHOTOS_FINGERPRINT_SQL, photosExportKey, sitemapKey,
+  EXPORT_GEN_SQL, PHOTOS_FINGERPRINT_SQL, STALE_KEY_PREFIX, photosExportKey, sitemapKey,
   invalidateExports, loadPhotosExportBody, loadSitemapXml, refreshExports, writePhotosExport, writeSitemap,
 } from '../src/exports.ts';
 import { changeCredit } from '../src/credit.ts';
@@ -96,14 +96,19 @@ test('refreshExports builds once, skips when unchanged, rebuilds photos on publi
   assert.deepEqual(await refreshExports(env, quiet, fetcher), { photos: true, sitemap: false });
   assert.equal(r2.objects.has(photosExportKey('1', '1')), false, 'superseded photos snapshot should be cleaned up');
   assert.equal((JSON.parse(r2.objects.get(photosExportKey('1', '2'))!.body) as { count: number }).count, 2);
-  assert.deepEqual(purges, [[`${SITE}/api/v1/photos.json`]]);
+  assert.deepEqual(purges, [[`${SITE}/api/v1/photos.json`, `${PICTURES}/${photosExportKey('1', '1')}`]]);
 
-  // FORCED_HOUR rebuilds both.
+  // FORCED_HOUR rebuilds both and purges both retired pictures.* snapshot URLs.
   purges.length = 0;
   assert.deepEqual(await refreshExports(env, forced, fetcher), { photos: true, sitemap: true });
   assert.ok(r2.objects.has(photosExportKey('1', '3')));
   assert.ok(r2.objects.has(sitemapKey('1', '2')));
-  assert.deepEqual(purges, [[`${SITE}/api/v1/photos.json`, `${SITE}/sitemap.xml`]]);
+  assert.deepEqual(purges, [[
+    `${SITE}/api/v1/photos.json`,
+    `${SITE}/sitemap.xml`,
+    `${PICTURES}/${photosExportKey('1', '2')}`,
+    `${PICTURES}/${sitemapKey('1', '1')}`,
+  ]]);
 });
 
 test('refreshExports isolates photos/sitemap errors and queues failed edge purges in purge_queue', async () => {
@@ -324,19 +329,31 @@ test('failed superseded snapshot deletions stay queued in export_stale_keys unti
   };
 
   db.sql.exec(`UPDATE photos SET status = 'hidden' WHERE id = 'p1'; ${EXPORT_GEN_SQL};`);
-  // Clean rebuild succeeds while R2 delete is still failing -> old key is recorded in export_stale_keys.
+  // Clean rebuild succeeds while R2 delete is still failing -> old key is recorded as its own atomic row.
   assert.deepEqual(await refreshExports(env, quiet, fetcher), { photos: true, sitemap: true });
   assert.equal(r2.objects.has(oldSitemap), true, 'old object still exists until R2 delete recovers');
-  const stale = JSON.parse((db.sql.prepare(`SELECT value FROM import_state WHERE key = 'export_stale_keys'`).get() as { value: string }).value) as string[];
-  assert.ok(stale.includes(oldSitemap), stale.join(', '));
+  const stale = db.sql.prepare(`SELECT key FROM import_state WHERE key = ?`).get(STALE_KEY_PREFIX + oldSitemap);
+  assert.ok(stale, 'expected atomic export_stale:<key> row');
 
   // Once R2 recovers, the next hourly refresh deletes the queued stale keys and purges their pictures.* URLs.
   failDelete = false;
   purges.length = 0;
   await refreshExports(env, quiet, fetcher);
   assert.equal(r2.objects.has(oldSitemap), false);
-  assert.equal(db.sql.prepare(`SELECT value FROM import_state WHERE key = 'export_stale_keys'`).get(), undefined);
+  assert.equal(db.sql.prepare(`SELECT key FROM import_state WHERE key = ?`).get(STALE_KEY_PREFIX + oldSitemap), undefined);
   assert.ok(purges.flat().includes(`${PICTURES}/${oldSitemap}`));
+});
+
+test('failed D1 pointer commit cleans up uploaded R2 snapshot object', async () => {
+  const db = world();
+  const r2 = bucket();
+  const failingBatchDb = {
+    prepare: db.prepare,
+    async batch() { throw new Error('D1 batch failed'); },
+  };
+  await loadPhotosExportBody({ DB: failingBatchDb, PICTURES: r2 } as never);
+  assert.equal(r2.puts(), 1);
+  assert.equal(r2.objects.size, 0, 'orphaned upload must be deleted when DB.batch rejects');
 });
 
 test('credit edit bumps export_gen atomically so photos.json rebuilds even after author_tag_old clears', async () => {

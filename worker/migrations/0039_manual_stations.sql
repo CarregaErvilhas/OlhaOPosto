@@ -92,9 +92,6 @@ CREATE INDEX stations_manual_pending ON stations (added_at, id)
 -- The daily cap of added stations (src/addstation.ts), per person and day.
 CREATE INDEX stations_manual_added ON stations (added_by, added_at)
   WHERE source = 'manual' AND added_by IS NOT NULL;
--- The map file's fingerprint (src/sites.ts): adding or rejecting a manual
--- station changes updated_at, and the hourly cron must notice.
-CREATE INDEX stations_manual_changed ON stations (updated_at) WHERE source = 'manual';
 CREATE INDEX stations_municipality ON stations (municipality COLLATE NOCASE, id);
 CREATE INDEX stations_opc ON stations (opc COLLATE NOCASE, id);
 

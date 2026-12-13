@@ -9,6 +9,7 @@ import { BRAND, accountPath, esc, layout, stationPath, type Lang } from './pages
 import { canModerate, queuePath, rejectPhoto } from './moderation.ts';
 import type { PhotoEnv } from './photos.ts';
 import { ALIAS_ACTION } from './aliases.ts';
+import { MANUAL_CHANGED_SQL } from './sites.ts';
 import { distanceM } from './types.ts';
 
 // The slices of D1 used here, so this file typechecks with both the Worker's
@@ -21,7 +22,7 @@ interface Stmt {
 }
 interface QueueDb {
   prepare(sql: string): Stmt;
-  batch(statements: Stmt[]): Promise<{ results: unknown[] }[]>;
+  batch(statements: Stmt[]): Promise<{ results?: unknown[]; meta?: { changes?: number } }[]>;
 }
 type Env = { DB: unknown };
 
@@ -299,15 +300,19 @@ export async function rejectManualStation(
   const at = now.toISOString();
   // First the station (compare-and-set, like every moderation decision): two
   // moderators cannot both act on it, and nothing is refused after a stale one.
-  const r = await db(env).prepare(
-    // The count above is a read outside this statement: an approval that
-    // finishes between them must not leave a published photo on a station
-    // without a page, so the check is repeated here.
-    `UPDATE stations SET status = 'rejected', reviewed_by = ?, reviewed_at = ?, updated_at = ?
-      WHERE id = ? AND ${WAITING}
-        AND NOT EXISTS (SELECT 1 FROM photos p WHERE p.station_id = stations.id AND p.status IN ('published', 'hidden'))`,
-  ).bind(got.user.id, at, at, got.id).run();
-  if (!r.meta.changes) {
+  const [r] = await db(env).batch([
+    db(env).prepare(
+      // The count above is a read outside this statement: an approval that
+      // finishes between them must not leave a published photo on a station
+      // without a page, so the check is repeated here.
+      `UPDATE stations SET status = 'rejected', reviewed_by = ?, reviewed_at = ?, updated_at = ?
+        WHERE id = ? AND ${WAITING}
+          AND NOT EXISTS (SELECT 1 FROM photos p WHERE p.station_id = stations.id AND p.status IN ('published', 'hidden'))`,
+    ).bind(got.user.id, at, at, got.id),
+    // The map loses its point: the hourly cron rebuilds it (src/sites.ts).
+    db(env).prepare(MANUAL_CHANGED_SQL),
+  ]);
+  if (!r?.meta?.changes) {
     const still = await db(env).prepare(
       `SELECT COUNT(*) AS n FROM photos WHERE station_id = ? AND status IN ('published', 'hidden')`,
     ).bind(got.id).first<{ n: number }>();

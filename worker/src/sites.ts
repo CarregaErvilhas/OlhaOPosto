@@ -60,9 +60,17 @@ SELECT (SELECT value FROM import_state WHERE key = 'generated_at') AS feed,
        (SELECT MAX(published_at) FROM selections WHERE published_at IS NOT NULL) AS published,
        (SELECT MAX(lost_at) FROM selections WHERE lost_at IS NOT NULL) AS lost,
        (SELECT COUNT(*) FROM photos WHERE status = 'hidden') AS hidden,
-       -- A manual station added, kept or rejected (the admin queue): its point
-       -- appears or goes with it. Reads the partial index's last entry.
-       (SELECT MAX(updated_at) FROM stations WHERE source = 'manual') AS manual`;
+       -- A manual station added or rejected (src/addstation.ts,
+       -- src/manualqueue.ts): its map point appears or goes. A counter, not
+       -- updated_at: that is the request's start time, and a delayed request
+       -- could commit below an already-built one and stay unseen.
+       (SELECT value FROM import_state WHERE key = 'manual_changed') AS manual`;
+
+// Written in the same transaction as the station change, so the hourly cron
+// always notices it. Value only ever grows: no ordering by request time.
+export const MANUAL_CHANGED_SQL =
+  `INSERT INTO import_state (key, value) VALUES ('manual_changed', '1')
+     ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
 // Bumped when the query or site format changes so the next hourly cron
 // rebuilds the R2 file without waiting for FORCED_HOUR.
 const SITES_VERSION = 2;

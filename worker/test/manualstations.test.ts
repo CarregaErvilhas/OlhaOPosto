@@ -85,6 +85,8 @@ test('add a station: manual, active, with its reference in codes, and back to up
     name: 'Posto Novo', codes: 'AMD-00051', lat: 38.7, lon: -9.1,
     source: 'manual', status: 'active', added_by: 'ana', added_at: '2026-12-12T10:00:00.000Z', reviewed_at: null,
   });
+  // The map's marker, so the hourly cron rebuilds the file.
+  assert.equal(db.sql.prepare(`SELECT value FROM import_state WHERE key = 'manual_changed'`).get()!.value, '1');
   // It is public at once: its page, with the manual chip and notice.
   const found = await getStation({ DB: db as never }, id);
   assert.ok(found);
@@ -175,6 +177,7 @@ test('rejecting a manual station hides it and refuses its pending photos', async
   assert.match(res.headers.get('location')!, /ok=rejected&fotos=1/);
   assert.equal(db.sql.prepare('SELECT status FROM stations WHERE id = ?').get('MAN-AAAAAAAAAA')!.status, 'rejected');
   assert.equal(db.sql.prepare('SELECT status FROM photos WHERE id = ?').get(P)!.status, 'removed');
+  assert.equal(db.sql.prepare(`SELECT value FROM import_state WHERE key = 'manual_changed'`).get()!.value, '1');
   assert.equal(await getStation({ DB: db as never }, 'MAN-AAAAAAAAAA'), null);
 });
 

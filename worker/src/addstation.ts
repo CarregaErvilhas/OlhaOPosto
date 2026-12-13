@@ -12,6 +12,7 @@ import { currentUser, loginEnabled, page, sameOrigin, type AuthEnv, type Session
 import { BRAND, esc, layout, uploadPath, type Lang } from './pages.ts';
 import { normalizeName } from './types.ts';
 import { allowed, clientIp, type RateEnv } from './ratelimit.ts';
+import { MANUAL_CHANGED_SQL } from './sites.ts';
 
 export const ADD_STATION_PATH = { pt: '/postos/adicionar', en: '/en/stations/add' } as const;
 // One POST for both languages; the form says which page to go back to.
@@ -243,13 +244,17 @@ export async function addStationAction(
     let added: number;
     try {
       // The daily cap is checked in the same statement that inserts: two
-      // requests at nine stations cannot both get in.
-      const r = await env.DB.prepare(
-        `INSERT INTO stations (id, name, lat, lon, source, status, codes, added_by, added_at, updated_at)
-         SELECT ?1, ?2, ?3, ?4, 'manual', 'active', ?5, ?6, ?7, ?7
-          WHERE (SELECT COUNT(*) FROM stations WHERE source = 'manual' AND added_by = ?6 AND added_at >= ?8) < ?9`,
-      ).bind(id, name, lat, lon, ref || null, user.id, at, dayStart, DAILY_MANUAL_LIMIT).run() as { meta?: { changes?: number } };
-      added = r.meta?.changes ?? 0;
+      // requests at nine stations cannot both get in. The map's marker goes in
+      // the same transaction (src/sites.ts), so the hourly cron rebuilds it.
+      const [r] = await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO stations (id, name, lat, lon, source, status, codes, added_by, added_at, updated_at)
+           SELECT ?1, ?2, ?3, ?4, 'manual', 'active', ?5, ?6, ?7, ?7
+            WHERE (SELECT COUNT(*) FROM stations WHERE source = 'manual' AND added_by = ?6 AND added_at >= ?8) < ?9`,
+        ).bind(id, name, lat, lon, ref || null, user.id, at, dayStart, DAILY_MANUAL_LIMIT),
+        env.DB.prepare(MANUAL_CHANGED_SQL),
+      ]) as { meta?: { changes?: number } }[];
+      added = r?.meta?.changes ?? 0;
     } catch (err) {
       if (!/UNIQUE constraint failed: stations\.id/.test(String(err))) {
         console.error('add station failed:', err);

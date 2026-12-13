@@ -23,7 +23,7 @@ export const PRIVACY: Record<Lang, { title: string; description: string; body: s
     title: `Privacidade · ${BRAND}`,
     description: `Que dados o ${BRAND} trata, porquê, durante quanto tempo e como pedir que os apaguemos.`,
     body: `<h1>Privacidade</h1>
-<p>O ${BRAND} mostra fotos e dados dos postos de carregamento em Portugal. Para ver o site não precisas de conta. Não há anúncios, análise de tráfego nem nada de terceiros nas páginas, salvo o que se diz abaixo para o envio de fotos.</p>
+<p>O ${BRAND} mostra fotos e dados dos postos de carregamento em Portugal. Para ver o site não precisas de conta. Não há anúncios, análise de tráfego nem nada de terceiros nas páginas, salvo o que se diz abaixo para o envio de fotos e para adicionar postos.</p>
 <p><strong>Responsável:</strong> O Carro Elétrico / Fernando Miguel, ${mail}.</p>
 
 <h2>Ao visitar o site</h2>
@@ -87,7 +87,7 @@ export const PRIVACY: Record<Lang, { title: string; description: string; body: s
 
 <h2>Dados dos postos</h2>
 <p>Os dados dos postos vêm de fontes públicas (NAP Portugal/MOBI.E e OpenStreetMap) e descrevem equipamentos e operadores, não pessoas. Se encontrares aqui um dado pessoal que não devia estar, escreve-nos e retiramo-lo.</p>
-<p>Com sessão iniciada, podes também adicionar um posto que não esteja no NAP nem no OpenStreetMap: guardamos o nome, a referência que escreveres, as coordenadas, a tua conta e a data. O posto é público, e os moderadores veem quem o adicionou e quando, para o reverem. O fundamento é prestar o serviço que pedes (artigo 6.º, n.º 1, alínea b) do RGPD).</p>
+<p>Com sessão iniciada, podes também adicionar um posto que não esteja no NAP nem no OpenStreetMap: guardamos o nome, a referência que escreveres, as coordenadas, a tua conta e a data. O posto é público, e os moderadores veem quem o adicionou e quando, para o reverem. A página de adição mostra o mapa do OpenStreetMap, e se procurares uma morada o teu navegador envia esse texto ao Nominatim, como no mapa do envio: recebem o teu endereço IP, a zona do mapa que vês e o texto procurado, segundo a <a href="${LINKS.osmf}" target="_blank" rel="noopener">política de privacidade da OpenStreetMap Foundation</a>. O fundamento é prestar o serviço que pedes (artigo 6.º, n.º 1, alínea b) do RGPD).</p>
 
 <h2>Alterações</h2>
 <p>Quando esta política mudar, a versão nova fica nesta página. As versões anteriores estão no <a href="${LINKS.history}" target="_blank" rel="noopener">histórico do código</a>.</p>
@@ -97,7 +97,7 @@ export const PRIVACY: Record<Lang, { title: string; description: string; body: s
     title: `Privacy · ${BRAND}`,
     description: `What data ${BRAND} handles, why, for how long, and how to ask us to delete it.`,
     body: `<h1>Privacy</h1>
-<p>${BRAND} shows photos and data about EV charging stations in Portugal. You do not need an account to use the site. There are no ads, no analytics and nothing from third parties on the pages, apart from what is said below for photo uploads.</p>
+<p>${BRAND} shows photos and data about EV charging stations in Portugal. You do not need an account to use the site. There are no ads, no analytics and nothing from third parties on the pages, apart from what is said below for photo uploads and for adding stations.</p>
 <p><strong>Controller:</strong> O Carro Elétrico / Fernando Miguel, ${mail}.</p>
 
 <h2>When you visit the site</h2>
@@ -161,7 +161,7 @@ export const PRIVACY: Record<Lang, { title: string; description: string; body: s
 
 <h2>Station data</h2>
 <p>Station data comes from public sources (NAP Portugal/MOBI.E and OpenStreetMap) and describes equipment and operators, not people. If you find personal data here that should not be, write to us and we will remove it.</p>
-<p>Signed in, you can also add a station that is neither in the NAP nor in OpenStreetMap: we keep the name, the reference you write, the coordinates, your account and the date. The station is public, and moderators see who added it and when, to review it. The legal basis is providing the service you ask for (GDPR Article 6(1)(b)).</p>
+<p>Signed in, you can also add a station that is neither in the NAP nor in OpenStreetMap: we keep the name, the reference you write, the coordinates, your account and the date. The station is public, and moderators see who added it and when, to review it. The add-station page shows the OpenStreetMap map, and if you search an address your browser sends that text to Nominatim, as on the upload map: they receive your IP address, the area of the map you look at and the text searched for, under the <a href="${LINKS.osmf}" target="_blank" rel="noopener">OpenStreetMap Foundation privacy policy</a>. The legal basis is providing the service you ask for (GDPR Article 6(1)(b)).</p>
 
 <h2>Changes</h2>
 <p>When this policy changes, the new version is on this page. Earlier versions are in the <a href="${LINKS.history}" target="_blank" rel="noopener">code history</a>.</p>

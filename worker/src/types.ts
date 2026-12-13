@@ -123,6 +123,7 @@ export interface SearchRow {
   status: string;
   source: string;
   lifecycle?: string | null;
+  reviewed_at?: string | null;
 }
 
 // What a person typed, as an FTS5 query: every word must match, each as a

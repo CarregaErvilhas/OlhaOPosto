@@ -6,7 +6,7 @@
 // src/manualqueue.ts until a moderator keeps it, rejects it or merges it into
 // the NAP/OSM station that shows up.
 //
-// The id is ours (MAN-XXXXXXXX): the static links and the photos point at it
+// The id is ours (MAN-XXXXXXXXXX): the static links and the photos point at it
 // until a merge gives it an alias.
 import { currentUser, loginEnabled, page, sameOrigin, type AuthEnv, type SessionUser } from './auth.ts';
 import { BRAND, esc, layout, uploadPath, type Lang } from './pages.ts';
@@ -42,6 +42,7 @@ const T = {
     placeLabel: 'Centrar o mapa numa morada',
     placeHint: 'Morada, localidade ou coordenadas GPS (38.72, -9.14). A morada é procurada no Nominatim do OpenStreetMap; as coordenadas são lidas no teu dispositivo.',
     placeButton: 'Procurar',
+    nearMe: 'Ir para a minha localização',
     mapLabel: 'Mapa. Toca no lugar do posto para pôr o pino.',
     mapNote: 'O mapa carrega os mosaicos do OpenStreetMap, que recebe o teu endereço IP, como qualquer site que os mostre.',
     pinHint: 'Toca no mapa (ou arrasta o pino) para marcar o posto.',
@@ -62,6 +63,10 @@ const T = {
       loading: 'A abrir o mapa…',
       failed: 'Não foi possível abrir o mapa. Recarrega a página para tentar de novo.',
       searching: 'A procurar o local…',
+      locating: 'A procurar a tua localização…',
+      locateFailed: 'Não foi possível saber a tua localização.',
+      placeCentred: 'Mapa centrado. Toca no sítio do posto para pôr o pino.',
+      outside: 'Esse ponto fica fora do mapa de Portugal.',
       notFound: 'Não encontrei esse local. Tenta uma morada mais simples.',
       placeFailed: 'A pesquisa de moradas não respondeu. Podes pôr o pino no mapa à mão.',
       noCoords: 'Marca o posto no mapa antes de o adicionar.',
@@ -82,6 +87,7 @@ const T = {
     placeLabel: 'Centre the map on an address',
     placeHint: 'Address, town or GPS coordinates (38.72, -9.14). The address is looked up in OpenStreetMap’s Nominatim; coordinates are read on your device.',
     placeButton: 'Search',
+    nearMe: 'Go to my location',
     mapLabel: 'Map. Tap the station’s spot to put the pin.',
     mapNote: 'The map loads its tiles from OpenStreetMap, which receives your IP address, like any site that shows them.',
     pinHint: 'Tap the map (or drag the pin) to mark the station.',
@@ -102,6 +108,10 @@ const T = {
       loading: 'Opening the map…',
       failed: 'Could not open the map. Reload the page to try again.',
       searching: 'Looking for the place…',
+      locating: 'Finding your location…',
+      locateFailed: 'Could not get your location.',
+      placeCentred: 'Map centred. Tap the station’s spot to put the pin.',
+      outside: 'That point is outside the map of Portugal.',
       notFound: 'I could not find that place. Try a simpler address.',
       placeFailed: 'The address search did not answer. You can put the pin on the map by hand.',
       noCoords: 'Mark the station on the map before adding it.',
@@ -122,7 +132,11 @@ export interface AddStationView {
 
 export function addStationPage(lang: Lang, p: AddStationView): string {
   const t = T[lang];
-  const here = ADD_STATION_PATH[lang];
+  const kept = new URLSearchParams();
+  if (p.name) kept.set('nome', p.name);
+  if (p.ref) kept.set('ref', p.ref);
+  const suffix = kept.size ? `?${kept}` : '';
+  const here = ADD_STATION_PATH[lang] + suffix;
   const err = p.error ? t.errors[p.error] : undefined;
   const errHtml = err ? `<p class="notice" role="alert">${esc(err)}</p>` : '';
   let body: string;
@@ -139,14 +153,18 @@ ${p.enabled
     body = `<h1>${t.title}</h1>
 <p>${t.intro}</p>
 ${errHtml}
-<form method="post" action="${ADD_STATION_ACTION}" id="add-station-form">
+<form method="post" action="${ADD_STATION_ACTION}" id="add-station-form" class="add-station-form">
 <input type="hidden" name="lang" value="${lang}">
-<label for="station-name">${t.nameLabel}</label>
-<input id="station-name" name="name" required maxlength="${MAX_STATION_NAME}" autocomplete="off" value="${esc(p.name ?? '')}" aria-describedby="station-name-hint">
-<p id="station-name-hint" class="hint">${t.nameHint}</p>
-<label for="station-ref">${t.refLabel}</label>
-<input id="station-ref" name="ref" maxlength="${MAX_STATION_REF}" autocomplete="off" value="${esc(p.ref ?? '')}" aria-describedby="station-ref-hint">
-<p id="station-ref-hint" class="hint">${t.refHint}</p>
+<div class="field">
+  <label for="station-name">${t.nameLabel}</label>
+  <input id="station-name" name="name" required maxlength="${MAX_STATION_NAME}" autocomplete="off" value="${esc(p.name ?? '')}" aria-describedby="station-name-hint">
+  <p id="station-name-hint" class="hint">${t.nameHint}</p>
+</div>
+<div class="field">
+  <label for="station-ref">${t.refLabel}</label>
+  <input id="station-ref" name="ref" maxlength="${MAX_STATION_REF}" autocomplete="off" value="${esc(p.ref ?? '')}" aria-describedby="station-ref-hint">
+  <p id="station-ref-hint" class="hint">${t.refHint}</p>
+</div>
 <div class="place-search">
   <label for="place-q">${t.placeLabel}</label>
   <div class="search-row">
@@ -154,6 +172,7 @@ ${errHtml}
     <button type="button" id="place-go" class="button">${t.placeButton}</button>
   </div>
   <p id="place-q-hint" class="hint">${t.placeHint}</p>
+  <p class="zone-tools"><button type="button" id="place-near" class="button secondary" hidden>${t.nearMe}</button></p>
 </div>
 <p class="hint">${t.mapNote}</p>
 <div id="add-map" class="map" role="region" aria-label="${esc(t.mapLabel)}"></div>
@@ -172,7 +191,7 @@ ${errHtml}
     title: `${t.title} · ${BRAND}`,
     description: t.desc,
     noindex: true,
-    switchTo: { pt: ADD_STATION_PATH.pt, en: ADD_STATION_PATH.en },
+    switchTo: { pt: ADD_STATION_PATH.pt + suffix, en: ADD_STATION_PATH.en + suffix },
     module: p.user ? '/addstation.js' : undefined,
     body: `<div class="upload-page">\n${body}\n</div>`,
   });
@@ -185,9 +204,11 @@ export async function addStationHtml(lang: Lang, request: Request, env: AuthEnv,
   const params = new URL(request.url).searchParams;
   const name = normalizeName(params.get('nome') ?? '').slice(0, MAX_STATION_NAME);
   const ref = normalizeName(params.get('ref') ?? '').slice(0, MAX_STATION_REF);
-  const lat = Number(params.get('lat'));
-  const lon = Number(params.get('lon'));
-  const kept = Number.isFinite(lat) && Number.isFinite(lon) && params.has('lat') && params.has('lon') ? { lat, lon } : {};
+  const rawLat = (params.get('lat') ?? '').trim();
+  const rawLon = (params.get('lon') ?? '').trim();
+  const lat = Number(rawLat);
+  const lon = Number(rawLon);
+  const kept = rawLat !== '' && rawLon !== '' && Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : {};
   return page(lang, addStationPage(lang, { user, enabled, name, ref, ...kept, error: params.get('erro') ?? undefined }), 200, headers);
 }
 
@@ -215,26 +236,34 @@ export async function addStationAction(
   const back = (q: string) => redirect(`${ADD_STATION_PATH[lang]}?${q}`);
   const user = await currentUser(request, env).catch(() => null);
   if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(ADD_STATION_PATH[lang])}`);
-  const ip = clientIp(request);
-  if (!(await allowed(env.UPLOAD_LIMIT, user.id)) || (ip && !(await allowed(env.UPLOAD_LIMIT, `ip:${ip}`)))) {
-    return back('erro=rate');
-  }
   const name = normalizeName(String(form.get('name') ?? ''));
   const ref = normalizeName(String(form.get('ref') ?? ''));
-  const keep = new URLSearchParams({ nome: name.slice(0, MAX_STATION_NAME) });
+  const rawLat = String(form.get('lat') ?? '').trim();
+  const rawLon = String(form.get('lon') ?? '').trim();
+  const lat = Number(rawLat);
+  const lon = Number(rawLon);
+  const hasCoords = rawLat !== '' && rawLon !== '' && Number.isFinite(lat) && Number.isFinite(lon);
+  const keep = new URLSearchParams();
+  if (name) keep.set('nome', name.slice(0, MAX_STATION_NAME));
   if (ref) keep.set('ref', ref.slice(0, MAX_STATION_REF));
-  if (name.length > MAX_STATION_NAME || ref.length > MAX_STATION_REF) return back(`erro=long&${keep}`);
-  const lat = Number(form.get('lat'));
-  const lon = Number(form.get('lon'));
-  if (name) {
-    if (!Number.isFinite(lat) || !Number.isFinite(lon) || String(form.get('lat') ?? '') === '' || String(form.get('lon') ?? '') === '') {
-      return back(`erro=coords&${keep}`);
-    }
-    if (lat < LIMITS.minLat || lat > LIMITS.maxLat || lon < LIMITS.minLon || lon > LIMITS.maxLon) {
-      return back(`erro=outside&${keep}&lat=${lat}&lon=${lon}`);
-    }
-  } else {
-    return back(`erro=name${ref ? `&ref=${encodeURIComponent(ref)}` : ''}`);
+  if (hasCoords) {
+    keep.set('lat', String(lat));
+    keep.set('lon', String(lon));
+  }
+  const failWith = (code: string) => {
+    const q = new URLSearchParams(keep);
+    q.set('erro', code);
+    return back(q.toString());
+  };
+  const ip = clientIp(request);
+  if (!(await allowed(env.UPLOAD_LIMIT, user.id)) || (ip && !(await allowed(env.UPLOAD_LIMIT, `ip:${ip}`)))) {
+    return failWith('rate');
+  }
+  if (name.length > MAX_STATION_NAME || ref.length > MAX_STATION_REF) return failWith('long');
+  if (!name) return failWith('name');
+  if (!hasCoords) return failWith('coords');
+  if (lat < LIMITS.minLat || lat > LIMITS.maxLat || lon < LIMITS.minLon || lon > LIMITS.maxLon) {
+    return failWith('outside');
   }
   const dayStart = `${now.toISOString().slice(0, 10)}T00:00:00.000Z`;
   const at = now.toISOString();
@@ -245,7 +274,7 @@ export async function addStationAction(
     try {
       // The daily cap is checked in the same statement that inserts: two
       // requests at nine stations cannot both get in. The map's marker goes in
-      // the same transaction (src/sites.ts), so the hourly cron rebuilds it.
+      // the same transaction (src/sites.ts), guarded by changes() = 1.
       const [r] = await env.DB.batch([
         env.DB.prepare(
           `INSERT INTO stations (id, name, lat, lon, source, status, codes, added_by, added_at, updated_at)
@@ -258,12 +287,12 @@ export async function addStationAction(
     } catch (err) {
       if (!/UNIQUE constraint failed: stations\.id/.test(String(err))) {
         console.error('add station failed:', err);
-        return back(`erro=failed&${keep}&lat=${lat}&lon=${lon}`);
+        return failWith('failed');
       }
       continue;
     }
-    if (added === 0) return back('erro=limit');
+    if (added === 0) return failWith('limit');
     return redirect(`${uploadPath(lang)}?posto=${encodeURIComponent(id)}`);
   }
-  return back(`erro=failed&${keep}&lat=${lat}&lon=${lon}`);
+  return failWith('failed');
 }

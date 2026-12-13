@@ -9,8 +9,10 @@ import { BRAND, accountPath, esc, layout, stationPath, type Lang } from './pages
 import { canModerate, queuePath, rejectPhoto } from './moderation.ts';
 import type { PhotoEnv } from './photos.ts';
 import { ALIAS_ACTION } from './aliases.ts';
+import { placeMemoUrls, placeUrls } from './placecache.ts';
+import { publishMain, purgeUrls, type PublishEnv } from './publish.ts';
 import { MANUAL_CHANGED_SQL } from './sites.ts';
-import { distanceM } from './types.ts';
+import { boundingBox, distanceM } from './types.ts';
 
 // The slices of D1 used here, so this file typechecks with both the Worker's
 // D1Database and the tests' stand-in.
@@ -42,7 +44,8 @@ export interface ManualStation {
   lon: number;
   added_at: string | null;
   added_by_name: string | null;
-  photo_count: number;
+  pending_count: number;
+  published_count: number;
   suggest: string | null;
 }
 
@@ -57,6 +60,14 @@ const T = {
     coords: 'Coordenadas',
     addedBy: 'Adicionado por',
     photos: 'Fotos',
+    photosSummary: (pending: number, published: number) => {
+      const parts: string[] = [];
+      if (pending > 0) parts.push(pending === 1 ? '1 por aprovar' : `${pending} por aprovar`);
+      if (published > 0) parts.push(published === 1 ? '1 publicada' : `${published} publicadas`);
+      return parts.length ? parts.join(', ') : '0';
+    },
+    managePhotos: 'Gerir fotos',
+    capped: (n: number) => `A mostrar os primeiros ${n} postos à espera.`,
     suggest: 'Sugestão',
     keep: 'Manter como manual',
     reject: 'Rejeitar',
@@ -69,6 +80,7 @@ const T = {
     forbidden: 'Esta página é só para moderadores e administradores.',
     back: 'Voltar à conta',
     ok: { kept: 'Posto mantido como manual.', rejected: 'Posto recusado.', merged: 'Posto juntado.' } as Record<string, string>,
+    rejectedPhotos: (n: number) => `Posto recusado (${n === 1 ? '1 foto por aprovar recusada' : `${n} fotos por aprovar recusadas`}).`,
     rejectFailed: (n: number) => `${n === 1 ? '1 foto não pôde ser recusada e continua' : `${n} fotos não puderam ser recusadas e continuam`} na fila.`,
     rejectLeft: (n: number) => `${n === 1 ? '1 foto por aprovar ficou' : `${n} fotos por aprovar ficaram`} na fila.`,
     toQueue: 'Ir à fila de moderação',
@@ -92,6 +104,14 @@ const T = {
     coords: 'Coordinates',
     addedBy: 'Added by',
     photos: 'Photos',
+    photosSummary: (pending: number, published: number) => {
+      const parts: string[] = [];
+      if (pending > 0) parts.push(`${pending} pending`);
+      if (published > 0) parts.push(`${published} published`);
+      return parts.length ? parts.join(', ') : '0';
+    },
+    managePhotos: 'Manage photos',
+    capped: (n: number) => `Showing the first ${n} waiting stations.`,
     suggest: 'Suggestion',
     keep: 'Keep as manual',
     reject: 'Reject',
@@ -104,6 +124,7 @@ const T = {
     forbidden: 'This page is only for moderators and administrators.',
     back: 'Back to account',
     ok: { kept: 'Station kept as manual.', rejected: 'Station rejected.', merged: 'Station merged.' } as Record<string, string>,
+    rejectedPhotos: (n: number) => `Station rejected (${n === 1 ? '1 pending photo rejected' : `${n} pending photos rejected`}).`,
     rejectFailed: (n: number) => `${n === 1 ? '1 photo could not be rejected and stays' : `${n} photos could not be rejected and stay`} in the queue.`,
     rejectLeft: (n: number) => `${n === 1 ? '1 pending photo stayed' : `${n} pending photos stayed`} in the queue.`,
     toQueue: 'Go to the moderation queue',
@@ -124,14 +145,16 @@ const redirect = (location: string, status = 302) =>
 
 const db = (env: Env) => env.DB as QueueDb;
 
-// The stations waiting, with their photos counted and who added them (the
-// partial index stations_manual_pending).
+// The stations waiting, with their pending and published photos counted and who
+// added them (the partial index stations_manual_pending).
 async function waitingStations(env: Env): Promise<Omit<ManualStation, 'suggest'>[]> {
   const { results } = await db(env).prepare(
     `SELECT s.id, s.name, s.codes, s.lat, s.lon, s.added_at,
             COALESCE(u.pseudonym, u.osm_name) AS added_by_name,
             (SELECT COUNT(*) FROM photos p WHERE p.station_id = s.id AND p.origin = 'olhaoposto'
-               AND p.status IN ('pending', 'published', 'hidden')) AS photo_count
+               AND p.status = 'pending') AS pending_count,
+            (SELECT COUNT(*) FROM photos p WHERE p.station_id = s.id AND p.origin = 'olhaoposto'
+               AND p.status IN ('published', 'hidden')) AS published_count
        FROM stations s LEFT JOIN users u ON u.id = s.added_by
       WHERE s.source = 'manual' AND s.status = 'active' AND s.reviewed_at IS NULL
       ORDER BY s.added_at, s.id LIMIT ${QUEUE_LIMIT}`,
@@ -143,16 +166,21 @@ type Candidate = { id: string; source: string; lat: number; lon: number };
 type BoxHit = Candidate & { box: number };
 type CodeHit = Candidate & { code: string };
 
+const refTokens = (codes: string | null) =>
+  [...new Set((codes ?? '').split(/[\s,;]+/).map((c) => c.trim().toUpperCase()).filter(Boolean))];
+
 // The NAP/OSM station each manual one probably became, if any: the same at any
-// distance by MOBI.E code (NAP), else the nearest within MANUAL_SUGGEST_M. Two
-// batched queries for the whole list, never one per station.
+// distance by MOBI.E code or station id, else the nearest within MANUAL_SUGGEST_M.
+// Three batched queries for the whole list, never one per station.
 async function suggestions(env: Env, rows: ManualStation[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (rows.length === 0) return out;
-  const d = 0.001;
-  const boxes = rows.map((r) => [r.lat - d, r.lat + d, r.lon - d * 1.3, r.lon + d * 1.3]);
-  const codes = [...new Set(rows.flatMap((r) => (r.codes ?? '').split(' ').filter(Boolean)))];
-  const [byBox, byCode] = (await db(env).batch([
+  const boxes = rows.map((r) => {
+    const b = boundingBox({ lat: r.lat, lon: r.lon, radius: MANUAL_SUGGEST_M });
+    return [b.minLat, b.maxLat, b.minLon, b.maxLon];
+  });
+  const tokens = [...new Set(rows.flatMap((r) => refTokens(r.codes)))];
+  const [byBox, byCode, byId] = (await db(env).batch([
     db(env).prepare(
       `SELECT b.key AS box, n.id, n.source, n.lat, n.lon
          FROM json_each(?1) b CROSS JOIN stations n
@@ -164,13 +192,19 @@ async function suggestions(env: Env, rows: ManualStation[]): Promise<Map<string,
       `SELECT n.code AS code, n.id, n.source, n.lat, n.lon
          FROM json_each(?1) c JOIN stations n ON n.code = c.value
         WHERE n.source = 'nap' AND n.status = 'active'`,
-    ).bind(JSON.stringify(codes)),
+    ).bind(JSON.stringify(tokens)),
+    db(env).prepare(
+      `SELECT n.id AS code, n.id, n.source, n.lat, n.lon
+         FROM json_each(?1) c JOIN stations n ON n.id = c.value
+        WHERE (n.source = 'nap' AND n.status = 'active')
+           OR (n.source = 'osm' AND n.status IN ('active', 'missing_from_osm'))`,
+    ).bind(JSON.stringify(tokens)),
   ])).map((r) => r.results as unknown as (BoxHit & CodeHit)[]);
   const boxOf = Map.groupBy(byBox, (n) => n.box);
-  const codeOf = Map.groupBy(byCode, (n) => n.code);
+  const codeOf = Map.groupBy([...byCode, ...byId], (n) => n.code);
   rows.forEach((r, i) => {
     const distance = (n: Candidate) => distanceM(r.lat, r.lon, n.lat, n.lon);
-    const mine = (r.codes ?? '').split(' ').filter(Boolean);
+    const mine = refTokens(r.codes);
     const found = [
       ...mine.flatMap((c) => codeOf.get(c) ?? []).map((n) => ({ n, code: true })),
       ...(boxOf.get(i) ?? []).filter((n) => distance(n) <= MANUAL_SUGGEST_M).map((n) => ({ n, code: false })),
@@ -199,11 +233,13 @@ export async function manualQueueHtml(lang: Lang, request: Request, env: AuthEnv
   const ok = url.searchParams.get('ok');
   const error = url.searchParams.get('erro');
   const small = (v: string | null) => (/^\d{1,3}$/.test(v ?? '') ? Number(v) : 0);
+  const fotos = small(url.searchParams.get('fotos'));
   const failed = small(url.searchParams.get('falhou'));
   const left = small(url.searchParams.get('faltam'));
   const toQueue = `<a href="${queuePath(lang)}">${t.toQueue}</a>`;
+  const okText = ok === 'rejected' && fotos > 0 ? t.rejectedPhotos(fotos) : (ok ? t.ok[ok] : undefined);
   const notes = [
-    ok && t.ok[ok] ? `<p class="notice" role="status">${t.ok[ok]}</p>` : '',
+    okText ? `<p class="notice" role="status">${okText}</p>` : '',
     error && t.errors[error] ? `<p class="notice" role="alert">${esc(t.errors[error])}</p>` : '',
     failed > 0 ? `<p class="notice" role="alert">${t.rejectFailed(failed)} ${toQueue}</p>` : '',
     left > 0 ? `<p class="notice" role="alert">${t.rejectLeft(left)} ${toQueue}</p>` : '',
@@ -212,23 +248,29 @@ export async function manualQueueHtml(lang: Lang, request: Request, env: AuthEnv
     const suggest = r.suggest
       ? ` · ${t.suggest}: <a href="${stationPath(lang, r.suggest)}">${esc(r.suggest)}</a>`
       : '';
-    return `<article class="alias-item">
-<p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.id)}">${esc(r.id)}</a>${r.name ? ` · ${esc(r.name)}` : ''}</p>
-<p class="meta">${t.ref}: ${r.codes ? esc(r.codes) : t.noRef} · ${t.coords}: ${r.lat.toFixed(5)}, ${r.lon.toFixed(5)} · ${t.photos}: ${r.photo_count}${r.added_at ? ` · ${t.addedBy}: ${r.added_by_name ? esc(r.added_by_name) : '—'} (${esc(r.added_at.slice(0, 10))})` : ''}${suggest}</p>
-<p><a href="${stationPath(lang, r.id)}">${t.open}</a></p>
-<div class="zone-tools">
-<form method="post" action="${MANUAL_KEEP_ACTION}">
-<input type="hidden" name="lang" value="${lang}"><input type="hidden" name="id" value="${esc(r.id)}">
-<button type="submit" class="button secondary">${t.keep}</button>
-</form>
-<details>
+    const stationName = r.name ? (lang === 'en' ? ` · <span lang="pt-PT">${esc(r.name)}</span>` : ` · ${esc(r.name)}`) : '';
+    const osmMap = `https://www.openstreetmap.org/?mlat=${r.lat}&amp;mlon=${r.lon}#map=19/${r.lat}/${r.lon}`;
+    const photosAdmin = `${lang === 'pt' ? '/admin/fotos' : '/en/admin/photos'}?posto=${encodeURIComponent(r.id)}`;
+    const rejectBlock = r.published_count > 0
+      ? `<p class="hint">${t.errors.photos} <a href="${photosAdmin}">${t.managePhotos}</a></p>`
+      : `<details>
 <summary>${t.rejectOpen}</summary>
 <p class="hint">${t.rejectNote}</p>
 <form method="post" action="${MANUAL_REJECT_ACTION}">
 <input type="hidden" name="lang" value="${lang}"><input type="hidden" name="id" value="${esc(r.id)}">
 <button type="submit" class="button secondary">${t.reject}</button>
 </form>
-</details>
+</details>`;
+    return `<article class="alias-item">
+<p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.id)}">${esc(r.id)}</a>${stationName}</p>
+<p class="meta">${t.ref}: ${r.codes ? esc(r.codes) : t.noRef} · ${t.coords}: <a href="${osmMap}" target="_blank" rel="noopener">${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}</a> · ${t.photos}: ${t.photosSummary(r.pending_count, r.published_count)}${r.added_at ? ` · ${t.addedBy}: ${r.added_by_name ? `<span lang="">${esc(r.added_by_name)}</span>` : '—'} (${esc(r.added_at.slice(0, 10))})` : ''}${suggest}</p>
+<p><a href="${stationPath(lang, r.id)}">${t.open}</a>${r.published_count > 0 ? ` · <a href="${photosAdmin}">${t.managePhotos}</a>` : ''}</p>
+<div class="zone-tools">
+<form method="post" action="${MANUAL_KEEP_ACTION}">
+<input type="hidden" name="lang" value="${lang}"><input type="hidden" name="id" value="${esc(r.id)}">
+<button type="submit" class="button secondary">${t.keep}</button>
+</form>
+${rejectBlock}
 </div>
 <form method="post" action="${ALIAS_ACTION}" class="alias-form">
 <input type="hidden" name="old" value="${esc(r.id)}">
@@ -239,13 +281,14 @@ export async function manualQueueHtml(lang: Lang, request: Request, env: AuthEnv
 </form>
 </article>`;
   }).join('\n');
+  const capped = rows.length >= QUEUE_LIMIT ? `<p class="hint">${t.capped(QUEUE_LIMIT)}</p>\n` : '';
   return page(lang, layout({
     lang,
     title: `${t.title} · ${BRAND}`,
     description: t.title,
     noindex: true,
     switchTo: { pt: manualQueuePath('pt'), en: manualQueuePath('en') },
-    body: `<h1>${t.title}</h1>\n<p>${t.intro}</p>\n${notes}\n${rows.length ? items : `<p>${t.empty}</p>`}\n<p><a href="${accountPath(lang)}">${t.back}</a></p>`,
+    body: `<h1>${t.title}</h1>\n<p>${t.intro}</p>\n${notes}\n${capped}${rows.length ? items : `<p>${t.empty}</p>`}\n<p><a href="${accountPath(lang)}">${t.back}</a></p>`,
   }), 200, headers);
 }
 
@@ -273,14 +316,30 @@ async function moderatorAndStation(
 }
 
 // POST /admin/postos-manuais/manter: it stays a manual station, out of the queue.
-export async function keepManualStation(request: Request, env: Env & AuthEnv & PhotoEnv, now = new Date()): Promise<Response> {
+// If it already has an approved general photo, publish the oldest one as its
+// main photo right away (otherwise purge the cached station JSON).
+export async function keepManualStation(
+  request: Request, env: Env & AuthEnv & PhotoEnv, now = new Date(), fetcher: typeof fetch = fetch,
+): Promise<Response> {
   const got = await moderatorAndStation(request, env);
   if ('response' in got) return got.response;
   const at = now.toISOString();
   const r = await db(env).prepare(
     `UPDATE stations SET reviewed_by = ?, reviewed_at = ?, updated_at = ? WHERE id = ? AND ${WAITING}`,
   ).bind(got.user.id, at, at, got.id).run();
-  return redirect(`${manualQueuePath(got.lang)}?${r.meta.changes ? 'ok=kept' : 'erro=stale'}`, 303);
+  if (!r.meta.changes) return redirect(`${manualQueuePath(got.lang)}?erro=stale`, 303);
+  const first = await db(env).prepare(
+    `SELECT id FROM photos
+      WHERE station_id = ? AND origin = 'olhaoposto' AND status = 'published'
+        AND kind = 'photo' AND evse_compact IS NULL AND location_id IS NULL AND panoramax_id IS NOT NULL
+      ORDER BY approved_at, id LIMIT 1`,
+  ).bind(got.id).first<{ id: string }>();
+  if (first) {
+    await publishMain(env as PublishEnv, first.id, got.user.id, fetcher, now).catch(() => []);
+  } else {
+    await purgeUrls(env as PublishEnv, placeMemoUrls({ stations: [got.id] }), fetcher).catch(() => false);
+  }
+  return redirect(`${manualQueuePath(got.lang)}?ok=kept`, 303);
 }
 
 // POST /admin/postos-manuais/rejeitar: the station turns rejected (no public
@@ -318,6 +377,7 @@ export async function rejectManualStation(
     ).bind(got.id).first<{ n: number }>();
     return redirect(`${manualQueuePath(got.lang)}?erro=${(still?.n ?? 0) > 0 ? 'photos' : 'stale'}`, 303);
   }
+  await purgeUrls(env as PublishEnv, placeUrls({ stations: [got.id] }), fetcher).catch(() => false);
   // Then its pending photos, best effort: one that cannot be refused stays in
   // the queue, and the page says how many.
   const note = got.lang === 'en' ? 'The manually added station was rejected.' : 'O posto adicionado manualmente foi recusado.';

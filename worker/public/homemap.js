@@ -579,7 +579,9 @@ async function fillPanel(view, parts, turn) {
       centre();
     }
     const level = data.level === 'hub' ? t.hub : t.area;
-    const stationKind = data.lifecycle === 'construction' ? t.underConstruction : t.station;
+    const stationKind = data.lifecycle === 'construction'
+      ? t.underConstruction
+      : data.manual ? t.manualStation : t.station;
     parts.kicker.textContent = (location ? [level, data.municipality] : [stationKind, data.operator?.name, data.municipality]).filter(Boolean).join(' · ');
     if (data.name) {
       parts.title.textContent = data.name;
@@ -616,8 +618,8 @@ function stationParts(s) {
   return [
     s.address ? h('p', { class: 'panel-kicker', lang: ptLang }, s.address) : null,
     s.photo ? figure(s.photo, s.name ?? s.id)
-      // A station only OpenStreetMap has gets no main photo.
-      : empty(n.photos ? t.noMain : t.noPhotos, n.photos || s.lifecycle ? '' : t.firstMain),
+      // A station only OpenStreetMap has, or a pending manual one, gets no main photo yet.
+      : empty(n.photos ? t.noMain : t.noPhotos, n.photos || s.lifecycle || s.manual === 'pending' ? '' : t.firstMain),
     counts ? h('p', {}, counts) : null,
     cta(upload('posto', s.id), n.photos ? t.sendMore : t.sendFirst),
     h('div', { class: 'panel-links' },

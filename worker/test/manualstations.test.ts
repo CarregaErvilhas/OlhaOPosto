@@ -31,10 +31,10 @@ async function seed(db: ReturnType<typeof d1>) {
   `);
 }
 
-test('the add page: sign-in preserves ?nome=, the map form escapes values and styles inputs', () => {
-  const out = addStationPage('pt', { user: null, enabled: true, name: 'Continente' });
-  assert.match(out, /\/auth\/osm\/login\?next=%2Fpostos%2Fadicionar%3Fnome%3DContinente/);
-  assert.match(out, /\/en\/stations\/add\?nome=Continente/);
+test('the add page: sign-in preserves ?nome= and pin coords, the map form escapes values and styles inputs', () => {
+  const out = addStationPage('pt', { user: null, enabled: true, name: 'Continente', lat: 38.7, lon: -9.1 });
+  assert.match(out, /\/auth\/osm\/login\?next=%2Fpostos%2Fadicionar%3Fnome%3DContinente%26lat%3D38\.7%26lon%3D-9\.1/);
+  assert.match(out, /\/en\/stations\/add\?nome=Continente&amp;lat=38\.7&amp;lon=-9\.1/);
   assert.doesNotMatch(out, /addstation\.js/);
   const inn = addStationPage('en', {
     user: { id: 'ana', name: 'Ana', role: 'contributor' }, enabled: true, name: '<b>X</b>',
@@ -257,6 +257,34 @@ test('keeping a manual station with an approved photo publishes it as main right
   assert.equal(sel.photo_id, P);
   assert.ok(sel.published_at);
   assert.ok(published.has('MAN-CCCCCCCCCC.jpg'));
+});
+
+test('keeping a manual station reports when publishing its main photo fails and links to manual selection', async () => {
+  const db = d1();
+  await seed(db);
+  const P = '77777777-7777-7777-7777-777777777777';
+  db.sql.exec(`
+    INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at) VALUES
+      ('MAN-DDDDDDDDDD', 'Posto Falha', 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', 'x');
+    INSERT INTO photos (id, station_id, uploader_id, credit, status, panoramax_id, approved_at, created_at)
+      VALUES ('${P}', 'MAN-DDDDDDDDDD', 'ana', 'Ana', 'published', 'pano-2', '2026-12-12T02:00:00Z', '2026-12-12T01:00:00Z');
+  `);
+  // Missing staged files cause publishMain to throw.
+  const env = {
+    DB: db,
+    STAGING: { get: async () => null },
+    PICTURES: { put: async () => {} },
+  };
+  const res = await keepManualStation(post('/admin/postos-manuais/manter', { lang: 'pt', id: 'MAN-DDDDDDDDDD' }),
+    env as never, new Date('2026-12-12T11:00:00Z'), async () => new Response('{}'));
+  const loc = res.headers.get('location')!;
+  assert.match(loc, /ok=kept/);
+  assert.match(loc, /sem_link=1/);
+  assert.match(loc, /posto=MAN-DDDDDDDDDD/);
+  const pageRes = await manualQueueHtml('pt', get(loc), { DB: db } as never, {});
+  const html = await pageRes.text();
+  assert.match(html, /não foi possível publicar a foto principal/);
+  assert.match(html, /\/admin\/fotos\?posto=MAN-DDDDDDDDDD/);
 });
 
 test('manual queue: lowercase ref and full station id suggestions, OSM coords link, rejected count notice, and published photo link', async () => {

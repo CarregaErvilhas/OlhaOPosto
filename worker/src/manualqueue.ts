@@ -12,7 +12,7 @@ import { ALIAS_ACTION } from './aliases.ts';
 import { placeMemoUrls, placeUrls } from './placecache.ts';
 import { publishMain, purgeUrls, type PublishEnv } from './publish.ts';
 import { MANUAL_CHANGED_SQL } from './sites.ts';
-import { boundingBox, distanceM } from './types.ts';
+import { boundingBox, distanceM, STATION_ID } from './types.ts';
 
 // The slices of D1 used here, so this file typechecks with both the Worker's
 // D1Database and the tests' stand-in.
@@ -81,6 +81,7 @@ const T = {
     back: 'Voltar à conta',
     ok: { kept: 'Posto mantido como manual.', rejected: 'Posto recusado.', merged: 'Posto juntado.' } as Record<string, string>,
     rejectedPhotos: (n: number) => `Posto recusado (${n === 1 ? '1 foto por aprovar recusada' : `${n} fotos por aprovar recusadas`}).`,
+    keepMainFailed: 'O posto ficou mantido, mas não foi possível publicar a foto principal agora. Podes escolhê-la manualmente:',
     rejectFailed: (n: number) => `${n === 1 ? '1 foto não pôde ser recusada e continua' : `${n} fotos não puderam ser recusadas e continuam`} na fila.`,
     rejectLeft: (n: number) => `${n === 1 ? '1 foto por aprovar ficou' : `${n} fotos por aprovar ficaram`} na fila.`,
     toQueue: 'Ir à fila de moderação',
@@ -125,6 +126,7 @@ const T = {
     back: 'Back to account',
     ok: { kept: 'Station kept as manual.', rejected: 'Station rejected.', merged: 'Station merged.' } as Record<string, string>,
     rejectedPhotos: (n: number) => `Station rejected (${n === 1 ? '1 pending photo rejected' : `${n} pending photos rejected`}).`,
+    keepMainFailed: 'The station was kept, but its main photo could not be published right now. You can choose it manually:',
     rejectFailed: (n: number) => `${n === 1 ? '1 photo could not be rejected and stays' : `${n} photos could not be rejected and stay`} in the queue.`,
     rejectLeft: (n: number) => `${n === 1 ? '1 pending photo stayed' : `${n} pending photos stayed`} in the queue.`,
     toQueue: 'Go to the moderation queue',
@@ -236,10 +238,16 @@ export async function manualQueueHtml(lang: Lang, request: Request, env: AuthEnv
   const fotos = small(url.searchParams.get('fotos'));
   const failed = small(url.searchParams.get('falhou'));
   const left = small(url.searchParams.get('faltam'));
+  const mainFailed = url.searchParams.get('sem_link') === '1';
+  const failedStation = url.searchParams.get('posto');
+  const failedPhotosLink = failedStation && STATION_ID.test(failedStation)
+    ? ` <a href="${lang === 'pt' ? '/admin/fotos' : '/en/admin/photos'}?posto=${encodeURIComponent(failedStation)}">${t.managePhotos} (${esc(failedStation)})</a>`
+    : '';
   const toQueue = `<a href="${queuePath(lang)}">${t.toQueue}</a>`;
   const okText = ok === 'rejected' && fotos > 0 ? t.rejectedPhotos(fotos) : (ok ? t.ok[ok] : undefined);
   const notes = [
     okText ? `<p class="notice" role="status">${okText}</p>` : '',
+    mainFailed ? `<p class="notice" role="alert">${t.keepMainFailed}${failedPhotosLink}</p>` : '',
     error && t.errors[error] ? `<p class="notice" role="alert">${esc(t.errors[error])}</p>` : '',
     failed > 0 ? `<p class="notice" role="alert">${t.rejectFailed(failed)} ${toQueue}</p>` : '',
     left > 0 ? `<p class="notice" role="alert">${t.rejectLeft(left)} ${toQueue}</p>` : '',
@@ -334,12 +342,22 @@ export async function keepManualStation(
         AND kind = 'photo' AND evse_compact IS NULL AND location_id IS NULL AND panoramax_id IS NOT NULL
       ORDER BY approved_at, id LIMIT 1`,
   ).bind(got.id).first<{ id: string }>();
+  let mainFailed = false;
   if (first) {
-    await publishMain(env as PublishEnv, first.id, got.user.id, fetcher, now).catch(() => []);
+    try {
+      await publishMain(env as PublishEnv, first.id, got.user.id, fetcher, now);
+    } catch {
+      mainFailed = true;
+    }
   } else {
     await purgeUrls(env as PublishEnv, placeMemoUrls({ stations: [got.id] }), fetcher).catch(() => false);
   }
-  return redirect(`${manualQueuePath(got.lang)}?ok=kept`, 303);
+  const q = new URLSearchParams({ ok: 'kept' });
+  if (mainFailed) {
+    q.set('sem_link', '1');
+    q.set('posto', got.id);
+  }
+  return redirect(`${manualQueuePath(got.lang)}?${q}`, 303);
 }
 
 // POST /admin/postos-manuais/rejeitar: the station turns rejected (no public

@@ -135,6 +135,10 @@ export function addStationPage(lang: Lang, p: AddStationView): string {
   const kept = new URLSearchParams();
   if (p.name) kept.set('nome', p.name);
   if (p.ref) kept.set('ref', p.ref);
+  if (p.lat !== undefined && p.lon !== undefined && Number.isFinite(p.lat) && Number.isFinite(p.lon)) {
+    kept.set('lat', String(p.lat));
+    kept.set('lon', String(p.lon));
+  }
   const suffix = kept.size ? `?${kept}` : '';
   const here = ADD_STATION_PATH[lang] + suffix;
   const err = p.error ? t.errors[p.error] : undefined;

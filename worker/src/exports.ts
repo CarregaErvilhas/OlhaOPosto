@@ -44,10 +44,10 @@ const r2Of = (env: SitesEnv) => env.PICTURES as Partial<R2Bucket> | undefined;
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 async function buildPhotosExport(env: Env): Promise<{ body: string; fingerprint: string }> {
-  const [mark, exported] = await Promise.all([
-    env.DB.prepare(PHOTOS_FINGERPRINT_SQL).first(),
-    exportPhotos(env),
-  ]);
+  // Read the fingerprint BEFORE exporting rows so any concurrent change leaves
+  // a newer fingerprint in D1 and is picked up on the next hourly cron run.
+  const mark = await env.DB.prepare(PHOTOS_FINGERPRINT_SQL).first();
+  const exported = await exportPhotos(env);
   return {
     body: JSON.stringify(exported),
     fingerprint: fingerprintOf(mark),

@@ -294,6 +294,11 @@ export function constructionSql(d: ConstructionDiff, generatedAt: string): strin
     out.push(`UPDATE stations SET lifecycle = NULL, updated_at = ${at} ` +
       `WHERE source = 'nap' AND lifecycle IS NOT NULL AND id IN (${ids.map(sqlValue).join(', ')});`);
   }
-  for (const m of d.merges) out.push(...mergeStatements(m, generatedAt).map((s) => `${s};`));
+  for (const m of d.merges) {
+    out.push(...mergeStatements(m, generatedAt).map((s) => `${s};`));
+    // Aliases stay one hop, as in the Worker's re-key: a manual station merged
+    // into an OSM one that now merges into the NAP follows it.
+    out.push(`UPDATE station_aliases SET new_id = ${sqlValue(m.to)} WHERE new_id = ${sqlValue(m.from)};`);
+  }
   return out;
 }

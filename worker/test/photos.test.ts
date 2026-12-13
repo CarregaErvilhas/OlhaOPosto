@@ -221,6 +221,21 @@ test('submitPhoto: a station merged before the row is written takes no photo', a
   assert.equal(f.r2.size, 0);
 });
 
+test('submitPhoto: a station rejected while the files are written leaves no pending photo', async () => {
+  const f = await fakes();
+  const prepare = f.env.DB.prepare.bind(f.env.DB);
+  // The rejection commits between the row and its final update.
+  f.env.DB.prepare = (sql: string) => {
+    if (sql.includes(`UPDATE photos SET status = 'pending'`)) f.db.sql.exec(`UPDATE stations SET status = 'rejected'`);
+    return prepare(sql);
+  };
+  const { status, body } = await run(f, upload());
+  assert.deepEqual({ status, body }, { status: 400, body: { error: 'bad_target' } });
+  // The row is left failed for the sweep, and nothing in staging.
+  assert.equal([...f.rows().values()][0].status, 'failed');
+  assert.equal(f.r2.size, 0);
+});
+
 test('submitPhoto: the same file twice is refused at once', async () => {
   const f = await fakes();
   assert.equal((await run(f, upload())).status, 201);

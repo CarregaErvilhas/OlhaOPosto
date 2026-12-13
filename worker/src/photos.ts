@@ -361,21 +361,32 @@ export async function submitPhoto(
 
   const staged = stagedKeys(id);
   let published = false;
+  let finalized: { meta?: { changes?: number } };
   try {
     const jpeg = { httpMetadata: { contentType: 'image/jpeg' } };
     await env.STAGING!.put(staged[0], files.main, jpeg);
     await env.STAGING!.put(staged[1], files.thumb, jpeg);
     await env.STAGING!.put(staged[2], files.full, jpeg);
-    await env.DB.batch([
-      env.DB.prepare(`UPDATE photos SET status = 'pending' WHERE id = ? AND status = 'uploading'`).bind(id),
-      env.DB.prepare('UPDATE users SET license_accepted_at = COALESCE(license_accepted_at, ?) WHERE id = ?')
-        .bind(createdAt, user.id),
-    ]);
+    // The station may have been merged (the row moved to the new one) or
+    // rejected while the files were written. Its current station decides, and
+    // in the same statement: a merge still completes, a rejection does not.
+    finalized = await env.DB.prepare(
+      `UPDATE photos SET status = 'pending'
+        WHERE id = ? AND status = 'uploading'
+          AND EXISTS (SELECT 1 FROM stations s WHERE s.id = photos.station_id AND s.status IN ${PUBLIC_SQL})`,
+    ).bind(id).run() as { meta?: { changes?: number } };
   } catch {
     // Leave nothing behind but the failed row.
     ctx.waitUntil(cleanUp(env, staged, id));
     return reply(502, { error: 'upload_failed' });
   }
+  if ((finalized.meta?.changes ?? 0) !== 1) {
+    ctx.waitUntil(cleanUp(env, staged, id));
+    return reply(400, { error: 'bad_target' });
+  }
+  // Best effort: the upload is already pending, and the next one sets it too.
+  await env.DB.prepare('UPDATE users SET license_accepted_at = COALESCE(license_accepted_at, ?) WHERE id = ?')
+    .bind(createdAt, user.id).run().catch(() => {});
   // Published at once: approved as a moderator would, by the sender
   // (src/moderation.ts), into the gallery of its station or location. When
   // that fails, the photo stays pending and the queue approves it later.

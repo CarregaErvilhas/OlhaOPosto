@@ -273,7 +273,9 @@ export async function rekey(
   const oldRow = await db(env).prepare(`SELECT source, status, reviewed_at FROM stations WHERE id = ?`)
     .bind(old).first<{ source: string; status: string; reviewed_at: string | null }>();
   const building = oldRow?.source === 'osm' && (oldRow.status === 'active' || oldRow.status === 'missing_from_osm');
-  const manual = oldRow?.source === 'manual' && oldRow.status === 'active';
+  // A kept manual station left this queue: a stale merge form must not undo that decision.
+  const manual = oldRow?.source === 'manual' && oldRow.status === 'active' && !oldRow.reviewed_at;
+  if (oldRow?.source === 'manual' && oldRow.status === 'active' && oldRow.reviewed_at) return back('erro=stale');
   if (!oldRow || (oldRow.status !== 'missing_from_nap' && !building && !manual)) return back('erro=bad');
 
   const newRow = await db(env).prepare(`SELECT source, status, reviewed_at FROM stations WHERE id = ?`)
@@ -318,7 +320,7 @@ export async function rekey(
        SELECT ?1, NULL, NULL, ?2
         WHERE NOT EXISTS (SELECT 1 FROM stations WHERE id = ?1 AND (
           status = 'missing_from_nap' OR (source = 'osm' AND status IN ('active', 'missing_from_osm'))
-          OR (source = 'manual' AND status = 'active')))`,
+          OR (source = 'manual' AND status = 'active' AND reviewed_at IS NULL)))`,
   ).bind(old, at);
 
   // One transaction: the alias, the photos, the comments and (for OSM construction stations) status move together.

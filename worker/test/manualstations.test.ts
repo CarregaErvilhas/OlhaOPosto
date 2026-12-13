@@ -234,6 +234,22 @@ test('a NAP station is not re-keyed into an unreviewed manual one', async () => 
   assert.equal(db.sql.prepare('SELECT COUNT(*) AS n FROM station_aliases').get()!.n, 0);
 });
 
+test('a kept manual station is out of the merge queue: a stale merge form is refused', async () => {
+  const db = d1();
+  await seed(db);
+  db.sql.exec(`
+    INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, reviewed_at, updated_at) VALUES
+      ('MAN-AAAAAAAAAA', 'Manual', 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', '2026-12-12T02:00:00Z', 'x');
+    INSERT INTO stations (id, code, name, lat, lon, source, status, updated_at) VALUES
+      ('EZC-AMD-00051', 'AMD-00051', 'NAP', 38.7, -9.1, 'nap', 'active', 'x');
+  `);
+  const res = await rekey(post('/admin/rekey', { old: 'MAN-AAAAAAAAAA', new: 'EZC-AMD-00051', lang: 'pt', back: 'manual' }),
+    { DB: db, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 'c' } as never, new Date('2026-12-12T12:00:00Z'),
+    async () => new Response('{}'));
+  assert.match(res.headers.get('location')!, /erro=stale/);
+  assert.equal(db.sql.prepare('SELECT COUNT(*) AS n FROM station_aliases').get()!.n, 0);
+});
+
 test('a manual station never merges into another manual one', async () => {
   const db = d1();
   await seed(db);

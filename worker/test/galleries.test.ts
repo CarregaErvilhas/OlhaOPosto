@@ -407,6 +407,15 @@ test('an approval whose station is rejected while it uploads does not publish th
   assert.equal(w.pano.pictures.size, 0);
 });
 
+test('an approval on a station already rejected never contacts Panoramax', async () => {
+  const w = world();
+  w.db.sql.exec(`UPDATE photos SET status = 'pending', panoramax_set = NULL, panoramax_id = NULL;
+    UPDATE stations SET status = 'rejected'`);
+  w.pano.calls.length = 0;
+  assert.equal(await approvePhoto(w.env as never, w.pano.fetch, P, 'mod', NOW), 'stale');
+  assert.deepEqual(callList(w.pano), []);
+});
+
 test('syncMoveTags: a move tagged on a picture relocation replaced meanwhile stays pending', async () => {
   const w = world();
   w.db.sql.exec(`INSERT INTO photo_moves (photo_id, from_category, from_station, to_category, to_station, moved_by, moved_at)

@@ -789,8 +789,11 @@ export async function approvePhoto(
   env: PhotoEnv, fetcher: Fetch, id: string, moderatorId: string, now: Date,
 ): Promise<Approval> {
   const photo = await db(env).prepare(
+    // A station rejected before this began: nothing to send, nothing to clean
+    // (the final write guard would refuse it only after the public send).
     `SELECT id, station_id, evse_compact, kind, location_id, part, credit, taken_at, created_at, panoramax_set, panoramax_id
-       FROM photos WHERE id = ? AND status = 'pending'`,
+       FROM photos WHERE id = ? AND status = 'pending'
+         AND NOT EXISTS (SELECT 1 FROM stations s WHERE s.id = photos.station_id AND s.status = 'rejected')`,
   ).bind(id).first<GalleryPhoto & { panoramax_set: string | null; panoramax_id: string | null }>();
   if (!photo) return 'stale';
   // A pending photo moved by a moderator may have left a picture of a failed
@@ -946,6 +949,14 @@ export async function rejectPhoto(
     await restore();
     return 'stale';
   }
-  if (env.STAGING) await staging(env).delete(stagedKeys(id)).catch(warn(`moderation: delete staged ${id}`));
+  if (env.STAGING) {
+    // The row is already removed: a failed delete leaves private files nothing
+    // would retry (the sweep only looks at uploading and failed). One retry,
+    // then the log; deleting again is harmless.
+    const keys = stagedKeys(id);
+    await staging(env).delete(keys).catch(async () => {
+      await staging(env).delete(keys).catch(warn(`moderation: delete staged ${id}`));
+    });
+  }
   return true;
 }

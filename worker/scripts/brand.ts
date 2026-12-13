@@ -16,8 +16,10 @@ const REPO = join(import.meta.dirname, '..', '..');
 const BRAND = join(REPO, 'brand');
 const PUBLIC = join(REPO, 'worker', 'public');
 
-if (!existsSync(join(BRAND, 'group.json'))) {
-  console.log('brand: submodule missing, fetching it');
+const FILES = ['install.js', 'vizinho.js', 'vizinho.css', 'group.json'] as const;
+
+if (FILES.some((f) => !existsSync(join(BRAND, f)))) {
+  console.log('brand: submodule missing or behind pin, updating it');
   execFileSync('git', ['-C', REPO, 'submodule', 'update', '--init', '--depth', '1', 'brand'], { stdio: 'inherit' });
 }
 
@@ -25,7 +27,7 @@ const mascots = readdirSync(join(BRAND, 'grupo')).filter((f) => f.endsWith('.svg
 rmSync(join(PUBLIC, 'grupo'), { recursive: true, force: true });
 mkdirSync(join(PUBLIC, 'grupo'), { recursive: true });
 for (const f of mascots) copyFileSync(join(BRAND, 'grupo', f), join(PUBLIC, 'grupo', f));
-for (const f of ['install.js', 'vizinho.js', 'vizinho.css', 'group.json']) {
+for (const f of FILES) {
   copyFileSync(join(BRAND, f), join(PUBLIC, f));
 }
 console.log(`brand: ${mascots.length} mascots, install.js and vizinho in public/`);

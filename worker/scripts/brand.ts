@@ -25,5 +25,7 @@ const mascots = readdirSync(join(BRAND, 'grupo')).filter((f) => f.endsWith('.svg
 rmSync(join(PUBLIC, 'grupo'), { recursive: true, force: true });
 mkdirSync(join(PUBLIC, 'grupo'), { recursive: true });
 for (const f of mascots) copyFileSync(join(BRAND, 'grupo', f), join(PUBLIC, 'grupo', f));
-copyFileSync(join(BRAND, 'install.js'), join(PUBLIC, 'install.js'));
-console.log(`brand: ${mascots.length} mascots and install.js in public/`);
+for (const f of ['install.js', 'vizinho.js', 'vizinho.css', 'group.json']) {
+  copyFileSync(join(BRAND, f), join(PUBLIC, f));
+}
+console.log(`brand: ${mascots.length} mascots, install.js and vizinho in public/`);

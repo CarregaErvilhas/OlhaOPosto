@@ -26,6 +26,7 @@ import {
 } from './galleries.ts';
 import { REPORTS_LIMIT, hideCopies, openReports } from './takedown.ts';
 import type { TakedownEnv } from './takedown.ts';
+import { EXPORT_GEN_IF_CHANGED_SQL } from './exports.ts';
 import { forgetPhoto } from './placecache.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -129,11 +130,7 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
                   author_tag_old = CASE WHEN credit IS ?5 THEN NULL ELSE ?5 END
             WHERE id = ?3 AND status = 'published'`,
         ).bind(sent.upload_set, sent.picture_id, p.id, p.station_id, p.credit),
-        db(env).prepare(
-          `INSERT INTO import_state (key, value)
-            SELECT 'export_gen', '1' WHERE changes() = 1
-                ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`,
-        ),
+        db(env).prepare(EXPORT_GEN_IF_CHANGED_SQL),
       ]);
       if ((res?.meta?.changes ?? 0) !== 1) {
         if (await deletePicture(env, fetcher, sent.picture_id)) continue;

@@ -10,7 +10,9 @@ import {
   EXPORT_GEN_SQL, PHOTOS_FINGERPRINT_SQL, photosExportKey, sitemapKey,
   invalidateExports, loadPhotosExportBody, loadSitemapXml, refreshExports, writePhotosExport, writeSitemap,
 } from '../src/exports.ts';
+import { changeCredit } from '../src/credit.ts';
 import { hideCopies } from '../src/takedown.ts';
+import { PICTURES } from '../src/pages.ts';
 import { FORCED_HOUR } from '../src/sites.ts';
 import { d1 } from './d1.ts';
 
@@ -279,7 +281,7 @@ test('failed sitemap R2 delete is recorded and retried by hideCopies; failed sit
   assert.equal((db.sql.prepare(`SELECT value FROM import_state WHERE key = 'sitemap_dirty'`).get() as { value: string }).value, '1');
 
   // Retry (now hid === false): R2 delete succeeds, edge purge fails -> sitemap_dirty clears
-  // AND /sitemap.xml is queued in purge_queue for drainPurgeQueue.
+  // AND /sitemap.xml + deleted pictures.* snapshot object URLs are queued in purge_queue.
   failDelete = false;
   failPurge = true;
   purges.length = 0;
@@ -287,7 +289,70 @@ test('failed sitemap R2 delete is recorded and retried by hideCopies; failed sit
   assert.deepEqual(f2, ['purge']);
   assert.equal(r2.objects.has(activeSitemap), false);
   assert.ok(purges[0].includes(`${SITE}/sitemap.xml`));
+  assert.ok(purges[0].includes(`${PICTURES}/${activeSitemap}`));
+  assert.ok(purges[0].includes(`${PICTURES}/${photosExportKey('1', '1')}`));
   assert.equal((db.sql.prepare(`SELECT value FROM import_state WHERE key = 'sitemap_dirty'`).get() as { value: string }).value, '0');
-  const queued = (db.sql.prepare(`SELECT url FROM purge_queue`).all() as { url: string }[]).map((r) => r.url);
-  assert.deepEqual(queued, [`${SITE}/sitemap.xml`]);
+  const queued = (db.sql.prepare(`SELECT url FROM purge_queue ORDER BY url`).all() as { url: string }[]).map((r) => r.url);
+  assert.deepEqual(queued, [
+    `${SITE}/sitemap.xml`,
+    `${PICTURES}/${photosExportKey('1', '1')}`,
+    `${PICTURES}/${activeSitemap}`,
+  ]);
+});
+
+test('failed superseded snapshot deletions stay queued in export_stale_keys until R2 recovers', async () => {
+  const db = world();
+  const r2 = bucket();
+  await refreshExports({ DB: db, PICTURES: r2 } as never, quiet);
+  const oldSitemap = sitemapKey('1', '1');
+  assert.equal(r2.objects.has(oldSitemap), true);
+
+  // Takedown bumps export_gen, but R2 delete fails.
+  let failDelete = true;
+  const flakyR2 = {
+    ...r2,
+    async delete(keys: string | string[]) {
+      if (failDelete) throw new Error('R2 delete failed');
+      await r2.delete(keys);
+    },
+  };
+  const env = { DB: db, PICTURES: flakyR2, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 't' } as never;
+  const purges: string[][] = [];
+  const fetcher = async (url: string, init?: RequestInit) => {
+    if (url.includes('/purge_cache')) purges.push(JSON.parse(String(init!.body)).files);
+    return new Response('{}');
+  };
+
+  db.sql.exec(`UPDATE photos SET status = 'hidden' WHERE id = 'p1'; ${EXPORT_GEN_SQL};`);
+  // Clean rebuild succeeds while R2 delete is still failing -> old key is recorded in export_stale_keys.
+  assert.deepEqual(await refreshExports(env, quiet, fetcher), { photos: true, sitemap: true });
+  assert.equal(r2.objects.has(oldSitemap), true, 'old object still exists until R2 delete recovers');
+  const stale = JSON.parse((db.sql.prepare(`SELECT value FROM import_state WHERE key = 'export_stale_keys'`).get() as { value: string }).value) as string[];
+  assert.ok(stale.includes(oldSitemap), stale.join(', '));
+
+  // Once R2 recovers, the next hourly refresh deletes the queued stale keys and purges their pictures.* URLs.
+  failDelete = false;
+  purges.length = 0;
+  await refreshExports(env, quiet, fetcher);
+  assert.equal(r2.objects.has(oldSitemap), false);
+  assert.equal(db.sql.prepare(`SELECT value FROM import_state WHERE key = 'export_stale_keys'`).get(), undefined);
+  assert.ok(purges.flat().includes(`${PICTURES}/${oldSitemap}`));
+});
+
+test('credit edit bumps export_gen atomically so photos.json rebuilds even after author_tag_old clears', async () => {
+  const db = world();
+  const r2 = bucket();
+  await refreshExports({ DB: db, PICTURES: r2 } as never, quiet);
+
+  const res = await changeCredit(db as never, 'u1', 'Novo Nome', new Date('2026-12-13T10:00:00Z'));
+  assert.deepEqual(res, { credit: 'Novo Nome' });
+  // Simulate Panoramax author-tag sync finishing before the next hourly cron run.
+  db.sql.exec(`UPDATE photos SET author_tag_old = NULL WHERE id = 'p1'`);
+
+  // Because setCredit bumped export_gen atomically, refreshExports still rebuilds photos.json.
+  const ran = await refreshExports({ DB: db, PICTURES: r2 } as never, quiet);
+  assert.equal(ran.photos, true);
+  const latestKey = (db.sql.prepare(`SELECT value FROM import_state WHERE key = 'photos_r2_key'`).get() as { value: string }).value;
+  const body = JSON.parse(r2.objects.get(latestKey)!.body) as { photos: { credit: string }[] };
+  assert.equal(body.photos[0].credit, 'Novo Nome');
 });

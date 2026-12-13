@@ -394,28 +394,34 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
   // disappears immediately from /api/v1/photos.json (and /sitemap.xml when
   // hidden or still dirty from an earlier failed delete). Failures propagate
   // into `failed` so reconcile() retries both the delete and the purge.
+  let deletedExports: string[] = [];
   try {
-    await invalidateExports(env as unknown as SitesEnv, needSitemap);
+    deletedExports = await invalidateExports(env as unknown as SitesEnv, needSitemap);
     if (needSitemap) await clearSitemapDirty(env.DB as unknown as D1Database, gen);
   } catch {
     failed.push('pictures');
   }
+  // Also purge the deleted R2 snapshot objects on pictures.* so their 30-day
+  // Cache Rule copies do not retain metadata of the hidden photo.
+  const exportObjectUrls = deletedExports.map((k) => `${PICTURES}/${k}`);
   // And the cached memos of the places that show it (src/placecache.ts),
   // the gallery export, the home page's recent list and sitemap when this
   // call hid it (or a previous sitemap invalidation failed).
   purge.push(
     PHOTOS_EXPORT,
+    ...exportObjectUrls,
     ...placeUrls(await placesOfPhoto(env, photoId).catch(() => ({}))),
     memoUrl(SITE, HOME_RECENT_MEMO),
     ...(needSitemap ? [SITEMAP] : []),
   );
   if (!(await purgeUrls(env, purge, fetcher))) {
     failed.push('purge');
-    // SITEMAP is only included once (when hid or retrying a failed R2 delete),
-    // so if its edge purge failed, queue it for drainPurgeQueue to retry once
-    // without re-purging /sitemap.xml on every reconcile() attempt.
-    if (needSitemap && env.CF_ZONE_ID && env.CF_CACHE_PURGE_TOKEN) {
-      await queuePurge(env, [SITEMAP], now).catch(() => {});
+    // SITEMAP and deleted R2 snapshot object URLs are only included once
+    // (when hid or retrying a failed R2 delete), so queue them for
+    // drainPurgeQueue to retry if Cloudflare's purge API failed.
+    const retryLater = [...exportObjectUrls, ...(needSitemap ? [SITEMAP] : [])];
+    if (retryLater.length && env.CF_ZONE_ID && env.CF_CACHE_PURGE_TOKEN) {
+      await queuePurge(env, retryLater, now).catch(() => {});
     }
   } else if (!failed.includes('pictures') && !failed.includes('panoramax') && results.length) {
     // Every live row of this photo, also one chosen again while the copies

@@ -12,8 +12,11 @@
 //   become readable on the active key after a concurrent takedown bumps
 //   export_gen;
 // - hourly cron rebuilds advance `photos_rev` / `sitemap_rev` atomically via
-//   compare-and-set on `(export_gen, rev)`, switching every PoP immediately.
+//   compare-and-set on `(export_gen, rev)`, switching every PoP immediately;
+// - failed R2 deletions of superseded snapshots are tracked in `export_stale_keys`
+//   and retried by takedown reconciliation and the hourly cron.
 import { listActiveLocations, listStations, type Env } from './data.ts';
+import { PICTURES } from './pages.ts';
 import { exportPhotos } from './photoapi.ts';
 import { listSitemapPhotos } from './photopage.ts';
 import { PHOTOS_EXPORT, SITEMAP } from './placecache.ts';
@@ -27,14 +30,20 @@ const EXPORT_VERSION = 1;
 export const photosExportKey = (gen: string, rev: string) => `_internal/export/photos.${gen}-${rev}.json`;
 export const sitemapKey = (gen: string, rev: string) => `_internal/sitemap.${gen}-${rev}.xml`;
 
-// Bumped atomically on takedown (takedown.ts), gallery relocation (relocate.ts)
-// and location alias (locationaliases.ts) so:
-// 1. PHOTOS_FINGERPRINT_SQL notices location_id and panoramax_id changes;
+// Bumped atomically on takedown (takedown.ts), gallery relocation (relocate.ts),
+// credit edit (credit.ts) and location alias (locationaliases.ts) so:
+// 1. PHOTOS_FINGERPRINT_SQL notices credit, location_id and panoramax_id changes;
 // 2. active R2 and Cache API keys advance immediately, preventing any
 //    in-flight build from exposing records hidden by a concurrent takedown.
 export const EXPORT_GEN_SQL =
   `INSERT INTO import_state (key, value) VALUES ('export_gen', '1')
      ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`;
+
+// Conditional variant for batches where the preceding statement may modify 0 rows.
+export const EXPORT_GEN_IF_CHANGED_SQL =
+  `INSERT INTO import_state (key, value)
+    SELECT 'export_gen', '1' WHERE changes() > 0
+        ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`;
 
 export const SITEMAP_DIRTY_SQL =
   `INSERT INTO import_state (key, value) VALUES ('sitemap_dirty', '1')
@@ -42,7 +51,7 @@ export const SITEMAP_DIRTY_SQL =
 
 // Every term reads a single PK or index entry (never a full table scan):
 //   count     O(1) published-photo counter maintained by triggers (0039)
-//   gen       monotonic counter for takedowns, relocations and location aliases
+//   gen       monotonic counter for takedowns, relocations, credit edits and location aliases
 //   approved  newest approval or refusal decision
 //   published newest main-photo publication
 //   lost      newest lost main photo
@@ -79,12 +88,23 @@ interface ExportState {
   photosR2Key: string | null;
   sitemapR2Key: string | null;
   sitemapDirty: boolean;
+  staleKeys: string[];
+}
+
+function parseStaleKeys(raw: string | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string' && x.length > 0) : [];
+  } catch {
+    return [];
+  }
 }
 
 async function readExportState(db: D1Database): Promise<ExportState> {
   const { results } = await db.prepare(
     `SELECT key, value FROM import_state
-      WHERE key IN ('export_gen', 'photos_rev', 'sitemap_rev', 'photos_r2_key', 'sitemap_r2_key', 'sitemap_dirty')`,
+      WHERE key IN ('export_gen', 'photos_rev', 'sitemap_rev', 'photos_r2_key', 'sitemap_r2_key', 'sitemap_dirty', 'export_stale_keys')`,
   ).all<{ key: string; value: string }>();
   const map = new Map(results.map((r) => [r.key, r.value]));
   return {
@@ -94,7 +114,33 @@ async function readExportState(db: D1Database): Promise<ExportState> {
     photosR2Key: map.get('photos_r2_key') || null,
     sitemapR2Key: map.get('sitemap_r2_key') || null,
     sitemapDirty: map.get('sitemap_dirty') === '1',
+    staleKeys: parseStaleKeys(map.get('export_stale_keys')),
   };
+}
+
+async function recordStaleKey(db: D1Database, key: string): Promise<void> {
+  const row = await db.prepare(`SELECT value FROM import_state WHERE key = 'export_stale_keys'`).first<{ value: string }>();
+  const current = parseStaleKeys(row?.value);
+  if (current.includes(key)) return;
+  const next = JSON.stringify([...current, key]);
+  await db.prepare(
+    `INSERT INTO import_state (key, value) VALUES ('export_stale_keys', ?)
+       ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+  ).bind(next).run();
+}
+
+async function removeStaleKeys(db: D1Database, removed: string[]): Promise<void> {
+  if (!removed.length) return;
+  const row = await db.prepare(`SELECT value FROM import_state WHERE key = 'export_stale_keys'`).first<{ value: string }>();
+  const remaining = parseStaleKeys(row?.value).filter((k) => !removed.includes(k));
+  if (remaining.length) {
+    await db.prepare(
+      `INSERT INTO import_state (key, value) VALUES ('export_stale_keys', ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+    ).bind(JSON.stringify(remaining)).run();
+  } else {
+    await db.prepare(`DELETE FROM import_state WHERE key = 'export_stale_keys'`).run();
+  }
 }
 
 export async function readExportGen(db: D1Database): Promise<string> {
@@ -129,7 +175,7 @@ export async function clearSitemapDirty(db: D1Database, expectedGen: string): Pr
 // (and advances rev for cron builds) only when (export_gen, rev) still match
 // what the build started from. If a concurrent takedown or newer build won the
 // race, the just-written object is never exposed on the active key and is
-// deleted immediately.
+// deleted immediately (or queued in export_stale_keys if R2 delete fails).
 async function safePutSnapshot(
   env: SitesEnv,
   kind: 'photos' | 'sitemap',
@@ -180,11 +226,13 @@ async function safePutSnapshot(
   const results = await env.DB.batch(stmts);
   const committed = (results[0]?.meta?.changes ?? 0) > 0;
   if (!committed) {
-    if (typeof r2.delete === 'function') await r2.delete(key).catch(() => {});
+    if (typeof r2.delete === 'function') {
+      try { await r2.delete(key); } catch { await recordStaleKey(env.DB, key).catch(() => {}); }
+    }
     return false;
   }
   if (prevKey && prevKey !== key && typeof r2.delete === 'function') {
-    await r2.delete(prevKey).catch(() => {});
+    try { await r2.delete(prevKey); } catch { await recordStaleKey(env.DB, prevKey).catch(() => {}); }
   }
   return true;
 }
@@ -235,7 +283,8 @@ export async function writeSitemap(env: SitesEnv): Promise<boolean> {
 
 // Hourly cron task (runs alongside refreshSites):
 // - rebuilds photos.json only when its fingerprint changed, missing, or at FORCED_HOUR;
-// - rebuilds sitemap.xml once a day at FORCED_HOUR, when missing, or when sitemap_dirty = '1'.
+// - rebuilds sitemap.xml once a day at FORCED_HOUR, when missing, or when sitemap_dirty = '1';
+// - retries deleting any obsolete snapshot keys recorded in export_stale_keys.
 // Each export runs under its own error boundary so a failure in one does not
 // block refreshing or purging the other.
 export async function refreshExports(
@@ -269,9 +318,24 @@ export async function refreshExports(
     console.error('refreshExports sitemap failed:', err);
   }
 
+  let cleanedStale: string[] = [];
+  if (typeof r2.delete === 'function') {
+    try {
+      const latestStale = (await readExportState(env.DB)).staleKeys;
+      if (latestStale.length) {
+        await r2.delete(latestStale);
+        await removeStaleKeys(env.DB, latestStale);
+        cleanedStale = latestStale;
+      }
+    } catch (err) {
+      console.error('refreshExports stale cleanup failed:', err);
+    }
+  }
+
   const toPurge = [
     ...(photosRebuilt ? [PHOTOS_EXPORT] : []),
     ...(sitemapRebuilt ? [SITEMAP] : []),
+    ...cleanedStale.map((k) => `${PICTURES}/${k}`),
   ];
   if (toPurge.length) {
     const purged = await purgeUrls(env, toPurge, fetcher).catch(() => false);
@@ -283,21 +347,26 @@ export async function refreshExports(
 }
 
 // Called on takedown (src/takedown.ts): deletes the previously recorded R2
-// snapshot objects (export_gen was already bumped atomically, so no reader can
-// observe them anyway). Propagates R2 errors so hideCopies records the failure
-// and retries cleanup.
-export async function invalidateExports(env: SitesEnv, includeSitemap: boolean): Promise<void> {
+// snapshot objects and any queued obsolete keys, returning the deleted keys so
+// the caller can purge their public pictures.* URLs too. Propagates R2 errors
+// so hideCopies records the failure and retries cleanup.
+export async function invalidateExports(env: SitesEnv, includeSitemap: boolean): Promise<string[]> {
   const r2 = r2Of(env);
-  if (typeof r2?.delete !== 'function') return;
+  if (typeof r2?.delete !== 'function') return [];
   const state = await readExportState(env.DB);
   const targets: { stateKey: string; r2Key: string }[] = [];
   if (state.photosR2Key) targets.push({ stateKey: 'photos_r2_key', r2Key: state.photosR2Key });
   if (includeSitemap && state.sitemapR2Key) targets.push({ stateKey: 'sitemap_r2_key', r2Key: state.sitemapR2Key });
-  if (!targets.length) return;
-  await r2.delete(targets.map((t) => t.r2Key));
-  await env.DB.batch(targets.map((t) =>
-    env.DB.prepare(`DELETE FROM import_state WHERE key = ?1 AND value = ?2`).bind(t.stateKey, t.r2Key),
-  ));
+  const keysToDelete = [...new Set([...targets.map((t) => t.r2Key), ...state.staleKeys])];
+  if (!keysToDelete.length) return [];
+  await r2.delete(keysToDelete);
+  if (targets.length) {
+    await env.DB.batch(targets.map((t) =>
+      env.DB.prepare(`DELETE FROM import_state WHERE key = ?1 AND value = ?2`).bind(t.stateKey, t.r2Key),
+    ));
+  }
+  await removeStaleKeys(env.DB, state.staleKeys);
+  return keysToDelete;
 }
 
 // Reads the active generation's cached body from R2 when available, or builds

@@ -429,16 +429,20 @@ test('static SQL guardrails: no index-defeating cursor concatenation and clean A
 const LARGE_TABLES = ['stations', 'photos', 'evses', 'locations'];
 
 function findMigrationViolations(name: string, rawSql: string): string[] {
+  // Strip comments and neutralise SQL single-quoted string literals (keeping ''
+  // intact so CHECK (... IN ('', '')) still matches while stored text like
+  // 'DROP TABLE photos' does not trigger false positives).
   const sql = rawSql
     .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/--[^\n]*/g, '');
+    .replace(/--[^\n]*/g, '')
+    .replace(/'(?:''|[^'])*'/g, "''");
   const violations: string[] = [];
   for (const tbl of LARGE_TABLES) {
     const ident = `(?:(?<![A-Za-z0-9_])${tbl}(?![A-Za-z0-9_])|["\`\\[]${tbl}["\`\\]])`;
     if (new RegExp(`\\bDROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?${ident}`, 'i').test(sql)) {
       violations.push(`${name} drops large table "${tbl}"; avoid table rebuilds on D1`);
     }
-    if (new RegExp(`\\bALTER\\s+TABLE\\s+${ident}\\s+ADD\\s+COLUMN\\b[^;]*\\bCHECK\\s*\\([^;]*\\bIN\\s*\\(`, 'i').test(sql)) {
+    if (new RegExp(`\\bALTER\\s+TABLE\\s+${ident}\\s+ADD\\s+(?:COLUMN\\s+)?[^;]*\\bCHECK\\s*\\([^;]*\\bIN\\s*\\(`, 'i').test(sql)) {
       violations.push(`${name} adds an enum CHECK constraint on large table "${tbl}"; validate enums in TypeScript`);
     }
   }
@@ -455,15 +459,18 @@ test('migration guardrails: no table rebuilds or enum CHECKs on large tables aft
     assert.deepEqual(violations, [], violations.join('\n'));
   }
 
-  // Verify detector handles unquoted and quoted SQLite identifiers without false positives.
+  // Verify detector handles unquoted/quoted identifiers, optional COLUMN keyword,
+  // and ignores commands inside SQL string literals without false positives.
   assert.equal(findMigrationViolations('0040.sql', 'DROP TABLE photos;').length, 1);
   assert.equal(findMigrationViolations('0040.sql', 'DROP TABLE IF EXISTS "photos";').length, 1);
   assert.equal(findMigrationViolations('0040.sql', 'DROP TABLE `stations`;').length, 1);
   assert.equal(findMigrationViolations('0040.sql', 'DROP TABLE [evses];').length, 1);
   assert.equal(findMigrationViolations('0040.sql', 'ALTER TABLE "photos" ADD COLUMN x TEXT CHECK (x IN (\'a\', \'b\'));').length, 1);
+  assert.equal(findMigrationViolations('0040.sql', 'ALTER TABLE photos ADD kind_v2 TEXT CHECK (kind_v2 IN (\'photo\', \'plate\'));').length, 1);
   assert.equal(findMigrationViolations('0040.sql', 'ALTER TABLE [locations] ADD COLUMN x TEXT CHECK (x IN (\'a\'));').length, 1);
   assert.deepEqual(findMigrationViolations('0040.sql', 'DROP TABLE photos_copy; ALTER TABLE photos ADD COLUMN note TEXT;'), []);
   assert.deepEqual(findMigrationViolations('0040.sql', 'ALTER TABLE review_queue ADD COLUMN x TEXT CHECK (x IN (\'a\'));'), []);
+  assert.deepEqual(findMigrationViolations('0040.sql', `INSERT INTO import_state VALUES ('k', 'DROP TABLE photos');`), []);
 });
 
 test('published_photos O(1) counter trigger stays accurate across inserts, transitions and deletes', () => {

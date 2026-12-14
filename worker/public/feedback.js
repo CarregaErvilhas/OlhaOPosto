@@ -52,6 +52,7 @@
       maybeOpenTags();
     };
     syncRange();
+    range.classList.add('rating-ready');
     range.addEventListener('input', syncRange);
 
     const clearPreview = () => range.style.removeProperty('--pointer-x');

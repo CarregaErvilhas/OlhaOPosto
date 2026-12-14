@@ -172,14 +172,27 @@ test('ratings upsert per user, check-ins aggregate over 90d window with per-sock
   assert.match(html, /<dialog class="feedback-dlg" id="feedback-dialog" closedby="any"/);
   assert.match(html, /Cartão CEME \/ RFID falhou/);
   assert.doesNotMatch(html, /\sstyle="/);
+
+  // Inherited property names on ?avaliacao= must not resolve to Object.prototype functions.
+  for (const key of ['constructor', 'toString', '__proto__']) {
+    const safeHtml = feedbackSection('pt', S, [], summary, key);
+    assert.doesNotMatch(safeHtml, /role="alert"/);
+  }
 });
 
-test('rate limits: 12h cooldown per station and daily cap per account', async () => {
+test('rate limits: 12h cooldown per station, atomic under parallel requests, and daily cap per account', async () => {
   const w = await world();
-  assert.match(where(await w.post('ana', [['resultado', 'ok']], NOW)), /avaliacao=ok/);
-  // Within cooldown window on same station: refused.
+  // Two parallel requests for the same station: only one check-in is inserted.
+  const [r1, r2] = await Promise.all([
+    w.post('ana', [['resultado', 'ok'], ['estrelas', '4']], NOW),
+    w.post('ana', [['resultado', 'issue'], ['estrelas', '5']], NOW),
+  ]);
+  assert.equal((w.db.sql.prepare(`SELECT COUNT(*) AS n FROM station_checkins WHERE user_id = 'ana'`).get() as { n: number }).n, 1);
+  assert.deepEqual([where(r1), where(r2)].map((u) => new URL(u, SITE).searchParams.get('avaliacao')).sort(), ['cooldown', 'ok']);
+  // Stars update still applies even when the check-in hits cooldown.
   const soon = new Date(NOW.getTime() + (STATION_COOLDOWN_H - 1) * 3_600_000);
-  assert.match(where(await w.post('ana', [['resultado', 'issue']], soon)), /avaliacao=cooldown/);
+  assert.match(where(await w.post('ana', [['resultado', 'issue'], ['estrelas', '3']], soon)), /avaliacao=cooldown/);
+  assert.equal((w.db.sql.prepare(`SELECT stars FROM station_ratings WHERE station_id = ? AND user_id = 'ana'`).get(S) as { stars: number }).stars, 3);
   // After cooldown: allowed.
   const later = new Date(NOW.getTime() + (STATION_COOLDOWN_H + 1) * 3_600_000);
   assert.match(where(await w.post('ana', [['resultado', 'issue']], later)), /avaliacao=ok/);
@@ -283,4 +296,13 @@ test('every feedback query uses an index, never a full table scan', () => {
   assert.doesNotMatch(plan(CHECKINS_RECENT_SQL, S, '2026-09-01T00:00:00Z'), /SCAN/);
   assert.doesNotMatch(plan(`SELECT station_id, created_at FROM station_checkins WHERE user_id = ? AND created_at > ?`, 'ana', '2026-12-01'), /SCAN/);
   assert.doesNotMatch(plan(`SELECT station_id, stars FROM station_ratings WHERE user_id = ? ORDER BY updated_at DESC LIMIT 200`, 'ana'), /SCAN/);
+  const insertPlan = plan(
+    `INSERT INTO station_checkins (id, station_id, point_id, user_id, outcome, tags, created_at)
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+      WHERE (SELECT COUNT(*) FROM station_checkins WHERE user_id = ?4 AND created_at > ?8) < ?9
+        AND NOT EXISTS (SELECT 1 FROM station_checkins WHERE user_id = ?4 AND station_id = ?2 AND created_at > ?10)`,
+    'id-1', S, null, 'ana', 'ok', '[]', '2026-12-14T12:00:00Z', '2026-12-13T12:00:00Z', 15, '2026-12-14T00:00:00Z',
+  );
+  assert.doesNotMatch(insertPlan, /^SCAN (?!CONSTANT ROW)/m);
+  assert.match(insertPlan, /USING (?:COVERING )?INDEX station_checkins_user/);
 });

@@ -396,7 +396,7 @@ export function feedbackSection(
 ): string {
   const t = T[lang];
   const notice = msg === 'ok' ? t.saved : null;
-  const err = msg && t.errors[msg];
+  const err = msg && Object.hasOwn(t.errors, msg) ? t.errors[msg] : null;
   const hasData = summary.stars.count > 0 || summary.checkins.total > 0;
   const pct = summary.checkins.total > 0 ? Math.round((summary.checkins.ok / summary.checkins.total) * 100) : 0;
 
@@ -548,39 +548,51 @@ export async function submitFeedback(request: Request, env: AuthEnv & RateEnv, n
   const tags = outcome ? parseTags(form.getAll('tags')) : [];
   const iso = now.toISOString();
 
+  let checkinSkipped: 'limit' | 'cooldown' | null = null;
   if (outcome) {
     const dayAgo = new Date(now.getTime() - 24 * 3_600_000).toISOString();
     const cooldownSince = new Date(now.getTime() - STATION_COOLDOWN_H * 3_600_000).toISOString();
+    // Fast-path pre-check so we can give the exact reason (limit vs cooldown)
+    // without waiting for a write, followed by an atomic conditional INSERT
+    // that prevents parallel requests from bypassing either cap.
     const recent = await db(env).prepare(
       `SELECT station_id, created_at FROM station_checkins WHERE user_id = ? AND created_at > ?`,
     ).bind(user.id, dayAgo).all<{ station_id: string; created_at: string }>();
-    if (recent.results.length >= CHECKINS_PER_DAY) return redirect(backTo(lang, stationId, 'limit'));
-    if (recent.results.some((r) => r.station_id === stationId && r.created_at > cooldownSince)) {
-      return redirect(backTo(lang, stationId, 'cooldown'));
+    if (recent.results.length >= CHECKINS_PER_DAY) {
+      checkinSkipped = 'limit';
+    } else if (recent.results.some((r) => r.station_id === stationId && r.created_at > cooldownSince)) {
+      checkinSkipped = 'cooldown';
+    } else {
+      const inserted = await db(env).prepare(
+        `INSERT INTO station_checkins (id, station_id, point_id, user_id, outcome, tags, created_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+          WHERE (SELECT COUNT(*) FROM station_checkins WHERE user_id = ?4 AND created_at > ?8) < ?9
+            AND NOT EXISTS (SELECT 1 FROM station_checkins WHERE user_id = ?4 AND station_id = ?2 AND created_at > ?10)`,
+      ).bind(
+        crypto.randomUUID(), stationId, pointId, user.id, outcome, JSON.stringify(tags), iso,
+        dayAgo, CHECKINS_PER_DAY, cooldownSince,
+      ).run();
+      if (inserted.meta.changes === 0) {
+        const after = await db(env).prepare(
+          `SELECT station_id, created_at FROM station_checkins WHERE user_id = ? AND created_at > ?`,
+        ).bind(user.id, dayAgo).all<{ station_id: string; created_at: string }>();
+        checkinSkipped = after.results.length >= CHECKINS_PER_DAY ? 'limit' : 'cooldown';
+      }
     }
   }
 
-  const stmts: Stmt[] = [];
-  if (outcome) {
-    stmts.push(
-      db(env).prepare(
-        `INSERT INTO station_checkins (id, station_id, point_id, user_id, outcome, tags, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      ).bind(crypto.randomUUID(), stationId, pointId, user.id, outcome, JSON.stringify(tags), iso),
-    );
-  }
   if (stars !== null) {
-    stmts.push(
-      db(env).prepare(
-        `INSERT INTO station_ratings (station_id, user_id, stars, updated_at)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT (station_id, user_id) DO UPDATE SET stars = excluded.stars, updated_at = excluded.updated_at`,
-      ).bind(stationId, user.id, stars, iso),
-    );
+    await db(env).prepare(
+      `INSERT INTO station_ratings (station_id, user_id, stars, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (station_id, user_id) DO UPDATE SET stars = excluded.stars, updated_at = excluded.updated_at`,
+    ).bind(stationId, user.id, stars, iso).run();
   }
-  await db(env).batch(stmts);
-  await purgeFeedback(new URL(request.url).origin, stationId);
-  return redirect(backTo(lang, stationId, 'ok'));
+
+  if ((outcome && !checkinSkipped) || stars !== null) {
+    await purgeFeedback(new URL(request.url).origin, stationId);
+  }
+  return redirect(backTo(lang, stationId, checkinSkipped ?? 'ok'));
 }
 
 // --- «As minhas avaliações» ---

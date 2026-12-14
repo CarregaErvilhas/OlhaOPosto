@@ -12,6 +12,7 @@
 // batches: right after the change, and again by the cron every 6 hours
 // until none are left. Each step is safe to repeat.
 import { isCleanJpeg, stripMetadata } from '../public/jpeg.js';
+import { EXPORT_GEN_IF_CHANGED_SQL } from './exports.ts';
 import { CACHE_CONTROL, CLAIM_TTL_MS, SIZES, pictureUrls, purgeUrls, queuePurge, withXmp, xmpPacket, type PublishEnv } from './publish.ts';
 import { AUTHOR_TAG } from './galleries.ts';
 import { PANORAMAX_URL } from './pages.ts';
@@ -178,6 +179,9 @@ export async function changeCredit(
            credit = ?1
          WHERE uploader_id = ?2 AND ${mine}`,
       ).bind(credit, userId, at),
+      // Bump export_gen when any photo credit changed so /api/v1/photos.json
+      // rebuilds on the next hourly cron even if author_tag_old finishes syncing first.
+      d.prepare(EXPORT_GEN_IF_CHANGED_SQL),
     ]);
   } catch {
     // The unique index on pseudonym_key: someone took it a moment ago.

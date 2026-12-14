@@ -32,12 +32,13 @@ import { removeFromPanoramax, stagedKeys, type GalleryPhoto } from './galleries.
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, accountPath, esc, layout, privacyPath, stationPath, type Lang } from './pages.ts';
 import { PHOTO_ID } from './photopage.ts';
 import { turnstileOk, type PhotoEnv } from './photos.ts';
-import { pictureUrls, publishMain, purgeUrls, type PublishEnv } from './publish.ts';
+import { pictureUrls, publishMain, purgeUrls, queuePurge, type PublishEnv } from './publish.ts';
 import { canModerate, STAGING_PREFIX } from './moderation.ts';
 import { lostSectionFor } from './mains.ts';
 import { allowed, clientIp, type RateLimiter } from './ratelimit.ts';
 import { HOME_RECENT_MEMO, MAIN_PHOTOS_MEMO, memoUrl } from './memo.ts';
-import { SITEMAP, placeUrls, placesOfPhoto } from './placecache.ts';
+import { PHOTOS_EXPORT, SITEMAP, placeUrls, placesOfPhoto } from './placecache.ts';
+import { EXPORT_GEN_IF_CHANGED_SQL, EXPORT_GEN_SQL, clearSitemapDirty, invalidateExports, isSitemapDirty, readExportGen, type ExportsEnv } from './exports.ts';
 import { compactCode, STATION_ID } from './types.ts';
 import { warn } from './tasks.ts';
 
@@ -88,7 +89,11 @@ interface Stmt {
   all<T>(): Promise<{ results: T[] }>;
   run(): Promise<{ meta: { changes: number } }>;
 }
-const db = (env: PhotoEnv) => env.DB as unknown as { prepare(sql: string): Stmt };
+interface Db {
+  prepare(sql: string): Stmt;
+  batch(stmts: Stmt[]): Promise<{ meta?: { changes?: number } }[]>;
+}
+const db = (env: PhotoEnv) => env.DB as unknown as Db;
 interface Buckets {
   delete(keys: string[]): Promise<void>;
 }
@@ -335,8 +340,20 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
   const photo = await db(env).prepare(`SELECT panoramax_id FROM photos WHERE id = ?`)
     .bind(photoId).first<{ panoramax_id: string | null }>();
   // D1 first: every read filters on `published`, so pages and the API stop
-  // showing it on their next cache miss.
-  const hid = (await db(env).prepare(`UPDATE photos SET status = 'hidden' WHERE id = ? AND status = 'published'`).bind(photoId).run()).meta.changes === 1;
+  // showing it on their next cache miss. Mark sitemap_dirty (only when this
+  // call actually hid the photo) and bump export_gen in the same batch so any
+  // in-flight R2 export/sitemap build aborts instead of restoring this photo.
+  const [hideRes] = await db(env).batch([
+    db(env).prepare(`UPDATE photos SET status = 'hidden' WHERE id = ? AND status = 'published'`).bind(photoId),
+    db(env).prepare(
+      `INSERT INTO import_state (key, value) SELECT 'sitemap_dirty', '1' WHERE changes() = 1
+         ON CONFLICT (key) DO UPDATE SET value = '1'`,
+    ),
+    db(env).prepare(EXPORT_GEN_SQL),
+  ]);
+  const hid = (hideRes?.meta?.changes ?? 0) === 1;
+  const gen = await readExportGen(env.DB as unknown as D1Database);
+  const needSitemap = hid || await isSitemapDirty(env.DB as unknown as D1Database);
 
   // Panoramax: the picture, as the report trigger does (and keep undoes).
   if (photo?.panoramax_id) {
@@ -371,16 +388,34 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
   }
   // A main photo is also in the Worker's copy of /api/v1/main-photos (src/memo.ts).
   if (results.length) purge.push(memoUrl(SITE, MAIN_PHOTOS_MEMO));
-  // And the JSON of the places that show it (src/placecache.ts), plus the home
-  // page's recent list and sitemap when this call hid it: a retry does not
-  // rebuild the sitemap again.
+  // Delete precomputed R2 export snapshots older than `gen` (stored in the
+  // private STAGING bucket) so a hidden/removed photo disappears immediately
+  // without deleting a clean snapshot already built in generation >= gen.
+  // Recorded separately as 'exports' so private snapshot cleanup never blocks
+  // marking a main-photo selection as lost once its public copies are cleared.
+  try {
+    await invalidateExports(env as unknown as ExportsEnv, needSitemap, gen);
+    if (needSitemap) await clearSitemapDirty(env.DB as unknown as D1Database, gen);
+  } catch {
+    failed.push('exports');
+  }
+  // And the cached memos of the places that show it (src/placecache.ts),
+  // the gallery export, the home page's recent list and sitemap when this
+  // call hid it (or a previous sitemap invalidation failed).
   purge.push(
+    PHOTOS_EXPORT,
     ...placeUrls(await placesOfPhoto(env, photoId).catch(() => ({}))),
     memoUrl(SITE, HOME_RECENT_MEMO),
-    ...(hid ? [SITEMAP] : []),
+    ...(needSitemap ? [SITEMAP] : []),
   );
-  if (!(await purgeUrls(env, purge, fetcher))) failed.push('purge');
-  else if (!failed.includes('pictures') && !failed.includes('panoramax') && results.length) {
+  if (!(await purgeUrls(env, purge, fetcher))) {
+    failed.push('purge');
+    // SITEMAP is only included once (when hid or retrying a failed R2 delete),
+    // so queue it for drainPurgeQueue to retry if Cloudflare's purge API failed.
+    if (needSitemap && env.CF_ZONE_ID && env.CF_CACHE_PURGE_TOKEN) {
+      await queuePurge(env, [SITEMAP], now).catch(() => {});
+    }
+  } else if (!failed.includes('pictures') && !failed.includes('panoramax') && results.length) {
     // Every live row of this photo, also one chosen again while the copies
     // were being deleted (a Keep that republished it): its files are gone
     // too, and a lost row is what lands in «Sem foto principal».
@@ -744,8 +779,19 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
     method: 'PATCH', headers: { ...authed(env), ...json }, body: JSON.stringify({ visibility: 'anyone' }),
   }).catch(() => null);
   if (!vis?.ok) return back('erro=panoramax');
-  const res = await db(env).prepare(`UPDATE photos SET status = 'published' WHERE id = ? AND status = 'hidden'`).bind(photo.id).run();
-  if (res.meta.changes === 1) {
+  const [res] = await db(env).batch([
+    db(env).prepare(`UPDATE photos SET status = 'published' WHERE id = ? AND status = 'hidden'`).bind(photo.id),
+    // A merge or alias may have moved this photo while it was hidden; schedule
+    // relocatePhotos and advance export_gen in the same transaction (only when
+    // status actually changed) so galleries, photos.json and sitemap refresh.
+    db(env).prepare(
+      `INSERT INTO import_state (key, value)
+        SELECT 'relocate_pending', '1' WHERE changes() = 1
+            ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`,
+    ),
+    db(env).prepare(EXPORT_GEN_IF_CHANGED_SQL),
+  ]);
+  if ((res?.meta?.changes ?? 0) === 1) {
     // A hide that half-failed leaves selection rows whose files may be gone:
     // mark them lost too, so publishMain writes every link of this photo again.
     await db(env).prepare(`UPDATE selections SET lost_at = COALESCE(lost_at, ?), published_at = NULL WHERE photo_id = ?`)

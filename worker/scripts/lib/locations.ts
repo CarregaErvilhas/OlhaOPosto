@@ -116,8 +116,16 @@ export function toLocationRows(feed: { schema?: number; stationAreas?: FeedStati
   return { locations, members: [...top.values()], hubsRetired };
 }
 
+export interface LocationUpdate {
+  row: LocationRow;
+  fields: (keyof LocationRow)[];
+  reactivate: boolean;
+}
+
 export interface LocationDiff {
   upsert: LocationRow[];      // new, changed, or back after being dissolved
+  inserts?: LocationRow[];    // brand-new locations
+  updates?: LocationUpdate[]; // existing locations with only changed columns
   dissolved: string[];        // active in D1, gone from the feed
   members: Membership[];      // stations whose location or area changed (null: left it)
   // The locations that took over each dissolved one: the new location of
@@ -140,9 +148,24 @@ export function diffLocations(
   stationIds: ReadonlySet<string>,
 ): LocationDiff {
   const cur = new Map(current.map((c) => [c.id, c]));
-  const same = (a: LocationRow, b: CurrentLocation) =>
-    b.status === 'active' && LOCATION_COLUMNS.every((k) => (a[k] ?? null) === (b[k] ?? null));
-  const upsert = rows.locations.filter((r) => { const c = cur.get(r.id); return !c || !same(r, c); });
+  const inserts: LocationRow[] = [];
+  const updates: LocationUpdate[] = [];
+  const upsert: LocationRow[] = [];
+  const updatable = LOCATION_COLUMNS.filter((k) => k !== 'id');
+  for (const r of rows.locations) {
+    const c = cur.get(r.id);
+    if (!c) {
+      inserts.push(r);
+      upsert.push(r);
+      continue;
+    }
+    const fields = updatable.filter((k) => (r[k] ?? null) !== (c[k] ?? null));
+    const reactivate = c.status !== 'active';
+    if (reactivate || fields.length > 0) {
+      updates.push({ row: r, fields, reactivate });
+      upsert.push(r);
+    }
+  }
   const inFeed = new Set(rows.locations.map((r) => r.id));
   const dissolved = current.filter((c) => c.status === 'active' && !inFeed.has(c.id)).map((c) => c.id);
 
@@ -182,7 +205,7 @@ export function diffLocations(
     }
   }
   return {
-    upsert, dissolved, members, successors: [...successors.values()], revived,
+    upsert, inserts, updates, dissolved, members, successors: [...successors.values()], revived,
     changes: [...changes].map(([location_id, change]) => ({ location_id, change })),
   };
 }
@@ -221,16 +244,28 @@ const daysBefore = (iso: string, days: number) => new Date(Date.parse(iso) - day
 export function locationsSql(d: LocationDiff, generatedAt: string): string[] {
   const at = sqlValue(generatedAt);
   const out: string[] = [];
-  // Hubs first: a station area's hub_id references its hub.
-  const rows = [...d.upsert].sort((a, b) => (a.level === b.level ? 0 : a.level === 'hub' ? -1 : 1));
-  for (let i = 0; i < rows.length; i += ROWS_PER_INSERT) {
-    const part = rows.slice(i, i + ROWS_PER_INSERT);
+  // Hubs first: a station area's hub_id references its hub. New rows use
+  // batched upserts; existing rows emit targeted UPDATEs so non-FTS changes
+  // (e.g. lat/lon, stalls, status) do not fire locations_fts_update.
+  const byLevel = (a: LocationRow, b: LocationRow) => (a.level === b.level ? 0 : a.level === 'hub' ? -1 : 1);
+  const newRows = [...(d.inserts ?? d.upsert)].sort(byLevel);
+  for (let i = 0; i < newRows.length; i += ROWS_PER_INSERT) {
+    const part = newRows.slice(i, i + ROWS_PER_INSERT);
     out.push(
       `INSERT INTO locations (${LOCATION_COLUMNS.join(', ')}, status, updated_at) VALUES\n  ` +
       part.map((r) => `(${LOCATION_COLUMNS.map((c) => sqlValue(r[c])).join(', ')}, 'active', ${at})`).join(',\n  ') +
       `\nON CONFLICT (id) DO UPDATE SET ${LOCATION_COLUMNS.filter((c) => c !== 'id').map((c) => `${c} = excluded.${c}`).join(', ')}, ` +
       `status = 'active', updated_at = excluded.updated_at;`,
     );
+  }
+  const updatedRows = [...(d.updates ?? [])].sort((a, b) => byLevel(a.row, b.row));
+  for (const u of updatedRows) {
+    const sets = [
+      ...u.fields.map((f) => `${String(f)} = ${sqlValue(u.row[f])}`),
+      ...(u.reactivate ? [`status = 'active'`] : []),
+      `updated_at = ${at}`,
+    ];
+    out.push(`UPDATE locations SET ${sets.join(', ')} WHERE id = ${sqlValue(u.row.id)};`);
   }
   for (const m of d.members) {
     out.push(`UPDATE stations SET location_id = ${sqlValue(m.location_id)}, area_id = ${sqlValue(m.area_id)} ` +

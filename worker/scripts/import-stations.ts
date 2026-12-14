@@ -65,6 +65,17 @@ d1(target, (db) => {
     console.log('feed unchanged since the last import; nothing to do (--force to rerun)');
     return;
   }
+  // Parse locations before scanning D1: when a feed has invalid locations and
+  // its stations were already applied on an earlier run, skip the ~31k-row
+  // table reads completely instead of repeating them every hour.
+  const loc = toLocationRows(feed);
+  if (loc === 'invalid' && !values.force) {
+    const done = db.query<{ value: string }>(`SELECT value FROM import_state WHERE key = 'stations_applied'`)[0]?.value;
+    if (done?.split(' ')[0] === feed.generatedAt) {
+      console.log('::warning::locations still invalid and stations for this feed were already applied; skipping D1 reads');
+      return;
+    }
+  }
   // One scan of `stations` feeds NAP diff, OSM construction/operating diff and
   // location memberships instead of four separate full-table reads.
   type StationSnapshot = CurrentStation & CurrentRow & Membership;
@@ -113,7 +124,6 @@ d1(target, (db) => {
 
   // Locations (hubs and station areas). After the stations: the memberships
   // are written on the station rows, new ones included.
-  const loc = toLocationRows(feed);
   let locSql: string[] = [];
   if (loc === null) {
     console.log('locations: no stationAreas/hubs in the feed; nothing touched');

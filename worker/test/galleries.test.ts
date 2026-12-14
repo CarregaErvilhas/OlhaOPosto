@@ -443,3 +443,23 @@ test('relocatePhotos: a report filed after the first read keeps the picture wher
   assert.equal(await relocatePhotos(w.env, fetcher, NOW), 0);
   assert.ok(!callList(w.pano).some((c) => c.startsWith('DELETE')));
 });
+
+test('relocatePhotos: bumps export_gen atomically and purges affected page memos', async () => {
+  const w = world();
+  await movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, w.pano.fetch, NOW);
+  const genBefore = Number((w.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'export_gen'`).get() as { value: string }).value);
+  const purged: string[] = [];
+  const fetcher = (async (url: string, init?: RequestInit) => {
+    if (String(url).includes('/purge_cache')) {
+      purged.push(...(JSON.parse(String(init!.body)).files as string[]));
+      return new Response('{}');
+    }
+    return w.pano.fetch(url, init);
+  }) as typeof w.pano.fetch;
+  const env = { ...w.env, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 't' };
+  assert.equal(await relocatePhotos(env, fetcher, NOW), 1);
+  const genAfter = Number((w.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'export_gen'`).get() as { value: string }).value);
+  assert.equal(genAfter, genBefore + 1);
+  assert.ok(purged.some((u) => u.endsWith(`/__memo/credit%2F${P}`)), purged.join(', '));
+  assert.ok(purged.some((u) => u.endsWith('/__memo/station%2FEZC-AMD-00052')), purged.join(', '));
+});

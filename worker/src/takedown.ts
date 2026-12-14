@@ -33,6 +33,7 @@ import { BRAND, PANORAMAX_URL, PICTURES, SITE, accountPath, esc, layout, privacy
 import { PHOTO_ID } from './photopage.ts';
 import { turnstileOk, type PhotoEnv } from './photos.ts';
 import { pictureUrls, publishMain, purgeUrls, queuePurge, type PublishEnv } from './publish.ts';
+import { retireLive } from './credit.ts';
 import { canModerate, STAGING_PREFIX } from './moderation.ts';
 import { lostSectionFor } from './mains.ts';
 import { allowed, clientIp, type RateLimiter } from './ratelimit.ts';
@@ -795,27 +796,25 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
   // > 0, not === 1: D1 counts the published-photo trigger's write too.
   if ((res?.meta?.changes ?? 0) > 0) {
     // A hide that half-failed leaves selection rows (lost_at NULL) whose files
-    // may or may not be gone. Delete them first, then mark the rows lost, so
-    // publishMain writes every link of this photo again. A lost row is skipped
-    // by later hides and by reconcile: it must never still have files, or a
-    // failed republish below would leave them public for good. When the
-    // delete fails, the rows stay as they are, for a later hide to clear.
-    const { results: live } = await db(env).prepare(`SELECT target FROM selections WHERE photo_id = ? AND lost_at IS NULL`)
-      .bind(photo.id).all<{ target: string }>();
-    try {
-      const keys = live.flatMap(({ target }) => pictureUrls(target).map((u) => decodeURIComponent(u.slice(u.lastIndexOf('/') + 1))));
-      if (keys.length && env.PICTURES) await (env.PICTURES as Buckets).delete(keys);
-    } catch {
-      return back('ok=keep&erro=publish');
+    // may or may not be gone. Each goes out under the publishers' cleanup
+    // lease (retireLive, src/credit.ts): lost, its files deleted, then free,
+    // so publishMain writes every link of this photo again. A lost row is
+    // skipped by later hides and by reconcile, so it must never keep files:
+    // when the delete fails, the lease stays and the credit cron finishes it.
+    const { results: live } = await db(env).prepare(
+      `SELECT target, photo_id, chosen_at FROM selections WHERE photo_id = ? AND lost_at IS NULL`,
+    ).bind(photo.id).all<{ target: string; photo_id: string; chosen_at: string }>();
+    let clean = true;
+    for (const row of live) {
+      if (!(await retireLive(env, row, fetcher, now).catch(() => false))) clean = false;
     }
-    await db(env).prepare(`UPDATE selections SET lost_at = COALESCE(lost_at, ?), published_at = NULL WHERE photo_id = ?`)
-      .bind(now.toISOString(), photo.id).run();
     try {
       // Only targets still without a main photo are filled: new or lost rows.
       await publishMain(env, photo.id, user.id, fetcher, now);
     } catch {
       return back('ok=keep&erro=publish');
     }
+    if (!clean) return back('ok=keep&erro=publish');
   }
   return back('ok=keep');
 }

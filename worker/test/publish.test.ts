@@ -300,7 +300,28 @@ test('chooseMain: a photo hidden before the claim gets no public copies', async 
   assert.deepEqual(r.targets, []);
   assert.equal(w.pictures.size, 0);
   assert.equal(w.main('EZC-AMD-00051'), undefined);
+  // The copies may have reached the edge before the commit failed: purged.
+  assert.ok(w.calls.some((c) => c.url.includes('/purge_cache') && c.body?.includes('EZC-AMD-00051.jpg')));
 });
+
+for (const [name, run] of [
+  ['publishMain', (w: ReturnType<typeof realWorld>) => publishMain(w.env, 'p-station', 'mod', w.fetcher, NOW)],
+  ['chooseMain', (w: ReturnType<typeof realWorld>) => chooseMain(w.env, 'EZC-AMD-00051', 'p-station', 'mod', w.fetcher, NOW, { reserve: true })],
+] as const) {
+  test(`${name}: copies of a photo hidden before the claim that cannot be deleted keep the row for reconcile`, async () => {
+    const w = realWorld({
+      onHd: () => { w.env.DB.prepare(`UPDATE photos SET status = 'hidden' WHERE id = 'p-station'`).bind().run(); },
+    });
+    (w.env.PICTURES as unknown as { delete(): Promise<void> }).delete = async () => { throw new Error('R2 down'); };
+    await run(w);
+    assert.ok(w.pictures.has('EZC-AMD-00051.jpg'));
+    // Still names the hidden photo, not lost: what reconcile looks for.
+    const row = w.main('EZC-AMD-00051');
+    assert.equal(row?.photo_id, 'p-station');
+    assert.equal(row?.lost_at, null);
+    assert.equal(row?.published_at, null);
+  });
+}
 
 test('a claim in flight is not written over by another publisher', async () => {
   const w = realWorld();

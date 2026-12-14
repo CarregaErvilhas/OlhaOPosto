@@ -374,8 +374,10 @@ async function publishMainNow(
       } else if (await ownsGeneration(env, c.target, p.id, c.chosenAt)) {
         // A takedown marked it lost after our writes, or hid the photo before
         // our claim existed: take the objects out either way.
-        await pictures.delete(keys).catch(warn(`publish: delete written copies of ${p.id}`));
-        if (await ownsClaim(env, c, p.id)) {
+        const deleted = await pictures.delete(keys).then(() => true, (err) => { warn(`publish: delete written copies of ${p.id}`)(err); return false; });
+        // A failed delete keeps the claim: the row still names the hidden
+        // photo with lost_at NULL, so reconcile (src/takedown.ts) clears it.
+        if (deleted && await ownsClaim(env, c, p.id)) {
           // Hidden before the claim: no takedown will clear this row. It may
           // have reached the edge already; then the claim goes back.
           const urls = pictureUrls(c.target);
@@ -516,7 +518,14 @@ export async function chooseMain(
       // before the claim (PUBLISHED_SQL): drop our copies only while the row
       // still holds our generation; otherwise they may be theirs.
       if (await ownsGeneration(env, target, photoId, reserved.chosenAt)) {
-        await pictures.delete(written).catch(() => {});
+        // Our copies may have reached the edge before the commit failed.
+        const urls = pictureUrls(target);
+        const cacheError = await purge(env, urls, fetcher).catch((err) => String(err));
+        if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
+        const deleted = await pictures.delete(written).then(() => true, (err) => { warn(`publish: delete written copies of ${photoId}`)(err); return false; });
+        // A failed delete keeps the claim: a hidden photo's row with lost_at
+        // NULL is what reconcile (src/takedown.ts) clears.
+        if (!deleted) return { ...none, stale: true };
       }
       await releaseClaim(env, reserved, photoId, { publishedIntact: false });
       return { ...none, stale: true };

@@ -75,7 +75,23 @@ test('an EVSE code showing up on an existing point is an update', () => {
   const after = feed(site('EZC-AMD-00051', { points: [{ id: 'AMD-00051-1', kw: 11, connector: 'T2', evse: 'PT*EZC*E*AMD*00051*1' }] }));
   const d = diff(toRows(after), asCurrent(before));
   assert.deepEqual(d.updateEvses.map((e) => e.evse_compact), ['PTEZCEAMD000511']);
-  assert.match(toSql(d, after.generatedAt)[0], /evse_compact = excluded\.evse_compact/);
+  const sql = toSql(d, after.generatedAt)[0];
+  assert.match(sql, /^UPDATE evses SET /);
+  assert.match(sql, /evse_compact = 'PTEZCEAMD000511'/);
+  assert.doesNotMatch(sql, /connector =/);
+});
+
+test('targeted station updates omit untouched FTS columns', () => {
+  const before = feed(site('EZC-AMD-00051'));
+  const cur = asCurrent(before);
+  const moved = feed(site('EZC-AMD-00051', { lat: 38.79, lon: -9.23 }));
+  const sql = toSql(diff(toRows(moved), cur), moved.generatedAt)[0];
+  assert.match(sql, /^UPDATE stations SET lat = 38\.79, lon = -9\.23, updated_at = /);
+  assert.doesNotMatch(sql, /\b(name|address|municipality|operator|code|opc|osm_ref)\s*=/);
+  // Returning from missing_from_nap updates only status and updated_at.
+  const returning = asCurrent(before, 'missing_from_nap');
+  const retSql = toSql(diff(toRows(before), returning), before.generatedAt)[0];
+  assert.match(retSql, /^UPDATE stations SET status = 'active', updated_at = /);
 });
 
 test('point ids may repeat across stations', () => {

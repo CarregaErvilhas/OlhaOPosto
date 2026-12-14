@@ -151,20 +151,28 @@ export function toRows(feed: Feed): { stations: StationRow[]; evses: EvseRow[]; 
   return { stations, evses, skipped };
 }
 
+export interface FieldUpdate<T> {
+  row: T;
+  fields: (keyof T)[];
+  reactivate: boolean;
+}
+
 export interface Diff {
   insertStations: StationRow[];
   updateStations: StationRow[];   // changed fields, or back from missing_from_nap
+  stationUpdates?: FieldUpdate<StationRow>[];
   missingStations: string[];      // active NAP stations no longer in the feed
   insertEvses: EvseRow[];
   updateEvses: EvseRow[];
+  evseUpdates?: FieldUpdate<EvseRow>[];
   missingEvses: EvseRow[];
   conflicts: string[];            // feed ids that exist in D1 as rows of another source
 }
 
 const evseKey = (e: { station_id: string; point_id: string }) => `${e.station_id}\u0000${e.point_id}`;
 
-function changed<T extends object>(a: T, b: T, fields: readonly (keyof T)[]): boolean {
-  return fields.some((f) => (a[f] ?? null) !== (b[f] ?? null));
+function changedFields<T extends object>(a: T, b: T, fields: readonly (keyof T)[]): (keyof T)[] {
+  return fields.filter((f) => (a[f] ?? null) !== (b[f] ?? null));
 }
 
 export function diff(
@@ -172,8 +180,8 @@ export function diff(
   current: { stations: CurrentStation[]; evses: CurrentEvse[] },
 ): Diff {
   const d: Diff = {
-    insertStations: [], updateStations: [], missingStations: [],
-    insertEvses: [], updateEvses: [], missingEvses: [], conflicts: [],
+    insertStations: [], updateStations: [], stationUpdates: [], missingStations: [],
+    insertEvses: [], updateEvses: [], evseUpdates: [], missingEvses: [], conflicts: [],
   };
   const cur = new Map(current.stations.map((s) => [s.id, s]));
   const inFeed = new Set<string>();
@@ -184,7 +192,14 @@ export function diff(
     // This part of the import only owns NAP rows. A row of another source
     // with the same id is for a moderator, not for the import to overwrite.
     else if (c.source !== 'nap') d.conflicts.push(s.id);
-    else if (c.status !== 'active' || changed(s, c, STATION_FIELDS)) d.updateStations.push(s);
+    else {
+      const fields = changedFields(s, c, STATION_FIELDS);
+      const reactivate = c.status !== 'active';
+      if (reactivate || fields.length > 0) {
+        d.updateStations.push(s);
+        d.stationUpdates!.push({ row: s, fields, reactivate });
+      }
+    }
   }
   for (const c of current.stations) {
     if (c.source === 'nap' && c.status === 'active' && !inFeed.has(c.id)) d.missingStations.push(c.id);
@@ -199,7 +214,14 @@ export function diff(
     inFeedE.add(k);
     const c = curE.get(k);
     if (!c) d.insertEvses.push(e);
-    else if (c.status !== 'active' || changed(e, c, EVSE_FIELDS)) d.updateEvses.push(e);
+    else {
+      const fields = changedFields(e, c, EVSE_FIELDS);
+      const reactivate = c.status !== 'active';
+      if (reactivate || fields.length > 0) {
+        d.updateEvses.push(e);
+        d.evseUpdates!.push({ row: e, fields, reactivate });
+      }
+    }
   }
   for (const c of current.evses) {
     if (c.status === 'active' && !inFeedE.has(evseKey(c)) && !conflicted.has(c.station_id)) {
@@ -237,8 +259,10 @@ export function toSql(d: Diff, generatedAt: string): string[] {
   const row = (r: object, cols: readonly string[]) =>
     `(${cols.map((c) => sqlValue((r as Record<string, unknown>)[c])).join(', ')}, ${at})`;
 
-  // Inserts and updates are both upserts: the diff decided what changed, and
-  // ON CONFLICT keeps a rerun after a partial failure safe.
+  // New rows use batched upserts (ON CONFLICT keeps a rerun after a partial
+  // failure safe). Existing rows emit targeted UPDATEs with only the columns
+  // that actually changed, so non-FTS edits (e.g. lat/lon or status return)
+  // never fire stations_fts_update or touch unrelated indexes.
   const upsert = (table: string, cols: readonly string[], key: string, fields: readonly string[], rows: object[]) => {
     for (const part of chunks(rows, ROWS_PER_INSERT)) {
       out.push(
@@ -248,9 +272,29 @@ export function toSql(d: Diff, generatedAt: string): string[] {
       );
     }
   };
+  const stationUpdates = d.stationUpdates
+    ?? d.updateStations.map((r) => ({ row: r, fields: [...STATION_FIELDS], reactivate: true }));
+  const evseUpdates = d.evseUpdates
+    ?? d.updateEvses.map((r) => ({ row: r, fields: [...EVSE_FIELDS], reactivate: true }));
   // Stations before points: evses.station_id references stations.id.
-  upsert('stations', STATION_COLUMNS, 'id', STATION_FIELDS, [...d.insertStations, ...d.updateStations]);
-  upsert('evses', EVSE_COLUMNS, 'station_id, point_id', EVSE_FIELDS, [...d.insertEvses, ...d.updateEvses]);
+  upsert('stations', STATION_COLUMNS, 'id', STATION_FIELDS, d.insertStations);
+  for (const u of stationUpdates) {
+    const sets = [
+      ...u.fields.map((f) => `${String(f)} = ${sqlValue(u.row[f])}`),
+      ...(u.reactivate ? [`status = 'active'`] : []),
+      `updated_at = ${at}`,
+    ];
+    out.push(`UPDATE stations SET ${sets.join(', ')} WHERE id = ${sqlValue(u.row.id)} AND source = 'nap';`);
+  }
+  upsert('evses', EVSE_COLUMNS, 'station_id, point_id', EVSE_FIELDS, d.insertEvses);
+  for (const u of evseUpdates) {
+    const sets = [
+      ...u.fields.map((f) => `${String(f)} = ${sqlValue(u.row[f])}`),
+      ...(u.reactivate ? [`status = 'active'`] : []),
+      `updated_at = ${at}`,
+    ];
+    out.push(`UPDATE evses SET ${sets.join(', ')} WHERE station_id = ${sqlValue(u.row.station_id)} AND point_id = ${sqlValue(u.row.point_id)};`);
+  }
 
   for (const ids of chunks(d.missingStations, IDS_PER_UPDATE)) {
     out.push(`UPDATE stations SET status = 'missing_from_nap', updated_at = ${at} ` +

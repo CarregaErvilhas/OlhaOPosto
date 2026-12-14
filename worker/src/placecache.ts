@@ -13,7 +13,8 @@ import { HOME_RECENT_MEMO, MAIN_PHOTOS_MEMO, memoUrl } from './memo.ts';
 import { SITE } from './pages.ts';
 import { purgeUrls, type PublishEnv } from './publish.ts';
 
-// The same five minutes the browser may keep the JSON (cache-control).
+// Five minutes in this data centre's Cache API (purged on photo changes),
+// while browsers revalidate on each visit (Cache-Control: public, no-cache).
 export const PLACE_TTL = 300;
 
 export const stationMemoKey = (id: string) => `station/${id}`;

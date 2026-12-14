@@ -149,11 +149,16 @@ function tooMany(pathname: string): Response {
   });
 }
 
+// Public HTML pages and live place JSON: browsers revalidate on each visit so
+// newly approved or changed photos show up without a hard refresh, while the
+// Worker's memo (src/memo.ts, purged by forgetPhoto) absorbs repeat D1 reads.
+const PAGE_CACHE = 'public, no-cache';
+
 function json(body: unknown, status = 200, cache = 'public, max-age=300'): Response {
   return new Response(JSON.stringify(body), { status, headers: { ...JSON_HEADERS, 'cache-control': cache } });
 }
 
-function html(lang: Lang, body: string, status = 200, cache = 'public, max-age=300'): Response {
+function html(lang: Lang, body: string, status = 200, cache = PAGE_CACHE): Response {
   return new Response(body, {
     status,
     headers: { ...HTML_HEADERS, 'content-language': lang === 'pt' ? 'pt-PT' : 'en', 'cache-control': cache },
@@ -195,7 +200,7 @@ const cachedLocation = (env: Env, id: string, origin: string) =>
 async function stationJson(env: Env, id: string, url: URL): Promise<Response> {
   const got = await cachedStation(env, id, url.origin);
   if ('alias' in got && got.alias) return movedJson(`/api/v1/stations/${encodeURIComponent(got.alias)}`);
-  return 'found' in got && got.found ? json(stationBody(got.found)) : notFound();
+  return 'found' in got && got.found ? json(stationBody(got.found), 200, PAGE_CACHE) : notFound();
 }
 
 
@@ -216,7 +221,7 @@ async function commentsJson(env: Env, id: string, url: URL): Promise<Response> {
 async function locationJson(env: Env, id: string, url: URL): Promise<Response> {
   const got = await cachedLocation(env, id, url.origin);
   if (got.alias) return movedJson(`/api/v1/locations/${encodeURIComponent(got.alias)}`);
-  return got.found ? json(locationBody(got.found)) : notFound();
+  return got.found ? json(locationBody(got.found), 200, PAGE_CACHE) : notFound();
 }
 
 function locationHtml(lang: Lang) {
@@ -368,7 +373,7 @@ function stationHtml(lang: Lang) {
       headers: {
         ...headers,
         'content-language': lang === 'pt' ? 'pt-PT' : 'en',
-        'cache-control': 'public, max-age=300',
+        'cache-control': PAGE_CACHE,
       },
     });
   };
@@ -380,7 +385,7 @@ function creditHtml(lang: Lang) {
     if (!row) return pageNotFound(lang, messages(lang).noPublishedPhoto(id));
     return new Response(creditPage(lang, row), {
       status: 200,
-      headers: { ...CREDIT_HEADERS, 'content-language': lang === 'pt' ? 'pt-PT' : 'en', 'cache-control': 'public, max-age=300' },
+      headers: { ...CREDIT_HEADERS, 'content-language': lang === 'pt' ? 'pt-PT' : 'en', 'cache-control': PAGE_CACHE },
     });
   };
 }

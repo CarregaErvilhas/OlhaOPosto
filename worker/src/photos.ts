@@ -382,7 +382,7 @@ export async function submitPhoto(
           env.DB.prepare(
             `INSERT INTO stations (id, name, lat, lon, source, status, codes, added_by, added_at, updated_at)
              SELECT ?1, ?2, ?3, ?4, 'manual', 'uploading', ?5, ?6, ?7, ?7
-              WHERE (SELECT COUNT(*) FROM stations WHERE source = 'manual' AND added_by = ?6 AND added_at >= ?8 AND status NOT IN ('uploading', 'failed')) < ?9`,
+              WHERE (SELECT COUNT(*) FROM stations WHERE source = 'manual' AND added_by = ?6 AND added_at >= ?8 AND status != 'failed') < ?9`,
           ).bind(sid, ns.name, ns.lat, ns.lon, ns.ref, user.id, createdAt, dayStart, DAILY_MANUAL_LIMIT),
           env.DB.prepare(
             `INSERT INTO photos (id, station_id, evse_compact, kind, location_id, part, uploader_id, taken_at, exif_lat, exif_lon, distance_m,
@@ -446,7 +446,11 @@ export async function submitPhoto(
     ).bind(createdAt, user.id);
     if (createdStationId) {
       const out = await env.DB.batch([
-        env.DB.prepare(`UPDATE stations SET status = 'active' WHERE id = ? AND status = 'uploading'`).bind(createdStationId),
+        env.DB.prepare(
+          `UPDATE stations SET status = 'active'
+            WHERE id = ? AND status = 'uploading'
+              AND EXISTS (SELECT 1 FROM photos WHERE id = ? AND station_id = stations.id AND status = 'uploading')`,
+        ).bind(createdStationId, id),
         env.DB.prepare(MANUAL_CHANGED_SQL),
         pendingStmt,
         licenseStmt,

@@ -1450,6 +1450,10 @@ function init(form, M) {
 
   function closeNewStationPanel() {
     if (!nsPanel) return;
+    nsSelection++;
+    nsAsking = false;
+    if (nsPlaceGo) nsPlaceGo.disabled = false;
+    if (nsNearButton) nsNearButton.disabled = false;
     nsPanel.hidden = true;
     if (nsFields) nsFields.disabled = true;
     if (nsStatus) say(nsStatus, '');
@@ -1483,6 +1487,10 @@ function init(form, M) {
 
   async function openNewStationPanel(prefill) {
     if (!nsPanel || !nsFields) return;
+    nsSelection++;
+    nsAsking = false;
+    if (nsPlaceGo) nsPlaceGo.disabled = false;
+    if (nsNearButton) nsNearButton.disabled = false;
     nsFields.disabled = false;
     nsPanel.hidden = false;
     if (nsNameInput) nsNameInput.value = prefill?.name ?? searchInput.value.trim();
@@ -1589,8 +1597,8 @@ function init(form, M) {
       if (nsStatus) say(nsStatus, M.locating);
       navigator.geolocation.getCurrentPosition(
         (pos) => {
-          nsNearButton.disabled = false;
           if (gen !== nsSelection) return;
+          nsNearButton.disabled = false;
           const { latitude: lat, longitude: lon } = pos.coords;
           if (!inPortugal(lat, lon)) {
             if (nsStatus) say(nsStatus, M.nsOutside);
@@ -1600,8 +1608,9 @@ function init(form, M) {
           if (nsStatus) say(nsStatus, M.nsPlaceCentred);
         },
         () => {
+          if (gen !== nsSelection) return;
           nsNearButton.disabled = false;
-          if (gen === nsSelection && nsStatus) say(nsStatus, M.locateFailed);
+          if (nsStatus) say(nsStatus, M.locateFailed);
         },
         { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
       );
@@ -1629,10 +1638,7 @@ function init(form, M) {
     if (nsStatus) say(nsStatus, M.placeSearching);
     try {
       const hit = await findPlace(q, { lang: M.lang, current: () => gen === nsSelection });
-      if (gen !== nsSelection) {
-        if (nsStatus) say(nsStatus, '');
-        return;
-      }
+      if (gen !== nsSelection) return;
       if (hit) {
         if (hit.bbox) {
           nsMap.fitBounds([[hit.bbox.south, hit.bbox.west], [hit.bbox.north, hit.bbox.east]], { maxZoom: 17, padding: [16, 16] });
@@ -1644,10 +1650,12 @@ function init(form, M) {
         say(nsStatus, M.nsNotFound);
       }
     } catch {
-      if (nsStatus) say(nsStatus, M.nsPlaceFailed);
+      if (gen === nsSelection && nsStatus) say(nsStatus, M.nsPlaceFailed);
     } finally {
-      nsAsking = false;
-      if (nsPlaceGo) nsPlaceGo.disabled = false;
+      if (gen === nsSelection) {
+        nsAsking = false;
+        if (nsPlaceGo) nsPlaceGo.disabled = false;
+      }
     }
   }
 

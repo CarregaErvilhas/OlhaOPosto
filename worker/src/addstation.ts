@@ -331,7 +331,7 @@ export async function addStationAction(
   // Fail fast if the daily cap is already full (re-enforced atomically when
   // the photo is actually submitted in src/photos.ts).
   const count = await env.DB.prepare(
-    `SELECT COUNT(*) AS n FROM stations WHERE source = 'manual' AND added_by = ? AND added_at >= ? AND status NOT IN ('uploading', 'failed')`,
+    `SELECT COUNT(*) AS n FROM stations WHERE source = 'manual' AND added_by = ? AND added_at >= ? AND status != 'failed'`,
   ).bind(user.id, dayStart).first<{ n: number }>();
   if ((count?.n ?? 0) >= DAILY_MANUAL_LIMIT) return failWith('limit');
   return redirect(uploadNewStationPath(lang, valid));

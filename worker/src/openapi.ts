@@ -123,6 +123,7 @@ export function openApiSpec() {
                 station: str,
                 url: { type: 'string', description: 'The ratings and reports section on the station page.' },
                 window_days: { type: 'integer', description: 'Rolling window in days for check-ins and issue tags (90).' },
+                truncated: { type: 'boolean', description: 'True when more than 200 check-ins exist in the window and the summary reflects the latest 200.' },
                 stars: { type: 'object', properties: { average: nullable(num), count: { type: 'integer' } } },
                 checkins: { type: 'object', properties: { ok: { type: 'integer' }, issue: { type: 'integer' }, total: { type: 'integer' } } },
                 top_tags: {

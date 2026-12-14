@@ -154,8 +154,9 @@ test('ratings upsert per user, check-ins aggregate over 90d window with per-sock
     ok: 1,
     issue: 0,
     recent_issues_30d: 0,
-    top_tags: ['no_shelter'],
+    top_tags: [],
   });
+  assert.equal(summary.truncated, false);
 
   // Rendering helpers produce clean HTML with no inline style attribute.
   const chip = feedbackChip('pt', summary);
@@ -239,7 +240,7 @@ test('«As minhas avaliações»: lists own records, deletes only own, cascades 
 
 test('API route /api/v1/stations/{id}/feedback, alias 301 CORS, and station HTML integration', async () => {
   const w = await world();
-  await w.post('ana', [['resultado', 'ok'], ['estrelas', '5'], ['tomada', 'AMD-00051-1']]);
+  await w.post('ana', [['resultado', 'ok'], ['estrelas', '5'], ['tomada', 'AMD-00051-1']], new Date());
   w.db.sql.prepare(`INSERT INTO stations (id, lat, lon, status, updated_at) VALUES ('OLD-1', 38.75, -9.23, 'missing_from_nap', 'x')`).run();
   w.db.sql.prepare(`INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('OLD-1', ?, 'x')`).run(S);
 

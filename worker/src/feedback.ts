@@ -99,6 +99,7 @@ export interface SocketFeedback {
 export interface FeedbackSummary {
   stars: { average: number | null; count: number };
   checkins: { ok: number; issue: number; total: number };
+  truncated: boolean;
   top_tags: TagStat[];
   sockets: Record<string, SocketFeedback>;
 }
@@ -181,7 +182,9 @@ export function aggregateFeedback(
         s.issue++;
         if (r.created_at >= recentCut) s.recent_issues_30d++;
       }
-      for (const tag of tags) s.tags.set(tag, (s.tags.get(tag) ?? 0) + 1);
+      for (const tag of tags) {
+        if (TAG_MAP.get(tag)?.scope === 'socket') s.tags.set(tag, (s.tags.get(tag) ?? 0) + 1);
+      }
     }
   }
 
@@ -202,6 +205,7 @@ export function aggregateFeedback(
   return {
     stars: { average, count },
     checkins: { ok, issue, total: ok + issue },
+    truncated: rows.length >= MAX_CHECKINS_READ,
     top_tags,
     sockets,
   };
@@ -235,6 +239,7 @@ export async function feedbackBody(origin: string, env: { DB: unknown }, station
     station: stationId,
     url: `${SITE}${stationPath('pt', stationId)}${ANCHOR}`,
     window_days: WINDOW_DAYS,
+    truncated: summary.truncated,
     stars: summary.stars,
     checkins: summary.checkins,
     top_tags: summary.top_tags,
@@ -255,8 +260,8 @@ const T = {
     starsOf: (v: string) => `${v} de 5 estrelas`,
     starsCount: (n: number) => (n === 1 ? '1 avaliação' : `${n} avaliações`),
     noStars: 'Sem estrelas ainda',
-    checkinsSummary: (ok: number, issue: number, pct: number) =>
-      `${pct}% sem problemas (${ok} ${ok === 1 ? 'carregamento bem-sucedido' : 'carregamentos bem-sucedidos'}, ${issue} ${issue === 1 ? 'relato de problema' : 'relatos de problemas'} nos últimos ${WINDOW_DAYS} dias)`,
+    checkinsSummary: (ok: number, issue: number, pct: number, truncated: boolean) =>
+      `${pct}% sem problemas (${ok} ${ok === 1 ? 'carregamento bem-sucedido' : 'carregamentos bem-sucedidos'}, ${issue} ${issue === 1 ? 'relato de problema' : 'relatos de problemas'} ${truncated ? `nos últimos ${MAX_CHECKINS_READ} relatos` : `nos últimos ${WINDOW_DAYS} dias`})`,
     topTags: 'Problemas mais reportados',
     chipScore: (v: string, n: number) => `${v} ★ (${n})`,
     chipOk: (pct: number) => `${pct}% ok`,
@@ -308,8 +313,8 @@ const T = {
     starsOf: (v: string) => `${v} out of 5 stars`,
     starsCount: (n: number) => (n === 1 ? '1 rating' : `${n} ratings`),
     noStars: 'No star ratings yet',
-    checkinsSummary: (ok: number, issue: number, pct: number) =>
-      `${pct}% successful (${ok} successful, ${issue} ${issue === 1 ? 'issue report' : 'issue reports'} in the last ${WINDOW_DAYS} days)`,
+    checkinsSummary: (ok: number, issue: number, pct: number, truncated: boolean) =>
+      `${pct}% successful (${ok} successful, ${issue} ${issue === 1 ? 'issue report' : 'issue reports'} ${truncated ? `across the latest ${MAX_CHECKINS_READ} reports` : `in the last ${WINDOW_DAYS} days`})`,
     topTags: 'Most reported issues',
     chipScore: (v: string, n: number) => `${v} ★ (${n})`,
     chipOk: (pct: number) => `${pct}% ok`,
@@ -410,7 +415,7 @@ export function feedbackSection(
   const ratioHtml = summary.checkins.total > 0
     ? `<p class="fb-ratio">
         <progress class="fb-ratio-bar" max="100" value="${pct}" aria-hidden="true"></progress>
-        <span>${esc(t.checkinsSummary(summary.checkins.ok, summary.checkins.issue, pct))}</span>
+        <span>${esc(t.checkinsSummary(summary.checkins.ok, summary.checkins.issue, pct, summary.truncated))}</span>
       </p>`
     : '';
 

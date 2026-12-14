@@ -83,7 +83,7 @@ Classificação agregada (1–5 estrelas), relatos dos últimos 90 dias (`ok` vs
 curl 'https://olhaoposto.ocarroeletrico.com/api/v1/stations/EZC-AMD-00051/feedback'
 ```
 
-Resposta: `{ "station", "url", "window_days", "stars": { "average", "count" }, "checkins": { "ok", "issue", "total" }, "top_tags": [{ "tag", "group", "count", "last_seen" }], "sockets": { "<point_id>": { "ok", "issue", "recent_issues_30d", "top_tags" } } }`. Um id antigo responde `301`, como o posto. `Cache-Control: public, no-cache` (absorvido por `memo` de 5 minutos no Worker).
+Resposta: `{ "station", "url", "window_days", "truncated", "stars": { "average", "count" }, "checkins": { "ok", "issue", "total" }, "top_tags": [{ "tag", "group", "count", "last_seen" }], "sockets": { "<point_id>": { "ok", "issue", "recent_issues_30d", "top_tags" } } }`. Um id antigo responde `301`, como o posto. `Cache-Control: public, no-cache` (absorvido por `memo` de 5 minutos no Worker).
 
 ### `GET /evses/{evse}`
 

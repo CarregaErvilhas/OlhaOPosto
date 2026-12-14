@@ -426,6 +426,7 @@ export function openApiSpec() {
           type: 'object',
           properties: {
             generatedAt: { type: 'string', format: 'date-time' },
+            photos: { type: 'integer', minimum: 0, description: 'Published photos across the site (including charger plates), updated hourly from the O(1) counter.' },
             sites: {
               type: 'array',
               items: {

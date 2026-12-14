@@ -1239,12 +1239,20 @@ function init(form, M) {
       const body = await r.json().catch(() => ({}));
       const finalStation = body.station ?? asked.station;
       if (body.station && asked.new_station) {
-        draftStation = null;
-        station = body.station;
-        stationPos = { id: body.station, lat: asked.new_station.lat, lon: asked.new_station.lon };
-        lastStation = stationPos;
-        updateDraftBanner();
-        history.replaceState(null, '', `${location.pathname}?posto=${encodeURIComponent(body.station)}`);
+        const sameDraft = draftStation
+          && draftStation.name === asked.new_station.name
+          && (draftStation.ref ?? null) === (asked.new_station.ref ?? null)
+          && draftStation.lat === asked.new_station.lat
+          && draftStation.lon === asked.new_station.lon;
+        const created = { id: body.station, lat: asked.new_station.lat, lon: asked.new_station.lon };
+        lastStation = created;
+        if (sameDraft) {
+          draftStation = null;
+          station = body.station;
+          stationPos = created;
+          updateDraftBanner();
+          history.replaceState(null, '', `${location.pathname}?posto=${encodeURIComponent(body.station)}`);
+        }
       } else if (stationPos && stationPos.id === asked.station) {
         lastStation = stationPos;
       }
@@ -1446,11 +1454,15 @@ function init(form, M) {
   let nsMarker = null;
   let nsPin = null;
   let nsSelection = 0;
+  let nsGeoGen = 0;
+  let nsSearchGen = 0;
   let nsAsking = false;
 
   function closeNewStationPanel() {
     if (!nsPanel) return;
     nsSelection++;
+    nsGeoGen++;
+    nsSearchGen++;
     nsAsking = false;
     if (nsPlaceGo) nsPlaceGo.disabled = false;
     if (nsNearButton) nsNearButton.disabled = false;
@@ -1488,6 +1500,8 @@ function init(form, M) {
   async function openNewStationPanel(prefill) {
     if (!nsPanel || !nsFields) return;
     nsSelection++;
+    nsGeoGen++;
+    nsSearchGen++;
     nsAsking = false;
     if (nsPlaceGo) nsPlaceGo.disabled = false;
     if (nsNearButton) nsNearButton.disabled = false;
@@ -1593,12 +1607,13 @@ function init(form, M) {
     nsNearButton.addEventListener('click', () => {
       if (!navigator.geolocation || !nsMap) return;
       const gen = ++nsSelection;
+      const geoGen = ++nsGeoGen;
       nsNearButton.disabled = true;
       if (nsStatus) say(nsStatus, M.locating);
       navigator.geolocation.getCurrentPosition(
         (pos) => {
+          if (geoGen === nsGeoGen) nsNearButton.disabled = false;
           if (gen !== nsSelection) return;
-          nsNearButton.disabled = false;
           const { latitude: lat, longitude: lon } = pos.coords;
           if (!inPortugal(lat, lon)) {
             if (nsStatus) say(nsStatus, M.nsOutside);
@@ -1608,9 +1623,8 @@ function init(form, M) {
           if (nsStatus) say(nsStatus, M.nsPlaceCentred);
         },
         () => {
-          if (gen !== nsSelection) return;
-          nsNearButton.disabled = false;
-          if (nsStatus) say(nsStatus, M.locateFailed);
+          if (geoGen === nsGeoGen) nsNearButton.disabled = false;
+          if (gen === nsSelection && nsStatus) say(nsStatus, M.locateFailed);
         },
         { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
       );
@@ -1634,6 +1648,7 @@ function init(form, M) {
     }
     nsAsking = true;
     const gen = ++nsSelection;
+    const searchGen = ++nsSearchGen;
     if (nsPlaceGo) nsPlaceGo.disabled = true;
     if (nsStatus) say(nsStatus, M.placeSearching);
     try {
@@ -1652,7 +1667,7 @@ function init(form, M) {
     } catch {
       if (gen === nsSelection && nsStatus) say(nsStatus, M.nsPlaceFailed);
     } finally {
-      if (gen === nsSelection) {
+      if (searchGen === nsSearchGen) {
         nsAsking = false;
         if (nsPlaceGo) nsPlaceGo.disabled = false;
       }

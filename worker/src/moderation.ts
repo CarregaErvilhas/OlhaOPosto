@@ -20,7 +20,7 @@
 
 import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
 import { BRAND, accountPath, esc, layout, stationPath, type Lang } from './pages.ts';
-import type { PhotoEnv } from './photos.ts';
+import { STAGING_STALE_PREFIX, type PhotoEnv } from './photos.ts';
 import {
   PanoramaxError, deletePicture, deleteSet, hdBytes, leftoversGone, pictureGone, removeFromPanoramax, sendToGallery, stagedKeys, type GalleryPhoto,
 } from './galleries.ts';
@@ -976,13 +976,20 @@ export async function rejectPhoto(
     return 'stale';
   }
   if (env.STAGING) {
-    // The row is already removed: a failed delete leaves private files nothing
-    // would retry (the sweep only looks at uploading and failed). One retry,
-    // then the log; deleting again is harmless.
+    // The row is already removed: try deleting its private staging copies now
+    // (one retry), and if both fail record the id in import_state so the
+    // 6-hour sweepStaging cron retries after R2 recovers.
     const keys = stagedKeys(id);
-    await staging(env).delete(keys).catch(async () => {
-      await staging(env).delete(keys).catch(warn(`moderation: delete staged ${id}`));
-    });
+    const deleted = await staging(env).delete(keys).then(() => true, () =>
+      staging(env).delete(keys).then(() => true, (err) => {
+        warn(`moderation: delete staged ${id}`)(err);
+        return false;
+      }));
+    if (!deleted) {
+      await db(env).prepare(
+        `INSERT OR IGNORE INTO import_state (key, value) VALUES (?, ?)`,
+      ).bind(STAGING_STALE_PREFIX + id, now.toISOString()).run().catch(warn(`moderation: queue staged cleanup ${id}`));
+    }
   }
   return true;
 }

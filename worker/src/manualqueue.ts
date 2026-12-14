@@ -11,6 +11,7 @@ import type { PhotoEnv } from './photos.ts';
 import { ALIAS_ACTION } from './aliases.ts';
 import { placeMemoUrls, placeUrls } from './placecache.ts';
 import { publishMain, purgeUrls, type PublishEnv } from './publish.ts';
+import { EXPORT_GEN_IF_CHANGED_SQL } from './exports.ts';
 import { MANUAL_CHANGED_SQL } from './sites.ts';
 import { boundingBox, distanceM, osmStationId, STATION_ID } from './types.ts';
 
@@ -339,11 +340,14 @@ export async function keepManualStation(
       `UPDATE stations SET reviewed_by = ?, reviewed_at = ?, updated_at = ? WHERE id = ? AND ${WAITING}`,
     ).bind(got.user.id, at, at, got.id),
     // A kept manual station enters /sitemap.xml (src/data.ts, listStations).
+    // Bump export_gen too so an overlapping sitemap build fails its generation
+    // guard and cannot clear sitemap_dirty before the kept station is included.
     db(env).prepare(
       `INSERT INTO import_state (key, value)
         SELECT 'sitemap_dirty', '1' WHERE changes() > 0
             ON CONFLICT (key) DO UPDATE SET value = '1'`,
     ),
+    db(env).prepare(EXPORT_GEN_IF_CHANGED_SQL),
   ]);
   if (!r?.meta?.changes) return redirect(`${manualQueuePath(got.lang)}?erro=stale`, 303);
   const first = await db(env).prepare(

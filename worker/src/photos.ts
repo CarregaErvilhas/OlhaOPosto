@@ -421,12 +421,32 @@ const SWEEP_CURSOR = 'staging_swept';
 const SWEEP_AFTER_MS = 60 * 60_000;
 const SWEEP_WINDOW_MS = 3 * 24 * 60 * 60_000;
 
+// Durable cleanup backlog in import_state for rejected/removed photos whose
+// private STAGING copies could not be deleted during the request (e.g. R2 blip).
+export const STAGING_STALE_PREFIX = 'staging_stale:';
+const STAGING_STALE_END = 'staging_stale;';
+
 export async function sweepStaging(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = new Date()): Promise<number> {
   if (!env.STAGING) return 0;
   const before = new Date(now.getTime() - SWEEP_AFTER_MS).toISOString();
   const after = new Date(now.getTime() - SWEEP_WINDOW_MS).toISOString();
   const d = env.DB as unknown as { prepare(sql: string): { bind(...v: unknown[]): {
     all<T>(): Promise<{ results: T[] }>; first<T>(): Promise<T | null>; run(): Promise<unknown> } } };
+  let swept = 0;
+
+  // 1. Drain failed staging deletes from rejected photos (moderation.ts).
+  const { results: stale } = await d.prepare(
+    `SELECT key FROM import_state WHERE key >= ?1 AND key < ?2 ORDER BY key LIMIT ?3`,
+  ).bind(STAGING_STALE_PREFIX, STAGING_STALE_END, SWEEP_BATCH).all<{ key: string }>();
+  if (stale.length) {
+    const staleIds = stale.map((r) => r.key.slice(STAGING_STALE_PREFIX.length)).filter(Boolean);
+    if (staleIds.length) await env.STAGING.delete(staleIds.flatMap(stagedKeys));
+    const keys = stale.map((r) => r.key);
+    await d.prepare(`DELETE FROM import_state WHERE key IN (${keys.map(() => '?').join(', ')})`).bind(...keys).run();
+    swept += staleIds.length;
+  }
+
+  // 2. Sweep abandoned uploading/failed uploads past the grace window.
   const saved = (await d.prepare(`SELECT value FROM import_state WHERE key = ?`)
     .bind(SWEEP_CURSOR).first<{ value: string }>())?.value.split('|');
   // Past the window, the cursor no longer matters: start at the window.
@@ -436,7 +456,7 @@ export async function sweepStaging(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = 
         AND (created_at > ?1 OR id > ?3)
       ORDER BY created_at, id LIMIT ?4`,
   ).bind(fromAt, before, fromId, SWEEP_BATCH).all<{ id: string; created_at: string }>();
-  if (!results.length) return 0;
+  if (!results.length) return swept;
   const ids = results.map((r) => r.id);
   await env.STAGING.delete(ids.flatMap(stagedKeys));
   await d.prepare(
@@ -446,7 +466,7 @@ export async function sweepStaging(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = 
   await d.prepare(
     `INSERT INTO import_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
   ).bind(SWEEP_CURSOR, `${last.created_at}|${last.id}`).run();
-  return ids.length;
+  return swept + ids.length;
 }
 
 async function cleanUp(env: PhotoEnv, staged: string[], id: string) {

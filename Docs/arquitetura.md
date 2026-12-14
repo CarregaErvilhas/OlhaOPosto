@@ -146,6 +146,8 @@ A lista de postos válidos vem do NAP (fonte oficial): mais de 8 900 locais e 19
 | `api_tokens` | `id`, `user_id` (FK), `token_hash` (único, SHA-256), `prefix`, `name`, `scopes`, `created_at`, `expires_at`, `last_used_at`, `revoked_at` | *Tokens* de API: uma cópia da tabela não abre nada |
 | `comments` | `id` (UUID), `station_id` (FK), `user_id` (FK, `ON DELETE CASCADE`), `body` (até 1000), `status` (`pending`, `published`, `reported`, `hidden`), `created_at`, `decided_by` (FK), `decided_at` | Comentários dos postos (*Comentários*, abaixo; migração `0029`) |
 | `comment_reports` | `comment_id` + `user_id` (PK, ambos FK com `ON DELETE CASCADE`), `reported_at` | Uma denúncia por conta e comentário; três escondem-no até um moderador decidir |
+| `station_ratings` | `station_id` + `user_id` (PK, ambos FK), `stars` (1–5), `updated_at` | Uma classificação atual por conta e posto (*Avaliações e relatos*, abaixo; migração `0041`) |
+| `station_checkins` | `id` (UUID), `station_id` (FK), `point_id`, `user_id` (FK, `ON DELETE CASCADE`), `outcome` (`ok`, `issue`), `tags` (JSON), `created_at` | Relatos temporais de carregamento, opcionais por tomada, com etiquetas de lista fixa (migração `0041`) |
 
 ## Postos em construção
 
@@ -340,6 +342,17 @@ Texto livre de quem tem conta, sobre um posto do NAP (`src/comments.ts`, migraç
 - **Do autor**: «Os meus comentários» (`/conta/comentarios`) mostra todos, com o estado, e apaga-os: o texto sai logo (`deleted`), a linha um dia depois (o *cron* de 6 em 6 horas), para apagar não abrir lugar no limite diário. Apagar a conta apaga os comentários e as denúncias (`ON DELETE CASCADE`). Não se editam: apaga-se e escre-se de novo, para um texto publicado não mudar depois de moderado.
 - **Junções e renomeações** de postos levam os comentários (`MERGE_SQL`). A API segue os ids antigos com `301`.
 - **Custo na D1**: a página do posto e a API leem os comentários publicados desse posto pelo índice `comments_station`. A API passa pelo `memo` (5 minutos, apagado neste centro de dados a cada escrita). A lista de moderação e o sino leem só os abertos, pelo índice parcial `comments_open`. Escritas: no máximo 10 por conta e por dia.
+
+## Avaliações e relatos
+
+Sistema multinível de avaliação e relato de problemas nos postos do NAP (`src/feedback.ts`, `public/feedback.js`), mostrado na página de cada posto e servido em `GET /api/v1/stations/{id}/feedback` (consumido também pelo `postos.ocarroeletrico.com`):
+
+- **Conta OpenStreetMap obrigatória**: evita abuso sem guardar IPs nem meter Turnstile nas páginas públicas. A votação faz-se sempre no `olhaoposto.ocarroeletrico.com` (incluindo por atalho `?avaliar=ok|issue` vindo do `postos.ocarroeletrico.com`).
+- **Três níveis progressivos**: resultado rápido (*Carreguei bem* / *Tive problemas*), classificação global de 1–5 estrelas (`station_ratings`, uma por conta e posto, atualizável) e etiquetas estruturadas de lista fechada (`station_checkins`, opcionalmente ligadas a uma `point_id` do posto).
+- **Janela móvel de 90 dias**: a taxa de sucesso e os problemas mais reportados agregam os relatos dos últimos 90 dias (e o alerta por tomada, os últimos 30 dias), para que um posto reparado não fique enterrado por avarias antigas.
+- **Sem fila de moderação**: como usa apenas valores de enumeração validados em TypeScript (texto livre fica em *Comentários*), publica imediatamente. Limites: 15 relatos por conta em 24 horas, intervalo mínimo de 12 horas no mesmo posto, e `FEEDBACK_LIMIT` por IP.
+- **Gestão e fusões**: cada conta gere e apaga os seus registos em `/conta/avaliacoes`; apagar a conta apaga tudo por `ON DELETE CASCADE`. Fusões/re-keys de postos levam classificações e relatos (`MERGE_SQL`).
+- **Custo na D1**: leitura pela chave primária de `station_ratings` e pelo índice `station_checkins_station` (máximo 200 linhas por posto), partilhada entre HTML e API através de `memo` (5 minutos, purgado no centro de dados local em cada escrita).
 
 ## Pontos e ranking
 

@@ -281,6 +281,7 @@ const T = {
     skipToContent: 'Saltar para o conteúdo principal',
     myUploads: 'Os meus envios',
     myComments: 'Os meus comentários',
+    myFeedback: 'As minhas avaliações',
     hubTitle: 'Moderação e gestão',
     hubTriage: 'Triagem',
     hubCatalogue: 'Catálogo e fotos',
@@ -505,6 +506,7 @@ const T = {
     skipToContent: 'Skip to main content',
     myUploads: 'My uploads',
     myComments: 'My comments',
+    myFeedback: 'My ratings',
     hubTitle: 'Moderation and admin',
     hubTriage: 'Triage',
     hubCatalogue: 'Catalogue and photos',
@@ -791,7 +793,7 @@ function thumb(lang: Lang, compact: string, main: MainPhotos[string]): string {
   return page ? `<a href="${page}">${img}</a>` : img;
 }
 
-function socketItem(lang: Lang, stationId: string, p: PointRow, i: number, main?: MainPhotos[string], others: OwnPhoto[] = []): string {
+function socketItem(lang: Lang, stationId: string, p: PointRow, i: number, main?: MainPhotos[string], others: OwnPhoto[] = [], issueBadge = ''): string {
   const t = T[lang];
   // Its other photos, small, each linked to its credit page.
   const more = others.length
@@ -817,7 +819,7 @@ function socketItem(lang: Lang, stationId: string, p: PointRow, i: number, main?
         : `<div class="thumb" aria-hidden="true">${t.noPhoto}</div>`}
       <div class="info">
         ${code}
-        <div class="meta">${esc(meta.filter(Boolean).join(' · '))}</div>
+        <div class="meta">${esc(meta.filter(Boolean).join(' · '))}${issueBadge ? ` ${issueBadge}` : ''}</div>
         ${link}${more}
       </div>
     </li>`;
@@ -869,10 +871,18 @@ const osmNotice = (t: OsmText, s: { source?: string | null; status: string; life
   ? (s.status === 'missing_from_osm' ? t.osmOnlyGoneNotice : t.osmOnlyNotice)
   : (s.status === 'missing_from_osm' ? t.buildingGoneNotice : t.buildingNotice);
 
+export interface StationFeedbackHtml {
+  section: string;
+  chip?: string;
+  sockets?: Record<string, string>;
+}
+
 export function stationPage(
   lang: Lang, s: StationRow, points: PointRow[], mains: MainPhotos = {}, own: OwnPhoto[] = [],
   // The comments section, already rendered (src/comments.ts); empty for a station under construction.
   comments = '',
+  // The feedback section, chip and per-socket badges (src/feedback.ts); absent for a station under construction.
+  feedback?: StationFeedbackHtml,
 ): string {
   const t = T[lang];
   // A station only OSM has: no sockets, its photos as a gallery.
@@ -953,6 +963,7 @@ export function stationPage(
         : missing ? `<span class="chip warn">${t.outNap}</span>` : `<span class="chip ok">${t.inNap}</span>`}
     ${building || manual ? '' : `<span class="chip">${t.sockets(points.length)}</span>`}
     <span class="chip${main || pics.length ? ' ok' : ''}">${main || pics.length ? t.hasPhoto : t.noPhotos}</span>
+    ${feedback?.chip ?? ''}
   </div>
 </div>
 ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t.missingNotice}</p>\n` : ''}${building ? `<p class="notice">${osmNotice(t, s)}</p>\n` : ''}${manual ? `<p class="notice">${pending ? t.manualNotice : t.manualKeptNotice}</p>\n` : ''}${osmInService(s) && s.access === 'customers' && s.status === 'active' ? `<p>${t.osmOnlyCustomers}</p>\n` : ''}${building && s.codes ? `<p>${t.buildingCodes} ${s.codes.split(' ').map((c) => `<code>${esc(c)}</code>`).join(', ')}</p>\n` : ''}${manual && s.codes ? `<p>${t.manualRef} ${esc(s.codes)}</p>\n` : ''}<div class="columns">
@@ -979,7 +990,7 @@ ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t
       <h2>${t.socketsTitle}</h2>
       <p>${t.socketsIntro}</p>
       <ul class="sockets" role="list">
-    ${points.map((p, i) => socketItem(lang, s.id, p, i, p.evse_compact ? mains[p.evse_compact] : undefined, pics.filter((o) => p.evse_compact && o.evse_compact === p.evse_compact))).join('\n    ')}
+    ${points.map((p, i) => socketItem(lang, s.id, p, i, p.evse_compact ? mains[p.evse_compact] : undefined, pics.filter((o) => p.evse_compact && o.evse_compact === p.evse_compact), feedback?.sockets?.[p.point_id] ?? '')).join('\n    ')}
       </ul>
     </section>`}
     ${building || (manual && !main) ? '' : `<section class="card">
@@ -1014,7 +1025,7 @@ ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t
       <a target="_blank" rel="noopener" href="/api/v1/stations/${encodeURIComponent(s.id)}">${t.dataJson}</a>
     </section>
   </div>
-</div>${comments ? `\n${comments}` : ''}\n${lightboxMarkup(lang)}`;
+</div>${feedback?.section ? `\n${feedback.section}` : ''}${comments ? `\n${comments}` : ''}\n${lightboxMarkup(lang)}`;
   return layout({
     lang,
     title: `${s.id}${s.name ? ` · ${s.name}` : ''} · ${BRAND}`,
@@ -1026,6 +1037,7 @@ ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t
     noindex: building || pending,
     body,
     script: true,
+    module: feedback?.section ? '/feedback.js' : undefined,
     // A station being built has no static links yet.
     image: main && !building
       ? { url: shownPicture(s.id, '', main.photo_id), alt: `${t.photoAlt(s.id)} · © ${main.credit ?? BRAND}, CC BY-SA 4.0` }
@@ -1214,6 +1226,7 @@ export function accountPage(
       <a class="button compact" href="${uploadPath(lang)}">${ICON_PLUS}<span>${t.uploadLink}</span></a>
       <a class="button secondary compact" href="${lang === 'pt' ? '/conta/envios' : '/en/account/uploads'}">${t.myUploads}</a>
       <a class="button secondary compact" href="${lang === 'pt' ? '/conta/comentarios' : '/en/account/comments'}">${t.myComments}</a>
+      <a class="button secondary compact" href="${lang === 'pt' ? '/conta/avaliacoes' : '/en/account/feedback'}">${t.myFeedback}</a>
     </div>
   </section>
   ${p.user.role === 'moderator' || p.user.role === 'admin' ? staffLinks(lang, p.alerts) : ''}

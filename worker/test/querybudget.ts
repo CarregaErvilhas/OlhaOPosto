@@ -293,6 +293,20 @@ export function buildAnalyzedDb(): { db: DatabaseSync; tables: Set<string> } {
   const insPurge = db.prepare(`INSERT INTO purge_queue (url, queued_at) VALUES (?, ?)`);
   for (let i = 0; i < 5; i++) insPurge.run(`https://pictures.ocarroeletrico.com/T${i}.jpg`, '2026-12-01T00:00:00Z');
 
+  const insRat = db.prepare(`INSERT INTO station_ratings (station_id, user_id, stars, updated_at) VALUES (?, ?, ?, ?)`);
+  for (let i = 0; i < 120; i++) {
+    insRat.run(`EDP-LSB-${String(i % 40).padStart(5, '0')}`, `u-${i % 60}`, 1 + (i % 5), '2026-12-01T00:00:00Z');
+  }
+
+  const insChk = db.prepare(
+    `INSERT INTO station_checkins (id, station_id, point_id, user_id, outcome, tags, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  );
+  for (let i = 0; i < 200; i++) {
+    const sid = `EDP-LSB-${String(i % 50).padStart(5, '0')}`;
+    const ts = new Date(Date.UTC(2026, 10, 1) + i * 3_600_000).toISOString();
+    insChk.run(`chk-${i}`, sid, i % 2 === 0 ? `P${i % 50}` : null, `u-${i % 40}`, i % 3 === 0 ? 'issue' : 'ok', i % 3 === 0 ? '["rfid_failed"]' : '[]', ts);
+  }
+
   db.exec('COMMIT');
   db.exec('ANALYZE');
 

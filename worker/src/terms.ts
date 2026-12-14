@@ -64,6 +64,13 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 <li>Apagas os teus em «Os meus comentários», na conta. Se um comentário fala de ti ou da tua empresa e queres que saia, usa «Denunciar» ou escreve para ${mail}.</li>
 </ul>
 
+<h2 id="avaliacoes">Avaliações e relatos</h2>
+<ul>
+<li>Avaliar um posto ou enviar um relato de carregamento precisa de conta OpenStreetMap.</li>
+<li>Envia apenas relatos de experiências reais no posto. Cada conta mantém uma classificação de 1 a 5 estrelas por posto (atualizável) e pode enviar até 15 relatos por dia, com intervalo mínimo de 12 horas no mesmo posto.</li>
+<li>Podes apagar as tuas classificações e relatos em «As minhas avaliações», na conta.</li>
+</ul>
+
 <h2>Pontos e ranking</h2>
 <p>As fotos aprovadas dão pontos e entram no <a href="/ranking">ranking</a>. Os pontos servem só para medalhas no site: não dão prémios nem direitos. Podes sair do ranking na tua <a href="${accountPath('pt')}">conta</a>. Pontos ganhos com batota (fotos repetidas, de outro posto ou de outra pessoa) são retirados.</p>
 
@@ -126,6 +133,13 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 <li>Each account’s first comment is seen by a moderator before it shows. Each account can make up to 10 comments a day.</li>
 <li>A comment reported by three accounts is hidden until a moderator decides. Moderators can hide any comment and change or withdraw the role of an account that breaks these rules.</li>
 <li>You delete your own in “My comments”, on your account. If a comment is about you or your company and you want it gone, use “Report” or write to ${mail}.</li>
+</ul>
+
+<h2 id="avaliacoes">Ratings and reports</h2>
+<ul>
+<li>Rating a station or submitting a charging report needs an OpenStreetMap account.</li>
+<li>Submit only reports from real visits to the station. Each account keeps one 1 to 5 star rating per station (updatable) and may submit up to 15 session reports per day, with a 12-hour cooldown per station.</li>
+<li>You can delete your own ratings and reports in “My ratings”, on your account.</li>
 </ul>
 
 <h2>Points and ranking</h2>

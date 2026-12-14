@@ -39,7 +39,7 @@ export type Lang = 'pt' | 'en';
 export const LANGS: readonly Lang[] = ['pt', 'en'];
 const HTML_LANG: Record<Lang, string> = { pt: 'pt-PT', en: 'en' };
 const OG_LOCALE: Record<Lang, string> = { pt: 'pt_PT', en: 'en_GB' };
-const NUMBER_LOCALE: Record<Lang, string> = { pt: 'pt-PT', en: 'en-GB' };
+export const NUMBER_LOCALE: Record<Lang, string> = { pt: 'pt-PT', en: 'en-GB' };
 
 // The pt-PT URLs came first and never change; English lives under /en/.
 export const homePath = (lang: Lang) => (lang === 'pt' ? '/' : '/en/');

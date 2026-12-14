@@ -46,10 +46,14 @@ SELECT l.id, l.hub_id, l.name, l.lat, l.lon, ${hasMainOf('l.id')} AS photo
 // (or is one primary key row), so none of them scans a table.
 //   feed      the import's marker, written last: stations, locations and
 //             memberships change with a new feed
+//   applied   stations-only import marker when the location feed was rejected
 //   alias     a merge or a re-key by hand (MERGE_SQL, src/merge.ts)
 //   published a main photo published or replaced
 //   lost      a main photo that left: moved, hidden or removed
 //   hidden    photos hidden now: a hide whose purge failed has no lost_at yet
+//   photos    O(1) published-photo counter maintained in import_state by
+//             triggers (0039): counts all photos with status = 'published'
+//             (including charger plates; all live rows are origin='olhaoposto')
 // Not seen until FORCED_HOUR: an import rerun by hand on the same feed, SQL run
 // by hand, and a published photo removed within one hour while its purge fails
 // (until the 6-hourly retry marks the main as lost, src/takedown.ts).
@@ -84,7 +88,7 @@ const site = (r: Row, stations: number, photo: boolean): Site =>
 // names.
 export async function buildSites(
   env: Env, now = new Date(),
-): Promise<{ body: string; facetsBody: string; fingerprint: string }> {
+): Promise<{ body: string; facetsBody: string; fingerprint: string; stats: HomeStats }> {
   // One batch, one snapshot: the fingerprint is of the rows read here, so a
   // change made meanwhile is built by the next run.
   const [mark, stations, locations] = await env.DB.batch(
@@ -118,10 +122,13 @@ export async function buildSites(
   for (const [id, name] of stationNames) sites.get(id)![5] ??= name;
   const sorted = [...sites.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
   const photos = Number((mark.results[0] as { photos?: number } | undefined)?.photos ?? 0);
+  let sitesWithPhoto = 0;
+  for (const s of sorted) if (s[4] === 1) sitesWithPhoto++;
   return {
     body: JSON.stringify({ generatedAt: now.toISOString(), photos, sites: sorted }),
     facetsBody: JSON.stringify(buildNoPhotoFacets(noPhotoNap)),
     fingerprint: fingerprintOf(mark.results[0]),
+    stats: { photos, sitesWithPhoto, totalSites: sorted.length },
   };
 }
 
@@ -132,10 +139,15 @@ const bucket = (env: SitesEnv) => env.PICTURES as R2Bucket;
 // the map is already stored and is what the visitor asked for. The facets keep
 // the old fingerprint, so the next cron run builds again.
 export async function writeSites(env: SitesEnv, now = new Date(), lenient = false): Promise<{ body: string; etag: string }> {
-  const { body, facetsBody, fingerprint } = await buildSites(env, now);
+  const { body, facetsBody, fingerprint, stats } = await buildSites(env, now);
   const stored = await bucket(env).put(SITES_KEY, body, {
     httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: `public, max-age=${TTL}` },
-    customMetadata: { fingerprint },
+    customMetadata: {
+      fingerprint,
+      photos: String(stats.photos ?? 0),
+      sitesWithPhoto: String(stats.sitesWithPhoto),
+      totalSites: String(stats.totalSites),
+    },
   });
   try {
     await bucket(env).put(FACETS_KEY, facetsBody, {
@@ -212,20 +224,29 @@ export interface HomeStats {
   totalSites: number;
 }
 
-/** Reads homepage photo & site-coverage stats from the R2 sites file without touching D1. */
+function parseCount(raw: string | undefined): number | null {
+  if (raw === undefined || !/^\d+$/.test(raw)) return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+/**
+ * Reads homepage photo & site-coverage stats from the R2 sites object's
+ * customMetadata via HEAD (O(1), no JSON download/parse, 0 D1 reads).
+ * Updated hourly by refreshSites (and cached 5 min in HOME_STATS_MEMO), so
+ * figures may lag up to ~1 h + 5 min behind an approval by design.
+ */
 export async function readHomeStats(env: Pick<SitesEnv, 'PICTURES'>): Promise<HomeStats | null> {
   if (!env.PICTURES) return null;
-  const obj = await (env.PICTURES as R2Bucket).get(SITES_KEY);
-  if (!obj) return null;
-  const data = JSON.parse(await obj.text()) as { photos?: unknown; sites?: unknown };
-  if (!Array.isArray(data.sites)) return null;
-  let sitesWithPhoto = 0;
-  for (const s of data.sites) {
-    if (Array.isArray(s) && s[4] === 1) sitesWithPhoto++;
-  }
+  const head = await (env.PICTURES as R2Bucket).head(SITES_KEY);
+  const meta = head?.customMetadata;
+  if (!meta) return null;
+  const sitesWithPhoto = parseCount(meta.sitesWithPhoto);
+  const totalSites = parseCount(meta.totalSites);
+  if (sitesWithPhoto === null || totalSites === null) return null;
   return {
-    photos: typeof data.photos === 'number' && Number.isFinite(data.photos) ? data.photos : null,
+    photos: parseCount(meta.photos),
     sitesWithPhoto,
-    totalSites: data.sites.length,
+    totalSites,
   };
 }

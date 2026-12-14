@@ -2,7 +2,7 @@
 // the strings public/homemap.js reads from the page, so the script holds no
 // translations and the page works without it (search and recent photos).
 import { locationPath } from './locations.ts';
-import { PICTURES, esc, photoPath, searchPath, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
+import { NUMBER_LOCALE, PICTURES, esc, photoPath, searchPath, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
 import type { HomeStats } from './sites.ts';
 
 // Our own basemap on R2, the one the postos site uses: current.json names the
@@ -57,6 +57,8 @@ const S = {
     allResults: 'Ver todos na pesquisa', openSearch: 'Abrir a pesquisa', outsideMap: 'Essas coordenadas ficam fora do mapa, que só mostra Portugal.',
     placeShown: 'Nenhum posto nem local encontrado; mostramos o sítio: {name}', nothing: 'Nenhum posto, local nem sítio encontrado.',
     placeFailed: 'Nenhum posto nem local encontrado, e não foi possível procurar o sítio.',
+    statsPhotos: ['{n} foto publicada', '{n} fotos publicadas'],
+    statsSites: '{k} de {n} pontos no mapa com foto ({p}%)',
   },
   en: {
     title: 'Photo map',
@@ -94,6 +96,8 @@ const S = {
     allResults: 'See all in the search', openSearch: 'Open the search', outsideMap: 'Those coordinates are outside the map, which only shows Portugal.',
     placeShown: 'No station or location found; showing the place: {name}', nothing: 'No station, location or place found.',
     placeFailed: 'No station or location found, and the place could not be looked up.',
+    statsPhotos: ['{n} published photo', '{n} published photos'],
+    statsSites: '{k} of {n} map sites with a photo ({p}%)',
   },
 } as const;
 
@@ -113,22 +117,19 @@ const NEAR_ICON = '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 2
 
 function formatStats(lang: Lang, stats: HomeStats | null | undefined): string {
   if (!stats || stats.totalSites <= 0) return '';
-  const locale = lang === 'pt' ? 'pt-PT' : 'en-GB';
-  const pct = ((stats.sitesWithPhoto / stats.totalSites) * 100).toLocaleString(locale, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  });
-  const covered = stats.sitesWithPhoto.toLocaleString(locale);
+  const t = S[lang];
+  const locale = NUMBER_LOCALE[lang];
+  const coveredCount = Math.min(Math.max(0, stats.sitesWithPhoto), stats.totalSites);
+  const pct = Math.round((coveredCount / stats.totalSites) * 100).toLocaleString(locale);
+  const covered = coveredCount.toLocaleString(locale);
   const total = stats.totalSites.toLocaleString(locale);
-  const sitesPart = lang === 'pt'
-    ? `${covered} de ${total} locais com foto (${pct}%)`
-    : `${covered} of ${total} sites with a photo (${pct}%)`;
-  if (stats.photos === null) return `<p class="map-stats">${sitesPart}</p>`;
+  const sitesPart = t.statsSites.replace('{k}', covered).replace('{n}', total).replace('{p}', pct);
+  if (stats.photos === null || stats.photos <= 0) {
+    return `<p class="map-stats"><span>${sitesPart}</span></p>`;
+  }
   const photos = stats.photos.toLocaleString(locale);
-  const photosPart = lang === 'pt'
-    ? `${photos} ${stats.photos === 1 ? 'foto publicada' : 'fotos publicadas'}`
-    : `${photos} ${stats.photos === 1 ? 'published photo' : 'published photos'}`;
-  return `<p class="map-stats">${photosPart} · ${sitesPart}</p>`;
+  const photosPart = (stats.photos === 1 ? t.statsPhotos[0] : t.statsPhotos[1]).replace('{n}', photos);
+  return `<p class="map-stats"><span>${photosPart}</span><span class="map-stats-sep" aria-hidden="true"> · </span><span>${sitesPart}</span></p>`;
 }
 
 // `recent` is the list of the latest photos (recentList, src/pages.ts): it sits

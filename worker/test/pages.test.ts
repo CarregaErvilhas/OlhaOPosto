@@ -362,15 +362,33 @@ test('stationPage: Google Maps card links to the station coordinates in both lan
 });
 
 test('homePage: renders photo and site coverage indicator below the map when stats are available', () => {
+  const ptPhotos = (1234).toLocaleString('pt-PT');
+  const ptCovered = (456).toLocaleString('pt-PT');
+  const ptTotal = (6789).toLocaleString('pt-PT');
   const pt = homePage('pt', [], false, { photos: 1234, sitesWithPhoto: 456, totalSites: 6789 });
-  assert.ok(pt.includes('<p class="map-stats">1234 fotos publicadas · 456 de 6789 locais com foto (6,7%)</p>') ||
-    pt.includes('<p class="map-stats">1\u00a0234 fotos publicadas · 456 de 6\u00a0789 locais com foto (6,7%)</p>') ||
-    /<p class="map-stats">1.?234 fotos publicadas · 456 de 6.?789 locais com foto \(6,7%\)<\/p>/.test(pt));
+  assert.ok(
+    pt.includes(`<p class="map-stats"><span>${ptPhotos} fotos publicadas</span><span class="map-stats-sep" aria-hidden="true"> · </span><span>${ptCovered} de ${ptTotal} pontos no mapa com foto (7%)</span></p>`),
+    pt,
+  );
   assert.ok(pt.indexOf('class="map-legend"') < pt.indexOf('class="map-stats"'));
 
   const en = homePage('en', [], false, { photos: 1, sitesWithPhoto: 1, totalSites: 4 });
-  assert.ok(en.includes('<p class="map-stats">1 published photo · 1 of 4 sites with a photo (25.0%)</p>'));
+  assert.ok(
+    en.includes('<p class="map-stats"><span>1 published photo</span><span class="map-stats-sep" aria-hidden="true"> · </span><span>1 of 4 map sites with a photo (25%)</span></p>'),
+    en,
+  );
 
-  const none = homePage('pt');
-  assert.ok(!none.includes('class="map-stats"'));
+  // photos: null or 0 omits the photo count and keeps site coverage.
+  const noPhotos = homePage('pt', [], false, { photos: null, sitesWithPhoto: 0, totalSites: 10 });
+  assert.ok(noPhotos.includes('<p class="map-stats"><span>0 de 10 pontos no mapa com foto (0%)</span></p>'));
+  const zeroPhotos = homePage('en', [], false, { photos: 0, sitesWithPhoto: 2, totalSites: 10 });
+  assert.ok(zeroPhotos.includes('<p class="map-stats"><span>2 of 10 map sites with a photo (20%)</span></p>'));
+
+  // sitesWithPhoto > totalSites clamps to 100%.
+  const clamped = homePage('en', [], false, { photos: 5, sitesWithPhoto: 12, totalSites: 10 });
+  assert.ok(clamped.includes('<span>10 of 10 map sites with a photo (100%)</span>'));
+
+  // totalSites <= 0 or missing stats omits the indicator altogether.
+  assert.ok(!homePage('pt', [], false, { photos: 5, sitesWithPhoto: 0, totalSites: 0 }).includes('class="map-stats"'));
+  assert.ok(!homePage('pt').includes('class="map-stats"'));
 });

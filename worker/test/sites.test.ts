@@ -376,14 +376,19 @@ test('wrangler.json has both crons, and the key can never be a photo link', () =
   assert.equal(STATION_ID.test(SITES_KEY.split('.')[0]), false);
 });
 
-test('readHomeStats summarizes published photos and site coverage from R2 without touching D1', async () => {
+test('readHomeStats reads photo and site coverage from R2 customMetadata via HEAD without GET or D1', async () => {
   const db = world();
   main(db, 'EDP-PRT-00001', 'EDP-PRT-00001');
   main(db, 'HUB-w100', 'EDP-LSB-00001');
   const r2 = bucket();
   await get({ DB: db, PICTURES: r2 });
-  const stats = await readHomeStats({ PICTURES: r2 } as never);
+  // Ensure readHomeStats only uses head(), never get().
+  const headOnly = { head: (k: string) => r2.head(k), get: () => { throw new Error('unexpected R2 get'); } };
+  const stats = await readHomeStats({ PICTURES: headOnly } as never);
   assert.deepEqual(stats, { photos: 2, sitesWithPhoto: 2, totalSites: 7 });
+  // Pre-rollout object without stats metadata returns null cleanly.
+  r2.objects.get(SITES_KEY)!.customMetadata = { fingerprint: 'old' };
+  assert.equal(await readHomeStats({ PICTURES: headOnly } as never), null);
   assert.equal(await readHomeStats({ PICTURES: bucket() } as never), null);
   assert.equal(await readHomeStats({} as never), null);
 });

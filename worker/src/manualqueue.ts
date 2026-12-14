@@ -334,10 +334,18 @@ export async function keepManualStation(
   const got = await moderatorAndStation(request, env);
   if ('response' in got) return got.response;
   const at = now.toISOString();
-  const r = await db(env).prepare(
-    `UPDATE stations SET reviewed_by = ?, reviewed_at = ?, updated_at = ? WHERE id = ? AND ${WAITING}`,
-  ).bind(got.user.id, at, at, got.id).run();
-  if (!r.meta.changes) return redirect(`${manualQueuePath(got.lang)}?erro=stale`, 303);
+  const [r] = await db(env).batch([
+    db(env).prepare(
+      `UPDATE stations SET reviewed_by = ?, reviewed_at = ?, updated_at = ? WHERE id = ? AND ${WAITING}`,
+    ).bind(got.user.id, at, at, got.id),
+    // A kept manual station enters /sitemap.xml (src/data.ts, listStations).
+    db(env).prepare(
+      `INSERT INTO import_state (key, value)
+        SELECT 'sitemap_dirty', '1' WHERE changes() > 0
+            ON CONFLICT (key) DO UPDATE SET value = '1'`,
+    ),
+  ]);
+  if (!r?.meta?.changes) return redirect(`${manualQueuePath(got.lang)}?erro=stale`, 303);
   const first = await db(env).prepare(
     `SELECT id FROM photos
       WHERE station_id = ? AND origin = 'olhaoposto' AND status = 'published'

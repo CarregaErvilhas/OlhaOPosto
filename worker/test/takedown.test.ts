@@ -213,15 +213,16 @@ test('takedown: report filed anonymously, our copies hidden at once, with purges
   assert.deepEqual(selections(w), []);
   assert.deepEqual(lost(w), ['EZC-AMD-00051', 'PTEZCEAMD000511']);   // lost, not "never had one"
   const purge = JSON.parse(w.calls.find((c) => c.url.includes('purge_cache'))!.body!).files as string[];
-  assert.equal(purge.length, 14);
+  assert.equal(purge.length, 15);
   // The sitemap lists the photo's credit page: it goes as soon as the photo does.
   assert.ok(purge.includes(`${SITE}/sitemap.xml`));
   assert.ok(purge.includes('https://pictures.ocarroeletrico.com/EZC-AMD-00051.full.jpg'));
   // The Worker's copy of /api/v1/main-photos and home recent stations go too (src/memo.ts).
   assert.ok(purge.includes(`${SITE}/__memo/main-photos`));
   assert.ok(purge.includes(`${SITE}/__memo/home-recent`));
-  // And the station's cached JSON and the gallery export (src/placecache.ts).
+  // And the station's and credit page's cached memos and the gallery export (src/placecache.ts).
   assert.ok(purge.includes(`${SITE}/__memo/${encodeURIComponent('station/EZC-AMD-00051')}`));
+  assert.ok(purge.includes(`${SITE}/__memo/${encodeURIComponent(`credit/${PHOTO}`)}`));
   assert.ok(purge.includes(`${SITE}/api/v1/photos.json`));
   assert.ok(purge.includes(`https://panoramax.ocarroeletrico.com/api/pictures/${PIC}/sd.jpg`));
   // The API stops showing it.

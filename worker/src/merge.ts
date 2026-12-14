@@ -51,6 +51,10 @@ export const MERGE_SQL: readonly string[] = [
           reviewed_at = CASE WHEN source = 'manual' THEN COALESCE(reviewed_at, ?4) ELSE reviewed_at END,
           updated_at = ?4
     WHERE id = ?1 AND source IN ('osm', 'manual')`,
+  // Signal the 6-hour cron (src/relocate.ts) to check whether merged photos
+  // need to move into the target station's gallery.
+  `INSERT INTO import_state (key, value) VALUES ('relocate_pending', '1')
+     ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`,
 ];
 
 // The values one statement of MERGE_SQL takes: up to its highest ?n (SQLite

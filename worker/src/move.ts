@@ -36,6 +36,7 @@ import { PANORAMAX_URL } from './photos.ts';
 import { pictureUrls, publishMain, purgeUrls, queuePurge, type PublishEnv } from './publish.ts';
 import { PHOTO_ID } from './photopage.ts';
 import { placeUrls } from './placecache.ts';
+import { RELOCATE_PENDING_SQL } from './relocate.ts';
 import type { SessionUser } from './auth.ts';
 import { warn } from './tasks.ts';
 
@@ -215,6 +216,9 @@ export async function movePhoto(
         `UPDATE selections SET lost_at = ?, published_at = NULL
           WHERE photo_id = ? AND lost_at IS NULL AND target IN (${lost.map(() => '?').join(', ')}) AND changes() = 1`,
       ).bind(nowIso, id, ...lost)] : []),
+      ...(photo.station_id !== to.station_id || photo.location_id !== to.location_id
+        ? [db(env).prepare(RELOCATE_PENDING_SQL)]
+        : []),
     ]);
     moved = (res as { meta?: { changes?: number } }[])[0]?.meta?.changes ?? 0;
   } catch {
@@ -257,7 +261,7 @@ export async function movePhoto(
   // A published photo: the cached JSON of the places it left goes too
   // (src/placecache.ts); publishMain above did its new places.
   if (photo.status === 'published') {
-    const left = { stations: [photo.station_id], locations: [photo.location_id, photo.st_location, photo.st_area] };
+    const left = { photos: [id], stations: [photo.station_id], locations: [photo.location_id, photo.st_location, photo.st_area] };
     await purgeUrls(env, placeUrls(left), fetcher).catch(() => false);
   }
 

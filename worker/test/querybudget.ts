@@ -65,25 +65,25 @@ export const ALLOWED_SCANS: readonly AllowedScan[] = [
   {
     id: 'sitemap-stations',
     file: 'data.ts',
-    reason: '/sitemap.xml, cached 24h in Cache API',
+    reason: '/sitemap.xml, precomputed daily in R2 _internal/sitemap.xml and cached 24h',
     match: /^SELECT s\.id, max\(s\.updated_at, coalesce\(\(SELECT max\(e\.updated_at\) FROM evses e/,
   },
   {
     id: 'sitemap-locations',
     file: 'data.ts',
-    reason: '/sitemap.xml, cached 24h in Cache API',
+    reason: '/sitemap.xml, precomputed daily in R2 _internal/sitemap.xml and cached 24h',
     match: /^SELECT id, updated_at AS lastmod FROM locations WHERE status = 'active' ORDER BY id$/,
   },
   {
     id: 'sitemap-photos',
     file: 'photopage.ts',
-    reason: '/sitemap.xml, cached 24h in Cache API',
+    reason: '/sitemap.xml, precomputed daily in R2 _internal/sitemap.xml and cached 24h',
     match: /^SELECT p\.id, p\.station_id, p\.evse_compact, p\.location_id, p\.approved_at, p\.panoramax_id, EXISTS \(SELECT 1 FROM selections sel WHERE sel\.target = coalesce\(p\.location_id, p\.evse_compact, p\.station_id\)/,
   },
   {
     id: 'export-photos',
     file: 'photoapi.ts',
-    reason: '/api/v1/photos.json, cached 24h in Cache API',
+    reason: '/api/v1/photos.json, precomputed in R2 _internal/export/photos.json via fingerprint cron',
     match: /^SELECT p\.id, p\.origin, p\.station_id, p\.evse_compact, p\.kind, p\.location_id, p\.part, p\.uploader_id, p\.panoramax_set, p\.panoramax_id, p\.credit, p\.license, p\.taken_at, p\.approved_at, p\.created_at, p\.status, p\.refusal_reason, p\.refusal_note, EXISTS \(SELECT 1 FROM selections sel WHERE sel\.target = coalesce\(p\.location_id, p\.evse_compact, p\.station_id\).*ORDER BY p\.station_id, p\.evse_compact, p\.approved_at, p\.id$/,
   },
   {

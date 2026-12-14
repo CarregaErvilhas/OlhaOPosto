@@ -677,6 +677,7 @@ export function layout(p: Layout): string {
 <meta name="description" content="${esc(p.description)}">
 ${head.join('\n')}
 <link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/vizinho.css">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -686,6 +687,7 @@ ${head.join('\n')}
 <meta name="theme-color" content="#0F131A" media="(prefers-color-scheme: dark)">
 <script src="/theme.js"></script>
 <script src="/install.js" defer></script>
+<script src="/vizinho.js" data-site="oop"${p.installDefer ? ' data-defer' : ''} defer></script>
 <script src="/alerts.js" defer></script>
 ${p.script ? '<script src="/site.js" defer></script>\n' : ''}${p.module ? `<script type="module" src="${esc(p.module)}"></script>\n` : ''}</head>
 <body>

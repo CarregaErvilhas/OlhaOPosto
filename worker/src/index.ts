@@ -20,13 +20,14 @@ import { submitPhoto, sweepStaging, uploadHtml, type PhotoEnv } from './photos.t
 import { chooseMain, drainPurgeQueue } from './publish.ts';
 import { syncCredits } from './credit.ts';
 import { RETRY_AFTER, allowed, clientIp, type RateEnv } from './ratelimit.ts';
-import { filterStations, findEvse, getStation, isD1Error, isD1QuotaError, listMainPhotos, listActiveLocations, listStations, nearStations, recentPhotoStations, searchStations, type Env } from './data.ts';
-import { deletePhoto, exportPhotos, getPhoto, optionalCaller } from './photoapi.ts';
+import { filterStations, findEvse, getStation, isD1Error, isD1QuotaError, listMainPhotos, nearStations, recentPhotoStations, searchStations, type Env } from './data.ts';
+import { deletePhoto, getPhoto, optionalCaller } from './photoapi.ts';
+import { loadPhotosExportBody, loadSitemapXml, readPhotosToken, readSitemapToken, refreshExports } from './exports.ts';
 import { openApiSpec } from './openapi.ts';
 import { noPhotoData, noPhotoPage } from './nophoto.ts';
 import { ranking, type RankingRow } from './points.ts';
 import { HOME_RECENT_MEMO, MAIN_PHOTOS_MEMO, memo } from './memo.ts';
-import { PLACE_TTL, locationMemoKey, stationMemoKey } from './placecache.ts';
+import { PLACE_TTL, creditMemoKey, locationMemoKey, stationMemoKey } from './placecache.ts';
 import {
   PICTURES, SITE, evseChoicePage, homePage, messages, notFoundPage, rankingPage, rankingPath, searchPage, socketAnchor, stationPage, stationPath, unavailablePage, type Lang,
 } from './pages.ts';
@@ -36,12 +37,12 @@ import { manualHtml } from './manual.ts';
 import { termsPage } from './terms.ts';
 import { groupPage } from './grupo.ts';
 import { evseBody, mainPhotoBody, searchBody, stationBody } from './bodies.ts';
-import { creditPage, getCredit, listSitemapPhotos } from './photopage.ts';
+import { creditPage, getCredit } from './photopage.ts';
 import { FILL_ACTION, PROMOTE_ACTION, fillMissing, lostHtml, promoteMain } from './mains.ts';
 import { changesHtml } from './locationchanges.ts';
 import {
-  COMMENT_DECIDE, COMMENT_DELETE, COMMENT_REPORT, COMMENT_SUBMIT, STATION_COMMENTS, commentsAdminHtml, commentsBody, commentsSection,
-  decideComment, deleteComment, myCommentsHtml, purgeDeleted, reportComment, stationComments, submitComment,
+  COMMENT_DECIDE, COMMENT_DELETE, COMMENT_REPORT, COMMENT_SUBMIT, STATION_COMMENTS, cachedStationComments, commentsAdminHtml, commentsBody, commentsSection,
+  decideComment, deleteComment, myCommentsHtml, purgeDeleted, reportComment, submitComment,
 } from './comments.ts';
 import { FLAG_CLOSE, FLAG_SUBMIT, closeFlag, flagHtml, submitFlag } from './flags.ts';
 import { PLACE_MAIN_ACTION, PLACE_MOVE_ACTION, movePlacePhotos, placePhotosHtml, promotePlaceMain } from './placephotos.ts';
@@ -51,7 +52,6 @@ import { currentUser } from './auth.ts';
 import { canModerate } from './moderation.ts';
 import { STATION_ADMIN_ACTION, STATION_ADMIN_ROUTE, stationAdminAction, stationAdminHtml } from './stationadmin.ts';
 import { TAKEDOWN_DECIDE, decideTakedown, reconcile, submitTakedown, takedownHtml, takedownsHtml, type TakedownEnv } from './takedown.ts';
-import { sitemapXml } from './sitemap.ts';
 import { SITES_CRON, refreshSites, sitesResponse } from './sites.ts';
 import { runTasks } from './tasks.ts';
 import { ADD_STATION_ACTION, ADD_STATION_PATH, addStationAction, addStationHtml } from './addstation.ts';
@@ -176,14 +176,24 @@ function param(raw: string): string | null {
 const movedJson = (location: string) =>
   new Response(null, { status: 301, headers: { location, 'cache-control': 'no-store', 'access-control-allow-origin': '*' } });
 
-// GET /api/v1/stations/{id}. The alias and the station are kept a few
-// minutes in this data centre (src/placecache.ts): the postos site asks for
-// it each time someone opens a station there.
-async function stationJson(env: Env, id: string, url: URL): Promise<Response> {
-  const got = await memo(url.origin, stationMemoKey(id), PLACE_TTL, async () => {
+const cachedStation = (env: Env, id: string, origin: string) =>
+  memo(origin, stationMemoKey(id), PLACE_TTL, async () => {
     const alias = await getStationAlias(env, id);
     return alias ? { alias } : { found: await getStation(env, id) };
   });
+
+const cachedLocation = (env: Env, id: string, origin: string) =>
+  memo(origin, locationMemoKey(id), PLACE_TTL, async () => {
+    const found = await getLocation(env, id);
+    const alias = found?.location.status === 'dissolved' ? await getLocationAlias(env, id) : null;
+    return { found, alias };
+  });
+
+// GET /api/v1/stations/{id}. The alias and the station are kept a few
+// minutes in this data centre (src/placecache.ts): the postos site asks for
+// it each time someone opens a station there, and stationHtml shares the memo.
+async function stationJson(env: Env, id: string, url: URL): Promise<Response> {
+  const got = await cachedStation(env, id, url.origin);
   if ('alias' in got && got.alias) return movedJson(`/api/v1/stations/${encodeURIComponent(got.alias)}`);
   return 'found' in got && got.found ? json(stationBody(got.found)) : notFound();
 }
@@ -204,22 +214,17 @@ async function commentsJson(env: Env, id: string, url: URL): Promise<Response> {
 
 // GET /api/v1/locations/{id}, kept like a station (src/placecache.ts).
 async function locationJson(env: Env, id: string, url: URL): Promise<Response> {
-  const got = await memo(url.origin, locationMemoKey(id), PLACE_TTL, async () => {
-    const found = await getLocation(env, id);
-    const alias = found?.location.status === 'dissolved' ? await getLocationAlias(env, id) : null;
-    return { found, alias };
-  });
+  const got = await cachedLocation(env, id, url.origin);
   if (got.alias) return movedJson(`/api/v1/locations/${encodeURIComponent(got.alias)}`);
   return got.found ? json(locationBody(got.found)) : notFound();
 }
 
 function locationHtml(lang: Lang) {
-  return async (env: Env, id: string): Promise<Response> => {
-    const found = await getLocation(env, id);
+  return async (env: Env, id: string, url?: URL): Promise<Response> => {
+    const got = await cachedLocation(env, id, url?.origin ?? SITE);
+    if (got.alias) return new Response(null, { status: 301, headers: { location: locationPath(lang, got.alias), 'cache-control': 'no-store' } });
+    const found = got.found;
     if (!found) return pageNotFound(lang, locationMessages(lang).noLocation(id));
-    // Only a dissolved location can have an alias (a redrawn one).
-    const alias = found.location.status === 'dissolved' ? await getLocationAlias(env, id) : null;
-    if (alias) return new Response(null, { status: 301, headers: { location: locationPath(lang, alias), 'cache-control': 'no-store' } });
     const res = html(lang, locationPage(lang, found));
     // Panoramax only on a page that loads from it (thumbnails of the other
     // photos, or the main one in the lightbox), as on the station page.
@@ -270,16 +275,20 @@ async function movePhotoJson(request: Request, env: Env & TakedownEnv, id: strin
   return json({ error: r.error, ...(r.candidates ? { candidates: r.candidates } : {}) }, r.status, 'no-store');
 }
 
-// The whole gallery, once a day: the Cache API holds it, and a removal purges
-// it (src/takedown.ts). Like the sitemap, Workers responses are not kept by
-// the CDN on their own.
+// The whole gallery, served from generation-keyed Cache API -> R2 (src/exports.ts)
+// so PoP misses never scan D1 and an in-flight build can never refill a key
+// invalidated by a concurrent takedown.
 async function photosExportJson(request: Request, env: Env & RateEnv, ctx: ExecutionContext): Promise<Response> {
-  const key = new Request(new URL('/api/v1/photos.json', request.url));
+  const tok = await readPhotosToken(env.DB);
+  const key = new Request(new URL(`/__export/photos/${tok.token}`, request.url));
   const hit = typeof caches === 'undefined' ? undefined : await caches.default.match(key);
   if (hit) return hit;
   if (!(await allowed(env.SEARCH_LIMIT, clientIp(request)))) return tooMany('/api/v1/photos.json');
-  const res = json(await exportPhotos(env), 200, 'public, max-age=86400');
-  if (typeof caches !== 'undefined') ctx.waitUntil(caches.default.put(key, res.clone()));
+  const loaded = await loadPhotosExportBody(env, ctx, tok);
+  const res = new Response(loaded.body, { headers: { ...JSON_HEADERS, 'cache-control': 'public, max-age=86400' } });
+  if (typeof caches !== 'undefined' && loaded.token) {
+    ctx.waitUntil(caches.default.put(new Request(new URL(`/__export/photos/${loaded.token}`, request.url)), res.clone()));
+  }
   return res;
 }
 
@@ -331,9 +340,10 @@ async function homeHtml(lang: Lang, env: Env, url: URL): Promise<Response> {
 
 function stationHtml(lang: Lang) {
   return async (env: Env, id: string, url?: URL): Promise<Response> => {
-    const alias = await getStationAlias(env, id);
-    if (alias) return new Response(null, { status: 301, headers: { location: stationPath(lang, alias), 'cache-control': 'no-store' } });
-    const found = await getStation(env, id);
+    const origin = url?.origin ?? SITE;
+    const got = await cachedStation(env, id, origin);
+    if ('alias' in got && got.alias) return new Response(null, { status: 301, headers: { location: stationPath(lang, got.alias), 'cache-control': 'no-store' } });
+    const found = 'found' in got ? got.found : null;
     if (!found) return pageNotFound(lang, messages(lang).noStation(id));
     // Panoramax only on a page that loads from it: a gallery of our other
     // photos, or a main photo in the lightbox.
@@ -345,7 +355,7 @@ function stationHtml(lang: Lang) {
     };
     // Comments only on NAP stations (src/comments.ts): one under construction merges away.
     const comments = found.station.source === 'nap'
-      ? commentsSection(lang, id, await stationComments(env, id, STATION_COMMENTS), url?.searchParams.get('comentario') ?? null)
+      ? commentsSection(lang, id, await cachedStationComments(origin, env, id, STATION_COMMENTS), url?.searchParams.get('comentario') ?? null)
       : '';
     return new Response(stationPage(lang, found.station, found.points, found.mains, found.own, comments), {
       status: 200,
@@ -359,8 +369,8 @@ function stationHtml(lang: Lang) {
 }
 
 function creditHtml(lang: Lang) {
-  return async (env: Env, id: string): Promise<Response> => {
-    const row = await getCredit(env, id);
+  return async (env: Env, id: string, url?: URL): Promise<Response> => {
+    const row = await memo(url?.origin ?? SITE, creditMemoKey(id), PLACE_TTL, () => getCredit(env, id));
     if (!row) return pageNotFound(lang, messages(lang).noPublishedPhoto(id));
     return new Response(creditPage(lang, row), {
       status: 200,
@@ -403,18 +413,22 @@ async function rankingJson(env: Env, url: URL): Promise<Response> {
   });
 }
 
-// About 9k stations, read once a day per data centre: Workers responses are
-// not kept by the CDN on their own, so the Cache API holds this one.
+// Served from generation-keyed Cache API -> R2 (src/exports.ts, rebuilt daily
+// by cron and advanced immediately on takedown) so crawler hits across PoPs
+// avoid D1 table scans and in-flight builds never refill a stale key.
 async function sitemap(request: Request, env: Env & RateEnv, ctx: ExecutionContext): Promise<Response> {
-  const key = new Request(new URL('/sitemap.xml', request.url));
+  const tok = await readSitemapToken(env.DB);
+  const key = new Request(new URL(`/__export/sitemap/${tok.token}`, request.url));
   const hit = typeof caches === 'undefined' ? undefined : await caches.default.match(key);
   if (hit) return hit;
   if (!(await allowed(env.SEARCH_LIMIT, clientIp(request)))) return tooMany('/sitemap.xml');
-  const [stations, locations, photos] = await Promise.all([listStations(env), listActiveLocations(env), listSitemapPhotos(env)]);
-  const res = new Response(sitemapXml(stations, locations, photos), {
+  const loaded = await loadSitemapXml(env, ctx, tok);
+  const res = new Response(loaded.xml, {
     headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=86400' },
   });
-  if (typeof caches !== 'undefined') ctx.waitUntil(caches.default.put(key, res.clone()));
+  if (typeof caches !== 'undefined' && loaded.token) {
+    ctx.waitUntil(caches.default.put(new Request(new URL(`/__export/sitemap/${loaded.token}`, request.url)), res.clone()));
+  }
   return res;
 }
 
@@ -773,7 +787,11 @@ export default {
   // stop the next task; it goes to the logs with the task's name.
   async scheduled(event: ScheduledController, env: Env & TakedownEnv & OAuthEnv, ctx: ExecutionContext): Promise<void> {
     if (event.cron === SITES_CRON) {
-      ctx.waitUntil(runTasks([['refreshSites', () => refreshSites(env, new Date(event.scheduledTime))]]));
+      const at = new Date(event.scheduledTime);
+      ctx.waitUntil(runTasks([
+        ['refreshSites', () => refreshSites(env, at)],
+        ['refreshExports', () => refreshExports(env, at, fetch)],
+      ]));
       return;
     }
     ctx.waitUntil(runTasks([

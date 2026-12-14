@@ -630,3 +630,27 @@ test('submitPhoto with new_station: never activates station if its photo was alr
   assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM stations WHERE source = 'manual' AND status = 'failed'`).get() as { n: number }).n, 1);
   assert.equal(f.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'manual_changed'`).get(), undefined);
 });
+
+test('submitPhoto with new_station: cleanup preserves committed photo and staging if D1 batch throws after commit', async () => {
+  const f = await fakes();
+  const realBatch = f.db.batch.bind(f.db);
+  let batchCalls = 0;
+  f.env.DB = Object.assign(Object.create(Object.getPrototypeOf(f.db)), f.db, {
+    async batch(stmts: Parameters<typeof realBatch>[0]) {
+      batchCalls++;
+      const out = await realBatch(stmts);
+      if (batchCalls === 2) throw new Error('D1 connection lost after commit');
+      return out;
+    },
+  });
+  const ctx = { waitUntil: (p: Promise<unknown>) => { f.waits.push(p); } };
+  const res = await submitPhoto(upload({
+    meta: { new_station: { name: 'CommitAntesErro', lat: 38.7, lon: -9.1 }, kind: 'photo', license: true, no_people: true },
+  }), f.env, ctx, f.pano.fetch, NOW);
+  assert.equal(res.status, 502);
+  await Promise.all(f.waits);
+  // Both station and photo remain intact and staged files are preserved.
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM stations WHERE source = 'manual' AND status = 'active'`).get() as { n: number }).n, 1);
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM photos WHERE status = 'pending'`).get() as { n: number }).n, 1);
+  assert.equal(f.r2.size, 3);
+});

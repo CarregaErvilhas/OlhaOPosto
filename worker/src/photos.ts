@@ -557,8 +557,14 @@ export async function sweepStaging(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = 
 }
 
 async function cleanUp(env: PhotoEnv, staged: string[], id: string, stationId: string | null = null) {
+  // D1 can reject after a batch commits on a connection drop: never delete
+  // staged files or mark a photo failed if finalization already committed.
+  const current = await env.DB.prepare('SELECT status FROM photos WHERE id = ?')
+    .bind(id).first<{ status: string }>().catch(() => null);
+  if (current && current.status !== 'uploading' && current.status !== 'failed') return;
   await env.STAGING!.delete(staged).catch(warn(`upload: delete staged ${id}`));
-  await env.DB.prepare(`UPDATE photos SET status = 'failed' WHERE id = ?`).bind(id).run().catch(warn(`upload: mark ${id} failed`));
+  await env.DB.prepare(`UPDATE photos SET status = 'failed' WHERE id = ? AND status = 'uploading'`).bind(id).run()
+    .catch(warn(`upload: mark ${id} failed`));
   if (stationId) {
     await env.DB.prepare(`UPDATE stations SET status = 'failed' WHERE id = ? AND status = 'uploading'`).bind(stationId).run()
       .catch(warn(`upload: mark station ${stationId} failed`));

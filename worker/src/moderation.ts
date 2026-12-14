@@ -872,7 +872,11 @@ export async function approvePhoto(
   // Someone else decided meanwhile, or the photo moved: the picture leaves
   // the gallery, unless the row now names it (another approval found this
   // same picture and published it).
-  if (res.meta.changes !== 1) {
+  // `changes` on D1 counts the rows its triggers wrote too: this UPDATE also
+  // bumps the published-photo counter (photos_pub_count_update, migration
+  // 0039), so a successful approval reports 2. One photo by id: > 0 is "it
+  // changed".
+  if (!(res.meta.changes > 0)) {
     const row = await db(env).prepare('SELECT panoramax_id FROM photos WHERE id = ?').bind(id)
       .first<{ panoramax_id: string | null }>().catch(() => null);
     if (row?.panoramax_id !== sent.picture_id) {

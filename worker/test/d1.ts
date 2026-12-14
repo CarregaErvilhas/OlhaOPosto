@@ -23,6 +23,16 @@ export function d1() {
   for (const f of readdirSync(DIR).filter((n) => n.endsWith('.sql')).sort()) {
     sql.exec(readFileSync(join(DIR, f), 'utf8'));
   }
+  // D1 reports `changes` as every row the statement wrote, the rows its
+  // triggers wrote included (sqlite3_total_changes before and after), not
+  // sqlite3_changes as node:sqlite does. A guard such as `changes === 1` on an
+  // UPDATE that fires a trigger sees 2 in production: count the same way here.
+  const total = () => Number((sql.prepare('SELECT total_changes() AS n').get() as { n: number }).n);
+  const exec = (st: ReturnType<typeof sql.prepare>, args: unknown[]) => {
+    const before = total();
+    st.run(...(args as never[]));
+    return total() - before;
+  };
   const prepare = (query: string) => {
     const origin = workerOrigin();
     if (origin) assertQueryPlan(query, origin);
@@ -31,13 +41,12 @@ export function d1() {
       bind(...a: unknown[]) { args = a; return s; },
       async first<T>() { return (sql.prepare(query).get(...(args as never[])) ?? null) as T | null; },
       async all<T>() { return { results: sql.prepare(query).all(...(args as never[])) as T[] }; },
-      async run() { const r = sql.prepare(query).run(...(args as never[])); return { meta: { changes: Number(r.changes) } }; },
+      async run() { return { meta: { changes: exec(sql.prepare(query), args) } }; },
       // For batch: the rows and the changes, as D1 returns for each statement.
       step() {
         const st = sql.prepare(query);
         if (st.columns().length) return { results: st.all(...(args as never[])), meta: { changes: 0 } };
-        const r = st.run(...(args as never[]));
-        return { results: [], meta: { changes: Number(r.changes) } };
+        return { results: [], meta: { changes: exec(st, args) } };
       },
     };
     return s;

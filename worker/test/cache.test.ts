@@ -39,6 +39,7 @@ test('public HTML pages and live place JSON send Cache-Control: public, no-cache
     '/ajuda',
     '/en/help',
     '/api/v1/stations/EDP-LSB-00001',
+    '/api/v1/stations/EDP-LSB-00001/feedback',
     '/api/v1/locations/EST-w1',
   ];
   for (const path of paths) {

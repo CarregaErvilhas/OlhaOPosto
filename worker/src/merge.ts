@@ -36,6 +36,18 @@ export const MERGE_SQL: readonly string[] = [
   // Comments follow (src/comments.ts). New ones only go on NAP stations, but
   // a re-key by hand (src/aliases.ts) moves a NAP station too.
   `UPDATE comments SET station_id = ?2 WHERE station_id = ?1`,
+  // Ratings and check-ins follow on a manual NAP re-key (src/feedback.ts).
+  // Ratings keep the target station's score if the same user rated both.
+  `INSERT INTO station_ratings (station_id, user_id, stars, updated_at)
+     SELECT ?2, user_id, stars, updated_at FROM station_ratings WHERE station_id = ?1
+     ON CONFLICT (station_id, user_id) DO NOTHING`,
+  `DELETE FROM station_ratings WHERE station_id = ?1`,
+  `UPDATE station_checkins SET
+     point_id = CASE WHEN point_id IS NULL
+                       OR point_id IN (SELECT point_id FROM evses WHERE station_id = ?2)
+                     THEN point_id ELSE NULL END,
+     station_id = ?2
+   WHERE station_id = ?1`,
   // A re-key by hand of a NAP station can also carry main photos. A socket the
   // NAP station keeps under the same code keeps its main (src/data.ts matches
   // the socket's selection by station). The target is the key, so there is

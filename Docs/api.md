@@ -75,6 +75,16 @@ curl 'https://olhaoposto.ocarroeletrico.com/api/v1/stations/EZC-AMD-00051/commen
 
 Resposta: `{ "station", "count", "url", "results": [{ "id", "author", "text", "created_at" }] }`. `count` conta todos os publicados, também os que ficam fora do `limit`. `url` é a secção de comentários da página do posto. `text` é texto simples: mostra-o escapado, com as quebras de linha. Um id antigo responde `301`, como o posto. Cache de 5 minutos.
 
+### `GET /stations/{id}/feedback`
+
+Classificação agregada (1–5 estrelas), relatos dos últimos 90 dias (`ok` vs `issue`), problemas mais reportados e detalhe por tomada. As avaliações enviam-se na página do posto (`url`, com conta OpenStreetMap), não pela API.
+
+```bash
+curl 'https://olhaoposto.ocarroeletrico.com/api/v1/stations/EZC-AMD-00051/feedback'
+```
+
+Resposta: `{ "station", "url", "window_days", "truncated", "stars": { "average", "count" }, "checkins": { "ok", "issue", "total" }, "top_tags": [{ "tag", "group", "count", "last_seen" }], "sockets": { "<point_id>": { "ok", "issue", "recent_issues_30d", "top_tags" } } }`. Um id antigo responde `301`, como o posto. `Cache-Control: public, no-cache` (absorvido por `memo` de 5 minutos no Worker).
+
 ### `GET /evses/{evse}`
 
 Tomada pelo código EVSE (com ou sem `*`). Se o código repetir, responde `300` com `{ "error": "ambiguous", "candidates": [...] }`.

@@ -17,6 +17,7 @@ import * as z from 'zod';
 import type { SessionUser, Waiter } from './auth.ts';
 import { evseBody, mainPhotoBody, searchBody, stationBody } from './bodies.ts';
 import { LOCATION_ID, getLocation, locationBody } from './locations.ts';
+import { feedbackBody } from './feedback.ts';
 import {
   filterStations, findEvse, getStation, listMainPhotos, nearStations, searchStations, socketsWithoutPhoto, type Env,
 } from './data.ts';
@@ -295,6 +296,18 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
       page: SITE + stationPath('pt', body.id),
       upload_page: `${SITE}${uploadPath('pt')}?posto=${encodeURIComponent(body.id)}`,
     });
+  });
+
+  server.registerTool('get_station_feedback', {
+    title: 'Station community ratings and reports',
+    description: 'Aggregate 1-5 star rating, rolling 90-day charging success/issue counts, top reported issue tags, '
+      + 'and per-socket breakdown for a station. Takes a station id (EZC-AMD-00051) or socket EVSE code.',
+    inputSchema: z.object({ id: z.string().min(1).max(80).describe('Station id or socket EVSE code.') }),
+    annotations: read,
+  }, async ({ id }) => {
+    const found = await stationOrSocket(env, id.trim());
+    if ('error' in found) return fail(found.error, found.detail, found.extra);
+    return ok(await feedbackBody(SITE, env, found.station.station.id, now()));
   });
 
   server.registerTool('get_location', {

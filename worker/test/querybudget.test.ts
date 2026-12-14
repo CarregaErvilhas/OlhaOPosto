@@ -21,6 +21,7 @@ import { flaggedPhotos } from '../src/flags.ts';
 import { redrawnLocations } from '../src/locationaliases.ts';
 import { manualQueueHtml } from '../src/manualqueue.ts';
 import { sweepStaging } from '../src/photos.ts';
+import { stationFeedback } from '../src/feedback.ts';
 import {
   ALLOWED_SCANS, aliasMap, buildAnalyzedDb, checkQueryPlan, explainPlan, plannerDb,
 } from './querybudget.ts';
@@ -295,6 +296,16 @@ test('hot-path and admin queries use their indexes on a 2,000-station analyzed D
   assert.equal(relocated, 0);
   assert.equal(traced.ran.length, 1);
   assert.ok(traced.ran[0].query.includes('import_state'), traced.ran[0].query);
+
+  // 12. stationFeedback: uses station_ratings PK and station_checkins_station index.
+  traced.ran.length = 0;
+  await stationFeedback(env, 'EDP-LSB-00001', new Date('2026-12-06T00:00:00Z'));
+  assert.equal(traced.ran.length, 2);
+  assert.ok(traced.ran[1].plan.some((d) => d.includes('station_checkins_station')), traced.ran[1].plan.join('\n'));
+  for (const r of traced.ran) {
+    assert.deepEqual(checkQueryPlan(r.query), [], `${r.query}\n${r.plan.join('\n')}`);
+    if (r.fullscanStep !== undefined) assert.equal(r.fullscanStep, 0, r.query);
+  }
 });
 
 test('uploads page (/conta/envios) uses selections_photo covering index for prolific uploader', async () => {
@@ -635,6 +646,7 @@ test('station, location and credit HTML pages reuse Cache API memo (zero D1 quer
   assert.ok(afterStation > 0);
   assert.equal((await worker.fetch(new Request(`${SITE}/postos/EDP-LSB-00001`), { DB: traced } as never, {} as never)).status, 200);
   assert.equal((await worker.fetch(new Request(`${SITE}/api/v1/stations/EDP-LSB-00001`), { DB: traced } as never, {} as never)).status, 200);
+  assert.equal((await worker.fetch(new Request(`${SITE}/api/v1/stations/EDP-LSB-00001/feedback`), { DB: traced } as never, {} as never)).status, 200);
   assert.equal(traced.ran.length, afterStation, 'repeat station HTML and JSON hits should reuse memo');
 
   // Location page: second hit reuses memo.

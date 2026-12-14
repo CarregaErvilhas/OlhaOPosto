@@ -57,7 +57,7 @@ Resposta: `{ "id", "code", "name", "operator": { "id", "name" }, "address", "mun
 
 `photo` é a foto principal do posto ou da tomada, ou `null` quando não há (ver *Objeto `photo`*, abaixo).
 
-O Worker guarda a resposta 5 minutos em cada centro de dados (a do local também, abaixo), e limpa-a quando uma foto desse posto é aprovada, movida, trocada como principal, escondida ou retirada. Um id antigo responde `301` com CORS, para o browser o seguir a partir de outro site.
+O Worker guarda a resposta 5 minutos em cada centro de dados (a do local também, abaixo), e limpa-a quando uma foto desse posto é aprovada, movida, trocada como principal, escondida ou retirada; ao browser vai com `Cache-Control: public, no-cache`, para mostrar logo fotos novas sem forçar atualização. Um id antigo responde `301` com CORS, para o browser o seguir a partir de outro site.
 
 `photos` são as outras fotos enviadas pelo olh'o'posto e publicadas, as que não são principais de nada (no máximo 24): `[ { "id", "kind", "socket", "credit", "license", "attribution", "page", "thumb" } ]` (`socket` é o código EVSE compacto da tomada que a foto mostra, ou `null` para o posto em geral; `kind` é `photo`, ou `plate` para a chapa de um carregador, a placa de características, que nunca é a foto principal). Não têm link estático: `thumb` é a miniatura do Panoramax e `page` a página de crédito. Num posto sem mais fotos vem `[]`.
 

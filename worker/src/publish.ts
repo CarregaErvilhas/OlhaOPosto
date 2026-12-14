@@ -377,13 +377,15 @@ async function publishMainNow(
         const deleted = await pictures.delete(keys).then(() => true, (err) => { warn(`publish: delete written copies of ${p.id}`)(err); return false; });
         // A failed delete keeps the claim: the row still names the hidden
         // photo with lost_at NULL, so reconcile (src/takedown.ts) clears it.
-        if (deleted && await ownsClaim(env, c, p.id)) {
-          // Hidden before the claim: no takedown will clear this row. It may
-          // have reached the edge already; then the claim goes back.
+        if (deleted) {
+          // After the delete, lost row or not: a request during our writes
+          // may have cached the copies.
           const urls = pictureUrls(c.target);
           const cacheError = await purge(env, urls, fetcher).catch((err) => String(err));
           if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
-          await releaseClaim(env, c, p.id, { publishedIntact: false });
+          // Hidden before the claim: no takedown will clear this row, so the
+          // claim goes back.
+          if (await ownsClaim(env, c, p.id)) await releaseClaim(env, c, p.id, { publishedIntact: false });
         }
       } else {
         // A successor, or a newer generation of this photo, owns the row.
@@ -518,14 +520,15 @@ export async function chooseMain(
       // before the claim (PUBLISHED_SQL): drop our copies only while the row
       // still holds our generation; otherwise they may be theirs.
       if (await ownsGeneration(env, target, photoId, reserved.chosenAt)) {
-        // Our copies may have reached the edge before the commit failed.
-        const urls = pictureUrls(target);
-        const cacheError = await purge(env, urls, fetcher).catch((err) => String(err));
-        if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
         const deleted = await pictures.delete(written).then(() => true, (err) => { warn(`publish: delete written copies of ${photoId}`)(err); return false; });
         // A failed delete keeps the claim: a hidden photo's row with lost_at
         // NULL is what reconcile (src/takedown.ts) clears.
         if (!deleted) return { ...none, stale: true };
+        // Our copies may have reached the edge before the commit failed:
+        // purged once they are gone, so nothing can cache them again.
+        const urls = pictureUrls(target);
+        const cacheError = await purge(env, urls, fetcher).catch((err) => String(err));
+        if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
       }
       await releaseClaim(env, reserved, photoId, { publishedIntact: false });
       return { ...none, stale: true };

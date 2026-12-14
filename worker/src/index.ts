@@ -46,7 +46,7 @@ import {
 } from './comments.ts';
 import {
   FEEDBACK_DELETE, FEEDBACK_SUBMIT, cachedStationFeedback, deleteFeedback, feedbackBody, feedbackChip, feedbackSection,
-  myFeedbackHtml, socketIssueBadge, submitFeedback,
+  myFeedbackHtml, purgeDeletedCheckins, socketIssueBadge, submitFeedback,
 } from './feedback.ts';
 import { FLAG_CLOSE, FLAG_SUBMIT, closeFlag, flagHtml, submitFlag } from './flags.ts';
 import { PLACE_MAIN_ACTION, PLACE_MOVE_ACTION, movePlacePhotos, placePhotosHtml, promotePlaceMain } from './placephotos.ts';
@@ -851,6 +851,7 @@ export default {
       ['syncMoveTags', () => syncMoveTags(env, fetch)],
       ['drainPurgeQueue', () => drainPurgeQueue(env, fetch)],
       ['purgeDeleted', () => purgeDeleted(env)],
+      ['purgeDeletedCheckins', () => purgeDeletedCheckins(env)],
       ['sweepStaging', () => sweepStaging(env as unknown as PhotoEnv)],
       ['purgeOAuth', async () => { if (env.OAUTH_KV) await (await oauth()).purgeOAuth(env); }],
     ]));

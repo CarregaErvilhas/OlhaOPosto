@@ -138,7 +138,7 @@ export const RATINGS_AGG_SQL = `SELECT COUNT(*) AS n, SUM(stars) AS s FROM stati
 export const CHECKINS_RECENT_SQL =
   `SELECT point_id, outcome, tags, created_at
      FROM station_checkins
-    WHERE station_id = ? AND created_at >= ?
+    WHERE station_id = ? AND deleted_at IS NULL AND created_at >= ?
     ORDER BY created_at DESC
     LIMIT ${MAX_CHECKINS_READ}`;
 
@@ -514,10 +514,14 @@ async function formOf(request: Request): Promise<FormData | null> {
   try { return await request.formData(); } catch { return null; }
 }
 
-// Feedback only on NAP stations: stations under construction merge away.
+// Feedback only on active/unaliased NAP stations: stations under construction
+// merge away, and re-keyed stations redirect to their replacement.
 async function feedbackableStation(env: { DB: unknown }, id: string): Promise<boolean> {
-  return Boolean(await db(env).prepare(`SELECT 1 AS ok FROM stations WHERE id = ? AND source = 'nap' AND status IN ('active', 'missing_from_nap')`)
-    .bind(id).first<{ ok: number }>());
+  return Boolean(await db(env).prepare(
+    `SELECT 1 AS ok FROM stations
+      WHERE id = ?1 AND source = 'nap' AND status IN ('active', 'missing_from_nap')
+        AND NOT EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ?1)`,
+  ).bind(id).first<{ ok: number }>());
 }
 
 // POST /avaliacoes
@@ -553,13 +557,14 @@ export async function submitFeedback(request: Request, env: AuthEnv & RateEnv, n
   const tags = outcome ? parseTags(form.getAll('tags')) : [];
   const iso = now.toISOString();
 
-  let checkinSkipped: 'limit' | 'cooldown' | null = null;
+  let checkinSkipped: 'limit' | 'cooldown' | 'station' | null = null;
   if (outcome) {
     const dayAgo = new Date(now.getTime() - 24 * 3_600_000).toISOString();
     const cooldownSince = new Date(now.getTime() - STATION_COOLDOWN_H * 3_600_000).toISOString();
     // Fast-path pre-check so we can give the exact reason (limit vs cooldown)
     // without waiting for a write, followed by an atomic conditional INSERT
-    // that prevents parallel requests from bypassing either cap.
+    // that prevents parallel requests from bypassing either cap or racing with
+    // a station re-key. Soft-deleted rows still count for 24 h.
     const recent = await db(env).prepare(
       `SELECT station_id, created_at FROM station_checkins WHERE user_id = ? AND created_at > ?`,
     ).bind(user.id, dayAgo).all<{ station_id: string; created_at: string }>();
@@ -571,33 +576,41 @@ export async function submitFeedback(request: Request, env: AuthEnv & RateEnv, n
       const inserted = await db(env).prepare(
         `INSERT INTO station_checkins (id, station_id, point_id, user_id, outcome, tags, created_at)
          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
-          WHERE (SELECT COUNT(*) FROM station_checkins WHERE user_id = ?4 AND created_at > ?8) < ?9
+          WHERE NOT EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ?2)
+            AND (SELECT COUNT(*) FROM station_checkins WHERE user_id = ?4 AND created_at > ?8) < ?9
             AND NOT EXISTS (SELECT 1 FROM station_checkins WHERE user_id = ?4 AND station_id = ?2 AND created_at > ?10)`,
       ).bind(
         crypto.randomUUID(), stationId, pointId, user.id, outcome, JSON.stringify(tags), iso,
         dayAgo, CHECKINS_PER_DAY, cooldownSince,
       ).run();
       if (inserted.meta.changes === 0) {
-        const after = await db(env).prepare(
-          `SELECT station_id, created_at FROM station_checkins WHERE user_id = ? AND created_at > ?`,
-        ).bind(user.id, dayAgo).all<{ station_id: string; created_at: string }>();
-        checkinSkipped = after.results.length >= CHECKINS_PER_DAY ? 'limit' : 'cooldown';
+        if (!(await feedbackableStation(env, stationId))) {
+          checkinSkipped = 'station';
+        } else {
+          const after = await db(env).prepare(
+            `SELECT station_id, created_at FROM station_checkins WHERE user_id = ? AND created_at > ?`,
+          ).bind(user.id, dayAgo).all<{ station_id: string; created_at: string }>();
+          checkinSkipped = after.results.length >= CHECKINS_PER_DAY ? 'limit' : 'cooldown';
+        }
       }
     }
   }
 
-  if (stars !== null) {
-    await db(env).prepare(
+  let ratingSkippedStation = false;
+  if (stars !== null && checkinSkipped !== 'station') {
+    const upserted = await db(env).prepare(
       `INSERT INTO station_ratings (station_id, user_id, stars, updated_at)
-       VALUES (?, ?, ?, ?)
+       SELECT ?1, ?2, ?3, ?4
+        WHERE NOT EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ?1)
        ON CONFLICT (station_id, user_id) DO UPDATE SET stars = excluded.stars, updated_at = excluded.updated_at`,
     ).bind(stationId, user.id, stars, iso).run();
+    if (upserted.meta.changes === 0) ratingSkippedStation = true;
   }
 
-  if ((outcome && !checkinSkipped) || stars !== null) {
+  if ((outcome && !checkinSkipped) || (stars !== null && !ratingSkippedStation && checkinSkipped !== 'station')) {
     await purgeFeedback(new URL(request.url).origin, stationId);
   }
-  return redirect(backTo(lang, stationId, checkinSkipped ?? 'ok'));
+  return redirect(backTo(lang, stationId, checkinSkipped ?? (ratingSkippedStation ? 'station' : 'ok')));
 }
 
 // --- «As minhas avaliações» ---
@@ -628,7 +641,7 @@ export async function myFeedbackHtml(lang: Lang, request: Request, env: AuthEnv,
     db(env).prepare(
       `SELECT c.id, c.station_id, s.name AS station_name, c.point_id, c.outcome, c.tags, c.created_at
          FROM station_checkins c JOIN stations s ON s.id = c.station_id
-        WHERE c.user_id = ?
+        WHERE c.user_id = ? AND c.deleted_at IS NULL
         ORDER BY c.created_at DESC
         LIMIT 200`,
     ).bind(user.id).all<MyCheckinRow>(),
@@ -678,7 +691,9 @@ ${tagText ? `<p class="hint">${esc(tagText)}</p>` : ''}
 }
 
 // POST /conta/avaliacoes/apagar: only the author's own rating or check-in.
-export async function deleteFeedback(request: Request, env: AuthEnv): Promise<Response> {
+// Check-ins are soft-deleted (content cleared at once, row kept 24 h so
+// deleting never resets the daily cap or station cooldown, then purged by cron).
+export async function deleteFeedback(request: Request, env: AuthEnv, now = new Date()): Promise<Response> {
   if (!sameOrigin(request)) return noStore('forbidden', 403);
   const form = await formOf(request);
   if (!form) return noStore('bad request', 400);
@@ -698,11 +713,21 @@ export async function deleteFeedback(request: Request, env: AuthEnv): Promise<Re
   } else if (kind === 'checkin') {
     const id = String(form.get('id') ?? '');
     if (UUID.test(id)) {
-      const r = await db(env).prepare(`DELETE FROM station_checkins WHERE id = ? AND user_id = ? RETURNING station_id`)
-        .bind(id.toLowerCase(), user.id).first<{ station_id: string }>();
+      const r = await db(env).prepare(
+        `UPDATE station_checkins SET deleted_at = ?, point_id = NULL, tags = '[]'
+          WHERE id = ? AND user_id = ? AND deleted_at IS NULL
+          RETURNING station_id`,
+      ).bind(now.toISOString(), id.toLowerCase(), user.id).first<{ station_id: string }>();
       purgedStation = r?.station_id ?? null;
     }
   }
   if (purgedStation) await purgeFeedback(new URL(request.url).origin, purgedStation);
   return redirect(`${myFeedbackPath(lang)}?apagado=1`);
+}
+
+// From the 6-hour cron: remove soft-deleted check-ins once they are older than
+// 24 h and no longer count for the daily cap or station cooldown.
+export async function purgeDeletedCheckins(env: { DB: unknown }, now = new Date()): Promise<void> {
+  const before = new Date(now.getTime() - 24 * 3_600_000).toISOString();
+  await db(env).prepare(`DELETE FROM station_checkins WHERE deleted_at IS NOT NULL AND created_at < ?`).bind(before).run();
 }

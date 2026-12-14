@@ -9,7 +9,7 @@ import { tokenHash } from '../src/auth.ts';
 import {
   CHECKINS_PER_DAY, CHECKINS_RECENT_SQL, RATINGS_AGG_SQL, STATION_COOLDOWN_H, WINDOW_DAYS,
   deleteFeedback, feedbackBody, feedbackChip, feedbackSection, myFeedbackHtml,
-  parseOutcome, parseStars, parseTags, socketIssueBadge, stationFeedback, submitFeedback,
+  parseOutcome, parseStars, parseTags, purgeDeletedCheckins, socketIssueBadge, stationFeedback, submitFeedback,
 } from '../src/feedback.ts';
 import { MERGE_SQL, mergeBinds } from '../src/merge.ts';
 import { d1 } from './d1.ts';
@@ -97,6 +97,19 @@ test('validation: rejects empty submission, invalid stars, non-NAP stations, and
     where(await w.post('ana', [['resultado', 'issue'], ['tomada', 'NO-SUCH-SOCKET']])),
     /avaliacao=socket#avaliacoes$/,
   );
+  // Aliased NAP stations (re-keyed) must reject both check-ins and star ratings.
+  w.db.sql.prepare(`INSERT INTO stations (id, lat, lon, status, updated_at) VALUES ('OLD-NAP-1', 38.75, -9.23, 'missing_from_nap', 'x')`).run();
+  w.db.sql.prepare(`INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('OLD-NAP-1', ?, 'x')`).run(S);
+  assert.match(
+    where(await submitFeedback(w.req('/avaliacoes', [['posto', 'OLD-NAP-1'], ['resultado', 'ok'], ['estrelas', '5']], 'ana'), w.env, NOW)),
+    /avaliacao=station#avaliacoes$/,
+  );
+  assert.match(
+    where(await submitFeedback(w.req('/avaliacoes', [['posto', 'OLD-NAP-1'], ['estrelas', '4']], 'ana'), w.env, NOW)),
+    /avaliacao=station#avaliacoes$/,
+  );
+  assert.equal((w.db.sql.prepare(`SELECT COUNT(*) AS n FROM station_ratings WHERE station_id = 'OLD-NAP-1'`).get() as { n: number }).n, 0);
+  assert.equal((w.db.sql.prepare(`SELECT COUNT(*) AS n FROM station_checkins WHERE station_id = 'OLD-NAP-1'`).get() as { n: number }).n, 0);
 });
 
 test('ratings upsert per user, check-ins aggregate over 90d window with per-socket breakdown', async () => {
@@ -226,10 +239,21 @@ test('«As minhas avaliações»: lists own records, deletes only own, cascades 
   await deleteFeedback(w.req('/conta/avaliacoes/apagar', [['tipo', 'checkin'], ['id', anaCheckin.id]], 'bea'), w.env);
   assert.equal((w.db.sql.prepare(`SELECT COUNT(*) AS n FROM station_checkins WHERE user_id = 'ana'`).get() as { n: number }).n, 1);
 
-  // Ana deletes her rating and check-in.
-  await deleteFeedback(w.req('/conta/avaliacoes/apagar', [['tipo', 'rating'], ['posto', S]], 'ana'), w.env);
-  await deleteFeedback(w.req('/conta/avaliacoes/apagar', [['tipo', 'checkin'], ['id', anaCheckin.id]], 'ana'), w.env);
+  // Ana deletes her rating and check-in: disappears from aggregates and account page
+  // immediately, while the soft-deleted check-in keeps enforcing cooldown for 24 h.
+  await deleteFeedback(w.req('/conta/avaliacoes/apagar', [['tipo', 'rating'], ['posto', S]], 'ana'), w.env, NOW);
+  await deleteFeedback(w.req('/conta/avaliacoes/apagar', [['tipo', 'checkin'], ['id', anaCheckin.id]], 'ana'), w.env, NOW);
   assert.equal((w.db.sql.prepare(`SELECT COUNT(*) AS n FROM station_ratings WHERE user_id = 'ana'`).get() as { n: number }).n, 0);
+  assert.equal((w.db.sql.prepare(`SELECT COUNT(*) AS n FROM station_checkins WHERE user_id = 'ana' AND deleted_at IS NULL`).get() as { n: number }).n, 0);
+  assert.deepEqual((await stationFeedback(w.env, S, NOW)).checkins, { ok: 1, issue: 0, total: 1 });
+  const afterHtml = await (await myFeedbackHtml('pt', new Request(`${SITE}/conta/avaliacoes`, { headers: { cookie: '__Host-oop_session=ana' } }), w.env, {})).text();
+  assert.match(afterHtml, /Ainda não enviaste nenhum relato/);
+  // Deleting did not reset Ana's 12 h cooldown on S.
+  assert.match(where(await w.post('ana', [['resultado', 'ok']], new Date(NOW.getTime() + 60_000))), /avaliacao=cooldown/);
+  // Cron purges the soft-deleted row after 24 h.
+  await purgeDeletedCheckins(w.env, NOW);
+  assert.equal((w.db.sql.prepare(`SELECT COUNT(*) AS n FROM station_checkins WHERE user_id = 'ana'`).get() as { n: number }).n, 1);
+  await purgeDeletedCheckins(w.env, new Date(NOW.getTime() + 25 * 3_600_000));
   assert.equal((w.db.sql.prepare(`SELECT COUNT(*) AS n FROM station_checkins WHERE user_id = 'ana'`).get() as { n: number }).n, 0);
 
   // Account deletion cascades Bea's records.
@@ -300,10 +324,14 @@ test('every feedback query uses an index, never a full table scan', () => {
   const insertPlan = plan(
     `INSERT INTO station_checkins (id, station_id, point_id, user_id, outcome, tags, created_at)
      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
-      WHERE (SELECT COUNT(*) FROM station_checkins WHERE user_id = ?4 AND created_at > ?8) < ?9
+      WHERE NOT EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ?2)
+        AND (SELECT COUNT(*) FROM station_checkins WHERE user_id = ?4 AND created_at > ?8) < ?9
         AND NOT EXISTS (SELECT 1 FROM station_checkins WHERE user_id = ?4 AND station_id = ?2 AND created_at > ?10)`,
     'id-1', S, null, 'ana', 'ok', '[]', '2026-12-14T12:00:00Z', '2026-12-13T12:00:00Z', 15, '2026-12-14T00:00:00Z',
   );
   assert.doesNotMatch(insertPlan, /^SCAN (?!CONSTANT ROW)/m);
   assert.match(insertPlan, /USING (?:COVERING )?INDEX station_checkins_user/);
+  const purgePlan = plan(`DELETE FROM station_checkins WHERE deleted_at IS NOT NULL AND created_at < ?`, '2026-12-13T00:00:00Z');
+  assert.match(purgePlan, /station_checkins_deleted/);
+  assert.doesNotMatch(purgePlan, /^SCAN station_checkins$/m);
 });

@@ -16,6 +16,7 @@ const ALLOWED_PARTIAL_INDEXES = new Set([
   'comments_open',
   'comments_recent',
   'comments_deleted',
+  'station_checkins_deleted',
   'photo_moves_tags',
   'photos_site_tag_old',
   'photos_author_tag_old',

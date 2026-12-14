@@ -28,9 +28,12 @@ CREATE TABLE station_checkins (
   user_id    TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
   outcome    TEXT NOT NULL CHECK (outcome IN ('ok', 'issue')),
   tags       TEXT NOT NULL DEFAULT '[]',       -- JSON array of validated tag slugs
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  deleted_at TEXT                              -- soft-deleted; kept 24 h for quota/cooldown then purged by cron
 ) STRICT;
--- Station page and API: recent check-ins of one station, newest first.
-CREATE INDEX station_checkins_station ON station_checkins (station_id, created_at);
+-- Station page, API, and station merges (prefix station_id): active recent check-ins, newest first.
+CREATE INDEX station_checkins_station ON station_checkins (station_id, deleted_at, created_at);
 -- Daily cap, per-station cooldown, and "As minhas avaliações".
 CREATE INDEX station_checkins_user ON station_checkins (user_id, created_at);
+-- 6-hour cron purge of soft-deleted check-ins.
+CREATE INDEX station_checkins_deleted ON station_checkins (created_at) WHERE deleted_at IS NOT NULL;

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import worker from '../src/index.ts';
-import { FACETS_KEY, FINGERPRINT_SQL, FORCED_HOUR, MANUAL_CHANGED_SQL, SITES_CRON, SITES_KEY, buildSites, refreshSites, type Site } from '../src/sites.ts';
+import { FACETS_KEY, FINGERPRINT_SQL, FORCED_HOUR, MANUAL_CHANGED_SQL, SITES_CRON, SITES_KEY, buildSites, readHomeStats, refreshSites, type Site } from '../src/sites.ts';
 import { photosExportPrefix, sitemapPrefix } from '../src/exports.ts';
 import { LOCATION_ID } from '../src/locations.ts';
 import { STATION_ID } from '../src/types.ts';
@@ -66,6 +66,7 @@ test('one site per location and per station in none; construction included and m
   const { body } = await buildSites({ DB: world() } as never, NOW);
   assert.deepEqual(JSON.parse(body), {
     generatedAt: '2000-01-02T03:04:05.000Z',
+    photos: 0,
     sites: [
       // An unnamed location takes the first name of its stations.
       ['EDP-PRT-00001', 41.12346, -8.61235, 1, 0, 'Porto'],
@@ -381,11 +382,11 @@ test('the file a request builds on first deploy carries its fingerprint', async 
 test('the check searches an index for every part, it never scans a table', () => {
   const plan = world().sql.prepare(`EXPLAIN QUERY PLAN ${FINGERPRINT_SQL}`).all() as { detail: string }[];
   const reads = plan.map((p) => p.detail).filter((d) => /^(SCAN|SEARCH) /.test(d) && d !== 'SCAN CONSTANT ROW');
-  assert.equal(reads.length, 7, reads.join('\n'));
+  assert.equal(reads.length, 8, reads.join('\n'));
   assert.ok(reads.every((d) => d.startsWith('SEARCH ')), reads.join('\n'));
   assert.ok(reads.some((d) => d.includes('selections_published')), reads.join('\n'));
-  // Three markers in import_state: the feed, its applied run and the manual changes.
-  assert.equal(reads.filter((d) => d.includes('import_state')).length, 3, reads.join('\n'));
+  // Four markers in import_state: feed, applied run, manual changes and published_photos.
+  assert.equal(reads.filter((d) => d.includes('import_state')).length, 4, reads.join('\n'));
 });
 
 test('wrangler.json has both crons, and the key can never be a photo link', () => {
@@ -393,4 +394,21 @@ test('wrangler.json has both crons, and the key can never be a photo link', () =
   assert.deepEqual(config.triggers.crons, ['0 */6 * * *', SITES_CRON]);
   assert.ok(SITES_KEY.includes('/'));
   assert.equal(STATION_ID.test(SITES_KEY.split('.')[0]), false);
+});
+
+test('readHomeStats reads photo and site coverage from R2 customMetadata via HEAD without GET or D1', async () => {
+  const db = world();
+  main(db, 'EDP-PRT-00001', 'EDP-PRT-00001');
+  main(db, 'HUB-w100', 'EDP-LSB-00001');
+  const r2 = bucket();
+  await get({ DB: db, PICTURES: r2 });
+  // Ensure readHomeStats only uses head(), never get().
+  const headOnly = { head: (k: string) => r2.head(k), get: () => { throw new Error('unexpected R2 get'); } };
+  const stats = await readHomeStats({ PICTURES: headOnly } as never);
+  assert.deepEqual(stats, { photos: 2, sitesWithPhoto: 2, totalSites: 7 });
+  // Pre-rollout object without stats metadata returns null cleanly.
+  r2.objects.get(SITES_KEY)!.customMetadata = { fingerprint: 'old' };
+  assert.equal(await readHomeStats({ PICTURES: headOnly } as never), null);
+  assert.equal(await readHomeStats({ PICTURES: bucket() } as never), null);
+  assert.equal(await readHomeStats({} as never), null);
 });

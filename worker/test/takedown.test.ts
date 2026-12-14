@@ -389,6 +389,43 @@ test('keep: reports closed first, picture public, photo published, empty links r
   assert.equal(status(w), 'published');
 });
 
+test('keep: a failed republish after a half-failed hide leaves no public files under a lost row', async () => {
+  const w = await world();
+  const pictures = w.env.PICTURES as unknown as { delete(keys: string[]): Promise<void> };
+  const realDelete = pictures.delete.bind(pictures);
+  // The hide cannot delete the public files: the rows stay live, to clear.
+  pictures.delete = async () => { throw new Error('R2 down'); };
+  await submitTakedown(ask('EZC-AMD-00051'), w.env, w.fetcher);
+  assert.equal(status(w), 'hidden');
+  assert.equal(w.r2.size, 6);
+  assert.deepEqual(selections(w), ['EZC-AMD-00051', 'PTEZCEAMD000511']);
+  // R2 is back; the republish fails (its staged copy is gone).
+  pictures.delete = realDelete;
+  w.staging.delete(`${PHOTO}/main.jpg`);
+  await viewerReport(w, 'copyright');
+  const [id] = w.reports.keys();
+  const res = await decide(w, id, 'keep');
+  assert.equal(res.headers.get('location'), '/admin/remocoes?ok=keep&erro=publish');
+  assert.equal(status(w), 'published');
+  // Lost rows are skipped by later hides and reconcile: none may keep files.
+  assert.deepEqual(lost(w), ['EZC-AMD-00051', 'PTEZCEAMD000511']);
+  assert.equal(w.r2.size, 0);
+});
+
+test('keep: when the stale files cannot be deleted, the rows stay to clear', async () => {
+  const w = await world();
+  const pictures = w.env.PICTURES as unknown as { delete(keys: string[]): Promise<void> };
+  pictures.delete = async () => { throw new Error('R2 down'); };
+  await submitTakedown(ask('EZC-AMD-00051'), w.env, w.fetcher);
+  await viewerReport(w, 'copyright');
+  const [id] = w.reports.keys();
+  const res = await decide(w, id, 'keep');
+  assert.equal(res.headers.get('location'), '/admin/remocoes?ok=keep&erro=publish');
+  // Not marked lost: a later hide or reconcile still finds and clears them.
+  assert.deepEqual(selections(w), ['EZC-AMD-00051', 'PTEZCEAMD000511']);
+  assert.deepEqual(lost(w), []);
+});
+
 test('the admin panel is for moderators only', async () => {
   const w = await world();
   w.db.sql.exec(`UPDATE users SET role = 'trusted'`);

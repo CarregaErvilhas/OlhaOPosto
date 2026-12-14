@@ -128,6 +128,11 @@ interface Claim {
   } | null;
 }
 
+// The commit of a main photo's copies holds only while its photo is still
+// published: a hide (src/takedown.ts) that ran before the claim existed
+// cleared nothing of ours, and the copies just written must not stay public.
+const PUBLISHED_SQL = `EXISTS (SELECT 1 FROM photos ph WHERE ph.id = selections.photo_id AND ph.status = 'published')`;
+
 // A claim never published after this long was abandoned: the Worker stopped
 // between the claim and the copies (a waitUntil cut short). Copies take
 // seconds, so a live publish never gets this old.
@@ -356,15 +361,28 @@ async function publishMainNow(
         keys.push(key);
         written.push(key);
       }
+      // Only while the photo is still published (PUBLISHED_SQL): a hide that
+      // ran entirely between the read above and the claim found no row of
+      // ours to clear, so this commit is the last place to notice it.
       const committed = await db(env).prepare(
         `UPDATE selections SET published_at = ?
-          WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL AND published_at IS NULL`,
+          WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL AND published_at IS NULL
+            AND ${PUBLISHED_SQL}`,
       ).bind(nowIso, c.target, p.id, c.chosenAt).run();
-      if (committed.meta.changes === 1) {
+      if (committed.meta.changes > 0) {
         done.push(c.target);
       } else if (await ownsGeneration(env, c.target, p.id, c.chosenAt)) {
-        // A takedown marked it lost after our writes: take the objects out.
-        await pictures.delete(keys).catch(() => {});
+        // A takedown marked it lost after our writes, or hid the photo before
+        // our claim existed: take the objects out either way.
+        await pictures.delete(keys).catch(warn(`publish: delete written copies of ${p.id}`));
+        if (await ownsClaim(env, c, p.id)) {
+          // Hidden before the claim: no takedown will clear this row. It may
+          // have reached the edge already; then the claim goes back.
+          const urls = pictureUrls(c.target);
+          const cacheError = await purge(env, urls, fetcher).catch((err) => String(err));
+          if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
+          await releaseClaim(env, c, p.id, { publishedIntact: false });
+        }
       } else {
         // A successor, or a newer generation of this photo, owns the row.
         const owner = await ownerOf(env, c.target).catch(() => null);
@@ -490,11 +508,13 @@ export async function chooseMain(
     const nowIso = now.toISOString();
     const committed = await db(env).prepare(
       `UPDATE selections SET published_at = ?, credit_pending = 0
-        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL AND published_at IS NULL`,
+        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL AND published_at IS NULL
+          AND ${PUBLISHED_SQL}`,
     ).bind(nowIso, target, photoId, reserved.chosenAt).run();
-    if (committed.meta.changes !== 1) {
-      // Lost the row to a takedown or a successor: drop our copies only while
-      // it still holds our generation; otherwise they may be theirs.
+    if (!(committed.meta.changes > 0)) {
+      // Lost the row to a takedown or a successor, or the photo was hidden
+      // before the claim (PUBLISHED_SQL): drop our copies only while the row
+      // still holds our generation; otherwise they may be theirs.
       if (await ownsGeneration(env, target, photoId, reserved.chosenAt)) {
         await pictures.delete(written).catch(() => {});
       }

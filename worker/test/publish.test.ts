@@ -278,6 +278,30 @@ test('publishMain: removing the incoming photo under the claim keeps the prior m
   assert.equal(row?.credit_pending, 0);
 });
 
+test('publishMain: a photo hidden before the claim gets no public copies', async () => {
+  const w = realWorld({
+    // A hide that ran after publishMain read the photo but before it claimed
+    // the station: it found no selection to clear. Same state at the commit.
+    onHd: () => { w.env.DB.prepare(`UPDATE photos SET status = 'hidden' WHERE id = 'p-station'`).bind().run(); },
+  });
+  assert.deepEqual(await publishMain(w.env, 'p-station', 'mod', w.fetcher, NOW), []);
+  assert.equal([...w.pictures.keys()].filter((k) => k.startsWith('EZC-AMD-00051')).length, 0);
+  // The claim goes: no row says the hidden photo is (about to be) main.
+  assert.equal(w.main('EZC-AMD-00051'), undefined);
+  assert.ok(w.calls.some((c) => c.url.includes('/purge_cache') && c.body?.includes('EZC-AMD-00051.jpg')));
+});
+
+test('chooseMain: a photo hidden before the claim gets no public copies', async () => {
+  const w = realWorld({
+    onHd: () => { w.env.DB.prepare(`UPDATE photos SET status = 'hidden' WHERE id = 'p-station'`).bind().run(); },
+  });
+  const r = await chooseMain(w.env, 'EZC-AMD-00051', 'p-station', 'mod', w.fetcher, NOW, { reserve: true });
+  assert.equal(r.stale, true);
+  assert.deepEqual(r.targets, []);
+  assert.equal(w.pictures.size, 0);
+  assert.equal(w.main('EZC-AMD-00051'), undefined);
+});
+
 test('a claim in flight is not written over by another publisher', async () => {
   const w = realWorld();
   // An approval took the station main and is still copying.

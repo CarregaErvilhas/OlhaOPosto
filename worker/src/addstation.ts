@@ -1,18 +1,19 @@
 // Adding a station by hand (Docs/arquitetura.md, *Postos adicionados
 // manualmente*): someone searched for the station they photographed, did not
 // find it (not in the NAP, not in OSM), and places it on the map with a name
-// and, if they have one, a reference. The row is source 'manual', status
-// 'active' (public: photos can be sent to it right away) and waits in
+// and, if they have one, a reference.
+//
+// A manual station is never created without a photo: this form only validates
+// the details and sends the person to the upload page with a draft station.
+// The row (MAN-XXXXXXXXXX, source 'manual', status 'active') is only written
+// to D1 when the first photo is actually submitted (src/photos.ts); if they
+// leave without sending a photo, nothing is saved. Once created, it waits in
 // src/manualqueue.ts until a moderator keeps it, rejects it or merges it into
 // the NAP/OSM station that shows up.
-//
-// The id is ours (MAN-XXXXXXXXXX): the static links and the photos point at it
-// until a merge gives it an alias.
 import { currentUser, loginEnabled, page, sameOrigin, type AuthEnv, type SessionUser } from './auth.ts';
 import { BRAND, esc, layout, uploadPath, type Lang } from './pages.ts';
 import { normalizeName } from './types.ts';
 import { allowed, clientIp, type RateEnv } from './ratelimit.ts';
-import { MANUAL_CHANGED_SQL } from './sites.ts';
 
 export const ADD_STATION_PATH = { pt: '/postos/adicionar', en: '/en/stations/add' } as const;
 // One POST for both languages; the form says which page to go back to.
@@ -21,17 +22,73 @@ export const addStationPath = (lang: Lang, q?: string) => ADD_STATION_PATH[lang]
 
 // The country with its islands, as the home map draws it (public/mapsites.js,
 // LIMITS): a pin outside it is a mistake, not a station.
-const LIMITS = { minLat: 28, maxLat: 44.5, minLon: -34, maxLon: -3.5 };
+export const MANUAL_LIMITS = { minLat: 28, maxLat: 44.5, minLon: -34, maxLon: -3.5 } as const;
 // A person adds a few stations at most; a script makes more.
 export const DAILY_MANUAL_LIMIT = 10;
 export const MAX_STATION_NAME = 120;
 export const MAX_STATION_REF = 120;
 
+export interface ManualStationInput {
+  name: string;
+  ref: string | null;
+  lat: number;
+  lon: number;
+}
+
+export function inPortugal(lat: number, lon: number): boolean {
+  return lat >= MANUAL_LIMITS.minLat && lat <= MANUAL_LIMITS.maxLat
+    && lon >= MANUAL_LIMITS.minLon && lon <= MANUAL_LIMITS.maxLon;
+}
+
+export function validateManualStation(raw: {
+  name?: unknown;
+  ref?: unknown;
+  lat?: unknown;
+  lon?: unknown;
+}): ManualStationInput | 'name' | 'long' | 'coords' | 'outside' {
+  const name = typeof raw.name === 'string' ? normalizeName(raw.name) : '';
+  const ref = typeof raw.ref === 'string' ? normalizeName(raw.ref) : '';
+  if (name.length > MAX_STATION_NAME || ref.length > MAX_STATION_REF) return 'long';
+  if (!name) return 'name';
+  const lat = typeof raw.lat === 'number'
+    ? raw.lat
+    : typeof raw.lat === 'string' && raw.lat.trim() !== '' ? Number(raw.lat.trim()) : NaN;
+  const lon = typeof raw.lon === 'number'
+    ? raw.lon
+    : typeof raw.lon === 'string' && raw.lon.trim() !== '' ? Number(raw.lon.trim()) : NaN;
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return 'coords';
+  if (!inPortugal(lat, lon)) return 'outside';
+  return { name, ref: ref || null, lat, lon };
+}
+
+export function uploadNewStationPath(lang: Lang, s: ManualStationInput): string {
+  const q = new URLSearchParams({ novo: '1', nome: s.name, lat: String(s.lat), lon: String(s.lon) });
+  if (s.ref) q.set('ref', s.ref);
+  return `${uploadPath(lang)}?${q}`;
+}
+
+export function editNewStationPath(lang: Lang, s: ManualStationInput): string {
+  const q = new URLSearchParams({ nome: s.name, lat: String(s.lat), lon: String(s.lon) });
+  if (s.ref) q.set('ref', s.ref);
+  return `${ADD_STATION_PATH[lang]}?${q}`;
+}
+
+export function presetNewStation(params: URLSearchParams): ManualStationInput | null {
+  if (params.get('novo') !== '1') return null;
+  const v = validateManualStation({
+    name: params.get('nome') ?? '',
+    ref: params.get('ref') ?? '',
+    lat: params.get('lat') ?? '',
+    lon: params.get('lon') ?? '',
+  });
+  return typeof v === 'string' ? null : v;
+}
+
 const T = {
   pt: {
     title: 'Adicionar posto',
     desc: `Adicionar ao ${BRAND} um posto que não está no NAP nem no OpenStreetMap.`,
-    intro: 'Procura a morada para centrar o mapa e coloca o pino no posto. Depois podes enviar-lhe fotos como a qualquer outro. Um moderador revê os postos adicionados assim.',
+    intro: 'Procura a morada para centrar o mapa e coloca o pino no posto. No passo seguinte envias a foto do posto — sem foto, o posto é descartado e não fica criado. Um moderador revê os postos adicionados assim.',
     login: 'Para adicionar um posto, inicia sessão com a tua conta OpenStreetMap.',
     loginButton: 'Iniciar sessão com o OpenStreetMap',
     loginOff: 'O início de sessão ainda não está disponível.',
@@ -47,7 +104,7 @@ const T = {
     mapNote: 'O mapa carrega os mosaicos do OpenStreetMap, que recebe o teu endereço IP, como qualquer site que os mostre.',
     pinHint: 'Toca no mapa (ou arrasta o pino) para marcar o posto.',
     pinCenter: 'Pôr pino no centro do mapa',
-    submit: 'Adicionar posto',
+    submit: 'Continuar para enviar foto',
     cancel: 'Cancelar',
     back: 'Voltar ao envio',
     errors: {
@@ -77,7 +134,7 @@ const T = {
   en: {
     title: 'Add a station',
     desc: `Add to ${BRAND} a station that is not in the NAP or OpenStreetMap.`,
-    intro: 'Search an address to centre the map and put the pin on the station. You can then send it photos like to any other. A moderator reviews stations added this way.',
+    intro: 'Search an address to centre the map and put the pin on the station. Next you send a photo of the station — without a photo, the station is discarded and not created. A moderator reviews stations added this way.',
     login: 'To add a station, sign in with your OpenStreetMap account.',
     loginButton: 'Sign in with OpenStreetMap',
     loginOff: 'Signing in is not available yet.',
@@ -93,7 +150,7 @@ const T = {
     mapNote: 'The map loads its tiles from OpenStreetMap, which receives your IP address, like any site that shows them.',
     pinHint: 'Tap the map (or drag the pin) to mark the station.',
     pinCenter: 'Put pin at map centre',
-    submit: 'Add station',
+    submit: 'Continue to upload photo',
     cancel: 'Cancel',
     back: 'Back to upload',
     errors: {
@@ -227,8 +284,10 @@ export function manualStationId(random = crypto.randomUUID()): string {
   return `MAN-${random.replace(/-/g, '').slice(0, 10).toUpperCase()}`;
 }
 
-// POST /postos/adicionar: create the station and send the person to the
-// upload page with it already chosen.
+// POST /postos/adicionar: validate the station details and send the person to
+// the upload page with a draft station. Nothing is written to D1 here: the
+// station is only created atomically when the first photo is submitted
+// (src/photos.ts), so abandoning the upload leaves no photoless station behind.
 export async function addStationAction(
   request: Request, env: AuthEnv & RateEnv, now = new Date(),
 ): Promise<Response> {
@@ -266,40 +325,14 @@ export async function addStationAction(
   if (!(await allowed(env.UPLOAD_LIMIT, user.id)) || (ip && !(await allowed(env.UPLOAD_LIMIT, `ip:${ip}`)))) {
     return failWith('rate');
   }
-  if (name.length > MAX_STATION_NAME || ref.length > MAX_STATION_REF) return failWith('long');
-  if (!name) return failWith('name');
-  if (!hasCoords) return failWith('coords');
-  if (lat < LIMITS.minLat || lat > LIMITS.maxLat || lon < LIMITS.minLon || lon > LIMITS.maxLon) {
-    return failWith('outside');
-  }
+  const valid = validateManualStation({ name, ref, lat: rawLat, lon: rawLon });
+  if (typeof valid === 'string') return failWith(valid);
   const dayStart = `${now.toISOString().slice(0, 10)}T00:00:00.000Z`;
-  const at = now.toISOString();
-  // The id is random; a clash (or a rerun) is retried, never overwritten.
-  for (let tries = 0; tries < 3; tries++) {
-    const id = manualStationId();
-    let added: number;
-    try {
-      // The daily cap is checked in the same statement that inserts: two
-      // requests at nine stations cannot both get in. The map's marker goes in
-      // the same transaction (src/sites.ts), guarded by changes() = 1.
-      const [r] = await env.DB.batch([
-        env.DB.prepare(
-          `INSERT INTO stations (id, name, lat, lon, source, status, codes, added_by, added_at, updated_at)
-           SELECT ?1, ?2, ?3, ?4, 'manual', 'active', ?5, ?6, ?7, ?7
-            WHERE (SELECT COUNT(*) FROM stations WHERE source = 'manual' AND added_by = ?6 AND added_at >= ?8) < ?9`,
-        ).bind(id, name, lat, lon, ref || null, user.id, at, dayStart, DAILY_MANUAL_LIMIT),
-        env.DB.prepare(MANUAL_CHANGED_SQL),
-      ]) as { meta?: { changes?: number } }[];
-      added = r?.meta?.changes ?? 0;
-    } catch (err) {
-      if (!/UNIQUE constraint failed: stations\.id/.test(String(err))) {
-        console.error('add station failed:', err);
-        return failWith('failed');
-      }
-      continue;
-    }
-    if (added === 0) return failWith('limit');
-    return redirect(`${uploadPath(lang)}?posto=${encodeURIComponent(id)}`);
-  }
-  return failWith('failed');
+  // Fail fast if the daily cap is already full (re-enforced atomically when
+  // the photo is actually submitted in src/photos.ts).
+  const count = await env.DB.prepare(
+    `SELECT COUNT(*) AS n FROM stations WHERE source = 'manual' AND added_by = ? AND added_at >= ? AND status NOT IN ('uploading', 'failed')`,
+  ).bind(user.id, dayStart).first<{ n: number }>();
+  if ((count?.n ?? 0) >= DAILY_MANUAL_LIMIT) return failWith('limit');
+  return redirect(uploadNewStationPath(lang, valid));
 }

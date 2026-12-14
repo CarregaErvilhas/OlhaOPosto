@@ -6,6 +6,7 @@ import { BRAND, CONNECTORS, accountPath, esc, helpPath, layout, privacyPath, ter
 import { uploadsPath } from './uploads.ts';
 import { CATEGORY, MOVABLE, PARTS, PART_HINT, PART_NAME, categoryIcon } from './categories.ts';
 import { LOCATION_ID } from './locations.ts';
+import { MAX_STATION_NAME, MAX_STATION_REF, editNewStationPath, type ManualStationInput } from './addstation.ts';
 
 // The URL the photos will get, for the "Link:" line.
 const PICTURES_HOST = 'pictures.ocarroeletrico.com';
@@ -43,6 +44,24 @@ const T = {
     searchHint: 'Código do posto, localidade, morada ou operador.',
     searchButton: 'Procurar',
     addMissing: 'Não encontra o posto? Adicionar posto em falta',
+    newStationBanner: 'Novo posto por criar:',
+    newStationBannerHint: 'Só é criado quando enviares a foto. Se saíres sem enviar, o posto é descartado.',
+    newStationEdit: 'Editar dados',
+    newStationDiscard: 'Descartar',
+    nsTitle: 'Novo posto em falta',
+    nsIntro: 'O posto só é criado quando enviares a foto. Se cancelares ou saíres sem enviar, é descartado.',
+    nsNameLabel: 'Nome do posto',
+    nsNameHint: 'O nome pelo qual o conheces: o do carregador, do local ou da rua.',
+    nsRefLabel: 'Referência (opcional)',
+    nsRefHint: 'Um código MOBI.E, o código do carregador, o nome do operador ou outra referência.',
+    nsPlaceLabel: 'Centrar o mapa numa morada',
+    nsPlaceButton: 'Procurar',
+    nsNearMe: 'Ir para a minha localização',
+    nsMapLabel: 'Mapa para marcar o novo posto. Toca no lugar do posto para pôr o pino.',
+    nsPinHint: 'Toca no mapa (ou arrasta o pino) para marcar o posto.',
+    nsPinCenter: 'Pôr pino no centro do mapa',
+    nsUse: 'Usar este posto',
+    nsCancel: 'Cancelar',
     nearMe: 'Usar a minha localização',
     nearMeNote: 'Pede o GPS ao browser, arredonda a cerca de 100 m e lista os postos num raio de 500 m, sem abrir o mapa.',
     mapOpen: 'Escolher no mapa',
@@ -140,6 +159,17 @@ const T = {
       building: 'Em construção, segundo o OpenStreetMap',
       osmOnly: 'Ao serviço segundo o OpenStreetMap, fora do NAP',
       manual: 'Adicionado manualmente',
+      newStationIntro: 'Novo posto (só é criado quando enviares a foto; se saíres sem enviar, é descartado):',
+      newStationBadge: 'Novo posto · criado ao enviar a foto',
+      newStationNoLink: 'Ainda sem link: o posto é criado ao enviar a foto e fica à espera de revisão.',
+      nsNeedName: 'Escreve o nome do posto.',
+      nsTooLong: 'O nome ou a referência é demasiado longo.',
+      nsNoCoords: 'Marca o posto no mapa antes de continuar.',
+      nsOutside: 'Esse ponto fica fora do mapa de Portugal.',
+      nsPinAt: 'Pino em',
+      nsPlaceCentred: 'Mapa centrado. Toca no sítio do posto para pôr o pino.',
+      nsNotFound: 'Não encontrei esse local. Tenta uma morada mais simples.',
+      nsPlaceFailed: 'A pesquisa de moradas não respondeu. Podes pôr o pino no mapa à mão.',
       socket: 'Tomada {n}',
       chooseTarget: 'Escolhe o que mostra a foto: o posto, uma tomada ou a chapa.',
       chooseSocket: 'Escolhe a tomada da foto.',
@@ -178,6 +208,9 @@ const T = {
         too_fast: 'Estás a enviar muito depressa. Espera um minuto e volta a enviar.',
         duplicate: 'Esta foto já foi enviada.',
         bad_target: 'O posto ou a tomada já não está disponível. Escolhe outro.',
+        bad_station: 'Os dados do novo posto não são válidos. Revê o nome e o pino no mapa.',
+        station_outside: 'O pino do novo posto fica fora do mapa de Portugal.',
+        station_daily_limit: 'Já adicionaste postos demais hoje. Tenta outra vez amanhã.',
         upload_failed: 'Não foi possível guardar a foto. Tenta outra vez daqui a pouco.',
         unavailable: 'O serviço não consegue guardar fotos neste momento. Nada foi enviado; tenta outra vez mais tarde.',
         other: 'A foto não passou na verificação do servidor. Volta a escolhê-la.',
@@ -216,6 +249,24 @@ const T = {
     searchHint: 'Station code, town, address or operator.',
     searchButton: 'Search',
     addMissing: 'Station not listed? Add a missing station',
+    newStationBanner: 'New station draft:',
+    newStationBannerHint: 'Only created when you send the photo. If you leave without sending, the station is discarded.',
+    newStationEdit: 'Edit details',
+    newStationDiscard: 'Discard',
+    nsTitle: 'New missing station',
+    nsIntro: 'The station is only created when you send the photo. If you cancel or leave without sending, it is discarded.',
+    nsNameLabel: 'Station name',
+    nsNameHint: 'The name you know it by: the charger, the place or the street.',
+    nsRefLabel: 'Reference (optional)',
+    nsRefHint: 'A MOBI.E code, the charger code, the operator name or another reference.',
+    nsPlaceLabel: 'Centre the map on an address',
+    nsPlaceButton: 'Search',
+    nsNearMe: 'Go to my location',
+    nsMapLabel: 'Map to mark the new station. Tap the station’s spot to put the pin.',
+    nsPinHint: 'Tap the map (or drag the pin) to mark the station.',
+    nsPinCenter: 'Put pin at map centre',
+    nsUse: 'Use this station',
+    nsCancel: 'Cancel',
     nearMe: 'Use my location',
     nearMeNote: 'Asks the browser for your GPS, rounds it to about 100 m and lists stations within 500 m, without opening the map.',
     mapOpen: 'Choose on the map',
@@ -312,6 +363,17 @@ const T = {
       building: 'Under construction, according to OpenStreetMap',
       osmOnly: 'In service according to OpenStreetMap, not in the NAP',
       manual: 'Added manually',
+      newStationIntro: 'New station (only created when you send the photo; if you leave without sending, it is discarded):',
+      newStationBadge: 'New station · created on photo upload',
+      newStationNoLink: 'No link yet: the station is created when you send the photo and waits for review.',
+      nsNeedName: 'Write the station’s name.',
+      nsTooLong: 'The name or the reference is too long.',
+      nsNoCoords: 'Mark the station on the map before continuing.',
+      nsOutside: 'That point is outside the map of Portugal.',
+      nsPinAt: 'Pin at',
+      nsPlaceCentred: 'Map centred. Tap the station’s spot to put the pin.',
+      nsNotFound: 'I could not find that place. Try a simpler address.',
+      nsPlaceFailed: 'The address search did not answer. You can put the pin on the map by hand.',
       socket: 'Socket {n}',
       chooseTarget: 'Choose what the photo shows: the station, a socket or the rating plate.',
       chooseSocket: 'Choose the socket in the photo.',
@@ -350,6 +412,9 @@ const T = {
         too_fast: 'You are sending too fast. Wait a minute and send again.',
         duplicate: 'This photo has already been sent.',
         bad_target: 'That station or socket is no longer available. Choose another.',
+        bad_station: 'The new station’s details are not valid. Check the name and the pin on the map.',
+        station_outside: 'The new station’s pin is outside the map of Portugal.',
+        station_daily_limit: 'You have added too many stations today. Try again tomorrow.',
         upload_failed: 'Couldn’t store the photo. Try again in a little while.',
         unavailable: 'The service can’t store photos right now. Nothing was sent; try again later.',
         other: 'The photo did not pass the server’s checks. Choose it again.',
@@ -371,6 +436,9 @@ export interface UploadView {
   socket?: string | null;
   // ?local=<HUB-…|EST-…>: the location the photo is of (a location page).
   location?: string | null;
+  // ?novo=1&nome=…&lat=…&lon=…[&ref=…]: a draft manual station from /postos/adicionar.
+  // Never written to D1 until a photo is actually submitted.
+  newStation?: ManualStationInput | null;
 }
 
 // A station id or alias as the links carry it: NAP site ids (EZC-AMD-00051),
@@ -415,14 +483,23 @@ function categoryCards(lang: Lang): string {
 
 // `here`: this page with its link's target, where «Send another photo» goes
 // until a send sets the target of the photo sent (public/upload.js).
-function form(lang: Lang, here: string, sending: boolean, sitekey?: string, station?: string | null, socket?: string | null, location?: string | null): string {
+function form(
+  lang: Lang, here: string, sending: boolean, sitekey?: string,
+  station?: string | null, socket?: string | null, location?: string | null, newStation?: ManualStationInput | null,
+): string {
   const t = T[lang];
   const effects = Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].effect[lang]]));
+  const nsEditHref = newStation ? editNewStationPath(lang, newStation) : (lang === 'pt' ? '/postos/adicionar' : '/en/stations/add');
   return `${sending ? `<p class="hint">${t.moderated}</p>` : `<p class="notice">${t.building}</p>`}
 <noscript><p class="notice">${t.noScript}</p></noscript>
-<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, effects, connectors: CONNECTORS[lang], stepStation: t.stepStation, stationsLegend: t.stationsLegend, ...t.js })}</script>
+<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, newStation: newStation ?? null, effects, connectors: CONNECTORS[lang], stepStation: t.stepStation, stationsLegend: t.stationsLegend, ...t.js })}</script>
 <div id="upload-failed" class="notice" role="alert" hidden><p>${t.loadFailed}</p><p><a class="button" href="${esc(here)}">${t.retry}</a></p></div>
 <script src="/upload-guard.js" async></script>
+<div id="new-station-banner" class="notice" role="status"${newStation ? '' : ' hidden'}>
+  <p><strong>${t.newStationBanner}</strong> <span id="new-station-banner-name">${esc(newStation?.name ?? '')}</span></p>
+  <p class="hint">${t.newStationBannerHint}</p>
+  <p class="zone-tools"><a id="new-station-edit" class="button secondary" href="${esc(nsEditHref)}">${t.newStationEdit}</a> <a id="new-station-discard" class="button secondary" href="${uploadPath(lang)}">${t.newStationDiscard}</a></p>
+</div>
 <form id="upload" class="upload" hidden>
 <section class="card" aria-labelledby="h-photo">
   <h2 id="h-photo">${t.stepPhoto}</h2>
@@ -484,7 +561,38 @@ function form(lang: Lang, here: string, sending: boolean, sitekey?: string, stat
     </div>
     <p id="station-q-hint" class="hint">${t.searchHint}</p>
   </div>
-  <p id="station-add" class="hint" hidden><a id="station-add-link" href="${lang === 'pt' ? '/postos/adicionar' : '/en/stations/add'}" data-base="${lang === 'pt' ? '/postos/adicionar' : '/en/stations/add'}" target="_blank" rel="noopener">${t.addMissing}</a></p>
+  <p id="station-add" class="hint" hidden><a id="station-add-link" href="${lang === 'pt' ? '/postos/adicionar' : '/en/stations/add'}" data-base="${lang === 'pt' ? '/postos/adicionar' : '/en/stations/add'}">${t.addMissing}</a></p>
+  <div id="new-station-panel" class="add-station-form" hidden>
+    <fieldset id="new-station-fields" disabled>
+      <legend>${t.nsTitle}</legend>
+      <p class="hint">${t.nsIntro}</p>
+      <div class="field">
+        <label for="ns-name">${t.nsNameLabel}</label>
+        <input id="ns-name" maxlength="${MAX_STATION_NAME}" autocomplete="off" aria-describedby="ns-name-hint">
+        <p id="ns-name-hint" class="hint">${t.nsNameHint}</p>
+      </div>
+      <div class="field">
+        <label for="ns-ref">${t.nsRefLabel}</label>
+        <input id="ns-ref" maxlength="${MAX_STATION_REF}" autocomplete="off" aria-describedby="ns-ref-hint">
+        <p id="ns-ref-hint" class="hint">${t.nsRefHint}</p>
+      </div>
+      <div class="place-search">
+        <label for="ns-place-q">${t.nsPlaceLabel}</label>
+        <div class="search-row">
+          <input id="ns-place-q" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
+          <button type="button" id="ns-place-go" class="button">${t.nsPlaceButton}</button>
+        </div>
+        <p class="zone-tools"><button type="button" id="ns-near" class="button secondary" hidden>${t.nsNearMe}</button></p>
+      </div>
+      <p class="hint">${t.mapNote}</p>
+      <div id="ns-map" class="map" role="region" aria-label="${esc(t.nsMapLabel)}"></div>
+      <p class="zone-tools"><button type="button" id="ns-pin-center" class="button secondary" hidden>${t.nsPinCenter}</button></p>
+      <p class="hint">${t.nsPinHint}</p>
+      <p id="ns-pin-at" class="hint" aria-live="polite"></p>
+      <p id="ns-status" class="status" role="status"></p>
+      <p class="zone-tools"><button type="button" id="ns-use" class="button">${t.nsUse}</button> <button type="button" id="ns-cancel" class="button secondary">${t.nsCancel}</button></p>
+    </fieldset>
+  </div>
   <div class="station-map">
     <button type="button" id="map-open" class="button secondary">${t.mapOpen}</button>
     <p class="hint">${t.mapNote}</p>
@@ -566,9 +674,17 @@ function form(lang: Lang, here: string, sending: boolean, sitekey?: string, stat
 export function uploadPage(lang: Lang, p: UploadView): string {
   const t = T[lang];
   const params = new URLSearchParams();
-  if (p.location) params.set('local', p.location);
-  if (p.station) params.set('posto', p.station);
-  if (p.socket) params.set('tomada', p.socket);
+  if (p.newStation) {
+    params.set('novo', '1');
+    params.set('nome', p.newStation.name);
+    if (p.newStation.ref) params.set('ref', p.newStation.ref);
+    params.set('lat', String(p.newStation.lat));
+    params.set('lon', String(p.newStation.lon));
+  } else {
+    if (p.location) params.set('local', p.location);
+    if (p.station) params.set('posto', p.station);
+    if (p.socket) params.set('tomada', p.socket);
+  }
   const q = params.size ? `?${params}` : '';
   const here = uploadPath(lang) + q;
   const parts: string[] = [`<h1>${t.title}</h1>`, `<p>${t.intro}</p>`, `<p class="hint">${t.needPhoto} <a href="${withoutPhotoPath(lang)}">${t.needPhotoLink}</a>.</p>`,
@@ -586,7 +702,7 @@ export function uploadPage(lang: Lang, p: UploadView): string {
     // The OSM name is the person's own text, in whatever language they chose.
     parts.push(
       `<p class="hint">${t.signedIn} <strong lang="">${esc(p.user.name)}</strong> · <a href="${accountPath(lang)}">${t.account}</a></p>`,
-      form(lang, here, Boolean(p.sending), p.sitekey, p.station, p.socket, p.location),
+      form(lang, here, Boolean(p.sending), p.sitekey, p.station, p.socket, p.location, p.newStation),
     );
     module = '/upload.js';
   }

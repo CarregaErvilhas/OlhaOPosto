@@ -23,6 +23,10 @@ import { stagedKeys } from './galleries.ts';
 import { isPart, type Part } from './categories.ts';
 import { LOCATION_ID } from './locations.ts';
 import { warn } from './tasks.ts';
+import {
+  DAILY_MANUAL_LIMIT, manualStationId, presetNewStation, validateManualStation, type ManualStationInput,
+} from './addstation.ts';
+import { MANUAL_CHANGED_SQL } from './sites.ts';
 
 // The slice of R2 used here, so the tests typecheck under Node.
 export interface Bucket {
@@ -94,10 +98,13 @@ export async function uploadHtml(lang: Lang, request: Request, env: PhotoEnv, he
   const user = enabled ? await currentUser(request, env).catch(() => null) : null;
   const sending = uploadsOpen(env);
   const params = new URL(request.url).searchParams;
-  const station = presetStation(params.get('posto'));
+  const newStation = presetNewStation(params);
+  const station = newStation ? null : presetStation(params.get('posto'));
   const socket = station ? presetSocket(params.get('tomada')) : null;
-  const location = presetLocation(params.get('local'));
-  return page(lang, uploadPage(lang, { user, enabled, sending, sitekey: sending ? env.TURNSTILE_SITEKEY : undefined, station, socket, location }), 200, headers);
+  const location = newStation ? null : presetLocation(params.get('local'));
+  return page(lang, uploadPage(lang, {
+    user, enabled, sending, sitekey: sending ? env.TURNSTILE_SITEKEY : undefined, station, socket, location, newStation,
+  }), 200, headers);
 }
 
 const reply = (status: number, body: Record<string, unknown>) =>
@@ -111,6 +118,9 @@ export type PhotoKind = 'photo' | 'plate';
 export interface PhotoMeta {
   station: string;
   target: string;
+  // Brand-new manual station created atomically with this photo: mutually
+  // exclusive with an existing `station`.
+  new_station?: ManualStationInput;
   // `plate`: a charger's rating plate, of the station in general (never a socket).
   kind: PhotoKind;
   // «Local» (src/categories.ts): the hub or station area the station is in,
@@ -141,25 +151,39 @@ export function parseMeta(raw: unknown, now = new Date()): PhotoMeta | string {
   }
   if (!m || typeof m !== 'object') return 'bad_meta';
   if (m.license !== true || m.no_people !== true) return 'consent_required';
-  if (typeof m.station !== 'string' || !STATION_ID.test(m.station)) return 'bad_target';
-  if (typeof m.target !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(m.target)) return 'bad_target';
   if (m.kind != null && m.kind !== 'photo' && m.kind !== 'plate') return 'bad_meta';
   const kind: PhotoKind = m.kind === 'plate' ? 'plate' : 'photo';
-  // A plate goes on the station: a station can have several chargers, and
-  // the NAP does not say which socket is on which.
-  if (kind === 'plate' && m.target !== m.station) return 'bad_target';
-  // A location photo: of the location as a whole, taken at one of its
-  // stations (the target is that station, never a socket or a plate).
+  let newStation: ManualStationInput | undefined;
+  let station = '';
+  let target = '';
   let location: string | null = null;
   let part: Part | null = null;
-  if (m.location != null) {
-    if (typeof m.location !== 'string' || !LOCATION_ID.test(m.location)) return 'bad_target';
-    if (kind !== 'photo' || m.target !== m.station) return 'bad_target';
-    if (!isPart(m.part)) return 'bad_meta';
-    location = m.location;
-    part = m.part;
-  } else if (m.part != null) {
-    return 'bad_meta';
+  if (m.new_station != null) {
+    if (m.station != null || m.target != null || m.location != null || m.part != null) return 'bad_target';
+    if (typeof m.new_station !== 'object' || Array.isArray(m.new_station)) return 'bad_station';
+    const raw = m.new_station as Record<string, unknown>;
+    const v = validateManualStation({ name: raw.name, ref: raw.ref ?? '', lat: raw.lat, lon: raw.lon });
+    if (typeof v === 'string') return v === 'outside' ? 'station_outside' : 'bad_station';
+    newStation = v;
+  } else {
+    if (typeof m.station !== 'string' || !STATION_ID.test(m.station)) return 'bad_target';
+    if (typeof m.target !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(m.target)) return 'bad_target';
+    station = m.station;
+    target = m.target;
+    // A plate goes on the station: a station can have several chargers, and
+    // the NAP does not say which socket is on which.
+    if (kind === 'plate' && target !== station) return 'bad_target';
+    // A location photo: of the location as a whole, taken at one of its
+    // stations (the target is that station, never a socket or a plate).
+    if (m.location != null) {
+      if (typeof m.location !== 'string' || !LOCATION_ID.test(m.location)) return 'bad_target';
+      if (kind !== 'photo' || target !== station) return 'bad_target';
+      if (!isPart(m.part)) return 'bad_meta';
+      location = m.location;
+      part = m.part;
+    } else if (m.part != null) {
+      return 'bad_meta';
+    }
   }
   let taken: string | null = null;
   if (m.taken_at != null) {
@@ -173,7 +197,9 @@ export function parseMeta(raw: unknown, now = new Date()): PhotoMeta | string {
   const lon = num(m.exif_lon);
   if ((m.exif_lat != null || m.exif_lon != null) && (lat === null || lon === null)) return 'bad_meta';
   if (lat !== null && lon !== null && (Math.abs(lat) > 90 || Math.abs(lon) > 180)) return 'bad_meta';
-  return { station: m.station, target: m.target, kind, location, part, taken_at: taken, exif_lat: lat, exif_lon: lon };
+  const out: PhotoMeta = { station, target, kind, location, part, taken_at: taken, exif_lat: lat, exif_lon: lon };
+  if (newStation) out.new_station = newStation;
+  return out;
 }
 
 // One size: a clean JPEG whose longest side fits.
@@ -303,7 +329,9 @@ export async function submitPhoto(
     return reply(400, { error: 'bad_photo' });
   }
 
-  const target = await findTarget(env, meta);
+  const target: StationTarget | null = meta.new_station
+    ? { lat: meta.new_station.lat, lon: meta.new_station.lon, status: 'active', source: 'manual', reviewed_at: null, evse_id: null }
+    : await findTarget(env, meta);
   if (!target) return reply(400, { error: 'bad_target' });
   // The same file sent twice (a double tap, a retried request). Panoramax
   // would refuse it on approval anyway; this says so now.
@@ -325,7 +353,7 @@ export async function submitPhoto(
   const distance = meta.exif_lat !== null && meta.exif_lon !== null
     ? Math.round(distanceM(meta.exif_lat, meta.exif_lon, target.lat, target.lon))
     : null;
-  const evse = meta.target === meta.station ? null : meta.target;
+  const evse = meta.new_station || meta.target === meta.station ? null : meta.target;
   // Moderators and admins publish directly: in the queue they would approve
   // their own photo anyway, and phones often strip the GPS on sharing. Trusted
   // accounts publish directly when the station is active and the photo was
@@ -341,22 +369,58 @@ export async function submitPhoto(
   // The first write. When D1 refuses it (the daily write limit of the Free
   // plan, an outage) nothing exists yet in staging or Panoramax: say so with
   // its own code instead of a bare 500, so the sender knows to retry later.
-  try {
-    // The station was read above, but a merge or a rejection may have committed
-    // since: the row is only written while it is still public, in the same
-    // statement. Otherwise the photo would hang off a merged or rejected id.
-    const ins = await env.DB.prepare(
-      `INSERT INTO photos (id, station_id, evse_compact, kind, location_id, part, uploader_id, taken_at, exif_lat, exif_lon, distance_m,
-         credit, status, created_at, full_sha256)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?
-        WHERE EXISTS (SELECT 1 FROM stations WHERE id = ? AND status IN ${PUBLIC_SQL})`,
-    ).bind(id, meta.station, evse, meta.kind, meta.location, meta.part, user.id, meta.taken_at, meta.exif_lat, meta.exif_lon,
-      distance, user.name, createdAt, sha, meta.station).run() as { meta?: { changes?: number } };
-    if ((ins.meta?.changes ?? 0) !== 1) return reply(400, { error: 'bad_target' });
-  } catch (err) {
-    // The same file got in a moment ago (photos_full_sha256 is unique).
-    if (/UNIQUE constraint failed: photos\.full_sha256/.test(String(err))) return reply(409, { error: 'duplicate' });
-    return reply(503, { error: 'unavailable' });
+  let createdStationId: string | null = null;
+  if (meta.new_station) {
+    // Create the manual station as 'uploading' alongside the photo row in one
+    // transaction: invisible everywhere until the R2 upload finishes and the
+    // finalization batch flips both to 'active' / 'pending' together.
+    const ns = meta.new_station;
+    for (let tries = 0; tries < 3; tries++) {
+      const sid = manualStationId();
+      try {
+        const [stIns, phIns] = await env.DB.batch([
+          env.DB.prepare(
+            `INSERT INTO stations (id, name, lat, lon, source, status, codes, added_by, added_at, updated_at)
+             SELECT ?1, ?2, ?3, ?4, 'manual', 'uploading', ?5, ?6, ?7, ?7
+              WHERE (SELECT COUNT(*) FROM stations WHERE source = 'manual' AND added_by = ?6 AND added_at >= ?8 AND status NOT IN ('uploading', 'failed')) < ?9`,
+          ).bind(sid, ns.name, ns.lat, ns.lon, ns.ref, user.id, createdAt, dayStart, DAILY_MANUAL_LIMIT),
+          env.DB.prepare(
+            `INSERT INTO photos (id, station_id, evse_compact, kind, location_id, part, uploader_id, taken_at, exif_lat, exif_lon, distance_m,
+               credit, status, created_at, full_sha256)
+             SELECT ?, ?, NULL, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?
+              WHERE EXISTS (SELECT 1 FROM stations WHERE id = ? AND status = 'uploading')`,
+          ).bind(id, sid, meta.kind, user.id, meta.taken_at, meta.exif_lat, meta.exif_lon,
+            distance, user.name, createdAt, sha, sid),
+        ]) as { meta?: { changes?: number } }[];
+        if ((stIns?.meta?.changes ?? 0) === 0) return reply(429, { error: 'station_daily_limit' });
+        if ((phIns?.meta?.changes ?? 0) !== 1) return reply(503, { error: 'unavailable' });
+        createdStationId = sid;
+        break;
+      } catch (err) {
+        if (/UNIQUE constraint failed: stations\.id/.test(String(err))) continue;
+        if (/UNIQUE constraint failed: photos\.full_sha256/.test(String(err))) return reply(409, { error: 'duplicate' });
+        return reply(503, { error: 'unavailable' });
+      }
+    }
+    if (!createdStationId) return reply(503, { error: 'unavailable' });
+  } else {
+    try {
+      // The station was read above, but a merge or a rejection may have committed
+      // since: the row is only written while it is still public, in the same
+      // statement. Otherwise the photo would hang off a merged or rejected id.
+      const ins = await env.DB.prepare(
+        `INSERT INTO photos (id, station_id, evse_compact, kind, location_id, part, uploader_id, taken_at, exif_lat, exif_lon, distance_m,
+           credit, status, created_at, full_sha256)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?
+          WHERE EXISTS (SELECT 1 FROM stations WHERE id = ? AND status IN ${PUBLIC_SQL})`,
+      ).bind(id, meta.station, evse, meta.kind, meta.location, meta.part, user.id, meta.taken_at, meta.exif_lat, meta.exif_lon,
+        distance, user.name, createdAt, sha, meta.station).run() as { meta?: { changes?: number } };
+      if ((ins.meta?.changes ?? 0) !== 1) return reply(400, { error: 'bad_target' });
+    } catch (err) {
+      // The same file got in a moment ago (photos_full_sha256 is unique).
+      if (/UNIQUE constraint failed: photos\.full_sha256/.test(String(err))) return reply(409, { error: 'duplicate' });
+      return reply(503, { error: 'unavailable' });
+    }
   }
 
   const staged = stagedKeys(id);
@@ -367,27 +431,38 @@ export async function submitPhoto(
     await env.STAGING!.put(staged[0], files.main, jpeg);
     await env.STAGING!.put(staged[1], files.thumb, jpeg);
     await env.STAGING!.put(staged[2], files.full, jpeg);
-    // One transaction: the guarded finalization and the licence acceptance.
-    // The station may have been merged (the row moved to the new one) or
-    // rejected while the files were written. Its current station decides, and
-    // in the same statement: a merge still completes, a rejection does not.
-    const out = await env.DB.batch([
-      env.DB.prepare(
-        `UPDATE photos SET status = 'pending'
-          WHERE id = ? AND status = 'uploading'
-            AND EXISTS (SELECT 1 FROM stations s WHERE s.id = photos.station_id AND s.status IN ${PUBLIC_SQL})`,
-      ).bind(id),
-      env.DB.prepare('UPDATE users SET license_accepted_at = COALESCE(license_accepted_at, ?) WHERE id = ?')
-        .bind(createdAt, user.id),
-    ]) as { meta?: { changes?: number } }[];
-    finalized = out[0];
+    // One transaction: activate a brand-new manual station (and bump the map
+    // marker) together with the guarded photo finalization and licence
+    // acceptance. For an existing station, it may have been merged or rejected
+    // while the files were written; its current status decides in the same
+    // statement.
+    const pendingStmt = env.DB.prepare(
+      `UPDATE photos SET status = 'pending'
+        WHERE id = ? AND status = 'uploading'
+          AND EXISTS (SELECT 1 FROM stations s WHERE s.id = photos.station_id AND s.status IN ${PUBLIC_SQL})`,
+    ).bind(id);
+    const licenseStmt = env.DB.prepare(
+      'UPDATE users SET license_accepted_at = COALESCE(license_accepted_at, ?) WHERE id = ?',
+    ).bind(createdAt, user.id);
+    if (createdStationId) {
+      const out = await env.DB.batch([
+        env.DB.prepare(`UPDATE stations SET status = 'active' WHERE id = ? AND status = 'uploading'`).bind(createdStationId),
+        env.DB.prepare(MANUAL_CHANGED_SQL),
+        pendingStmt,
+        licenseStmt,
+      ]) as { meta?: { changes?: number } }[];
+      finalized = out[2];
+    } else {
+      const out = await env.DB.batch([pendingStmt, licenseStmt]) as { meta?: { changes?: number } }[];
+      finalized = out[0];
+    }
   } catch {
-    // Leave nothing behind but the failed row.
-    ctx.waitUntil(cleanUp(env, staged, id));
+    // Leave nothing behind but the failed row(s).
+    ctx.waitUntil(cleanUp(env, staged, id, createdStationId));
     return reply(502, { error: 'upload_failed' });
   }
   if ((finalized.meta?.changes ?? 0) !== 1) {
-    ctx.waitUntil(cleanUp(env, staged, id));
+    ctx.waitUntil(cleanUp(env, staged, id, createdStationId));
     return reply(400, { error: 'bad_target' });
   }
   // Published at once: approved as a moderator would, by the sender
@@ -402,7 +477,9 @@ export async function submitPhoto(
       // A D1 refusal halfway (ApprovalError): still pending.
     }
   }
-  return reply(201, { id, status: published ? 'published' : 'pending' });
+  const bodyOut: Record<string, unknown> = { id, status: published ? 'published' : 'pending' };
+  if (createdStationId) bodyOut.station = createdStationId;
+  return reply(201, bodyOut);
 }
 
 const sha256 = async (bytes: Uint8Array) =>
@@ -452,16 +529,22 @@ export async function sweepStaging(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = 
   // Past the window, the cursor no longer matters: start at the window.
   const [fromAt, fromId] = saved && saved[0] > after ? [saved[0], saved[1] ?? ''] : [after, '\uffff'];
   const { results } = await d.prepare(
-    `SELECT id, created_at FROM photos WHERE status IN ('uploading', 'failed') AND created_at >= ?1 AND created_at < ?2
+    `SELECT id, station_id, created_at FROM photos WHERE status IN ('uploading', 'failed') AND created_at >= ?1 AND created_at < ?2
         AND (created_at > ?1 OR id > ?3)
       ORDER BY created_at, id LIMIT ?4`,
-  ).bind(fromAt, before, fromId, SWEEP_BATCH).all<{ id: string; created_at: string }>();
+  ).bind(fromAt, before, fromId, SWEEP_BATCH).all<{ id: string; station_id: string; created_at: string }>();
   if (!results.length) return swept;
   const ids = results.map((r) => r.id);
+  const stationIds = [...new Set(results.map((r) => r.station_id))];
   await env.STAGING.delete(ids.flatMap(stagedKeys));
   await d.prepare(
     `UPDATE photos SET status = 'failed' WHERE status = 'uploading' AND id IN (${ids.map(() => '?').join(', ')})`,
   ).bind(...ids).run();
+  if (stationIds.length) {
+    await d.prepare(
+      `UPDATE stations SET status = 'failed' WHERE status = 'uploading' AND id IN (${stationIds.map(() => '?').join(', ')})`,
+    ).bind(...stationIds).run();
+  }
   const last = results[results.length - 1];
   await d.prepare(
     `INSERT INTO import_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
@@ -469,7 +552,11 @@ export async function sweepStaging(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = 
   return swept + ids.length;
 }
 
-async function cleanUp(env: PhotoEnv, staged: string[], id: string) {
+async function cleanUp(env: PhotoEnv, staged: string[], id: string, stationId: string | null = null) {
   await env.STAGING!.delete(staged).catch(warn(`upload: delete staged ${id}`));
   await env.DB.prepare(`UPDATE photos SET status = 'failed' WHERE id = ?`).bind(id).run().catch(warn(`upload: mark ${id} failed`));
+  if (stationId) {
+    await env.DB.prepare(`UPDATE stations SET status = 'failed' WHERE id = ? AND status = 'uploading'`).bind(stationId).run()
+      .catch(warn(`upload: mark station ${stationId} failed`));
+  }
 }

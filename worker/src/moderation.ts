@@ -875,7 +875,14 @@ export async function approvePhoto(
   if (res.meta.changes !== 1) {
     const row = await db(env).prepare('SELECT panoramax_id FROM photos WHERE id = ?').bind(id)
       .first<{ panoramax_id: string | null }>().catch(() => null);
-    if (row?.panoramax_id !== sent.picture_id) await takeOut();
+    if (row?.panoramax_id !== sent.picture_id) {
+      const gone = await takeOut();
+      // Another approval may have published this same picture between the
+      // read and the delete: restore it under that row, as in the catch path.
+      if (gone && (await status()) === 'published') {
+        await putBack(env, fetcher, photo, sent.picture_id, now);
+      }
+    }
     return 'stale';
   }
   // A picture found in the gallery may be one a failed approval of this same

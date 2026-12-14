@@ -107,6 +107,48 @@ export function openApiSpec() {
           },
         },
       },
+      '/stations/{id}/feedback': {
+        get: {
+          tags: ['Stations'],
+          operationId: 'getStationFeedback',
+          summary: 'Community ratings and recent session reports for a station',
+          description: 'Aggregate 1-5 star rating, rolling 90-day charging outcome ratio (`ok` vs `issue`), top reported issue tags, and per-socket breakdown. Ratings and reports are submitted on the station page (`url`) with an OpenStreetMap account, not through the API.',
+          parameters: [
+            idParam('id', 'Station id, e.g. `EZC-AMD-00051`.', 'EZC-AMD-00051'),
+          ],
+          responses: {
+            200: json({
+              type: 'object',
+              properties: {
+                station: str,
+                url: { type: 'string', description: 'The ratings and reports section on the station page.' },
+                window_days: { type: 'integer', description: 'Rolling window in days for check-ins and issue tags (90).' },
+                truncated: { type: 'boolean', description: 'True when more than 200 check-ins exist in the window and the summary reflects the latest 200.' },
+                stars: { type: 'object', properties: { average: nullable(num), count: { type: 'integer' } } },
+                checkins: { type: 'object', properties: { ok: { type: 'integer' }, issue: { type: 'integer' }, total: { type: 'integer' } } },
+                top_tags: {
+                  type: 'array',
+                  items: { type: 'object', properties: { tag: str, group: str, count: { type: 'integer' }, last_seen: str } },
+                },
+                sockets: {
+                  type: 'object',
+                  additionalProperties: {
+                    type: 'object',
+                    properties: {
+                      ok: { type: 'integer' },
+                      issue: { type: 'integer' },
+                      recent_issues_30d: { type: 'integer' },
+                      top_tags: { type: 'array', items: str },
+                    },
+                  },
+                },
+              },
+            }, 'Aggregate feedback.'),
+            301: { description: 'The station was renamed: follow `Location`.' },
+            404: err('`not_found`.'),
+          },
+        },
+      },
       '/locations/{id}': {
         get: {
           tags: ['Stations'],

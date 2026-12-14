@@ -44,6 +44,10 @@ import {
   COMMENT_DECIDE, COMMENT_DELETE, COMMENT_REPORT, COMMENT_SUBMIT, STATION_COMMENTS, cachedStationComments, commentsAdminHtml, commentsBody, commentsSection,
   decideComment, deleteComment, myCommentsHtml, purgeDeleted, reportComment, submitComment,
 } from './comments.ts';
+import {
+  FEEDBACK_DELETE, FEEDBACK_SUBMIT, cachedStationFeedback, deleteFeedback, feedbackBody, feedbackChip, feedbackSection,
+  myFeedbackHtml, purgeDeletedCheckins, socketIssueBadge, submitFeedback,
+} from './feedback.ts';
 import { FLAG_CLOSE, FLAG_SUBMIT, closeFlag, flagHtml, submitFlag } from './flags.ts';
 import { PLACE_MAIN_ACTION, PLACE_MOVE_ACTION, movePlacePhotos, placePhotosHtml, promotePlaceMain } from './placephotos.ts';
 import { REDRAWN_ACTION, confirmRedrawn, getLocationAlias } from './locationaliases.ts';
@@ -217,6 +221,19 @@ async function commentsJson(env: Env, id: string, url: URL): Promise<Response> {
   return json(await commentsBody(url.origin, env, id, url.searchParams.get('limit')), 200, 'public, max-age=300');
 }
 
+// GET /api/v1/stations/{id}/feedback: ratings and recent check-ins (src/feedback.ts),
+// for the postos site and other apps. Reuses the station memo for alias and
+// visibility checks so repeat hits and postos detail opens cost zero extra D1 reads.
+async function feedbackJson(env: Env, id: string, url: URL): Promise<Response> {
+  const got = await cachedStation(env, id, url.origin);
+  if ('alias' in got && got.alias) {
+    return new Response(null, { status: 301, headers: { location: `/api/v1/stations/${encodeURIComponent(got.alias)}/feedback`, 'cache-control': 'no-store', 'access-control-allow-origin': '*' } });
+  }
+  const found = 'found' in got ? got.found : null;
+  if (!found || !isPublic(found.station)) return notFound();
+  return json(await feedbackBody(url.origin, env, id), 200, PAGE_CACHE);
+}
+
 // GET /api/v1/locations/{id}, kept like a station (src/placecache.ts).
 async function locationJson(env: Env, id: string, url: URL): Promise<Response> {
   const got = await cachedLocation(env, id, url.origin);
@@ -364,11 +381,27 @@ function stationHtml(lang: Lang) {
       ...HTML_HEADERS,
       'content-security-policy': found.own.length || Object.values(found.mains).some((m) => m.panoramax_id) ? csp.replace("img-src 'self'", `img-src 'self' ${PANORAMAX_IMAGES}`) : csp,
     };
-    // Comments only on NAP stations (src/comments.ts): one under construction merges away.
-    const comments = found.station.source === 'nap'
-      ? commentsSection(lang, id, await cachedStationComments(origin, env, id, STATION_COMMENTS), url?.searchParams.get('comentario') ?? null)
-      : '';
-    return new Response(stationPage(lang, found.station, found.points, found.mains, found.own, comments), {
+    // Comments and feedback only on NAP stations: ones under construction merge away.
+    let comments = '';
+    let feedback: { section: string; chip?: string; sockets?: Record<string, string> } | undefined;
+    if (found.station.source === 'nap') {
+      const [commentData, fbSummary] = await Promise.all([
+        cachedStationComments(origin, env, id, STATION_COMMENTS),
+        cachedStationFeedback(origin, env, id),
+      ]);
+      comments = commentsSection(lang, id, commentData, url?.searchParams.get('comentario') ?? null);
+      const sockets: Record<string, string> = {};
+      for (const [pid, sock] of Object.entries(fbSummary.sockets)) {
+        const badge = socketIssueBadge(lang, sock);
+        if (badge) sockets[pid] = badge;
+      }
+      feedback = {
+        section: feedbackSection(lang, id, found.points, fbSummary, url?.searchParams.get('avaliacao') ?? null),
+        chip: feedbackChip(lang, fbSummary),
+        sockets,
+      };
+    }
+    return new Response(stationPage(lang, found.station, found.points, found.mains, found.own, comments, feedback), {
       status: 200,
       headers: {
         ...headers,
@@ -526,6 +559,7 @@ async function searchHtml(lang: Lang, env: Env, url: URL): Promise<Response> {
 type Handler = (env: Env, value: string, url: URL) => Promise<Response>;
 const ROUTES: [RegExp, Handler, () => Response][] = [
   [/^\/api\/v1\/stations\/([^/]+)\/comments$/, commentsJson, notFound],
+  [/^\/api\/v1\/stations\/([^/]+)\/feedback$/, feedbackJson, notFound],
   [/^\/api\/v1\/stations\/([^/]+)$/, stationJson, notFound],
   [/^\/api\/v1\/locations\/([^/]+)$/, locationJson, notFound],
   [/^\/locais\/([^/]+)$/, locationHtml('pt'), () => pageNotFound('pt', locationMessages('pt').noLocation('?'))],
@@ -638,6 +672,8 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (request.method === 'POST' && pathname === COMMENT_REPORT) return reportComment(request, env);
     if (request.method === 'POST' && pathname === COMMENT_DELETE) return deleteComment(request, env);
     if (request.method === 'POST' && pathname === COMMENT_DECIDE) return decideComment(request, env);
+    if (request.method === 'POST' && pathname === FEEDBACK_SUBMIT) return submitFeedback(request, env);
+    if (request.method === 'POST' && pathname === FEEDBACK_DELETE) return deleteFeedback(request, env);
     if (request.method === 'POST' && pathname === FLAG_SUBMIT) return submitFlag(request, env);
     if (request.method === 'POST' && pathname === FLAG_CLOSE) return closeFlag(request, env);
     if (request.method === 'POST' && pathname === PLACE_MOVE_ACTION) return movePlacePhotos(request, env);
@@ -722,6 +758,8 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (pathname === ALERTS_JSON) return alertsJson(request, env);
     if (pathname === '/conta/comentarios') return myCommentsHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/account/comments') return myCommentsHtml('en', request, env, HTML_HEADERS);
+    if (pathname === '/conta/avaliacoes') return myFeedbackHtml('pt', request, env, HTML_HEADERS);
+    if (pathname === '/en/account/feedback') return myFeedbackHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/admin/comentarios') return commentsAdminHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/comments') return commentsAdminHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/conta/envios') return uploadsHtml('pt', request, env, HTML_HEADERS);
@@ -813,6 +851,7 @@ export default {
       ['syncMoveTags', () => syncMoveTags(env, fetch)],
       ['drainPurgeQueue', () => drainPurgeQueue(env, fetch)],
       ['purgeDeleted', () => purgeDeleted(env)],
+      ['purgeDeletedCheckins', () => purgeDeletedCheckins(env)],
       ['sweepStaging', () => sweepStaging(env as unknown as PhotoEnv)],
       ['purgeOAuth', async () => { if (env.OAUTH_KV) await (await oauth()).purgeOAuth(env); }],
     ]));

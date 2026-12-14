@@ -967,28 +967,33 @@ export async function rejectPhoto(
     await restore();
     return 'panoramax';
   }
-  const res = await db(env).prepare(
+  const removeStmt = db(env).prepare(
     `UPDATE photos SET status = 'removed', approved_by = ?, approved_at = ?, refused_by = ?, refusal_reason = ?, refusal_note = ?
       WHERE id = ? AND status = 'pending'`,
-  ).bind(moderatorId, now.toISOString(), moderatorId, reason, note, id).run();
-  if (res.meta.changes !== 1) {
+  ).bind(moderatorId, now.toISOString(), moderatorId, reason, note, id);
+  // Record the staging cleanup obligation in the same D1 transaction as the
+  // removal, so an interrupted request or R2 outage still leaves a marker for
+  // the 6-hour sweepStaging cron to pick up.
+  const [res] = await db(env).batch(env.STAGING ? [
+    removeStmt,
+    db(env).prepare(
+      `INSERT OR IGNORE INTO import_state (key, value) SELECT ?, ? WHERE changes() = 1`,
+    ).bind(STAGING_STALE_PREFIX + id, now.toISOString()),
+  ] : [removeStmt]);
+  if ((res?.meta?.changes ?? 0) !== 1) {
     await restore();
     return 'stale';
   }
   if (env.STAGING) {
-    // The row is already removed: try deleting its private staging copies now
-    // (one retry), and if both fail record the id in import_state so the
-    // 6-hour sweepStaging cron retries after R2 recovers.
     const keys = stagedKeys(id);
     const deleted = await staging(env).delete(keys).then(() => true, () =>
       staging(env).delete(keys).then(() => true, (err) => {
         warn(`moderation: delete staged ${id}`)(err);
         return false;
       }));
-    if (!deleted) {
-      await db(env).prepare(
-        `INSERT OR IGNORE INTO import_state (key, value) VALUES (?, ?)`,
-      ).bind(STAGING_STALE_PREFIX + id, now.toISOString()).run().catch(warn(`moderation: queue staged cleanup ${id}`));
+    if (deleted) {
+      await db(env).prepare(`DELETE FROM import_state WHERE key = ?`)
+        .bind(STAGING_STALE_PREFIX + id).run().catch(warn(`moderation: clear staged cleanup ${id}`));
     }
   }
   return true;

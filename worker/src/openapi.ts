@@ -335,7 +335,7 @@ export function openApiSpec() {
         Operator: { type: 'object', properties: { id: nstr, name: nstr } },
         SearchRow: {
           type: 'object',
-          properties: { id: str, name: nstr, operator: ref('Operator'), address: nstr, municipality: nstr, region: nstr, lat: num, lon: num, status: { enum: ['active', 'missing_from_nap', 'missing_from_osm'] }, lifecycle: { enum: ['construction', 'operating'], description: 'Only on stations from OSM that the NAP does not publish: `construction` (being built, they do not charge) or `operating` (in service according to OSM; no price or live status).' }, inServiceOnOsm: { const: true, description: 'Only on NAP stations missing from the NAP that OSM still maps as in service.' }, distance_m: { type: 'integer', description: 'Only in a place search.' } },
+          properties: { id: str, name: nstr, operator: ref('Operator'), address: nstr, municipality: nstr, region: nstr, lat: num, lon: num, status: { enum: ['active', 'missing_from_nap', 'missing_from_osm'] }, lifecycle: { enum: ['construction', 'operating'], description: 'Only on stations from OSM that the NAP does not publish: `construction` (being built, they do not charge) or `operating` (in service according to OSM; no price or live status).' }, inServiceOnOsm: { const: true, description: 'Only on NAP stations missing from the NAP that OSM still maps as in service.' }, manual: { enum: ['pending', 'reviewed'], description: 'Only on stations added manually (`MAN-…`): `pending` while waiting for a moderator (no static link yet), or `reviewed` once kept.' }, distance_m: { type: 'integer', description: 'Only in a place search.' } },
         },
         SearchResponse: {
           type: 'object',
@@ -402,6 +402,8 @@ export function openApiSpec() {
             lifecycle: { enum: ['construction', 'operating'], description: 'Only on stations from OpenStreetMap that the NAP does not publish (id OSM-w… or OSM-n…): `construction`, being built, they do not charge; `operating`, in service according to OSM, with no price or live status. Neither has sockets or a static link; they merge into their NAP station if it shows up, and the old id answers 301.' },
             access: { enum: ['yes', 'customers'], description: 'Only with lifecycle `operating`: `customers` is for the customers of the place (a hotel, a shop).' },
             inServiceOnOsm: { const: true, description: 'Only on NAP stations missing from the NAP that OSM still maps as in service.' },
+            manual: { enum: ['pending', 'reviewed'], description: 'Only on stations added manually (`MAN-…`): `pending` while waiting for a moderator (no static link yet), or `reviewed` once kept.' },
+            reference: { type: 'string', description: 'Only on manually added stations when the contributor wrote a reference (a MOBI.E code, charger code, operator name, etc.).' },
             codes: { type: 'array', items: str, description: 'Stations from OSM only: the MOBI.E codes in the OSM tags (on one in service, the code the NAP no longer publishes).' },
             photos: { type: 'array', description: 'The other published photos, the ones that are not a main photo (for a station under construction, all of them). No static link: the thumbnail is on Panoramax, the page is the photo\'s credit page.', items: { type: 'object', properties: { id: str, kind: { enum: ['photo', 'plate'] }, category: { enum: ['posto', 'tomada', 'chapa'] }, socket: nstr, credit: nstr, license: str, attribution: str, page: str, thumb: str } } },
           },

@@ -64,7 +64,19 @@ SELECT (SELECT value FROM import_state WHERE key = 'generated_at') AS feed,
        (SELECT MAX(published_at) FROM selections WHERE published_at IS NOT NULL) AS published,
        (SELECT MAX(lost_at) FROM selections WHERE lost_at IS NOT NULL) AS lost,
        (SELECT COUNT(*) FROM photos WHERE status = 'hidden') AS hidden,
+       -- A manual station added or rejected (src/addstation.ts,
+       -- src/manualqueue.ts): its map point appears or goes. A counter, not
+       -- updated_at: that is the request's start time, and a delayed request
+       -- could commit below an already-built one and stay unseen.
+       (SELECT value FROM import_state WHERE key = 'manual_changed') AS manual,
        COALESCE(CAST((SELECT value FROM import_state WHERE key = 'published_photos') AS INTEGER), 0) AS photos`;
+
+// Written in the same transaction right after a manual station insert/reject,
+// so the hourly cron always notices it. Guarded by changes() = 1 so a no-op
+// (rate limit or stale reject) does not force a full-table map rebuild.
+export const MANUAL_CHANGED_SQL =
+  `INSERT INTO import_state (key, value) SELECT 'manual_changed', '1' WHERE changes() = 1
+     ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
 // Bumped when the query or site format changes so the next hourly cron
 // rebuilds the R2 file without waiting for FORCED_HOUR.
 const SITES_VERSION = 3;

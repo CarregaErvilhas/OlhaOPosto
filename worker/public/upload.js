@@ -55,6 +55,8 @@ function init(form, M) {
   const stationList = $('station-list');
   const searchInput = $('station-q');
   const searchButton = $('station-search');
+  const addStationBox = $('station-add');
+  const addStationLink = $('station-add-link');
   const targetsBox = $('targets');
   const targetList = $('target-list');
   const targetNote = $('target-note');
@@ -496,6 +498,8 @@ function init(form, M) {
     for (const s of sections) s.hidden = true;
     stationsBox.hidden = true;
     stationList.replaceChildren();
+    addStationBox.hidden = true;
+    addStationLink.href = addStationLink.dataset.base;
     targetsBox.hidden = true;
     targetList.replaceChildren();
     targetSummary.hidden = true;
@@ -617,10 +621,10 @@ function init(form, M) {
   async function search() {
     const q = searchInput.value.trim();
     if (q.length < 2) return say(stationIntro, M.tooShort);
-    await listStations(`/api/v1/stations?q=${encodeURIComponent(q)}&limit=10`, '', M.noResults);
+    await listStations(`/api/v1/stations?q=${encodeURIComponent(q)}&limit=10`, '', M.noResults, false, q);
   }
 
-  async function listStations(path, intro, empty, one = false) {
+  async function listStations(path, intro, empty, one = false, searchQuery = '') {
     const mine = ++lookup;
     say(stationIntro, M.searching);
     let body;
@@ -633,6 +637,14 @@ function init(form, M) {
     // A newer lookup took over: nothing left to do here. Truthy, so callers
     // start no fallback of their own.
     if (mine !== lookup) return 'superseded';
+    // A list of results, filled or empty: the way to add the missing station.
+    // Not for a station opened from a link. Reset href when not a text search.
+    if (!one) {
+      addStationLink.href = searchQuery
+        ? `${addStationLink.dataset.base}?nome=${encodeURIComponent(searchQuery)}`
+        : addStationLink.dataset.base;
+      addStationBox.hidden = false;
+    }
     const found = one ? (body?.id ? [body] : []) : (body?.results ?? []);
     if (one && found.length === 0) return false;
     const rows = found.map((s) => ({
@@ -640,8 +652,8 @@ function init(form, M) {
       // From the exact GPS, which stays on the device.
       d: meta?.lat != null ? distance(meta.lat, meta.lon, s.lat, s.lon) : null,
     }));
-    // NAP stations first, then the ones only OSM has (in service, then under construction).
-    const late = (s) => ({ operating: 1, construction: 2 })[s.lifecycle] ?? 0;
+    // NAP stations first, then OSM in service, then manual, then OSM under construction.
+    const late = (s) => ({ operating: 1, construction: 3 })[s.lifecycle] ?? (s.manual ? 2 : 0);
     if (rows.every((s) => s.d !== null)) rows.sort((a, b) => late(a) - late(b) || a.d - b.d);
     else rows.sort((a, b) => late(a) - late(b));
     if (rows.length === 0) {
@@ -654,6 +666,7 @@ function init(form, M) {
       el('span', { className: 'meta', lang: 'pt-PT' }, [s.name, s.municipality].filter(Boolean).join(' · ')),
       ...(s.lifecycle === 'construction' ? [el('span', { className: 'meta' }, M.building)] : []),
       ...(s.lifecycle === 'operating' ? [el('span', { className: 'meta' }, M.osmOnly)] : []),
+      ...(s.manual ? [el('span', { className: 'meta' }, M.manual)] : []),
     ], s.d === null ? null : showDistance(s.d))));
     stationsBox.hidden = false;
     const first = stationList.querySelector('input');

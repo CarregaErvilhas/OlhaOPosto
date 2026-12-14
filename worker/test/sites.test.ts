@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import worker from '../src/index.ts';
-import { FACETS_KEY, FINGERPRINT_SQL, FORCED_HOUR, SITES_CRON, SITES_KEY, buildSites, readHomeStats, refreshSites, type Site } from '../src/sites.ts';
+import { FACETS_KEY, FINGERPRINT_SQL, FORCED_HOUR, MANUAL_CHANGED_SQL, SITES_CRON, SITES_KEY, buildSites, readHomeStats, refreshSites, type Site } from '../src/sites.ts';
 import { photosExportPrefix, sitemapPrefix } from '../src/exports.ts';
 import { LOCATION_ID } from '../src/locations.ts';
 import { STATION_ID } from '../src/types.ts';
@@ -340,6 +340,24 @@ test('a new feed and a hidden photo shown again build too', async () => {
   assert.equal(await refreshSites(env, quiet), true);
 });
 
+test('a manual station added or rejected builds the map file too', async () => {
+  const { db, env } = await builtWorld();
+  assert.equal(await refreshSites(env, quiet), false);
+  // What the add and reject actions write: the station and the marker, in one
+  // transaction. The marker is a counter, so a late commit still changes it.
+  db.sql.exec(`BEGIN;
+    INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at)
+      VALUES ('MAN-AAAAAAAAAA', 'Novo', 38.7, -9.1, 'manual', 'active', 'u-0', '2026-12-12T01:00:00Z', '2026-12-12T01:00:00Z');
+    ${MANUAL_CHANGED_SQL};
+    COMMIT;`);
+  assert.equal(await refreshSites(env, quiet), true);
+  db.sql.exec(`BEGIN;
+    UPDATE stations SET status = 'rejected', updated_at = '2026-12-11T00:00:00Z' WHERE id = 'MAN-AAAAAAAAAA';
+    ${MANUAL_CHANGED_SQL};
+    COMMIT;`);
+  assert.equal(await refreshSites(env, quiet), true);
+});
+
 test('the forced hour builds with nothing changed, and so does a file without a fingerprint or from an older version', async () => {
   const { r2, env } = await builtWorld();
   assert.equal(await refreshSites(env, hour(FORCED_HOUR)), true);
@@ -364,9 +382,11 @@ test('the file a request builds on first deploy carries its fingerprint', async 
 test('the check searches an index for every part, it never scans a table', () => {
   const plan = world().sql.prepare(`EXPLAIN QUERY PLAN ${FINGERPRINT_SQL}`).all() as { detail: string }[];
   const reads = plan.map((p) => p.detail).filter((d) => /^(SCAN|SEARCH) /.test(d) && d !== 'SCAN CONSTANT ROW');
-  assert.equal(reads.length, 7, reads.join('\n'));
+  assert.equal(reads.length, 8, reads.join('\n'));
   assert.ok(reads.every((d) => d.startsWith('SEARCH ')), reads.join('\n'));
   assert.ok(reads.some((d) => d.includes('selections_published')), reads.join('\n'));
+  // Four markers in import_state: feed, applied run, manual changes and published_photos.
+  assert.equal(reads.filter((d) => d.includes('import_state')).length, 4, reads.join('\n'));
 });
 
 test('wrangler.json has both crons, and the key can never be a photo link', () => {

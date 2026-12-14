@@ -195,6 +195,9 @@ interface StationTarget {
   lat: number;
   lon: number;
   status: string;
+  // A manual station still waiting for a moderator: no trusted auto-publish.
+  source: string;
+  reviewed_at: string | null;
   evse_id: string | null;
 }
 
@@ -202,10 +205,10 @@ interface StationTarget {
 async function findTarget(env: PhotoEnv, meta: PhotoMeta): Promise<StationTarget | null> {
   const db = env.DB;
   const row = await db.prepare(
-    `SELECT lat, lon, status, location_id, area_id FROM stations WHERE id = ? AND status IN ${PUBLIC_SQL}`,
-  ).bind(meta.station).first<{ lat: number; lon: number; status: string; location_id: string | null; area_id: string | null }>();
+    `SELECT lat, lon, status, source, reviewed_at, location_id, area_id FROM stations WHERE id = ? AND status IN ${PUBLIC_SQL}`,
+  ).bind(meta.station).first<{ lat: number; lon: number; status: string; source: string; reviewed_at: string | null; location_id: string | null; area_id: string | null }>();
   if (!row) return null;
-  const station = { lat: row.lat, lon: row.lon, status: row.status };
+  const station = { lat: row.lat, lon: row.lon, status: row.status, source: row.source, reviewed_at: row.reviewed_at };
   // A location photo: the station must be in that location (its hub, or its
   // station area).
   if (meta.location) return meta.location === row.location_id || meta.location === row.area_id ? { ...station, evse_id: null } : null;
@@ -328,20 +331,28 @@ export async function submitPhoto(
   // accounts publish directly when the station is active and the photo was
   // taken on site. Everything else goes to the moderation queue.
   const staff = user.role === 'moderator' || user.role === 'admin';
+  // A manual station still waiting for a moderator is never trusted-published:
+  // the station itself may not be real yet.
   const autoApprove = staff || (user.role === 'trusted'
     && target.status === 'active'
+    && !(target.source === 'manual' && target.reviewed_at === null)
     && distance !== null
     && distance <= FAR_M);
   // The first write. When D1 refuses it (the daily write limit of the Free
   // plan, an outage) nothing exists yet in staging or Panoramax: say so with
   // its own code instead of a bare 500, so the sender knows to retry later.
   try {
-    await env.DB.prepare(
+    // The station was read above, but a merge or a rejection may have committed
+    // since: the row is only written while it is still public, in the same
+    // statement. Otherwise the photo would hang off a merged or rejected id.
+    const ins = await env.DB.prepare(
       `INSERT INTO photos (id, station_id, evse_compact, kind, location_id, part, uploader_id, taken_at, exif_lat, exif_lon, distance_m,
          credit, status, created_at, full_sha256)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?)`,
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?
+        WHERE EXISTS (SELECT 1 FROM stations WHERE id = ? AND status IN ${PUBLIC_SQL})`,
     ).bind(id, meta.station, evse, meta.kind, meta.location, meta.part, user.id, meta.taken_at, meta.exif_lat, meta.exif_lon,
-      distance, user.name, createdAt, sha).run();
+      distance, user.name, createdAt, sha, meta.station).run() as { meta?: { changes?: number } };
+    if ((ins.meta?.changes ?? 0) !== 1) return reply(400, { error: 'bad_target' });
   } catch (err) {
     // The same file got in a moment ago (photos_full_sha256 is unique).
     if (/UNIQUE constraint failed: photos\.full_sha256/.test(String(err))) return reply(409, { error: 'duplicate' });
@@ -350,20 +361,34 @@ export async function submitPhoto(
 
   const staged = stagedKeys(id);
   let published = false;
+  let finalized: { meta?: { changes?: number } };
   try {
     const jpeg = { httpMetadata: { contentType: 'image/jpeg' } };
     await env.STAGING!.put(staged[0], files.main, jpeg);
     await env.STAGING!.put(staged[1], files.thumb, jpeg);
     await env.STAGING!.put(staged[2], files.full, jpeg);
-    await env.DB.batch([
-      env.DB.prepare(`UPDATE photos SET status = 'pending' WHERE id = ? AND status = 'uploading'`).bind(id),
+    // One transaction: the guarded finalization and the licence acceptance.
+    // The station may have been merged (the row moved to the new one) or
+    // rejected while the files were written. Its current station decides, and
+    // in the same statement: a merge still completes, a rejection does not.
+    const out = await env.DB.batch([
+      env.DB.prepare(
+        `UPDATE photos SET status = 'pending'
+          WHERE id = ? AND status = 'uploading'
+            AND EXISTS (SELECT 1 FROM stations s WHERE s.id = photos.station_id AND s.status IN ${PUBLIC_SQL})`,
+      ).bind(id),
       env.DB.prepare('UPDATE users SET license_accepted_at = COALESCE(license_accepted_at, ?) WHERE id = ?')
         .bind(createdAt, user.id),
-    ]);
+    ]) as { meta?: { changes?: number } }[];
+    finalized = out[0];
   } catch {
     // Leave nothing behind but the failed row.
     ctx.waitUntil(cleanUp(env, staged, id));
     return reply(502, { error: 'upload_failed' });
+  }
+  if ((finalized.meta?.changes ?? 0) !== 1) {
+    ctx.waitUntil(cleanUp(env, staged, id));
+    return reply(400, { error: 'bad_target' });
   }
   // Published at once: approved as a moderator would, by the sender
   // (src/moderation.ts), into the gallery of its station or location. When
@@ -396,12 +421,32 @@ const SWEEP_CURSOR = 'staging_swept';
 const SWEEP_AFTER_MS = 60 * 60_000;
 const SWEEP_WINDOW_MS = 3 * 24 * 60 * 60_000;
 
+// Durable cleanup backlog in import_state for rejected/removed photos whose
+// private STAGING copies could not be deleted during the request (e.g. R2 blip).
+export const STAGING_STALE_PREFIX = 'staging_stale:';
+const STAGING_STALE_END = 'staging_stale;';
+
 export async function sweepStaging(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = new Date()): Promise<number> {
   if (!env.STAGING) return 0;
   const before = new Date(now.getTime() - SWEEP_AFTER_MS).toISOString();
   const after = new Date(now.getTime() - SWEEP_WINDOW_MS).toISOString();
   const d = env.DB as unknown as { prepare(sql: string): { bind(...v: unknown[]): {
     all<T>(): Promise<{ results: T[] }>; first<T>(): Promise<T | null>; run(): Promise<unknown> } } };
+  let swept = 0;
+
+  // 1. Drain failed staging deletes from rejected photos (moderation.ts).
+  const { results: stale } = await d.prepare(
+    `SELECT key FROM import_state WHERE key >= ?1 AND key < ?2 ORDER BY key LIMIT ?3`,
+  ).bind(STAGING_STALE_PREFIX, STAGING_STALE_END, SWEEP_BATCH).all<{ key: string }>();
+  if (stale.length) {
+    const staleIds = stale.map((r) => r.key.slice(STAGING_STALE_PREFIX.length)).filter(Boolean);
+    if (staleIds.length) await env.STAGING.delete(staleIds.flatMap(stagedKeys));
+    const keys = stale.map((r) => r.key);
+    await d.prepare(`DELETE FROM import_state WHERE key IN (${keys.map(() => '?').join(', ')})`).bind(...keys).run();
+    swept += staleIds.length;
+  }
+
+  // 2. Sweep abandoned uploading/failed uploads past the grace window.
   const saved = (await d.prepare(`SELECT value FROM import_state WHERE key = ?`)
     .bind(SWEEP_CURSOR).first<{ value: string }>())?.value.split('|');
   // Past the window, the cursor no longer matters: start at the window.
@@ -411,7 +456,7 @@ export async function sweepStaging(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = 
         AND (created_at > ?1 OR id > ?3)
       ORDER BY created_at, id LIMIT ?4`,
   ).bind(fromAt, before, fromId, SWEEP_BATCH).all<{ id: string; created_at: string }>();
-  if (!results.length) return 0;
+  if (!results.length) return swept;
   const ids = results.map((r) => r.id);
   await env.STAGING.delete(ids.flatMap(stagedKeys));
   await d.prepare(
@@ -421,7 +466,7 @@ export async function sweepStaging(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = 
   await d.prepare(
     `INSERT INTO import_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
   ).bind(SWEEP_CURSOR, `${last.created_at}|${last.id}`).run();
-  return ids.length;
+  return swept + ids.length;
 }
 
 async function cleanUp(env: PhotoEnv, staged: string[], id: string) {

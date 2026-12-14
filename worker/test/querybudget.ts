@@ -23,6 +23,7 @@ const ALLOWED_PARTIAL_INDEXES = new Set([
   'selections_lost',
   'selections_unpublished',
   'stations_alert_candidates',
+  'stations_manual_pending',
   'users_osm_key_null',
   'purge_queue_queued',
 ]);

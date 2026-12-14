@@ -718,9 +718,18 @@ table.ranking .num { text-align: right; font-variant-numeric: tabular-nums; }
 .token-form fieldset { border: 0; padding: 0; margin: 8px 0; }
 .account-section > p { color: var(--text); font-size: 1rem; }
 
-/* Upload: map */
+/* Upload: map & add-station form */
 .station-map { margin: 16px 0 0; }
 .map { isolation: isolate; height: 320px; border-radius: 12px; border: 1px solid var(--line); margin: 8px 0; }
+.station-pin { background: none; border: 0; }
+.add-station-form { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
+.add-station-form .field label { display: block; font-weight: 600; margin-bottom: 6px; }
+.add-station-form .field input {
+  box-sizing: border-box; width: 100%; min-height: 48px; padding: 10px 14px; font: inherit; font-size: max(1rem, 1em);
+  color: var(--text); background: var(--surface); border: 1px solid var(--control); border-radius: 10px;
+}
+.add-station-form .field .hint { margin-top: 6px; }
+.add-station-form .place-search { margin-top: 4px; }
 /* The group (/grupo): each site's mascot beside a speech bubble, alternating sides,
    as on the other sites of the group. --c is that site's colour, only for the circle
    behind the mascot and the dot before its address: text keeps the page's colours. */

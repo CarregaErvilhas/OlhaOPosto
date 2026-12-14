@@ -54,6 +54,8 @@ import { STATION_ADMIN_ACTION, STATION_ADMIN_ROUTE, stationAdminAction, stationA
 import { TAKEDOWN_DECIDE, decideTakedown, reconcile, submitTakedown, takedownHtml, takedownsHtml, type TakedownEnv } from './takedown.ts';
 import { SITES_CRON, readHomeStats, refreshSites, sitesResponse, type SitesEnv } from './sites.ts';
 import { runTasks } from './tasks.ts';
+import { ADD_STATION_ACTION, ADD_STATION_PATH, addStationAction, addStationHtml } from './addstation.ts';
+import { MANUAL_KEEP_ACTION, MANUAL_REJECT_ACTION, keepManualStation, manualQueueHtml, rejectManualStation } from './manualqueue.ts';
 import { isMcpPath } from './mcp.ts';
 import type { OAuthEnv } from './oauth.ts';
 
@@ -62,7 +64,7 @@ import type { OAuthEnv } from './oauth.ts';
 const oauth = () => import('./oauth.ts');
 const agentGrants = async (env: OAuthEnv) => (env.OAUTH_KV ? (await oauth()).agentGrants(env) : undefined);
 import {
-  API_MAX_RESULTS, compactCode, ftsQuery, hasFilters, MAX_QUERY, NEAR_MAX_M, osmStationId, parseFilters, parseNear, STATION_ID,
+  API_MAX_RESULTS, compactCode, ftsQuery, hasFilters, isPublic, MAX_QUERY, NEAR_MAX_M, osmStationId, parseFilters, parseNear, STATION_ID,
 } from './types.ts';
 
 // The API is for apps and agents, not for search results.
@@ -105,6 +107,15 @@ const UPLOAD_HEADERS = {
     .replace("connect-src 'self'", "connect-src 'self' https://nominatim.openstreetmap.org")
     .replace("default-src 'none';", "default-src 'none'; frame-src https://challenges.cloudflare.com;")
     .replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com"),
+};
+
+// The add-station page has the Leaflet map (OpenStreetMap tiles) and the
+// address search (Nominatim), like the upload page's map, and nothing else.
+const ADD_STATION_HEADERS = {
+  ...HTML_HEADERS,
+  'content-security-policy': HTML_HEADERS['content-security-policy']
+    .replace("img-src 'self'", "img-src 'self' https://tile.openstreetmap.org")
+    .replace("connect-src 'self'", "connect-src 'self' https://nominatim.openstreetmap.org"),
 };
 
 // The removal form loads Turnstile, like the upload page, and nothing else.
@@ -196,8 +207,8 @@ async function commentsJson(env: Env, id: string, url: URL): Promise<Response> {
     // CORS on the redirect too: the browser checks it before following.
     return new Response(null, { status: 301, headers: { location: `/api/v1/stations/${encodeURIComponent(alias)}/comments${url.search}`, 'cache-control': 'no-store', 'access-control-allow-origin': '*' } });
   }
-  const s = await env.DB.prepare(`SELECT source FROM stations WHERE id = ?`).bind(id).first<{ source: string }>();
-  if (!s) return notFound();
+  const s = await env.DB.prepare(`SELECT source, status FROM stations WHERE id = ?`).bind(id).first<{ source: string; status: string }>();
+  if (!s || !isPublic(s)) return notFound();
   return json(await commentsBody(url.origin, env, id, url.searchParams.get('limit')), 200, 'public, max-age=300');
 }
 
@@ -547,7 +558,12 @@ const secondsUntilUtcMidnight = (now = new Date()): number => {
 };
 
 function targetFromPath(pathname: string): string | undefined {
-  if (pathname === '/postos/sem-foto' || pathname === '/en/stations/without-photo') return undefined;
+  if (
+    pathname === '/postos/sem-foto'
+    || pathname === '/en/stations/without-photo'
+    || pathname === ADD_STATION_PATH.pt
+    || pathname === ADD_STATION_PATH.en
+  ) return undefined;
   const m = pathname.match(/^\/(?:postos|en\/stations|locais|en\/locations)\/([^/]+)$/);
   if (!m) return undefined;
   const id = param(m[1]);
@@ -604,6 +620,9 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (request.method === 'POST' && pathname === BULK_ACTION) return approveMany(request, env);
     if (request.method === 'POST' && (pathname === ALIAS_ACTION || pathname === '/admin/alias' || pathname === '/admin/rekeys' || pathname === '/admin/aliases')) return rekey(request, env);
     if (request.method === 'POST' && pathname === '/api/v1/photos') return submitPhoto(request, env, ctx);
+    if (request.method === 'POST' && pathname === ADD_STATION_ACTION) return addStationAction(request, env);
+    if (request.method === 'POST' && pathname === MANUAL_KEEP_ACTION) return keepManualStation(request, env);
+    if (request.method === 'POST' && pathname === MANUAL_REJECT_ACTION) return rejectManualStation(request, env);
     if (request.method === 'POST' && pathname === '/report') return submitTakedown(request, env);
     if (request.method === 'POST' && pathname === TAKEDOWN_DECIDE) return decideTakedown(request, env);
     if (request.method === 'POST' && pathname === PROMOTE_ACTION) return promoteMain(request, env);
@@ -646,7 +665,10 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return json({ error: 'method_not_allowed' }, 405, 'no-store');
     }
-    // Before ROUTES: "sem-foto" would read as a station id.
+    // Before ROUTES: "sem-foto" and "adicionar" would read as station ids.
+    if (pathname === ADD_STATION_PATH.pt || pathname === ADD_STATION_PATH.en) {
+      return addStationHtml(pathname === ADD_STATION_PATH.pt ? 'pt' : 'en', request, env, ADD_STATION_HEADERS);
+    }
     if (pathname === '/postos/sem-foto' || pathname === '/en/stations/without-photo') {
       if (!(await allowed(env.SEARCH_LIMIT, clientIp(request)))) return tooMany(pathname);
       const lang: Lang = pathname === '/postos/sem-foto' ? 'pt' : 'en';
@@ -711,6 +733,8 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (pathname === '/en/admin/users') return usersHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/admin/postos-fora-do-nap' || pathname === '/admin/aliases' || pathname === '/admin/rekeys' || pathname === '/admin/rekey') return aliasesHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/stations-missing' || pathname === '/en/admin/aliases' || pathname === '/en/admin/rekeys' || pathname === '/en/admin/rekey') return aliasesHtml('en', request, env, HTML_HEADERS);
+    if (pathname === '/admin/postos-manuais') return manualQueueHtml('pt', request, env, HTML_HEADERS);
+    if (pathname === '/en/admin/manual-stations') return manualQueueHtml('en', request, env, HTML_HEADERS);
     // The removal form loads Turnstile, like the upload page.
     if (pathname === '/categoria-errada') return flagHtml('pt', request, env, TURNSTILE_HEADERS);
     if (pathname === '/en/wrong-category') return flagHtml('en', request, env, TURNSTILE_HEADERS);

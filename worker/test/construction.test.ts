@@ -116,7 +116,8 @@ test('constructionSql: upsert, missing and merge on the real schema', () => {
   const [a, b] = toConstructionRows([planned('OSM-w1'), planned('OSM-w2')]);
   for (const s of constructionSql({ upsert: [a, b], missing: [], merges: [] }, 't1')) db.sql.exec(s);
   db.sql.exec(`INSERT INTO photos (id, station_id, uploader_id, panoramax_id, status, created_at) VALUES
-    ('p1', 'OSM-w1', 'u', 'pano-1', 'published', 'x'), ('p2', 'OSM-w1', 'u', NULL, 'failed', 'x');`);
+    ('p1', 'OSM-w1', 'u', 'pano-1', 'published', 'x'), ('p2', 'OSM-w1', 'u', NULL, 'failed', 'x');
+    INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('OSM-w2', 'OSM-w1', 'x');`);
   const sql = constructionSql({ upsert: [{ ...b, name: 'Novo' }], missing: [], merges: [{ from: 'OSM-w1', to: 'MOT-ALM-00114' }] }, 't2');
   for (const s of sql) db.sql.exec(s);
   const rows = db.sql.prepare('SELECT id, source, status, name, codes FROM stations ORDER BY id').all();
@@ -130,6 +131,8 @@ test('constructionSql: upsert, missing and merge on the real schema', () => {
     { id: 'p2', station_id: 'MOT-ALM-00114', site_tag_old: null },
   ]);
   assert.equal((db.sql.prepare('SELECT new_id FROM station_aliases WHERE old_id = ?').get('OSM-w1') as { new_id: string }).new_id, 'MOT-ALM-00114');
+  // The alias that pointed at OSM-w1 follows it, still one hop.
+  assert.equal((db.sql.prepare('SELECT new_id FROM station_aliases WHERE old_id = ?').get('OSM-w2') as { new_id: string }).new_id, 'MOT-ALM-00114');
   // A merged station never comes back, and a NAP row is never overwritten.
   for (const s of constructionSql({ upsert: [a, { ...a, id: 'MOT-ALM-00114' }], missing: ['OSM-w2'], merges: [] }, 't3')) db.sql.exec(s);
   assert.deepEqual(db.sql.prepare('SELECT id, source, status FROM stations ORDER BY id').all().map((r) => ({ ...r })), [

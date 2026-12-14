@@ -39,7 +39,7 @@ export async function publishMergedMains(env: PublishEnv, fetcher: Fetch = fetch
   const { results } = await db(env).prepare(
     `SELECT p.id, p.station_id, COALESCE(p.approved_by, p.uploader_id) AS by
        FROM station_aliases a
-       JOIN stations o ON o.id = a.old_id AND ((o.source = 'osm' AND o.status = 'merged') OR (o.source = 'nap' AND o.status = 'missing_from_nap'))
+       JOIN stations o ON o.id = a.old_id AND ((o.source IN ('osm', 'manual') AND o.status = 'merged') OR (o.source = 'nap' AND o.status = 'missing_from_nap'))
        JOIN stations n ON n.id = a.new_id AND n.source = 'nap'
        JOIN photos p ON p.station_id = a.new_id
       WHERE p.origin = 'olhaoposto' AND p.status = 'published' AND p.evse_compact IS NULL AND p.kind = 'photo'

@@ -19,6 +19,7 @@ import { awardApproval } from '../src/points.ts';
 import { lostTargets, missingTargets } from '../src/mains.ts';
 import { flaggedPhotos } from '../src/flags.ts';
 import { redrawnLocations } from '../src/locationaliases.ts';
+import { manualQueueHtml } from '../src/manualqueue.ts';
 import { sweepStaging } from '../src/photos.ts';
 import {
   ALLOWED_SCANS, aliasMap, buildAnalyzedDb, checkQueryPlan, explainPlan, plannerDb,
@@ -267,13 +268,27 @@ test('hot-path and admin queries use their indexes on a 2,000-station analyzed D
   assert.ok(sweep.plan.some((d) => d.includes('photos_status_created')), sweep.plan.join('\n'));
   for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], `${r.query}\n${r.plan.join('\n')}`);
 
-  // 9. findEvse uses the partial evses_evse_compact index.
+  // 9. manualQueueHtml: uses stations_manual_pending, stations_lat_lon, stations_code and PK.
+  const modTok = 'mod-manual-queue-tok';
+  db.prepare(`UPDATE users SET role = 'moderator' WHERE id = 'u-0'`).run();
+  db.prepare(`INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, 'u-0', '2026-12-01T00:00:00Z', '2099-01-01T00:00:00Z')`)
+    .run(await tokenHash(modTok));
+  db.prepare(`INSERT INTO stations (id, name, codes, lat, lon, source, status, added_by, added_at, updated_at)
+    VALUES ('MAN-QB00000001', 'Manual QB', 'LSB-00001', 38.7, -9.1, 'manual', 'active', 'u-0', '2026-12-06T00:00:00Z', '2026-12-06T00:00:00Z')`).run();
+  traced.ran.length = 0;
+  const mq = await manualQueueHtml('pt', new Request(`${SITE}/admin/postos-manuais`, { headers: { cookie: `${SESSION_COOKIE}=${modTok}` } }), env, {});
+  assert.equal(mq.status, 200);
+  const mqList = traced.ran.find((r) => r.query.includes('stations_manual_pending') || r.query.includes(`s.source = 'manual'`))!;
+  assert.ok(mqList.plan.some((d) => d.includes('stations_manual_pending')), mqList.plan.join('\n'));
+  for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], `${r.query}\n${r.plan.join('\n')}`);
+
+  // 10. findEvse uses the partial evses_evse_compact index.
   traced.ran.length = 0;
   await findEvse(env, 'PTEDPE1');
   assert.ok(traced.ran[0].plan.some((d) => d.includes('evses_evse_compact')), traced.ran[0].plan.join('\n'));
   for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], `${r.query}\n${r.plan.join('\n')}`);
 
-  // 10. relocatePhotos skips the full photos scan when relocate_pending is '0'.
+  // 11. relocatePhotos skips the full photos scan when relocate_pending is '0'.
   db.prepare(`UPDATE import_state SET value = '0' WHERE key = 'relocate_pending'`).run();
   traced.ran.length = 0;
   const relocated = await relocatePhotos({ DB: traced, PANORAMAX_TOKEN: 't', STAGING: {} } as never);

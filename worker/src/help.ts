@@ -83,6 +83,7 @@ ${toc(PT_TOC)}
 <li><strong>Mapa:</strong> na página de envio, «Escolher no mapa» abre o mapa do OpenStreetMap. Aproxima, carrega em «Ir para a minha localização» ou escreve uma morada, localidade ou coordenadas GPS em «Ir para um local», e toca no posto. O mapa só abre se carregares no botão.</li>
 <li><strong>Pela página do posto:</strong> «Envia a primeira», «Enviar outra foto» e «Enviar foto desta tomada» (numa tomada) abrem o envio com o posto já escolhido. Na página de um local, «Enviar uma foto do local» e «Enviar uma foto desta zona» (em cada zona de um hub) abrem-no com o local e a categoria já escolhidos.</li>
 </ul>
+<p>Não encontras o posto? Nem no NAP nem no OpenStreetMap: carrega em «Não encontra o posto? Adicionar posto em falta» (na pesquisa ou na página de envio). Procura a morada, põe o pino no mapa, escreve o nome e, se tiveres, uma referência. O posto aparece logo e podes enviar-lhe fotos; um moderador revê-o depois.</p>
 <p>Não sabes o que fotografar? A lista dos <a href="${withoutPhotoPath('pt')}">postos que ainda não têm foto</a> filtra por concelho e operador.</p>
 
 <h2 id="enviar">Enviar uma foto</h2>
@@ -198,6 +199,7 @@ ${toc(EN_TOC).replace('aria-label="Índice"', 'aria-label="Contents"')}
 <li><strong>Map:</strong> on the upload page, “Choose on the map” opens the OpenStreetMap map. Zoom in, press “Go to my location” or type an address, town or GPS coordinates in “Go to a place”, and tap the station. The map only opens if you press the button.</li>
 <li><strong>From the station page:</strong> “Send the first one”, “Send another photo” and “Send a photo of this socket” (on a socket) open the upload page with the station already chosen. On a location page, “Send a photo of the location” and “Send a photo of this zone” (on each zone of a hub) open it with the location and the category already chosen.</li>
 </ul>
+<p>Cannot find the station? Neither in the NAP nor in OpenStreetMap: press “Station not listed? Add a missing station” (in the search or on the upload page). Search an address, put the pin on the map, write the name and, if you have one, a reference. The station shows up at once and you can send it photos; a moderator reviews it later.</p>
 <p>Not sure what to photograph? The list of <a href="${withoutPhotoPath('en')}">stations that still have no photo</a> filters by municipality and operator.</p>
 
 <h2 id="send">Sending a photo</h2>

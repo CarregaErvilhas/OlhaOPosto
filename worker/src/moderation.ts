@@ -20,7 +20,7 @@
 
 import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
 import { BRAND, accountPath, esc, layout, stationPath, type Lang } from './pages.ts';
-import type { PhotoEnv } from './photos.ts';
+import { STAGING_STALE_PREFIX, type PhotoEnv } from './photos.ts';
 import {
   PanoramaxError, deletePicture, deleteSet, hdBytes, leftoversGone, pictureGone, removeFromPanoramax, sendToGallery, stagedKeys, type GalleryPhoto,
 } from './galleries.ts';
@@ -87,6 +87,8 @@ const T = {
     intro: `Fotos à espera de decisão, da mais antiga para a mais recente. Aprovar põe a foto, pública, na galeria do posto ou do local no Panoramax; recusar apaga-a do armazenamento privado. Fotos a mais de ${FAR_M} m do posto ou sem GPS podem ser de outro posto: confirma antes de aprovar.`,
     empty: 'Não há fotos à espera.',
     building: 'Posto em construção: numa obra há trabalhadores e carrinhas com o nome da empresa. Vê as caras e os letreiros com atenção antes de aprovar.',
+    manualStation: 'Posto adicionado manualmente (ainda por rever): confirma no mapa se o posto existe no sítio indicado antes de aprovar.',
+    rejectedStation: 'Este posto manual já foi recusado: esta foto não pode ser aprovada, só recusada.',
     station: 'Posto',
     socket: 'Tomada',
     category: 'Categoria',
@@ -174,6 +176,8 @@ const T = {
     intro: `Photos waiting for a decision, oldest first. Approving puts the photo, public, in the gallery of its station or location on Panoramax; rejecting deletes it from the private storage. Photos more than ${FAR_M} m from the station, or without GPS, may be of another station: check before approving.`,
     empty: 'No photos waiting.',
     building: 'Station under construction: building sites have workers, and vans with the company name. Check faces and lettering carefully before approving.',
+    manualStation: 'Manually added station (waiting for review): check on the map that the station exists where it says before approving.',
+    rejectedStation: 'This manual station was already rejected: this photo can only be rejected, not approved.',
     station: 'Station',
     socket: 'Socket',
     category: 'Category',
@@ -274,6 +278,7 @@ export interface QueueRow {
   station_status?: string;
   station_source?: string;
   station_lifecycle?: string | null;
+  station_reviewed_at?: string | null;
   // «Local»: the photo's location and part; the station's own location (the
   // hub, else the station area), where a move to «Local» goes; and the name.
   location_id?: string | null;
@@ -362,7 +367,13 @@ function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = [], siblings: Qu
   const pick = `<label class="choice bulk-pick" hidden><input type="checkbox" name="photo" value="${esc(r.id)}" form="bulk-approve"> ${t.bulk.pick}</label>`;
   const why = failed ? `<p class="notice" role="alert">${t.bulk.why[failed]}</p>` : '';
   const building = r.station_source === 'osm' && r.station_lifecycle !== 'operating' ? `<p class="notice">${t.building}</p>` : '';
-  const warn = building + (r.distance_m === null
+  const manual = r.station_status === 'rejected'
+    ? `<p class="notice" role="alert">${t.rejectedStation}</p>`
+    : r.station_source === 'manual' && !r.station_reviewed_at
+      ? `<p class="notice">${t.manualStation}</p>`
+      : '';
+  const place = building + manual;
+  const warn = place + (r.distance_m === null
     ? `<p class="notice">${t.noGps}</p>`
     : r.distance_m > FAR_M
       ? `<p class="notice">${t.far(r.distance_m)}</p>`
@@ -544,7 +555,7 @@ export async function queueHtml(lang: Lang, request: Request, env: PhotoEnv, hea
     `SELECT p.id, p.station_id, s.name AS station_name, s.operator, p.evse_compact, p.kind, p.location_id, p.part,
             s.location_id AS st_location,
             (SELECT name FROM locations l WHERE l.id = coalesce(p.location_id, s.location_id)) AS location_name, p.credit,
-            p.taken_at, p.exif_lat, p.exif_lon, p.distance_m, p.created_at, s.status AS station_status, s.source AS station_source, s.lifecycle AS station_lifecycle
+            p.taken_at, p.exif_lat, p.exif_lon, p.distance_m, p.created_at, s.status AS station_status, s.source AS station_source, s.lifecycle AS station_lifecycle, s.reviewed_at AS station_reviewed_at
        FROM photos p JOIN stations s ON s.id = p.station_id
       WHERE p.status = 'pending'${filter ? ` AND ${categorySql('p')} = ?` : ''}
       ORDER BY p.created_at
@@ -789,8 +800,11 @@ export async function approvePhoto(
   env: PhotoEnv, fetcher: Fetch, id: string, moderatorId: string, now: Date,
 ): Promise<Approval> {
   const photo = await db(env).prepare(
+    // A station rejected before this began: nothing to send, nothing to clean
+    // (the final write guard would refuse it only after the public send).
     `SELECT id, station_id, evse_compact, kind, location_id, part, credit, taken_at, created_at, panoramax_set, panoramax_id
-       FROM photos WHERE id = ? AND status = 'pending'`,
+       FROM photos WHERE id = ? AND status = 'pending'
+         AND NOT EXISTS (SELECT 1 FROM stations s WHERE s.id = photos.station_id AND s.status = 'rejected')`,
   ).bind(id).first<GalleryPhoto & { panoramax_set: string | null; panoramax_id: string | null }>();
   if (!photo) return 'stale';
   // A pending photo moved by a moderator may have left a picture of a failed
@@ -812,7 +826,15 @@ export async function approvePhoto(
       .bind(sent.picture_id, id).first();
     if (other) return 'duplicate';
   }
-  const takeOut = () => deletePicture(env, fetcher, sent.picture_id);
+  // A rejection may have finished while the picture was being sent: it could
+  // not see it, so taking it out is the last chance. One retry, and the id in
+  // the logs if Panoramax keeps refusing (nothing else records it).
+  const takeOut = async () => {
+    if (await deletePicture(env, fetcher, sent.picture_id)) return true;
+    if (await deletePicture(env, fetcher, sent.picture_id)) return true;
+    console.warn(`approvePhoto ${id}: picture ${sent.picture_id} may still be in its gallery`);
+    return false;
+  };
   // A failed re-read counts as pending: D1 is then down, and nobody else
   // could decide.
   const status = () => db(env).prepare('SELECT status FROM photos WHERE id = ?').bind(id)
@@ -821,10 +843,13 @@ export async function approvePhoto(
   let res: { meta: { changes: number } };
   try {
     // Only where the picture was sent for: a photo moved meanwhile belongs
-    // to another gallery now, and the approval there clears this one.
+    // to another gallery now, and the approval there clears this one. And not
+    // on a station rejected meanwhile (no public page): the picture goes out
+    // again below, like a stale one.
     res = await db(env).prepare(
       `UPDATE photos SET status = 'published', approved_by = ?, approved_at = ?, panoramax_set = ?, panoramax_id = ?
-        WHERE id = ? AND status = 'pending' AND station_id = ? AND location_id IS ?`,
+        WHERE id = ? AND status = 'pending' AND station_id = ? AND location_id IS ?
+          AND NOT EXISTS (SELECT 1 FROM stations s WHERE s.id = photos.station_id AND s.status = 'rejected')`,
     ).bind(moderatorId, now.toISOString(), sent.upload_set, sent.picture_id, id, photo.station_id, photo.location_id ?? null).run();
   } catch (err) {
     // D1 refused the write (its daily limit lets reads through): the picture
@@ -850,7 +875,14 @@ export async function approvePhoto(
   if (res.meta.changes !== 1) {
     const row = await db(env).prepare('SELECT panoramax_id FROM photos WHERE id = ?').bind(id)
       .first<{ panoramax_id: string | null }>().catch(() => null);
-    if (row?.panoramax_id !== sent.picture_id) await takeOut();
+    if (row?.panoramax_id !== sent.picture_id) {
+      const gone = await takeOut();
+      // Another approval may have published this same picture between the
+      // read and the delete: restore it under that row, as in the catch path.
+      if (gone && (await status()) === 'published') {
+        await putBack(env, fetcher, photo, sent.picture_id, now);
+      }
+    }
     return 'stale';
   }
   // A picture found in the gallery may be one a failed approval of this same
@@ -909,7 +941,9 @@ export async function putBack(env: PhotoEnv, fetcher: Fetch, photo: Parameters<t
 // Reject one pending photo: the staging copies deleted, the row `removed`
 // (and, for a photo sent before the galleries, its own hidden upload set
 // deleted on Panoramax). true, or the error code for the page.
-async function rejectPhoto(
+// Also used when a manual station is rejected (src/manualqueue.ts): its
+// pending photos go with it, by the same path as a refusal in the queue.
+export async function rejectPhoto(
   env: PhotoEnv, fetcher: Fetch, id: string, moderatorId: string, now: Date, reason: Reason, note: string | null,
 ): Promise<true | 'stale' | 'panoramax'> {
   const photo = await db(env).prepare(
@@ -933,14 +967,34 @@ async function rejectPhoto(
     await restore();
     return 'panoramax';
   }
-  const res = await db(env).prepare(
+  const removeStmt = db(env).prepare(
     `UPDATE photos SET status = 'removed', approved_by = ?, approved_at = ?, refused_by = ?, refusal_reason = ?, refusal_note = ?
       WHERE id = ? AND status = 'pending'`,
-  ).bind(moderatorId, now.toISOString(), moderatorId, reason, note, id).run();
-  if (res.meta.changes !== 1) {
+  ).bind(moderatorId, now.toISOString(), moderatorId, reason, note, id);
+  // Record the staging cleanup obligation in the same D1 transaction as the
+  // removal, so an interrupted request or R2 outage still leaves a marker for
+  // the 6-hour sweepStaging cron to pick up.
+  const [res] = await db(env).batch(env.STAGING ? [
+    removeStmt,
+    db(env).prepare(
+      `INSERT OR IGNORE INTO import_state (key, value) SELECT ?, ? WHERE changes() = 1`,
+    ).bind(STAGING_STALE_PREFIX + id, now.toISOString()),
+  ] : [removeStmt]);
+  if ((res?.meta?.changes ?? 0) !== 1) {
     await restore();
     return 'stale';
   }
-  if (env.STAGING) await staging(env).delete(stagedKeys(id)).catch(warn(`moderation: delete staged ${id}`));
+  if (env.STAGING) {
+    const keys = stagedKeys(id);
+    const deleted = await staging(env).delete(keys).then(() => true, () =>
+      staging(env).delete(keys).then(() => true, (err) => {
+        warn(`moderation: delete staged ${id}`)(err);
+        return false;
+      }));
+    if (deleted) {
+      await db(env).prepare(`DELETE FROM import_state WHERE key = ?`)
+        .bind(STAGING_STALE_PREFIX + id).run().catch(warn(`moderation: clear staged cleanup ${id}`));
+    }
+  }
   return true;
 }

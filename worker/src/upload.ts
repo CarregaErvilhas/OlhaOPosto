@@ -42,6 +42,7 @@ const T = {
     searchLabel: 'Procurar outro posto',
     searchHint: 'Código do posto, localidade, morada ou operador.',
     searchButton: 'Procurar',
+    addMissing: 'Não encontra o posto? Adicionar posto em falta',
     nearMe: 'Usar a minha localização',
     nearMeNote: 'Pede o GPS ao browser, arredonda a cerca de 100 m e lista os postos num raio de 500 m, sem abrir o mapa.',
     mapOpen: 'Escolher no mapa',
@@ -138,6 +139,7 @@ const T = {
       failed: 'Não foi possível falar com o servidor. Tenta outra vez.',
       building: 'Em construção, segundo o OpenStreetMap',
       osmOnly: 'Ao serviço segundo o OpenStreetMap, fora do NAP',
+      manual: 'Adicionado manualmente',
       socket: 'Tomada {n}',
       chooseTarget: 'Escolhe o que mostra a foto: o posto, uma tomada ou a chapa.',
       chooseSocket: 'Escolhe a tomada da foto.',
@@ -213,6 +215,7 @@ const T = {
     searchLabel: 'Find another station',
     searchHint: 'Station code, town, address or operator.',
     searchButton: 'Search',
+    addMissing: 'Station not listed? Add a missing station',
     nearMe: 'Use my location',
     nearMeNote: 'Asks the browser for your GPS, rounds it to about 100 m and lists stations within 500 m, without opening the map.',
     mapOpen: 'Choose on the map',
@@ -308,6 +311,7 @@ const T = {
       failed: 'Couldn’t reach the server. Try again.',
       building: 'Under construction, according to OpenStreetMap',
       osmOnly: 'In service according to OpenStreetMap, not in the NAP',
+      manual: 'Added manually',
       socket: 'Socket {n}',
       chooseTarget: 'Choose what the photo shows: the station, a socket or the rating plate.',
       chooseSocket: 'Choose the socket in the photo.',
@@ -480,6 +484,7 @@ function form(lang: Lang, here: string, sending: boolean, sitekey?: string, stat
     </div>
     <p id="station-q-hint" class="hint">${t.searchHint}</p>
   </div>
+  <p id="station-add" class="hint" hidden><a id="station-add-link" href="${lang === 'pt' ? '/postos/adicionar' : '/en/stations/add'}" data-base="${lang === 'pt' ? '/postos/adicionar' : '/en/stations/add'}" target="_blank" rel="noopener">${t.addMissing}</a></p>
   <div class="station-map">
     <button type="button" id="map-open" class="button secondary">${t.mapOpen}</button>
     <p class="hint">${t.mapNote}</p>

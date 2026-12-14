@@ -14,6 +14,7 @@ Stations in service that only OpenStreetMap has (a chain outside MOBI.E, a hotel
 - Photo credit page: `/en/p/{photo id}` (or `/p/{photo id}`): the photo, its author, date and licence (CC BY-SA 4.0), the station or socket it shows and a link to Panoramax. Only published photos have one; the XMP of each new static copy points to it, and the station page links each photo to it.
 - [Help](https://olhaoposto.ocarroeletrico.com/en/help): `/en/help` (or `/ajuda`): how to sign in, find a station, send a photo, the categories, what happens after (moderation, main photos, static links), points, API tokens and MCP, «Wrong category?» and removal requests.
 - [Search](https://olhaoposto.ocarroeletrico.com/en/search?q=amadora): `/en/search?q=` (or `/pesquisa?q=`). A full station or socket code goes straight to its page.
+- Add a station: `/en/stations/add` (or `/postos/adicionar`) for a station that is neither in the NAP nor in OpenStreetMap. It needs OSM sign-in, and a moderator reviews it afterwards; its photos can be sent right away.
 - [Stations without a photo](https://olhaoposto.ocarroeletrico.com/en/stations/without-photo): `/en/stations/without-photo` (or `/postos/sem-foto`), searchable by text (`?q=`) and filterable by municipality and operator; each links to the upload page for that station.
 - Socket lookup: `/en/sockets/{EVSE code}` (or `/tomadas/{EVSE code}`) redirects to the station page, anchored on that socket. The code works with or without the `*` (`PT*EZC*E*AMD*00051*1` or `PTEZCEAMD000511`).
 

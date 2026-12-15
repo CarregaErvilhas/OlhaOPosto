@@ -570,6 +570,52 @@ test('sweepStaging: marks abandoned uploading manual stations as failed alongsid
   assert.equal((db.sql.prepare(`SELECT status FROM stations WHERE id = 'MAN-DEAD000001'`).get() as { status: string }).status, 'failed');
 });
 
+test('sweepStaging: keeps staged files when a photo commits to pending after initial SELECT', async () => {
+  const db = d1();
+  const now = new Date('2026-12-10T12:00:00Z');
+  const twoHoursAgo = new Date(now.getTime() - 2 * 3600_000).toISOString();
+  db.sql.exec(`
+    INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('u1', 1, 'Ana', 'contributor', 'x', 'x');
+    INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at) VALUES
+      ('MAN-RACE000001', 'Raced', 38.7, -9.1, 'manual', 'uploading', 'u1', '${twoHoursAgo}', '${twoHoursAgo}'),
+      ('MAN-DEAD000002', 'Dead', 38.7, -9.1, 'manual', 'uploading', 'u1', '${twoHoursAgo}', '${twoHoursAgo}');
+    INSERT INTO photos (id, station_id, uploader_id, status, created_at) VALUES
+      ('p-raced', 'MAN-RACE000001', 'u1', 'uploading', '${twoHoursAgo}'),
+      ('p-dead2', 'MAN-DEAD000002', 'u1', 'uploading', '${twoHoursAgo}');`);
+  const deleted: string[] = [];
+  const wrappedDb = {
+    prepare(sql: string) {
+      const stmt = db.prepare(sql);
+      return {
+        bind(...args: unknown[]) {
+          const bound = stmt.bind(...args);
+          return {
+            async all<T>() {
+              const out = await bound.all<T>();
+              // Simulate submitPhoto finalizing p-raced right after sweepStaging's SELECT.
+              if (sql.includes(`WHERE status IN ('uploading', 'failed')`)) {
+                db.sql.exec(`
+                  UPDATE stations SET status = 'active' WHERE id = 'MAN-RACE000001';
+                  UPDATE photos SET status = 'pending' WHERE id = 'p-raced';`);
+              }
+              return out;
+            },
+            first: () => bound.first(),
+            run: () => bound.run(),
+          };
+        },
+      };
+    },
+  };
+  const env = { DB: wrappedDb, STAGING: { put: async () => {}, delete: async (k: string | string[]) => { deleted.push(...[k].flat()); } } };
+  assert.equal(await sweepStaging(env as never, now), 1);
+  assert.deepEqual(deleted.map((k) => k.split('/')[0]).sort(), ['p-dead2', 'p-dead2', 'p-dead2']);
+  assert.equal((db.sql.prepare(`SELECT status FROM photos WHERE id = 'p-raced'`).get() as { status: string }).status, 'pending');
+  assert.equal((db.sql.prepare(`SELECT status FROM stations WHERE id = 'MAN-RACE000001'`).get() as { status: string }).status, 'active');
+  assert.equal((db.sql.prepare(`SELECT status FROM photos WHERE id = 'p-dead2'`).get() as { status: string }).status, 'failed');
+  assert.equal((db.sql.prepare(`SELECT status FROM stations WHERE id = 'MAN-DEAD000002'`).get() as { status: string }).status, 'failed');
+});
+
 test('submitPhoto with new_station: in-flight uploading station counts toward the daily cap', async () => {
   const f = await fakes();
   for (let i = 0; i < 9; i++) {

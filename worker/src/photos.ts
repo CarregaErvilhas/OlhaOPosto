@@ -556,7 +556,6 @@ export async function sweepStaging(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = 
   if (!results.length) return swept;
   const ids = results.map((r) => r.id);
   const stationIds = [...new Set(results.map((r) => r.station_id))];
-  await env.STAGING.delete(ids.flatMap(stagedKeys));
   await d.prepare(
     `UPDATE photos SET status = 'failed' WHERE status = 'uploading' AND id IN (${ids.map(() => '?').join(', ')})`,
   ).bind(...ids).run();
@@ -565,11 +564,16 @@ export async function sweepStaging(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = 
       `UPDATE stations SET status = 'failed' WHERE status = 'uploading' AND id IN (${stationIds.map(() => '?').join(', ')})`,
     ).bind(...stationIds).run();
   }
+  // Only rows that are failed now lose their files. A failed row cannot become pending.
+  const { results: gone } = await d.prepare(
+    `SELECT id FROM photos WHERE status = 'failed' AND id IN (${ids.map(() => '?').join(', ')})`,
+  ).bind(...ids).all<{ id: string }>();
+  if (gone.length) await env.STAGING.delete(gone.flatMap((r) => stagedKeys(r.id)));
   const last = results[results.length - 1];
   await d.prepare(
     `INSERT INTO import_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
   ).bind(SWEEP_CURSOR, `${last.created_at}|${last.id}`).run();
-  return swept + ids.length;
+  return swept + gone.length;
 }
 
 async function releaseReservation(env: PhotoEnv, photoId: string, stationId: string) {

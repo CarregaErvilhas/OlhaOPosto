@@ -318,6 +318,13 @@ test('a redrawn location takes the old one’s comments, and a form left open on
   assert.equal(where(await w.get(`/api/v1/locations/${L}/comments?limit=3`)), '/api/v1/locations/EST-w11/comments?limit=3');
   assert.equal(where(await w.postTo('tru', { local: L, texto: 'Tarde' })), '/locais/EST-w11?comentario=ok#comentarios');
   assert.equal((await targetComments(w.env, location('EST-w11'), 50)).count, 2);
+  // Redrawn again: the first id still reaches the one in use. A loop ends, refused.
+  w.db.sql.exec(`INSERT INTO locations (id, level, lat, lon, status, updated_at) VALUES ('EST-w13', 'estacao', 38.5, -9.25, 'active', 'x');
+    UPDATE locations SET status = 'dissolved' WHERE id = 'EST-w11';
+    INSERT INTO location_aliases (old_id, new_id, created_at) VALUES ('EST-w11', 'EST-w13', 'x');`);
+  assert.equal(where(await w.postTo('tru', { local: L })), '/locais/EST-w13?comentario=ok#comentarios');
+  w.db.sql.exec(`UPDATE location_aliases SET new_id = '${L}' WHERE old_id = 'EST-w11'`);
+  assert.match(where(await w.postTo('tru', { local: L })), /comentario=local/);
 });
 
 test('merges keep the comments of every source, and the socket when the new station has it', async () => {

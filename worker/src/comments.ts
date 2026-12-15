@@ -307,17 +307,24 @@ async function formOf(request: Request): Promise<FormData | null> {
 
 // Where a new comment goes. A station with a public page or an active
 // location; one that merged or was redrawn while the form was open sends it to
-// the one that took its place, where its other comments went. Null when there
-// is no such target, or it takes no comments.
+// the one that took its place, where its other comments went. Station aliases
+// stay one hop (src/aliases.ts and the import repoint them); a location redrawn
+// twice leaves a chain, followed up to MAX_REDRAWN. Null when there is no such
+// target, or it takes no comments.
+const MAX_REDRAWN = 5;
 const OPEN_TARGET_SQL = {
   station:
     `SELECT s.id FROM stations s
       WHERE s.id = COALESCE((SELECT new_id FROM station_aliases WHERE old_id = ?1), ?1)
         AND s.status IN ${PUBLIC_SQL}`,
   location:
-    `SELECT l.id FROM locations l
-      WHERE l.id = COALESCE((SELECT new_id FROM location_aliases WHERE old_id = ?1), ?1)
-        AND l.status = 'active'`,
+    `WITH RECURSIVE hops (id, n) AS (
+       SELECT ?1, 0
+       UNION ALL
+       SELECT a.new_id, h.n + 1 FROM hops h CROSS JOIN location_aliases a ON a.old_id = h.id WHERE h.n < ${MAX_REDRAWN}
+     )
+     SELECT l.id FROM hops CROSS JOIN locations l ON l.id = hops.id
+      WHERE l.status = 'active' ORDER BY hops.n LIMIT 1`,
 };
 async function openTarget(env: { DB: unknown }, t: CommentTarget): Promise<CommentTarget | null> {
   const r = await db(env).prepare(OPEN_TARGET_SQL[t.kind]).bind(t.id).first<{ id: string }>();

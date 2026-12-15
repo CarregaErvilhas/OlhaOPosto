@@ -382,10 +382,12 @@ async function publishMainNow(
           // may have cached the copies.
           const urls = pictureUrls(c.target);
           const cacheError = await purge(env, urls, fetcher).catch((err) => String(err));
-          if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
+          const purged = cacheError === null
+            || await queuePurge(env, urls, now).then(() => true, (err) => { warn(`publish: queue the purge for ${p.id}`)(err); return false; });
           // Hidden before the claim: no takedown will clear this row, so the
-          // claim goes back.
-          if (await ownsClaim(env, c, p.id)) await releaseClaim(env, c, p.id, { publishedIntact: false });
+          // claim goes back. Not while the purge is neither done nor queued:
+          // the row is then the only record of it, and reconcile retries.
+          if (purged && await ownsClaim(env, c, p.id)) await releaseClaim(env, c, p.id, { publishedIntact: false });
         }
       } else {
         // A successor, or a newer generation of this photo, owns the row.
@@ -528,7 +530,11 @@ export async function chooseMain(
         // purged once they are gone, so nothing can cache them again.
         const urls = pictureUrls(target);
         const cacheError = await purge(env, urls, fetcher).catch((err) => String(err));
-        if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
+        const purged = cacheError === null
+          || await queuePurge(env, urls, now).then(() => true, (err) => { warn(`publish: queue the purge for ${photoId}`)(err); return false; });
+        // Neither purged nor queued: keep the claim, the row is what reconcile
+        // retries from.
+        if (!purged) return { ...none, stale: true };
       }
       await releaseClaim(env, reserved, photoId, { publishedIntact: false });
       return { ...none, stale: true };

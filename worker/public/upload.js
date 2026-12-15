@@ -458,9 +458,9 @@ function init(form, M) {
     // The five steps appear at once: take the reader to the next one.
     $('h-category').focus();
     const keep = lastStation && (meta?.lat == null || distance(meta.lat, meta.lon, lastStation.lat, lastStation.lon) < RADIUS);
-    if (keep) preset(lastStation.id, M.previous);
+    if (draftStation) selectDraftStation(draftStation);
+    else if (keep) preset(lastStation.id, M.previous);
     else if (M.location && current === 0) presetFromLocation(M.location);
-    else if (draftStation) selectDraftStation(draftStation);
     else presetFromStation();
     // Saving data: no 15 MB download unless the person asks for it.
     if (!detected && !navigator.connection?.saveData) detect();
@@ -707,6 +707,13 @@ function init(form, M) {
   stationList.addEventListener('change', (e) => pickStation(e.target.value));
 
   const inPortugal = (lat, lon) => lat >= 28 && lat <= 44.5 && lon >= -34 && lon <= -3.5;
+
+  function setLangLinks(query) {
+    for (const a of document.querySelectorAll('header a[hreflang]')) {
+      const base = a.getAttribute('hreflang') === 'pt-PT' ? '/enviar' : '/en/upload';
+      a.setAttribute('href', query ? `${base}?${query}` : base);
+    }
+  }
 
   function updateDraftBanner() {
     if (!draftBanner) return;
@@ -1251,7 +1258,9 @@ function init(form, M) {
           station = body.station;
           stationPos = created;
           updateDraftBanner();
-          history.replaceState(null, '', `${location.pathname}?posto=${encodeURIComponent(body.station)}`);
+          const q = `posto=${encodeURIComponent(body.station)}`;
+          history.replaceState(null, '', `${location.pathname}?${q}`);
+          setLangLinks(q);
         }
       } else if (stationPos && stationPos.id === asked.station) {
         lastStation = stationPos;
@@ -1330,16 +1339,22 @@ function init(form, M) {
   let placeNote = '';
   const sayMap = (text) => { say(mapStatus, placeNote ? `${placeNote} ${text}` : text); placeNote = ''; };
 
+  let leafletPromise = null;
   function loadLeaflet() {
     if (window.L) return Promise.resolve(window.L);
+    if (leafletPromise) return leafletPromise;
     const css = el('link', { rel: 'stylesheet', href: '/vendor/leaflet/leaflet.css' });
     document.head.append(css);
-    return new Promise((ok, fail) => {
+    leafletPromise = new Promise((ok, fail) => {
       const s = el('script', { src: '/vendor/leaflet/leaflet.js' });
       s.onload = () => ok(window.L);
-      s.onerror = () => fail(new Error('leaflet'));
+      s.onerror = () => {
+        leafletPromise = null;
+        fail(new Error('leaflet'));
+      };
       document.head.append(s);
     });
+    return leafletPromise;
   }
 
   mapOpen.addEventListener('click', async () => {
@@ -1499,7 +1514,7 @@ function init(form, M) {
 
   async function openNewStationPanel(prefill) {
     if (!nsPanel || !nsFields) return;
-    nsSelection++;
+    const openGen = ++nsSelection;
     nsGeoGen++;
     nsSearchGen++;
     nsAsking = false;
@@ -1536,7 +1551,15 @@ function init(form, M) {
     try {
       L = await loadLeaflet();
     } catch {
-      if (nsStatus) say(nsStatus, M.mapFailed);
+      if (openGen === nsSelection && nsStatus) say(nsStatus, M.mapFailed);
+      return;
+    }
+    if (openGen !== nsSelection || nsPanel.hidden) return;
+    if (nsMap) {
+      nsMap.invalidateSize();
+      nsMap.setView(start, zoom);
+      if (nsPin) setNsPin(nsPin.lat, nsPin.lon, false);
+      if (nsStatus) say(nsStatus, '');
       return;
     }
     nsMap = L.map('ns-map', { zoomControl: true }).setView(start, zoom);
@@ -1584,6 +1607,7 @@ function init(form, M) {
       stationList.replaceChildren();
       stationsBox.hidden = true;
       history.replaceState(null, '', location.pathname);
+      setLangLinks('');
       applyTarget();
       findNear();
     });

@@ -388,17 +388,20 @@ export async function submitPhoto(
             `INSERT INTO photos (id, station_id, evse_compact, kind, location_id, part, uploader_id, taken_at, exif_lat, exif_lon, distance_m,
                credit, status, created_at, full_sha256)
              SELECT ?, ?, NULL, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?
-              WHERE EXISTS (SELECT 1 FROM stations WHERE id = ? AND status = 'uploading')`,
+              WHERE changes() = 1 AND EXISTS (SELECT 1 FROM stations WHERE id = ? AND status = 'uploading')`,
           ).bind(id, sid, meta.kind, user.id, meta.taken_at, meta.exif_lat, meta.exif_lon,
             distance, user.name, createdAt, sha, sid),
         ]) as { meta?: { changes?: number } }[];
         if ((stIns?.meta?.changes ?? 0) === 0) return reply(429, { error: 'station_daily_limit' });
-        if ((phIns?.meta?.changes ?? 0) !== 1) return reply(503, { error: 'unavailable' });
+        if ((phIns?.meta?.changes ?? 0) < 1) return reply(503, { error: 'unavailable' });
         createdStationId = sid;
         break;
       } catch (err) {
         if (/UNIQUE constraint failed: stations\.id/.test(String(err))) continue;
         if (/UNIQUE constraint failed: photos\.full_sha256/.test(String(err))) return reply(409, { error: 'duplicate' });
+        // D1 can reject after the batch commits: release any unstaged
+        // reservation so the user can retry without 409 duplicate or a lost cap slot.
+        ctx.waitUntil(releaseReservation(env, id, sid));
         return reply(503, { error: 'unavailable' });
       }
     }
@@ -415,7 +418,7 @@ export async function submitPhoto(
           WHERE EXISTS (SELECT 1 FROM stations WHERE id = ? AND status IN ${PUBLIC_SQL})`,
       ).bind(id, meta.station, evse, meta.kind, meta.location, meta.part, user.id, meta.taken_at, meta.exif_lat, meta.exif_lon,
         distance, user.name, createdAt, sha, meta.station).run() as { meta?: { changes?: number } };
-      if ((ins.meta?.changes ?? 0) !== 1) return reply(400, { error: 'bad_target' });
+      if ((ins.meta?.changes ?? 0) < 1) return reply(400, { error: 'bad_target' });
     } catch (err) {
       // The same file got in a moment ago (photos_full_sha256 is unique).
       if (/UNIQUE constraint failed: photos\.full_sha256/.test(String(err))) return reply(409, { error: 'duplicate' });
@@ -425,12 +428,15 @@ export async function submitPhoto(
 
   const staged = stagedKeys(id);
   let published = false;
-  let finalized: { meta?: { changes?: number } };
+  let finalized: { meta?: { changes?: number } } | undefined;
+  let stagedOk = false;
+  let committedAfterError = false;
   try {
     const jpeg = { httpMetadata: { contentType: 'image/jpeg' } };
     await env.STAGING!.put(staged[0], files.main, jpeg);
     await env.STAGING!.put(staged[1], files.thumb, jpeg);
     await env.STAGING!.put(staged[2], files.full, jpeg);
+    stagedOk = true;
     // One transaction: activate a brand-new manual station (and bump the map
     // marker) together with the guarded photo finalization and licence
     // acceptance. For an existing station, it may have been merged or rejected
@@ -461,11 +467,21 @@ export async function submitPhoto(
       finalized = out[0];
     }
   } catch {
-    // Leave nothing behind but the failed row(s).
-    ctx.waitUntil(cleanUp(env, staged, id, createdStationId));
-    return reply(502, { error: 'upload_failed' });
+    // If staging succeeded and D1 threw after committing finalization, confirm
+    // the committed row and return 201 instead of stranding the caller with 502.
+    if (stagedOk) {
+      const confirmed = await env.DB.prepare('SELECT status, station_id FROM photos WHERE id = ?')
+        .bind(id).first<{ status: string; station_id: string }>().catch(() => null);
+      if (confirmed?.status === 'pending' && (!createdStationId || confirmed.station_id === createdStationId)) {
+        committedAfterError = true;
+      }
+    }
+    if (!committedAfterError) {
+      ctx.waitUntil(cleanUp(env, staged, id, createdStationId));
+      return reply(502, { error: 'upload_failed' });
+    }
   }
-  if ((finalized.meta?.changes ?? 0) !== 1) {
+  if (!committedAfterError && (finalized?.meta?.changes ?? 0) < 1) {
     ctx.waitUntil(cleanUp(env, staged, id, createdStationId));
     return reply(400, { error: 'bad_target' });
   }
@@ -556,12 +572,25 @@ export async function sweepStaging(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = 
   return swept + ids.length;
 }
 
+async function releaseReservation(env: PhotoEnv, photoId: string, stationId: string) {
+  await env.DB.prepare(`UPDATE photos SET status = 'failed' WHERE id = ? AND status = 'uploading'`).bind(photoId).run()
+    .catch(warn(`upload: release photo ${photoId}`));
+  await env.DB.prepare(`UPDATE stations SET status = 'failed' WHERE id = ? AND status = 'uploading'`).bind(stationId).run()
+    .catch(warn(`upload: release station ${stationId}`));
+}
+
 async function cleanUp(env: PhotoEnv, staged: string[], id: string, stationId: string | null = null) {
-  // D1 can reject after a batch commits on a connection drop: never delete
-  // staged files or mark a photo failed if finalization already committed.
-  const current = await env.DB.prepare('SELECT status FROM photos WHERE id = ?')
-    .bind(id).first<{ status: string }>().catch(() => null);
-  if (current && current.status !== 'uploading' && current.status !== 'failed') return;
+  // D1 can reject after a batch commits on a connection drop: require a
+  // confirmed disposable status before deleting staged files. If the status
+  // read fails, defer to sweepStaging rather than deleting files of a committed photo.
+  let current: { status: string } | null;
+  try {
+    current = await env.DB.prepare('SELECT status FROM photos WHERE id = ?').bind(id).first<{ status: string }>();
+  } catch (err) {
+    warn(`upload: read status for cleanup ${id}`)(err);
+    return;
+  }
+  if (!current || (current.status !== 'uploading' && current.status !== 'failed')) return;
   await env.STAGING!.delete(staged).catch(warn(`upload: delete staged ${id}`));
   await env.DB.prepare(`UPDATE photos SET status = 'failed' WHERE id = ? AND status = 'uploading'`).bind(id).run()
     .catch(warn(`upload: mark ${id} failed`));

@@ -138,6 +138,31 @@ test('add a station: at most ten a day per person, and hitting the cap does not 
   assert.equal(db.sql.prepare(`SELECT value FROM import_state WHERE key = 'manual_changed'`).get(), undefined);
 });
 
+test('add a station: a D1 error on the daily-cap check preserves the form with erro=failed', async () => {
+  const db = d1();
+  await seed(db);
+  const realPrepare = db.prepare.bind(db);
+  const brokenDb = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
+    prepare(sql: string) {
+      if (sql.includes('FROM stations')) {
+        return { bind() { return { async first() { throw new Error('D1 read failed'); } }; } };
+      }
+      return realPrepare(sql);
+    },
+  });
+  const res = await addStationAction(post('/postos/adicionar', {
+    lang: 'pt', name: 'Posto Erro', ref: 'REF-1', lat: '38.7', lon: '-9.1',
+  }, ANA), { DB: brokenDb } as never, new Date('2026-12-12T10:00:00Z'));
+  assert.equal(res.status, 303);
+  const loc = new URL(res.headers.get('location')!, SITE);
+  assert.equal(loc.pathname, '/postos/adicionar');
+  assert.equal(loc.searchParams.get('erro'), 'failed');
+  assert.equal(loc.searchParams.get('nome'), 'Posto Erro');
+  assert.equal(loc.searchParams.get('ref'), 'REF-1');
+  assert.equal(loc.searchParams.get('lat'), '38.7');
+  assert.equal(loc.searchParams.get('lon'), '-9.1');
+});
+
 test('the manual queue: moderators see the stations and a suggestion; others get 403', async () => {
   const db = d1();
   await seed(db);

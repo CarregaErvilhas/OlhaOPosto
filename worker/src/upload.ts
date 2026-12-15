@@ -579,9 +579,10 @@ function form(
       <div class="place-search">
         <label for="ns-place-q">${t.nsPlaceLabel}</label>
         <div class="search-row">
-          <input id="ns-place-q" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
+          <input id="ns-place-q" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-describedby="ns-place-q-hint">
           <button type="button" id="ns-place-go" class="button">${t.nsPlaceButton}</button>
         </div>
+        <p id="ns-place-q-hint" class="hint">${t.placeHint}</p>
         <p class="zone-tools"><button type="button" id="ns-near" class="button secondary" hidden>${t.nsNearMe}</button></p>
       </div>
       <p class="hint">${t.mapNote}</p>

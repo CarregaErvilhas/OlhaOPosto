@@ -631,7 +631,7 @@ test('submitPhoto with new_station: never activates station if its photo was alr
   assert.equal(f.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'manual_changed'`).get(), undefined);
 });
 
-test('submitPhoto with new_station: cleanup preserves committed photo and staging if D1 batch throws after commit', async () => {
+test('submitPhoto with new_station: confirms committed photo and returns 201 if finalization batch throws after commit', async () => {
   const f = await fakes();
   const realBatch = f.db.batch.bind(f.db);
   let batchCalls = 0;
@@ -647,10 +647,81 @@ test('submitPhoto with new_station: cleanup preserves committed photo and stagin
   const res = await submitPhoto(upload({
     meta: { new_station: { name: 'CommitAntesErro', lat: 38.7, lon: -9.1 }, kind: 'photo', license: true, no_people: true },
   }), f.env, ctx, f.pano.fetch, NOW);
-  assert.equal(res.status, 502);
+  assert.equal(res.status, 201);
+  const body = await res.json() as { id: string; status: string; station: string };
+  assert.equal(body.status, 'pending');
+  assert.match(body.station, /^MAN-[0-9A-F]{10}$/);
   await Promise.all(f.waits);
-  // Both station and photo remain intact and staged files are preserved.
   assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM stations WHERE source = 'manual' AND status = 'active'`).get() as { n: number }).n, 1);
   assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM photos WHERE status = 'pending'`).get() as { n: number }).n, 1);
   assert.equal(f.r2.size, 3);
+});
+
+test('submitPhoto with new_station: cleanup keeps staged files if D1 status read fails after post-commit error', async () => {
+  const f = await fakes();
+  const realBatch = f.db.batch.bind(f.db);
+  const realPrepare = f.db.prepare.bind(f.db);
+  let batchCalls = 0;
+  let failStatusRead = false;
+  f.env.DB = Object.assign(Object.create(Object.getPrototypeOf(f.db)), f.db, {
+    async batch(stmts: Parameters<typeof realBatch>[0]) {
+      batchCalls++;
+      const out = await realBatch(stmts);
+      if (batchCalls === 2) {
+        failStatusRead = true;
+        throw new Error('D1 connection lost after commit');
+      }
+      return out;
+    },
+    prepare(sql: string) {
+      if (failStatusRead && sql.includes('FROM photos WHERE id = ?')) {
+        return {
+          bind() {
+            return {
+              async first() { throw new Error('D1 still unreachable'); },
+            };
+          },
+        } as unknown as ReturnType<typeof realPrepare>;
+      }
+      return realPrepare(sql);
+    },
+  });
+  const ctx = { waitUntil: (p: Promise<unknown>) => { f.waits.push(p); } };
+  const res = await submitPhoto(upload({
+    meta: { new_station: { name: 'StatusReadFails', lat: 38.7, lon: -9.1 }, kind: 'photo', license: true, no_people: true },
+  }), f.env, ctx, f.pano.fetch, NOW);
+  assert.equal(res.status, 502);
+  await Promise.all(f.waits);
+  // Staged files and committed rows stay intact when status cannot be read.
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM stations WHERE source = 'manual' AND status = 'active'`).get() as { n: number }).n, 1);
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM photos WHERE status = 'pending'`).get() as { n: number }).n, 1);
+  assert.equal(f.r2.size, 3);
+});
+
+test('submitPhoto with new_station: releases unstaged reservation if initial batch throws after commit', async () => {
+  const f = await fakes();
+  const realBatch = f.db.batch.bind(f.db);
+  let batchCalls = 0;
+  f.env.DB = Object.assign(Object.create(Object.getPrototypeOf(f.db)), f.db, {
+    async batch(stmts: Parameters<typeof realBatch>[0]) {
+      batchCalls++;
+      const out = await realBatch(stmts);
+      if (batchCalls === 1) throw new Error('D1 connection lost after reservation');
+      return out;
+    },
+  });
+  const ctx = { waitUntil: (p: Promise<unknown>) => { f.waits.push(p); } };
+  const res = await submitPhoto(upload({
+    meta: { new_station: { name: 'ReservaPerdida', lat: 38.7, lon: -9.1 }, kind: 'photo', license: true, no_people: true },
+  }), f.env, ctx, f.pano.fetch, NOW);
+  assert.equal(res.status, 503);
+  await Promise.all(f.waits);
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM stations WHERE source = 'manual' AND status = 'failed'`).get() as { n: number }).n, 1);
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM photos WHERE status = 'failed'`).get() as { n: number }).n, 1);
+  // A retry with the same file succeeds without 409 duplicate.
+  f.env.DB = f.db as unknown as PhotoEnv['DB'];
+  const retry = await submitPhoto(upload({
+    meta: { new_station: { name: 'ReservaPerdida', lat: 38.7, lon: -9.1 }, kind: 'photo', license: true, no_people: true },
+  }), f.env, ctx, f.pano.fetch, NOW);
+  assert.equal(retry.status, 201);
 });

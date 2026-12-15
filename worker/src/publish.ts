@@ -138,6 +138,11 @@ const PUBLISHED_SQL = `EXISTS (SELECT 1 FROM photos ph WHERE ph.id = selections.
 // seconds, so a live publish never gets this old.
 export const CLAIM_TTL_MS = 5 * 60_000;
 
+// An abandoned claim of a photo since hidden or removed is reconcile's
+// (src/takedown.ts), not a successor's: its copies, or the purge they still
+// owe, are found through this row, and taking it over would lose them.
+const RECLAIMABLE_SQL = `(lost_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM photos ph WHERE ph.id = selections.photo_id AND ph.status IN ('hidden', 'removed')))`;
+
 // Claims one target with no live main photo: a new row, else (compare-and-set,
 // so two callers cannot both win) a lost row or an abandoned claim. A lost row
 // with credit_pending = 1 is still being cleaned up (src/credit.ts): its
@@ -158,14 +163,16 @@ async function claimTarget(
   const prior = await db(env).prepare(
     `SELECT photo_id, chosen_by, chosen_at, lost_at, published_at, credit_pending FROM selections
       WHERE target = ? AND published_at IS NULL
-        AND ((lost_at IS NOT NULL AND credit_pending = 0) OR (lost_at IS NULL AND chosen_at < ?))`,
+        AND ((lost_at IS NOT NULL AND credit_pending = 0) OR (lost_at IS NULL AND chosen_at < ?))
+        AND ${RECLAIMABLE_SQL}`,
   ).bind(target, abandoned).first<NonNullable<Claim['prior']>>();
   if (prior) {
     // credit_pending is rechecked here, not only in the SELECT: a credit
     // change (or its cleanup) may have reserved the row in between.
     const u = await db(env).prepare(
       `UPDATE selections SET photo_id = ?, chosen_by = ?, chosen_at = ?, published_at = NULL, lost_at = NULL, credit_pending = 0
-        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS ? AND published_at IS NULL AND credit_pending = 0`,
+        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS ? AND published_at IS NULL AND credit_pending = 0
+          AND ${RECLAIMABLE_SQL}`,
     ).bind(photoId, userId, now, target, prior.photo_id, prior.chosen_at, prior.lost_at).run();
     return u.meta.changes === 1 ? { target, chosenAt: now, prior } : null;
   }

@@ -347,6 +347,20 @@ for (const [name, run] of [
   });
 }
 
+test('publishMain: an abandoned claim of a photo since hidden is left to reconcile', async () => {
+  // A claim kept for a purge owed (or copies not deleted) of p-other, hidden.
+  const w = realWorld({ stationMain: 'p-other' });
+  w.env.DB.prepare(`UPDATE selections SET published_at = NULL, chosen_at = '2000-01-01T00:00:00.000Z' WHERE target = 'EZC-AMD-00051'`).bind().run();
+  w.env.DB.prepare(`UPDATE photos SET status = 'hidden' WHERE id = 'p-other'`).bind().run();
+  assert.deepEqual(await publishMain(w.env, 'p-station', 'mod', w.fetcher, NOW), []);
+  // Still names the hidden photo, lost_at NULL: reconcile finds it there.
+  assert.equal(w.main('EZC-AMD-00051')?.photo_id, 'p-other');
+  assert.equal(w.main('EZC-AMD-00051')?.lost_at, null);
+  // Once reconcile has marked it lost, the station is free again.
+  w.env.DB.prepare(`UPDATE selections SET lost_at = 'x' WHERE target = 'EZC-AMD-00051'`).bind().run();
+  assert.deepEqual(await publishMain(w.env, 'p-station', 'mod', w.fetcher, NOW), ['EZC-AMD-00051']);
+});
+
 test('a claim in flight is not written over by another publisher', async () => {
   const w = realWorld();
   // An approval took the station main and is still copying.

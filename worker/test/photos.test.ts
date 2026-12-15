@@ -458,3 +458,316 @@ test('sweepStaging: a cursor walks past cleaned rows; a failed delete is tried a
   assert.equal(seen.length, 26);   // each row once
   assert.ok(seen.includes('late'));
 });
+
+test('parseMeta: new_station creates a manual station atomically and rejects conflicts or bad coords', () => {
+  const base = {
+    new_station: { name: '  Posto   Novo ', ref: 'AMD-00051', lat: 38.7, lon: -9.1 },
+    kind: 'photo', license: true, no_people: true,
+    taken_at: null, exif_lat: null, exif_lon: null,
+  };
+  assert.deepEqual(parseMeta(JSON.stringify(base), NOW), {
+    station: '', target: '', kind: 'photo', location: null, part: null,
+    taken_at: null, exif_lat: null, exif_lon: null,
+    new_station: { name: 'Posto Novo', ref: 'AMD-00051', lat: 38.7, lon: -9.1 },
+  });
+  assert.deepEqual(parseMeta(JSON.stringify({ ...base, kind: 'plate', new_station: { name: 'P', lat: 38.7, lon: -9.1 } }), NOW), {
+    station: '', target: '', kind: 'plate', location: null, part: null,
+    taken_at: null, exif_lat: null, exif_lon: null,
+    new_station: { name: 'P', ref: null, lat: 38.7, lon: -9.1 },
+  });
+  assert.equal(parseMeta(JSON.stringify({ ...base, station: 'EZC-AMD-00051' }), NOW), 'bad_target');
+  assert.equal(parseMeta(JSON.stringify({ ...base, target: 'EZC-AMD-00051' }), NOW), 'bad_target');
+  assert.equal(parseMeta(JSON.stringify({ ...base, location: 'HUB-w1', part: 'overview' }), NOW), 'bad_target');
+  assert.equal(parseMeta(JSON.stringify({ ...base, new_station: { name: '', lat: 38.7, lon: -9.1 } }), NOW), 'bad_station');
+  assert.equal(parseMeta(JSON.stringify({ ...base, new_station: { name: 'Paris', lat: 48.8, lon: 2.3 } }), NOW), 'station_outside');
+});
+
+test('submitPhoto with new_station: creates manual station + photo atomically, bumps manual_changed, and never auto-publishes for trusted', async () => {
+  const f = await fakes({ role: 'trusted' });
+  const ctx = { waitUntil: (p: Promise<unknown>) => { f.waits.push(p); } };
+  const newMeta = {
+    new_station: { name: 'Posto Novo', ref: 'AMD-99999', lat: 38.7, lon: -9.1 },
+    kind: 'photo', license: true, no_people: true,
+    taken_at: '2026-11-20T10:15:00+00:00', exif_lat: 38.7, exif_lon: -9.1,
+  };
+  const res = await submitPhoto(upload({ meta: newMeta }), f.env, ctx, f.pano.fetch, NOW);
+  assert.equal(res.status, 201);
+  const body = await res.json() as { id: string; status: string; station: string };
+  assert.equal(body.status, 'pending'); // unreviewed manual station never auto-publishes for trusted
+  assert.match(body.station, /^MAN-[0-9A-F]{10}$/);
+  const st = f.db.sql.prepare('SELECT name, codes, lat, lon, source, status, added_by, added_at, reviewed_at FROM stations WHERE id = ?')
+    .get(body.station) as Record<string, unknown>;
+  assert.deepEqual({ ...st }, {
+    name: 'Posto Novo', codes: 'AMD-99999', lat: 38.7, lon: -9.1,
+    source: 'manual', status: 'active', added_by: 'u1', added_at: NOW.toISOString(), reviewed_at: null,
+  });
+  const ph = f.rows().get(body.id)!;
+  assert.equal(ph.station_id, body.station);
+  assert.equal(ph.status, 'pending');
+  assert.equal(f.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'manual_changed'`).get()!.value, '1');
+  assert.equal(f.r2.size, 3);
+  assert.ok(f.licenseSet());
+
+  // Duplicate photo with new_station is rejected (409) and creates NO second station.
+  const dup = await submitPhoto(upload({ meta: { ...newMeta, new_station: { name: 'Outro', lat: 38.7, lon: -9.1 } } }), f.env, ctx, f.pano.fetch, NOW);
+  assert.equal(dup.status, 409);
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM stations WHERE source = 'manual'`).get() as { n: number }).n, 1);
+});
+
+test('submitPhoto with new_station: R2 failure leaves no active station and does not bump manual_changed', async () => {
+  const f = await fakes();
+  f.env.STAGING = {
+    put: async () => { throw new Error('r2 down'); },
+    delete: async () => {},
+  };
+  const ctx = { waitUntil: (p: Promise<unknown>) => { f.waits.push(p); } };
+  const newMeta = {
+    new_station: { name: 'Posto Falhado', lat: 38.7, lon: -9.1 },
+    kind: 'photo', license: true, no_people: true,
+    taken_at: null, exif_lat: null, exif_lon: null,
+  };
+  const res = await submitPhoto(upload({ meta: newMeta }), f.env, ctx, f.pano.fetch, NOW);
+  assert.equal(res.status, 502);
+  await Promise.all(f.waits);
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM stations WHERE source = 'manual' AND status = 'active'`).get() as { n: number }).n, 0);
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM stations WHERE source = 'manual' AND status = 'failed'`).get() as { n: number }).n, 1);
+  assert.equal(f.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'manual_changed'`).get(), undefined);
+});
+
+test('submitPhoto with new_station: enforces the daily manual station cap (10/day) without leaving rows', async () => {
+  const f = await fakes();
+  for (let i = 0; i < 10; i++) {
+    f.db.sql.exec(`INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at)
+      VALUES ('MAN-000000000${i}', 'S${i}', 38.7, -9.1, 'manual', 'active', 'u1', '${NOW.toISOString()}', 'x')`);
+  }
+  const ctx = { waitUntil: (p: Promise<unknown>) => { f.waits.push(p); } };
+  const newMeta = {
+    new_station: { name: 'Onze', lat: 38.7, lon: -9.1 },
+    kind: 'photo', license: true, no_people: true,
+    taken_at: null, exif_lat: null, exif_lon: null,
+  };
+  const res = await submitPhoto(upload({ meta: newMeta }), f.env, ctx, f.pano.fetch, NOW);
+  assert.equal(res.status, 429);
+  assert.deepEqual(await res.json(), { error: 'station_daily_limit' });
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM stations WHERE source = 'manual'`).get() as { n: number }).n, 10);
+  assert.equal(f.rows().size, 0);
+  assert.equal(f.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'manual_changed'`).get(), undefined);
+});
+
+test('sweepStaging: marks abandoned uploading manual stations as failed alongside their photos', async () => {
+  const db = d1();
+  const now = new Date('2026-12-10T12:00:00Z');
+  const twoHoursAgo = new Date(now.getTime() - 2 * 3600_000).toISOString();
+  db.sql.exec(`
+    INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('u1', 1, 'Ana', 'contributor', 'x', 'x');
+    INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at)
+      VALUES ('MAN-DEAD000001', 'Abandonado', 38.7, -9.1, 'manual', 'uploading', 'u1', '${twoHoursAgo}', '${twoHoursAgo}');
+    INSERT INTO photos (id, station_id, uploader_id, status, created_at)
+      VALUES ('p-dead', 'MAN-DEAD000001', 'u1', 'uploading', '${twoHoursAgo}');`);
+  const env = { DB: db, STAGING: { put: async () => {}, delete: async () => {} } };
+  assert.equal(await sweepStaging(env as never, now), 1);
+  assert.equal((db.sql.prepare(`SELECT status FROM photos WHERE id = 'p-dead'`).get() as { status: string }).status, 'failed');
+  assert.equal((db.sql.prepare(`SELECT status FROM stations WHERE id = 'MAN-DEAD000001'`).get() as { status: string }).status, 'failed');
+});
+
+test('sweepStaging: keeps staged files when a photo commits to pending after initial SELECT', async () => {
+  const db = d1();
+  const now = new Date('2026-12-10T12:00:00Z');
+  const twoHoursAgo = new Date(now.getTime() - 2 * 3600_000).toISOString();
+  db.sql.exec(`
+    INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('u1', 1, 'Ana', 'contributor', 'x', 'x');
+    INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at) VALUES
+      ('MAN-RACE000001', 'Raced', 38.7, -9.1, 'manual', 'uploading', 'u1', '${twoHoursAgo}', '${twoHoursAgo}'),
+      ('MAN-DEAD000002', 'Dead', 38.7, -9.1, 'manual', 'uploading', 'u1', '${twoHoursAgo}', '${twoHoursAgo}');
+    INSERT INTO photos (id, station_id, uploader_id, status, created_at) VALUES
+      ('p-raced', 'MAN-RACE000001', 'u1', 'uploading', '${twoHoursAgo}'),
+      ('p-dead2', 'MAN-DEAD000002', 'u1', 'uploading', '${twoHoursAgo}');`);
+  const deleted: string[] = [];
+  const wrappedDb = {
+    prepare(sql: string) {
+      const stmt = db.prepare(sql);
+      return {
+        bind(...args: unknown[]) {
+          const bound = stmt.bind(...args);
+          return {
+            async all<T>() {
+              const out = await bound.all<T>();
+              // Simulate submitPhoto finalizing p-raced right after sweepStaging's SELECT.
+              if (sql.includes(`WHERE status IN ('uploading', 'failed')`)) {
+                db.sql.exec(`
+                  UPDATE stations SET status = 'active' WHERE id = 'MAN-RACE000001';
+                  UPDATE photos SET status = 'pending' WHERE id = 'p-raced';`);
+              }
+              return out;
+            },
+            first: () => bound.first(),
+            run: () => bound.run(),
+          };
+        },
+      };
+    },
+  };
+  const env = { DB: wrappedDb, STAGING: { put: async () => {}, delete: async (k: string | string[]) => { deleted.push(...[k].flat()); } } };
+  assert.equal(await sweepStaging(env as never, now), 1);
+  assert.deepEqual(deleted.map((k) => k.split('/')[0]).sort(), ['p-dead2', 'p-dead2', 'p-dead2']);
+  assert.equal((db.sql.prepare(`SELECT status FROM photos WHERE id = 'p-raced'`).get() as { status: string }).status, 'pending');
+  assert.equal((db.sql.prepare(`SELECT status FROM stations WHERE id = 'MAN-RACE000001'`).get() as { status: string }).status, 'active');
+  assert.equal((db.sql.prepare(`SELECT status FROM photos WHERE id = 'p-dead2'`).get() as { status: string }).status, 'failed');
+  assert.equal((db.sql.prepare(`SELECT status FROM stations WHERE id = 'MAN-DEAD000002'`).get() as { status: string }).status, 'failed');
+});
+
+test('submitPhoto with new_station: in-flight uploading station counts toward the daily cap', async () => {
+  const f = await fakes();
+  for (let i = 0; i < 9; i++) {
+    f.db.sql.exec(`INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at)
+      VALUES ('MAN-000000000${i}', 'S${i}', 38.7, -9.1, 'manual', 'active', 'u1', '${NOW.toISOString()}', 'x')`);
+  }
+  let release!: () => void;
+  let entered!: () => void;
+  const inStaging = new Promise<void>((r) => { entered = r; });
+  const gate = new Promise<void>((r) => { release = r; });
+  let gated = false;
+  f.env.STAGING = {
+    async put(k: string, v: Uint8Array) {
+      if (!gated) {
+        gated = true;
+        entered();
+        await gate;
+      }
+      f.r2.set(k, v);
+    },
+    async delete(keys: string | string[]) { for (const k of [keys].flat()) f.r2.delete(k); },
+  };
+  const ctx = { waitUntil: (p: Promise<unknown>) => { f.waits.push(p); } };
+  const meta1 = { new_station: { name: 'Dez', lat: 38.7, lon: -9.1 }, kind: 'photo', license: true, no_people: true };
+  const meta2 = { new_station: { name: 'Onze', lat: 38.7, lon: -9.1 }, kind: 'photo', license: true, no_people: true };
+  const first = submitPhoto(upload({ meta: meta1, full: jpeg(2048, 1536) }), f.env, ctx, f.pano.fetch, NOW);
+  await inStaging;
+  const second = await submitPhoto(upload({ meta: meta2, full: jpeg(2000, 1500) }), f.env, ctx, f.pano.fetch, NOW);
+  assert.equal(second.status, 429);
+  assert.deepEqual(await second.json(), { error: 'station_daily_limit' });
+  release();
+  const res1 = await first;
+  assert.equal(res1.status, 201);
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM stations WHERE source = 'manual' AND status = 'active'`).get() as { n: number }).n, 10);
+});
+
+test('submitPhoto with new_station: never activates station if its photo was already failed before finalization', async () => {
+  const f = await fakes();
+  let failedPhoto = false;
+  f.env.STAGING = {
+    async put(k: string, v: Uint8Array) {
+      f.r2.set(k, v);
+      if (!failedPhoto) {
+        failedPhoto = true;
+        // Simulate a sweep marking the photo failed before the station row is touched.
+        f.db.sql.exec(`UPDATE photos SET status = 'failed' WHERE status = 'uploading'`);
+      }
+    },
+    async delete(keys: string | string[]) { for (const k of [keys].flat()) f.r2.delete(k); },
+  };
+  const ctx = { waitUntil: (p: Promise<unknown>) => { f.waits.push(p); } };
+  const res = await submitPhoto(upload({
+    meta: { new_station: { name: 'Corrida', lat: 38.7, lon: -9.1 }, kind: 'photo', license: true, no_people: true },
+  }), f.env, ctx, f.pano.fetch, NOW);
+  assert.equal(res.status, 400);
+  await Promise.all(f.waits);
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM stations WHERE source = 'manual' AND status = 'active'`).get() as { n: number }).n, 0);
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM stations WHERE source = 'manual' AND status = 'failed'`).get() as { n: number }).n, 1);
+  assert.equal(f.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'manual_changed'`).get(), undefined);
+});
+
+test('submitPhoto with new_station: confirms committed photo and returns 201 if finalization batch throws after commit', async () => {
+  const f = await fakes();
+  const realBatch = f.db.batch.bind(f.db);
+  let batchCalls = 0;
+  f.env.DB = Object.assign(Object.create(Object.getPrototypeOf(f.db)), f.db, {
+    async batch(stmts: Parameters<typeof realBatch>[0]) {
+      batchCalls++;
+      const out = await realBatch(stmts);
+      if (batchCalls === 2) throw new Error('D1 connection lost after commit');
+      return out;
+    },
+  });
+  const ctx = { waitUntil: (p: Promise<unknown>) => { f.waits.push(p); } };
+  const res = await submitPhoto(upload({
+    meta: { new_station: { name: 'CommitAntesErro', lat: 38.7, lon: -9.1 }, kind: 'photo', license: true, no_people: true },
+  }), f.env, ctx, f.pano.fetch, NOW);
+  assert.equal(res.status, 201);
+  const body = await res.json() as { id: string; status: string; station: string };
+  assert.equal(body.status, 'pending');
+  assert.match(body.station, /^MAN-[0-9A-F]{10}$/);
+  await Promise.all(f.waits);
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM stations WHERE source = 'manual' AND status = 'active'`).get() as { n: number }).n, 1);
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM photos WHERE status = 'pending'`).get() as { n: number }).n, 1);
+  assert.equal(f.r2.size, 3);
+});
+
+test('submitPhoto with new_station: cleanup keeps staged files if D1 status read fails after post-commit error', async () => {
+  const f = await fakes();
+  const realBatch = f.db.batch.bind(f.db);
+  const realPrepare = f.db.prepare.bind(f.db);
+  let batchCalls = 0;
+  let failStatusRead = false;
+  f.env.DB = Object.assign(Object.create(Object.getPrototypeOf(f.db)), f.db, {
+    async batch(stmts: Parameters<typeof realBatch>[0]) {
+      batchCalls++;
+      const out = await realBatch(stmts);
+      if (batchCalls === 2) {
+        failStatusRead = true;
+        throw new Error('D1 connection lost after commit');
+      }
+      return out;
+    },
+    prepare(sql: string) {
+      if (failStatusRead && sql.includes('FROM photos WHERE id = ?')) {
+        return {
+          bind() {
+            return {
+              async first() { throw new Error('D1 still unreachable'); },
+            };
+          },
+        } as unknown as ReturnType<typeof realPrepare>;
+      }
+      return realPrepare(sql);
+    },
+  });
+  const ctx = { waitUntil: (p: Promise<unknown>) => { f.waits.push(p); } };
+  const res = await submitPhoto(upload({
+    meta: { new_station: { name: 'StatusReadFails', lat: 38.7, lon: -9.1 }, kind: 'photo', license: true, no_people: true },
+  }), f.env, ctx, f.pano.fetch, NOW);
+  assert.equal(res.status, 502);
+  await Promise.all(f.waits);
+  // Staged files and committed rows stay intact when status cannot be read.
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM stations WHERE source = 'manual' AND status = 'active'`).get() as { n: number }).n, 1);
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM photos WHERE status = 'pending'`).get() as { n: number }).n, 1);
+  assert.equal(f.r2.size, 3);
+});
+
+test('submitPhoto with new_station: releases unstaged reservation if initial batch throws after commit', async () => {
+  const f = await fakes();
+  const realBatch = f.db.batch.bind(f.db);
+  let batchCalls = 0;
+  f.env.DB = Object.assign(Object.create(Object.getPrototypeOf(f.db)), f.db, {
+    async batch(stmts: Parameters<typeof realBatch>[0]) {
+      batchCalls++;
+      const out = await realBatch(stmts);
+      if (batchCalls === 1) throw new Error('D1 connection lost after reservation');
+      return out;
+    },
+  });
+  const ctx = { waitUntil: (p: Promise<unknown>) => { f.waits.push(p); } };
+  const res = await submitPhoto(upload({
+    meta: { new_station: { name: 'ReservaPerdida', lat: 38.7, lon: -9.1 }, kind: 'photo', license: true, no_people: true },
+  }), f.env, ctx, f.pano.fetch, NOW);
+  assert.equal(res.status, 503);
+  await Promise.all(f.waits);
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM stations WHERE source = 'manual' AND status = 'failed'`).get() as { n: number }).n, 1);
+  assert.equal((f.db.sql.prepare(`SELECT COUNT(*) AS n FROM photos WHERE status = 'failed'`).get() as { n: number }).n, 1);
+  // A retry with the same file succeeds without 409 duplicate.
+  f.env.DB = f.db as unknown as PhotoEnv['DB'];
+  const retry = await submitPhoto(upload({
+    meta: { new_station: { name: 'ReservaPerdida', lat: 38.7, lon: -9.1 }, kind: 'photo', license: true, no_people: true },
+  }), f.env, ctx, f.pano.fetch, NOW);
+  assert.equal(retry.status, 201);
+});

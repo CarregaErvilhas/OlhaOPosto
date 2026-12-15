@@ -57,6 +57,22 @@ function init(form, M) {
   const searchButton = $('station-search');
   const addStationBox = $('station-add');
   const addStationLink = $('station-add-link');
+  const draftBanner = $('new-station-banner');
+  const draftBannerName = $('new-station-banner-name');
+  const draftEditLink = $('new-station-edit');
+  const draftDiscardLink = $('new-station-discard');
+  const nsPanel = $('new-station-panel');
+  const nsFields = $('new-station-fields');
+  const nsNameInput = $('ns-name');
+  const nsRefInput = $('ns-ref');
+  const nsPlaceInput = $('ns-place-q');
+  const nsPlaceGo = $('ns-place-go');
+  const nsNearButton = $('ns-near');
+  const nsPinCenter = $('ns-pin-center');
+  const nsPinAt = $('ns-pin-at');
+  const nsStatus = $('ns-status');
+  const nsUseButton = $('ns-use');
+  const nsCancelButton = $('ns-cancel');
   const targetsBox = $('targets');
   const targetList = $('target-list');
   const targetNote = $('target-note');
@@ -165,6 +181,9 @@ function init(form, M) {
   // Kept for a photo left unsent: coming back must not drop a blurred area.
   const edits = new WeakMap();
   let station = null;
+  // Draft manual station (from /postos/adicionar or inline panel): never saved
+  // in D1 until the photo is actually submitted.
+  let draftStation = M.newStation ?? null;
   // The station's details are in: its sockets are listed.
   let stationReady = false;
   // What the photo shows (src/categories.ts): posto, tomada, chapa or local.
@@ -439,7 +458,8 @@ function init(form, M) {
     // The five steps appear at once: take the reader to the next one.
     $('h-category').focus();
     const keep = lastStation && (meta?.lat == null || distance(meta.lat, meta.lon, lastStation.lat, lastStation.lon) < RADIUS);
-    if (keep) preset(lastStation.id, M.previous);
+    if (draftStation) selectDraftStation(draftStation);
+    else if (keep) preset(lastStation.id, M.previous);
     else if (M.location && current === 0) presetFromLocation(M.location);
     else presetFromStation();
     // Saving data: no 15 MB download unless the person asks for it.
@@ -500,6 +520,7 @@ function init(form, M) {
     stationList.replaceChildren();
     addStationBox.hidden = true;
     addStationLink.href = addStationLink.dataset.base;
+    closeNewStationPanel();
     targetsBox.hidden = true;
     targetList.replaceChildren();
     targetSummary.hidden = true;
@@ -685,7 +706,77 @@ function init(form, M) {
   });
   stationList.addEventListener('change', (e) => pickStation(e.target.value));
 
+  const inPortugal = (lat, lon) => lat >= 28 && lat <= 44.5 && lon >= -34 && lon <= -3.5;
+
+  function setLangLinks(query) {
+    for (const a of document.querySelectorAll('header a[hreflang]')) {
+      const base = a.getAttribute('hreflang') === 'pt-PT' ? '/enviar' : '/en/upload';
+      a.setAttribute('href', query ? `${base}?${query}` : base);
+    }
+  }
+
+  function updateDraftBanner() {
+    if (!draftBanner) return;
+    if (!draftStation) {
+      draftBanner.hidden = true;
+      return;
+    }
+    if (draftBannerName) draftBannerName.textContent = draftStation.name;
+    if (draftEditLink) {
+      const q = new URLSearchParams({
+        nome: draftStation.name,
+        lat: String(draftStation.lat),
+        lon: String(draftStation.lon),
+      });
+      if (draftStation.ref) q.set('ref', draftStation.ref);
+      draftEditLink.href = `${addStationLink.dataset.base}?${q}`;
+    }
+    draftBanner.hidden = false;
+  }
+
+  function selectDraftStation(draft) {
+    lookup++;
+    draftStation = draft;
+    station = null;
+    stationPos = null;
+    stationLocation = null;
+    localCard.hidden = true;
+    wantLocal = false;
+    wantSocket = null;
+    if (category === 'local') {
+      categoryList.querySelector('input[value="local"]').checked = false;
+      category = null;
+    }
+    targetList.replaceChildren();
+    noSockets = true;
+    stationReady = true;
+    nearActions.hidden = true;
+    const d = meta?.lat != null ? distance(meta.lat, meta.lon, draft.lat, draft.lon) : null;
+    const details = [
+      draft.ref,
+      `${draft.lat.toFixed(5)}, ${draft.lon.toFixed(5)}`,
+    ].filter(Boolean).join(' · ');
+    stationList.replaceChildren(choice('station', '__new__', [
+      el('strong', {}, draft.name),
+      el('span', { className: 'meta' }, details),
+      el('span', { className: 'meta' }, M.newStationBadge),
+    ], d === null ? null : showDistance(d)));
+    stationList.querySelector('input').checked = true;
+    stationsBox.hidden = false;
+    say(stationIntro, M.newStationIntro);
+    updateDraftBanner();
+    applyTarget();
+  }
+
   async function pickStation(id) {
+    if (id === '__new__' && draftStation) {
+      selectDraftStation(draftStation);
+      return;
+    }
+    if (draftStation) {
+      draftStation = null;
+      updateDraftBanner();
+    }
     station = id;
     stationReady = false;
     const mine = ++lookup;
@@ -748,10 +839,11 @@ function init(form, M) {
   // The three fields the server takes, from the category, the station and,
   // for a socket, the one checked.
   function applyTarget() {
-    const ready = Boolean(category && station && stationReady);
+    const hasDraft = Boolean(draftStation && !station);
+    const ready = Boolean(category && (station || hasDraft) && stationReady);
     const socket = targetList.querySelector('input:checked')?.value ?? null;
     kind = category === 'chapa' ? 'plate' : 'photo';
-    target = !ready ? null : category === 'tomada' ? socket : station;
+    target = !ready ? null : category === 'tomada' ? socket : (station ?? '__new__');
     targetsBox.hidden = !(ready && category === 'tomada' && targetList.children.length);
     // The socket radios are required: hidden, they would block the submit
     // ("not focusable"). A disabled fieldset takes them out of validation.
@@ -766,6 +858,10 @@ function init(form, M) {
     // A location photo: only the overview gets the location's link.
     if (category === 'local') {
       say(targetLink, partValue() === 'overview' ? `${M.host}/${stationLocation.id}.jpg` : M.partNoLink);
+      return;
+    }
+    if (hasDraft) {
+      say(targetLink, category === 'chapa' ? M.plateNoLink : M.newStationNoLink);
       return;
     }
     say(targetLink, category === 'chapa' ? M.plateNoLink : target ? `${M.host}/${target}.jpg` : '');
@@ -1048,7 +1144,7 @@ function init(form, M) {
       if (!category) {
         saySendError(M.chooseTarget);
         categoryList.querySelector('input')?.focus();
-      } else if (!station) {
+      } else if (!station && !draftStation) {
         saySendError(M.chooseStation);
         searchInput.focus();
       } else {
@@ -1058,15 +1154,23 @@ function init(form, M) {
       return;
     }
     // A lookup finishing while the sizes encode must not change where it goes.
-    const asked = {
-      station,
-      target,
-      kind,
-      location: category === 'local' ? stationLocation.id : null,
-      part: category === 'local' ? partValue() : null,
-      license: $('ok-license')?.checked ?? false,
-      no_people: $('ok-privacy')?.checked ?? false,
-    };
+    const isNewStation = Boolean(draftStation && !station);
+    const asked = isNewStation
+      ? {
+        new_station: { name: draftStation.name, ref: draftStation.ref ?? null, lat: draftStation.lat, lon: draftStation.lon },
+        kind,
+        license: $('ok-license')?.checked ?? false,
+        no_people: $('ok-privacy')?.checked ?? false,
+      }
+      : {
+        station,
+        target,
+        kind,
+        location: category === 'local' ? stationLocation.id : null,
+        part: category === 'local' ? partValue() : null,
+        license: $('ok-license')?.checked ?? false,
+        no_people: $('ok-privacy')?.checked ?? false,
+      };
     const button = e.submitter ?? submitButton;
     if (button) button.disabled = true;
     busy = true;
@@ -1096,7 +1200,7 @@ function init(form, M) {
       if (M.canSend) {
         await send(out, asked);
       } else {
-        showResult(out, asked.target);
+        showResult(out, asked.target ?? 'novo-posto');
         saySend(M.ready);
       }
     } catch (err) {
@@ -1139,16 +1243,40 @@ function init(form, M) {
     if (r.ok) {
       sent = true;
       sentFiles.add(queue[current]);
-      if (stationPos && stationPos.id === asked.station) lastStation = stationPos;
+      const body = await r.json().catch(() => ({}));
+      const finalStation = body.station ?? asked.station;
+      if (body.station && asked.new_station) {
+        const sameDraft = draftStation
+          && draftStation.name === asked.new_station.name
+          && (draftStation.ref ?? null) === (asked.new_station.ref ?? null)
+          && draftStation.lat === asked.new_station.lat
+          && draftStation.lon === asked.new_station.lon;
+        const created = { id: body.station, lat: asked.new_station.lat, lon: asked.new_station.lon };
+        lastStation = created;
+        if (sameDraft) {
+          draftStation = null;
+          station = body.station;
+          stationPos = created;
+          updateDraftBanner();
+          const q = `posto=${encodeURIComponent(body.station)}`;
+          history.replaceState(null, '', `${location.pathname}?${q}`);
+          setLangLinks(q);
+        }
+      } else if (stationPos && stationPos.id === asked.station) {
+        lastStation = stationPos;
+      }
       // Another photo of what was just sent, not the home page (issue #185).
-      anotherLink.href = anotherHref(location.pathname, asked);
+      anotherLink.href = anotherHref(location.pathname, {
+        ...asked,
+        station: finalStation,
+        target: asked.target ?? finalStation,
+      });
       // And the station's page, to see how the photo landed (issue #190).
-      const stationHref = stationPageHref(location.pathname, asked.station);
+      const stationHref = stationPageHref(location.pathname, finalStation);
       stationPageLink.href = stationHref ?? '#';
       stationPageLink.hidden = !stationHref;
       $('sent-links').hidden = false;
       showResult(out);
-      const body = await r.json().catch(() => ({}));
       saySend(body.status === 'published' ? M.sentPublished : M.sent);
       return;
     }
@@ -1211,16 +1339,22 @@ function init(form, M) {
   let placeNote = '';
   const sayMap = (text) => { say(mapStatus, placeNote ? `${placeNote} ${text}` : text); placeNote = ''; };
 
+  let leafletPromise = null;
   function loadLeaflet() {
     if (window.L) return Promise.resolve(window.L);
+    if (leafletPromise) return leafletPromise;
     const css = el('link', { rel: 'stylesheet', href: '/vendor/leaflet/leaflet.css' });
     document.head.append(css);
-    return new Promise((ok, fail) => {
+    leafletPromise = new Promise((ok, fail) => {
       const s = el('script', { src: '/vendor/leaflet/leaflet.js' });
       s.onload = () => ok(window.L);
-      s.onerror = () => fail(new Error('leaflet'));
+      s.onerror = () => {
+        leafletPromise = null;
+        fail(new Error('leaflet'));
+      };
       document.head.append(s);
     });
+    return leafletPromise;
   }
 
   mapOpen.addEventListener('click', async () => {
@@ -1328,4 +1462,281 @@ function init(form, M) {
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
     );
   });
+
+  // ---- Inline missing-station panel (created atomically with the photo) ----
+
+  let nsMap = null;
+  let nsMarker = null;
+  let nsPin = null;
+  let nsSelection = 0;
+  let nsGeoGen = 0;
+  let nsSearchGen = 0;
+  let nsAsking = false;
+
+  function closeNewStationPanel() {
+    if (!nsPanel) return;
+    nsSelection++;
+    nsGeoGen++;
+    nsSearchGen++;
+    nsAsking = false;
+    if (nsPlaceGo) nsPlaceGo.disabled = false;
+    if (nsNearButton) nsNearButton.disabled = false;
+    nsPanel.hidden = true;
+    if (nsFields) nsFields.disabled = true;
+    if (nsStatus) say(nsStatus, '');
+  }
+
+  function setNsPin(lat, lon, recenter) {
+    nsPin = { lat: Number(lat.toFixed(6)), lon: Number(lon.toFixed(6)) };
+    if (nsPinAt) nsPinAt.textContent = `${M.nsPinAt} ${nsPin.lat.toFixed(5)}, ${nsPin.lon.toFixed(5)}`;
+    if (!nsMap || !window.L) return;
+    const L = window.L;
+    if (!nsMarker) {
+      const icon = L.divIcon({
+        className: 'station-pin',
+        html: '<svg viewBox="0 0 24 32" width="24" height="32" aria-hidden="true"><path d="M12 1C5.9 1 1 5.9 1 12c0 8.2 11 19 11 19s11-10.8 11-19c0-6.1-4.9-11-11-11z" fill="#F2B33D" stroke="#1F3650" stroke-width="1.5"/><circle cx="12" cy="12" r="4.5" fill="#1F3650"/></svg>',
+        iconSize: [24, 32],
+        iconAnchor: [12, 32],
+      });
+      nsMarker = L.marker([nsPin.lat, nsPin.lon], { draggable: true, icon }).addTo(nsMap);
+      nsMarker.on('dragend', () => {
+        const p = nsMarker.getLatLng();
+        nsSelection++;
+        nsPin = { lat: Number(p.lat.toFixed(6)), lon: Number(p.lng.toFixed(6)) };
+        if (nsPinAt) nsPinAt.textContent = `${M.nsPinAt} ${nsPin.lat.toFixed(5)}, ${nsPin.lon.toFixed(5)}`;
+        if (nsStatus) say(nsStatus, inPortugal(p.lat, p.lng) ? '' : M.nsOutside);
+      });
+    } else {
+      nsMarker.setLatLng([nsPin.lat, nsPin.lon]);
+    }
+    if (recenter) nsMap.setView([nsPin.lat, nsPin.lon], Math.max(nsMap.getZoom(), 16));
+  }
+
+  async function openNewStationPanel(prefill) {
+    if (!nsPanel || !nsFields) return;
+    const openGen = ++nsSelection;
+    nsGeoGen++;
+    nsSearchGen++;
+    nsAsking = false;
+    if (nsPlaceGo) nsPlaceGo.disabled = false;
+    if (nsNearButton) nsNearButton.disabled = false;
+    nsFields.disabled = false;
+    nsPanel.hidden = false;
+    if (nsNameInput) nsNameInput.value = prefill?.name ?? searchInput.value.trim();
+    if (nsRefInput) nsRefInput.value = prefill?.ref ?? '';
+    if (nsStatus) say(nsStatus, '');
+    if (prefill?.lat != null && prefill?.lon != null) {
+      nsPin = { lat: prefill.lat, lon: prefill.lon };
+      if (nsPinAt) nsPinAt.textContent = `${M.nsPinAt} ${nsPin.lat.toFixed(5)}, ${nsPin.lon.toFixed(5)}`;
+    } else {
+      nsPin = null;
+      if (nsPinAt) nsPinAt.textContent = '';
+      if (nsMarker && nsMap) { nsMap.removeLayer(nsMarker); nsMarker = null; }
+    }
+    if (nsNameInput) nsNameInput.focus();
+    const start = nsPin
+      ? [nsPin.lat, nsPin.lon]
+      : meta?.lat != null && inPortugal(meta.lat, meta.lon)
+        ? [meta.lat, meta.lon]
+        : PT_CENTER;
+    const zoom = nsPin || (meta?.lat != null && inPortugal(meta.lat, meta.lon)) ? 17 : 7;
+    if (nsMap) {
+      nsMap.invalidateSize();
+      nsMap.setView(start, zoom);
+      if (nsPin) setNsPin(nsPin.lat, nsPin.lon, false);
+      return;
+    }
+    if (nsStatus) say(nsStatus, M.mapLoading);
+    let L;
+    try {
+      L = await loadLeaflet();
+    } catch {
+      if (openGen === nsSelection && nsStatus) say(nsStatus, M.mapFailed);
+      return;
+    }
+    if (openGen !== nsSelection || nsPanel.hidden) return;
+    if (nsMap) {
+      nsMap.invalidateSize();
+      nsMap.setView(start, zoom);
+      if (nsPin) setNsPin(nsPin.lat, nsPin.lon, false);
+      if (nsStatus) say(nsStatus, '');
+      return;
+    }
+    nsMap = L.map('ns-map', { zoomControl: true }).setView(start, zoom);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+    }).addTo(nsMap);
+    nsMap.on('click', (e) => {
+      nsSelection++;
+      setNsPin(e.latlng.lat, e.latlng.lng, false);
+      if (nsStatus) say(nsStatus, inPortugal(e.latlng.lat, e.latlng.lng) ? '' : M.nsOutside);
+    });
+    if (nsPin) setNsPin(nsPin.lat, nsPin.lon, false);
+    if (nsPinCenter) nsPinCenter.hidden = false;
+    if (nsNearButton && navigator.geolocation) nsNearButton.hidden = false;
+    if (nsStatus) say(nsStatus, '');
+  }
+
+  if (addStationLink && nsPanel) {
+    addStationLink.addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      e.preventDefault();
+      openNewStationPanel(draftStation);
+    });
+  }
+
+  if (draftEditLink && nsPanel) {
+    draftEditLink.addEventListener('click', (e) => {
+      // If a photo is already open, edit inline so the photo queue is preserved.
+      if (!base || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      e.preventDefault();
+      openNewStationPanel(draftStation);
+    });
+  }
+
+  if (draftDiscardLink) {
+    draftDiscardLink.addEventListener('click', (e) => {
+      if (!base || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      e.preventDefault();
+      draftStation = null;
+      station = null;
+      stationReady = false;
+      updateDraftBanner();
+      closeNewStationPanel();
+      stationList.replaceChildren();
+      stationsBox.hidden = true;
+      history.replaceState(null, '', location.pathname);
+      setLangLinks('');
+      applyTarget();
+      findNear();
+    });
+  }
+
+  if (nsPinCenter) {
+    nsPinCenter.addEventListener('click', () => {
+      if (!nsMap) return;
+      const c = nsMap.getCenter();
+      nsSelection++;
+      if (!inPortugal(c.lat, c.lng)) {
+        if (nsStatus) say(nsStatus, M.nsOutside);
+        return;
+      }
+      setNsPin(c.lat, c.lng, false);
+      if (nsStatus) say(nsStatus, '');
+    });
+  }
+
+  if (nsNearButton) {
+    nsNearButton.addEventListener('click', () => {
+      if (!navigator.geolocation || !nsMap) return;
+      const gen = ++nsSelection;
+      const geoGen = ++nsGeoGen;
+      nsNearButton.disabled = true;
+      if (nsStatus) say(nsStatus, M.locating);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (geoGen === nsGeoGen) nsNearButton.disabled = false;
+          if (gen !== nsSelection) return;
+          const { latitude: lat, longitude: lon } = pos.coords;
+          if (!inPortugal(lat, lon)) {
+            if (nsStatus) say(nsStatus, M.nsOutside);
+            return;
+          }
+          nsMap.setView([lat, lon], Math.max(nsMap.getZoom(), 17));
+          if (nsStatus) say(nsStatus, M.nsPlaceCentred);
+        },
+        () => {
+          if (geoGen === nsGeoGen) nsNearButton.disabled = false;
+          if (gen === nsSelection && nsStatus) say(nsStatus, M.locateFailed);
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+      );
+    });
+  }
+
+  async function nsSearchPlace() {
+    if (!nsMap || !nsPlaceInput || nsAsking) return;
+    const q = nsPlaceInput.value.trim();
+    if (!q) return;
+    const coords = parseCoords(q);
+    if (coords) {
+      nsSelection++;
+      if (!inPortugal(coords.lat, coords.lon)) {
+        if (nsStatus) say(nsStatus, M.nsOutside);
+        return;
+      }
+      setNsPin(coords.lat, coords.lon, true);
+      if (nsStatus) say(nsStatus, '');
+      return;
+    }
+    nsAsking = true;
+    const gen = ++nsSelection;
+    const searchGen = ++nsSearchGen;
+    if (nsPlaceGo) nsPlaceGo.disabled = true;
+    if (nsStatus) say(nsStatus, M.placeSearching);
+    try {
+      const hit = await findPlace(q, { lang: M.lang, current: () => gen === nsSelection });
+      if (gen !== nsSelection) return;
+      if (hit) {
+        if (hit.bbox) {
+          nsMap.fitBounds([[hit.bbox.south, hit.bbox.west], [hit.bbox.north, hit.bbox.east]], { maxZoom: 17, padding: [16, 16] });
+        } else {
+          nsMap.setView([hit.lat, hit.lon], Math.max(nsMap.getZoom(), 16));
+        }
+        if (nsStatus) say(nsStatus, M.nsPlaceCentred);
+      } else if (nsStatus) {
+        say(nsStatus, M.nsNotFound);
+      }
+    } catch {
+      if (gen === nsSelection && nsStatus) say(nsStatus, M.nsPlaceFailed);
+    } finally {
+      if (searchGen === nsSearchGen) {
+        nsAsking = false;
+        if (nsPlaceGo) nsPlaceGo.disabled = false;
+      }
+    }
+  }
+
+  if (nsPlaceGo) nsPlaceGo.addEventListener('click', nsSearchPlace);
+  if (nsPlaceInput) {
+    nsPlaceInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); nsSearchPlace(); }
+    });
+  }
+  for (const inp of [nsNameInput, nsRefInput]) {
+    if (inp) {
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.isComposing) e.preventDefault();
+      });
+    }
+  }
+
+  if (nsUseButton) {
+    nsUseButton.addEventListener('click', () => {
+      const name = (nsNameInput?.value ?? '').replace(/\s+/g, ' ').trim();
+      const ref = (nsRefInput?.value ?? '').replace(/\s+/g, ' ').trim();
+      if (!name) {
+        if (nsStatus) say(nsStatus, M.nsNeedName);
+        nsNameInput?.focus();
+        return;
+      }
+      if (name.length > 120 || ref.length > 120) {
+        if (nsStatus) say(nsStatus, M.nsTooLong);
+        return;
+      }
+      if (!nsPin) {
+        if (nsStatus) say(nsStatus, M.nsNoCoords);
+        return;
+      }
+      if (!inPortugal(nsPin.lat, nsPin.lon)) {
+        if (nsStatus) say(nsStatus, M.nsOutside);
+        return;
+      }
+      selectDraftStation({ name, ref: ref || null, lat: nsPin.lat, lon: nsPin.lon });
+      closeNewStationPanel();
+    });
+  }
+
+  if (nsCancelButton) nsCancelButton.addEventListener('click', closeNewStationPanel);
 }

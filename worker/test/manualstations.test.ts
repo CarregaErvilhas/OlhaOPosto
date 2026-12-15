@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { addStationAction, addStationPage, manualStationId } from '../src/addstation.ts';
+import { addStationAction, addStationPage, manualStationId, presetNewStation } from '../src/addstation.ts';
 import { keepManualStation, manualQueueHtml, rejectManualStation } from '../src/manualqueue.ts';
 import { rekey } from '../src/aliases.ts';
 import { getStation, listStations } from '../src/data.ts';
@@ -75,30 +75,34 @@ test('manualStationId is ours, upper case, and never a NAP or OSM id', () => {
   assert.match(manualStationId(), /^MAN-[0-9A-F]{10}$/);
 });
 
-test('add a station: manual, active, with its reference in codes, and back to upload', async () => {
+test('add a station: validates and redirects to upload with a draft, without writing to D1', async () => {
   const db = d1();
   await seed(db);
   const res = await addStationAction(post('/postos/adicionar', {
     lang: 'pt', name: '  Posto   Novo ', ref: 'AMD-00051', lat: '38.7', lon: '-9.1',
   }, ANA), { DB: db } as never, new Date('2026-12-12T10:00:00Z'));
   assert.equal(res.status, 303);
-  const id = new URL(res.headers.get('location')!, SITE).searchParams.get('posto')!;
-  assert.match(id, /^MAN-/);
-  assert.match(res.headers.get('location')!, /^\/enviar\?posto=/);
-  const row = db.sql.prepare('SELECT name, codes, lat, lon, source, status, added_by, added_at, reviewed_at FROM stations WHERE id = ?').get(id) as Record<string, unknown>;
-  assert.deepEqual({ ...row }, {
-    name: 'Posto Novo', codes: 'AMD-00051', lat: 38.7, lon: -9.1,
-    source: 'manual', status: 'active', added_by: 'ana', added_at: '2026-12-12T10:00:00.000Z', reviewed_at: null,
-  });
-  // The map's marker, so the hourly cron rebuilds the file.
-  assert.equal(db.sql.prepare(`SELECT value FROM import_state WHERE key = 'manual_changed'`).get()!.value, '1');
-  // It is public at once: its page, with the manual chip and notice.
-  const found = await getStation({ DB: db as never }, id);
-  assert.ok(found);
-  const html = stationPage('pt', found!.station, found!.points, found!.mains, found!.own);
-  assert.match(html, /Adicionado manualmente/);
-  assert.match(html, /Ainda vai ser revisto por um moderador/);
-  assert.match(html, /<meta name="robots" content="noindex">/);
+  const loc = new URL(res.headers.get('location')!, SITE);
+  assert.equal(loc.pathname, '/enviar');
+  assert.equal(loc.searchParams.get('novo'), '1');
+  assert.equal(loc.searchParams.get('nome'), 'Posto Novo');
+  assert.equal(loc.searchParams.get('ref'), 'AMD-00051');
+  assert.equal(loc.searchParams.get('lat'), '38.7');
+  assert.equal(loc.searchParams.get('lon'), '-9.1');
+  // Nothing written to D1 until a photo is actually submitted.
+  assert.equal(db.sql.prepare('SELECT COUNT(*) AS n FROM stations').get()!.n, 0);
+  assert.equal(db.sql.prepare(`SELECT value FROM import_state WHERE key = 'manual_changed'`).get(), undefined);
+  // The upload page parses the draft, renders the banner, and preserves params in login/switch links.
+  const draft = presetNewStation(loc.searchParams);
+  assert.deepEqual(draft, { name: 'Posto Novo', ref: 'AMD-00051', lat: 38.7, lon: -9.1 });
+  const up = uploadPage('pt', { user: { name: 'Ana', role: 'contributor' }, enabled: true, sending: true, newStation: draft });
+  assert.match(up, /id="new-station-banner"[^>]*>/);
+  assert.doesNotMatch(up, /id="new-station-banner"[^>]*hidden/);
+  assert.match(up, /Posto Novo/);
+  assert.match(up, /\/en\/upload\?novo=1/);
+  // Invalid draft params (outside Portugal or missing name) are dropped.
+  assert.equal(presetNewStation(new URLSearchParams({ novo: '1', nome: 'X', lat: '48.8', lon: '2.3' })), null);
+  assert.equal(presetNewStation(new URLSearchParams({ novo: '1', lat: '38.7', lon: '-9.1' })), null);
 });
 
 test('add a station: signed out goes to sign-in; bad name, no pin and a pin outside Portugal are refused', async () => {
@@ -132,6 +136,31 @@ test('add a station: at most ten a day per person, and hitting the cap does not 
   assert.match(res.headers.get('location')!, /erro=limit/);
   assert.match(res.headers.get('location')!, /nome=Mais/);
   assert.equal(db.sql.prepare(`SELECT value FROM import_state WHERE key = 'manual_changed'`).get(), undefined);
+});
+
+test('add a station: a D1 error on the daily-cap check preserves the form with erro=failed', async () => {
+  const db = d1();
+  await seed(db);
+  const realPrepare = db.prepare.bind(db);
+  const brokenDb = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
+    prepare(sql: string) {
+      if (sql.includes('FROM stations')) {
+        return { bind() { return { async first() { throw new Error('D1 read failed'); } }; } };
+      }
+      return realPrepare(sql);
+    },
+  });
+  const res = await addStationAction(post('/postos/adicionar', {
+    lang: 'pt', name: 'Posto Erro', ref: 'REF-1', lat: '38.7', lon: '-9.1',
+  }, ANA), { DB: brokenDb } as never, new Date('2026-12-12T10:00:00Z'));
+  assert.equal(res.status, 303);
+  const loc = new URL(res.headers.get('location')!, SITE);
+  assert.equal(loc.pathname, '/postos/adicionar');
+  assert.equal(loc.searchParams.get('erro'), 'failed');
+  assert.equal(loc.searchParams.get('nome'), 'Posto Erro');
+  assert.equal(loc.searchParams.get('ref'), 'REF-1');
+  assert.equal(loc.searchParams.get('lat'), '38.7');
+  assert.equal(loc.searchParams.get('lon'), '-9.1');
 });
 
 test('the manual queue: moderators see the stations and a suggestion; others get 403', async () => {

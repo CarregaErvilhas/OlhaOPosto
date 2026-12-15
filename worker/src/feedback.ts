@@ -18,7 +18,7 @@ import { currentUser, page, sameOrigin, type AuthEnv } from './auth.ts';
 import { day } from './comments.ts';
 import type { PointRow } from './types.ts';
 import { memo, memoUrl } from './memo.ts';
-import { BRAND, CONNECTORS, SITE, accountPath, esc, layout, stationPath, termsPath, type Lang } from './pages.ts';
+import { BRAND, SITE, accountPath, esc, layout, socketOptionLabel, stationPath, termsPath, type Lang } from './pages.ts';
 import { allowed, clientIp, type RateEnv } from './ratelimit.ts';
 
 interface Stmt {
@@ -381,13 +381,6 @@ export function feedbackChip(lang: Lang, summary: FeedbackSummary): string {
 export function socketIssueBadge(lang: Lang, sock?: SocketFeedback): string {
   if (!sock || sock.recent_issues_30d <= 0) return '';
   return `<a class="chip warn socket-issue" href="${ANCHOR}">${esc(T[lang].socketIssue(sock.recent_issues_30d))}</a>`;
-}
-
-function socketOptionLabel(lang: Lang, p: PointRow): string {
-  const plug = p.connector ? (CONNECTORS[lang][p.connector] ?? p.connector) : '';
-  const kw = p.max_kw !== null ? `${p.max_kw.toLocaleString(LOCALE[lang], { maximumFractionDigits: 1 })} kW` : '';
-  const code = p.evse_id ?? p.point_id;
-  return [plug, kw, code].filter(Boolean).join(' · ');
 }
 
 // The feedback section and progressive <dialog> on the station page.

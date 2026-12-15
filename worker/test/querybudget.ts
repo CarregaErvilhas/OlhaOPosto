@@ -268,6 +268,11 @@ export function buildAnalyzedDb(): { db: DatabaseSync; tables: Set<string> } {
     insC.run(`c-${i}`, `EDP-LSB-${String(i % 50).padStart(5, '0')}`, `u-${i % 20}`, 'ok', status, '2026-12-01T00:00:00Z');
   }
 
+  // Comments on sockets and on locations too.
+  db.exec(`UPDATE comments SET point_id = (SELECT MIN(e.point_id) FROM evses e WHERE e.station_id = comments.station_id) WHERE rowid % 4 = 0`);
+  const insCL = db.prepare(`INSERT INTO comments (id, location_id, user_id, body, status, created_at) VALUES (?, ?, ?, 'ok', ?, '2026-12-01T00:00:00Z')`);
+  for (let i = 0; i < 40; i++) insCL.run(`cl-${i}`, i % 3 === 0 ? `HUB-w${i}` : `EST-w${i}`, `u-${i % 20}`, i < 35 ? 'published' : 'pending');
+
   const insCR = db.prepare(
     `INSERT INTO comment_reports (comment_id, user_id, reported_at) VALUES (?, ?, ?)`,
   );

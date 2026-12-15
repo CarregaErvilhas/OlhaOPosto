@@ -67,13 +67,17 @@ O Worker guarda a resposta 5 minutos em cada centro de dados (a do local também
 
 ### `GET /stations/{id}/comments`
 
-Os comentários publicados de um posto, o mais recente primeiro. `limit` de 1 a 50 (por omissão 20). Escrevem-se na página do posto, não pela API.
+Os comentários publicados de um posto, o mais recente primeiro. Vale para qualquer posto com página: do NAP, do OpenStreetMap (`OSM-…`) ou adicionado manualmente (`MAN-…`). `limit` de 1 a 50 (por omissão 20). Escrevem-se na página do posto, não pela API.
 
 ```bash
 curl 'https://olhaoposto.ocarroeletrico.com/api/v1/stations/EZC-AMD-00051/comments?limit=3'
 ```
 
-Resposta: `{ "station", "count", "url", "results": [{ "id", "author", "text", "created_at" }] }`. `count` conta todos os publicados, também os que ficam fora do `limit`. `url` é a secção de comentários da página do posto. `text` é texto simples: mostra-o escapado, com as quebras de linha. Um id antigo responde `301`, como o posto. Cache de 5 minutos.
+Resposta: `{ "station", "count", "url", "results": [{ "id", "author", "text", "created_at", "socket" }] }`. `count` conta todos os publicados, também os que ficam fora do `limit`. `url` é a secção de comentários da página do posto. `text` é texto simples: mostra-o escapado, com as quebras de linha. `socket` é a tomada de que o comentário fala (`{ "id", "evse" }`, como em `points` do posto), ou `null` se for do posto em geral. Um id antigo responde `301`, como o posto. Cache de 5 minutos.
+
+### `GET /locations/{id}/comments`
+
+O mesmo para um local (`EST-…` ou `HUB-…`): `{ "location", "count", "url", "results" }`, sem `socket`. Só os comentários do próprio local, não os dos postos dele. Um local `dissolved` responde com os que tem; um redesenhado responde `301`.
 
 ### `GET /stations/{id}/feedback`
 

@@ -167,6 +167,7 @@ const T = {
     moderate: 'Moderar as fotos deste posto',
     socketSend: 'Enviar foto desta tomada',
     socketSendMore: 'Enviar outra foto desta tomada',
+    socketComment: 'Comentar esta tomada',
     socketGone: 'já não está no NAP',
     unknownPlug: 'Ficha desconhecida',
     osmTitle: 'No OpenStreetMap',
@@ -392,6 +393,7 @@ const T = {
     moderate: 'Moderate the photos of this station',
     socketSend: 'Send a photo of this socket',
     socketSendMore: 'Send another photo of this socket',
+    socketComment: 'Comment on this socket',
     socketGone: 'no longer in the NAP',
     unknownPlug: 'Unknown connector',
     osmTitle: 'On OpenStreetMap',
@@ -561,6 +563,10 @@ const kw = (lang: Lang, v: number | null) =>
   v === null ? null : `${v.toLocaleString(NUMBER_LOCALE[lang], { maximumFractionDigits: 1 })} kW`;
 
 const plug = (lang: Lang, c: string | null) => (c ? CONNECTORS[lang][c] ?? c : T[lang].unknownPlug);
+
+// A socket in a <select> (feedback and comments): plug, power and code.
+export const socketOptionLabel = (lang: Lang, p: PointRow) =>
+  [p.connector ? CONNECTORS[lang][p.connector] ?? p.connector : '', kw(lang, p.max_kw), p.evse_id ?? p.point_id].filter(Boolean).join(' · ');
 
 // NAP text on an English page: escaped, and marked as Portuguese.
 export const nap = (lang: Lang, v: string) => (lang === 'pt' ? esc(v) : `<span lang="pt-PT">${esc(v)}</span>`);
@@ -793,7 +799,7 @@ function thumb(lang: Lang, compact: string, main: MainPhotos[string]): string {
   return page ? `<a href="${page}">${img}</a>` : img;
 }
 
-function socketItem(lang: Lang, stationId: string, p: PointRow, i: number, main?: MainPhotos[string], others: OwnPhoto[] = [], issueBadge = ''): string {
+function socketItem(lang: Lang, stationId: string, p: PointRow, i: number, main?: MainPhotos[string], others: OwnPhoto[] = [], issueBadge = '', comments = false): string {
   const t = T[lang];
   // Its other photos, small, each linked to its credit page.
   const more = others.length
@@ -813,6 +819,11 @@ function socketItem(lang: Lang, stationId: string, p: PointRow, i: number, main?
     ? copyRow(`l-t${i}`, `${PICTURES}/${encodeURIComponent(p.evse_compact)}`, t.copySocket(p.evse_id ?? p.point_id))
       + `\n        <a class="send-socket" href="${uploadPath(lang)}?posto=${encodeURIComponent(stationId)}&amp;tomada=${encodeURIComponent(p.evse_compact)}">${main ? t.socketSendMore : t.socketSend}</a>`
     : '';
+  // The comment form below with this socket chosen (src/comments.ts). nofollow:
+  // the same page under another URL, for nobody but the person commenting.
+  const comment = comments
+    ? `\n        <a class="comment-socket" href="${stationPath(lang, stationId)}?tomada=${encodeURIComponent(p.point_id)}#comentarios" rel="nofollow">${t.socketComment}</a>`
+    : '';
   return `<li class="socket"${anchor}>
       ${main && p.evse_compact
         ? thumb(lang, p.evse_compact, main)
@@ -820,7 +831,7 @@ function socketItem(lang: Lang, stationId: string, p: PointRow, i: number, main?
       <div class="info">
         ${code}
         <div class="meta">${esc(meta.filter(Boolean).join(' · '))}${issueBadge ? ` ${issueBadge}` : ''}</div>
-        ${link}${more}
+        ${link}${comment}${more}
       </div>
     </li>`;
 }
@@ -879,9 +890,9 @@ export interface StationFeedbackHtml {
 
 export function stationPage(
   lang: Lang, s: StationRow, points: PointRow[], mains: MainPhotos = {}, own: OwnPhoto[] = [],
-  // The comments section, already rendered (src/comments.ts); empty for a station under construction.
+  // The comments section, already rendered (src/comments.ts).
   comments = '',
-  // The feedback section, chip and per-socket badges (src/feedback.ts); absent for a station under construction.
+  // The feedback section, chip and per-socket badges (src/feedback.ts); only on NAP stations.
   feedback?: StationFeedbackHtml,
 ): string {
   const t = T[lang];
@@ -990,7 +1001,7 @@ ${missing ? `<p class="notice">${goneButInService(s) ? t.goneInServiceNotice : t
       <h2>${t.socketsTitle}</h2>
       <p>${t.socketsIntro}</p>
       <ul class="sockets" role="list">
-    ${points.map((p, i) => socketItem(lang, s.id, p, i, p.evse_compact ? mains[p.evse_compact] : undefined, pics.filter((o) => p.evse_compact && o.evse_compact === p.evse_compact), feedback?.sockets?.[p.point_id] ?? '')).join('\n    ')}
+    ${points.map((p, i) => socketItem(lang, s.id, p, i, p.evse_compact ? mains[p.evse_compact] : undefined, pics.filter((o) => p.evse_compact && o.evse_compact === p.evse_compact), feedback?.sockets?.[p.point_id] ?? '', Boolean(comments))).join('\n    ')}
       </ul>
     </section>`}
     ${building || (manual && !main) ? '' : `<section class="card">

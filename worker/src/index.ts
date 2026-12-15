@@ -41,7 +41,7 @@ import { creditPage, getCredit } from './photopage.ts';
 import { FILL_ACTION, PROMOTE_ACTION, fillMissing, lostHtml, promoteMain } from './mains.ts';
 import { changesHtml } from './locationchanges.ts';
 import {
-  COMMENT_DECIDE, COMMENT_DELETE, COMMENT_REPORT, COMMENT_SUBMIT, STATION_COMMENTS, cachedStationComments, commentsAdminHtml, commentsBody, commentsSection,
+  COMMENT_DECIDE, COMMENT_DELETE, COMMENT_REPORT, COMMENT_SUBMIT, PAGE_COMMENTS, cachedComments, commentsAdminHtml, commentsBody, commentsSection,
   decideComment, deleteComment, myCommentsHtml, purgeDeleted, reportComment, submitComment,
 } from './comments.ts';
 import {
@@ -218,7 +218,15 @@ async function commentsJson(env: Env, id: string, url: URL): Promise<Response> {
   }
   const s = await env.DB.prepare(`SELECT source, status FROM stations WHERE id = ?`).bind(id).first<{ source: string; status: string }>();
   if (!s || !isPublic(s)) return notFound();
-  return json(await commentsBody(url.origin, env, id, url.searchParams.get('limit')), 200, 'public, max-age=300');
+  return json(await commentsBody(url.origin, env, { kind: 'station', id }, url.searchParams.get('limit')), 200, 'public, max-age=300');
+}
+
+// GET /api/v1/locations/{id}/comments, the same for a location.
+async function locationCommentsJson(env: Env, id: string, url: URL): Promise<Response> {
+  const got = await cachedLocation(env, id, url.origin);
+  if (got.alias) return movedJson(`/api/v1/locations/${encodeURIComponent(got.alias)}/comments${url.search}`);
+  if (!got.found) return notFound();
+  return json(await commentsBody(url.origin, env, { kind: 'location', id }, url.searchParams.get('limit')), 200, 'public, max-age=300');
 }
 
 // GET /api/v1/stations/{id}/feedback: ratings and recent check-ins (src/feedback.ts),
@@ -247,7 +255,11 @@ function locationHtml(lang: Lang) {
     if (got.alias) return new Response(null, { status: 301, headers: { location: locationPath(lang, got.alias), 'cache-control': 'no-store' } });
     const found = got.found;
     if (!found) return pageNotFound(lang, locationMessages(lang).noLocation(id));
-    const res = html(lang, locationPage(lang, found));
+    const target = { kind: 'location', id } as const;
+    const comments = commentsSection(lang, target, await cachedComments(url?.origin ?? SITE, env, target, PAGE_COMMENTS), {
+      msg: url?.searchParams.get('comentario'), closed: found.location.status !== 'active',
+    });
+    const res = html(lang, locationPage(lang, found, comments));
     // Panoramax only on a page that loads from it (thumbnails of the other
     // photos, or the main one in the lightbox), as on the station page.
     if (found.photos.length || found.main?.panoramax_id) {
@@ -381,15 +393,12 @@ function stationHtml(lang: Lang) {
       ...HTML_HEADERS,
       'content-security-policy': found.own.length || Object.values(found.mains).some((m) => m.panoramax_id) ? csp.replace("img-src 'self'", `img-src 'self' ${PANORAMAX_IMAGES}`) : csp,
     };
-    // Comments and feedback only on NAP stations: ones under construction merge away.
-    let comments = '';
+    // Comments on every station with a page; feedback only on NAP ones.
+    const target = { kind: 'station', id } as const;
+    const commentsP = cachedComments(origin, env, target, PAGE_COMMENTS);
     let feedback: { section: string; chip?: string; sockets?: Record<string, string> } | undefined;
     if (found.station.source === 'nap') {
-      const [commentData, fbSummary] = await Promise.all([
-        cachedStationComments(origin, env, id, STATION_COMMENTS),
-        cachedStationFeedback(origin, env, id),
-      ]);
-      comments = commentsSection(lang, id, commentData, url?.searchParams.get('comentario') ?? null);
+      const [, fbSummary] = await Promise.all([commentsP, cachedStationFeedback(origin, env, id)]);
       const sockets: Record<string, string> = {};
       for (const [pid, sock] of Object.entries(fbSummary.sockets)) {
         const badge = socketIssueBadge(lang, sock);
@@ -401,6 +410,9 @@ function stationHtml(lang: Lang) {
         sockets,
       };
     }
+    const comments = commentsSection(lang, target, await commentsP, {
+      msg: url?.searchParams.get('comentario'), points: found.points, socket: url?.searchParams.get('tomada'),
+    });
     return new Response(stationPage(lang, found.station, found.points, found.mains, found.own, comments, feedback), {
       status: 200,
       headers: {
@@ -561,6 +573,7 @@ const ROUTES: [RegExp, Handler, () => Response][] = [
   [/^\/api\/v1\/stations\/([^/]+)\/comments$/, commentsJson, notFound],
   [/^\/api\/v1\/stations\/([^/]+)\/feedback$/, feedbackJson, notFound],
   [/^\/api\/v1\/stations\/([^/]+)$/, stationJson, notFound],
+  [/^\/api\/v1\/locations\/([^/]+)\/comments$/, locationCommentsJson, notFound],
   [/^\/api\/v1\/locations\/([^/]+)$/, locationJson, notFound],
   [/^\/locais\/([^/]+)$/, locationHtml('pt'), () => pageNotFound('pt', locationMessages('pt').noLocation('?'))],
   [/^\/en\/locations\/([^/]+)$/, locationHtml('en'), () => pageNotFound('en', locationMessages('en').noLocation('?'))],

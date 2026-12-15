@@ -73,7 +73,7 @@ const T = {
     keep: 'Manter como manual',
     reject: 'Rejeitar',
     rejectOpen: 'Rejeitar o posto e as fotos por aprovar…',
-    rejectNote: 'As fotos por aprovar são recusadas. Só se o posto não tiver fotos publicadas.',
+    rejectNote: 'As fotos por aprovar são recusadas e os comentários ficam escondidos. Só se o posto não tiver fotos publicadas.',
     merge: 'Juntar a outro posto',
     mergeLabel: 'Código do posto de destino',
     mergeButton: 'Juntar',
@@ -118,7 +118,7 @@ const T = {
     keep: 'Keep as manual',
     reject: 'Reject',
     rejectOpen: 'Reject the station and its pending photos…',
-    rejectNote: 'Its pending photos are rejected. Only if it has no published photos.',
+    rejectNote: 'Its pending photos are rejected and its comments are hidden. Only if it has no published photos.',
     merge: 'Merge into another station',
     mergeLabel: 'Target station code',
     mergeButton: 'Merge',
@@ -408,6 +408,13 @@ export async function rejectManualStation(
     ).bind(got.user.id, at, at, got.id),
     // The map loses its point: the hourly cron rebuilds it (src/sites.ts).
     db(env).prepare(MANUAL_CHANGED_SQL),
+    // Its comments have no page left either: out of the moderation list, and
+    // the author sees them as hidden (src/comments.ts).
+    db(env).prepare(
+      `UPDATE comments SET status = 'hidden', decided_by = ?2, decided_at = ?3
+        WHERE station_id = ?1 AND status IN ('pending', 'published', 'reported')
+          AND EXISTS (SELECT 1 FROM stations WHERE id = ?1 AND status = 'rejected')`,
+    ).bind(got.id, got.user.id, at),
   ]);
   if (!r?.meta?.changes) {
     const still = await db(env).prepare(

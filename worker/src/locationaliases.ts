@@ -4,7 +4,7 @@
 // location of the same level, it is probably the same place drawn again; a
 // moderator confirms it on /admin/locais-mudados. Then the old id answers 301
 // (location_aliases, as station_aliases for stations), its «Local» photos
-// move to the new one with their parts, and the new one takes its main
+// (with their parts) and its comments move to the new one, which takes its main
 // photo when it has none. The old static link keeps its last photo: the link
 // never changes.
 
@@ -69,7 +69,7 @@ export async function redrawnLocations(env: { DB: unknown }): Promise<Redrawn[]>
 const T = {
   pt: {
     title: 'Redesenhados no OSM?',
-    intro: 'Locais desfeitos cujos postos foram todos para um só local do mesmo nível: provavelmente o mesmo sítio, desenhado de novo no OSM. Ao confirmar, o ID antigo passa a redirecionar para o novo, as fotos «Local» passam para o novo com a mesma parte, e o novo fica com a foto principal se ainda não tiver. O link estático antigo continua com a última foto.',
+    intro: 'Locais desfeitos cujos postos foram todos para um só local do mesmo nível: provavelmente o mesmo sítio, desenhado de novo no OSM. Ao confirmar, o ID antigo passa a redirecionar para o novo, as fotos «Local» (com a mesma parte) e os comentários passam para o novo, e o novo fica com a foto principal se ainda não tiver. O link estático antigo continua com a última foto.',
     pair: (o: string, n: string) => `${o} → ${n}`,
     confirm: 'Confirmar: é o mesmo local',
     done: 'Alias criado.',
@@ -80,7 +80,7 @@ const T = {
   },
   en: {
     title: 'Redrawn in OSM?',
-    intro: 'Dissolved locations whose stations all went to one location of the same level: probably the same place, drawn again in OSM. Confirming makes the old id redirect to the new one, moves the «Location» photos to the new one with the same part, and gives the new one the main photo if it has none. The old static link keeps its last photo.',
+    intro: 'Dissolved locations whose stations all went to one location of the same level: probably the same place, drawn again in OSM. Confirming makes the old id redirect to the new one, moves the «Location» photos (with the same part) and the comments to the new one, and gives the new one the main photo if it has none. The old static link keeps its last photo.',
     pair: (o: string, n: string) => `${o} → ${n}`,
     confirm: 'Confirm: same location',
     done: 'Alias created.',
@@ -133,11 +133,12 @@ export async function confirmRedrawn(request: Request, env: PublishEnv, fetcher:
   if (!ok) return back('stale');
   const at = now.toISOString();
   const D = env.DB as D1Database;
-  // One transaction: the alias and the photos move together.
+  // One transaction: the alias, the photos and the comments move together.
   try {
     await D.batch([
       D.prepare('INSERT INTO location_aliases (old_id, new_id, created_by, created_at) VALUES (?, ?, ?, ?)').bind(oldId, newId, user.id, at),
       D.prepare('UPDATE photos SET location_id = ? WHERE location_id = ?').bind(newId, oldId),
+      D.prepare('UPDATE comments SET location_id = ? WHERE location_id = ?').bind(newId, oldId),
       // The location's gallery on Panoramax (src/galleries.ts) goes with its
       // photos when the new location has none; otherwise the cron moves each
       // photo into the new one's (src/relocate.ts).

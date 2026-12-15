@@ -33,9 +33,18 @@ export const MERGE_SQL: readonly string[] = [
   // station's gallery (src/relocate.ts).
   `UPDATE galleries SET ref = ?2 WHERE kind = 'station' AND ref = ?1
      AND NOT EXISTS (SELECT 1 FROM galleries g WHERE g.kind = 'station' AND g.ref = ?2)`,
-  // Comments follow (src/comments.ts). New ones only go on NAP stations, but
-  // a re-key by hand (src/aliases.ts) moves a NAP station too.
-  `UPDATE comments SET station_id = ?2 WHERE station_id = ?1`,
+  // Comments follow (src/comments.ts). One about a socket keeps it when the
+  // new station has that socket: the same point id, or else the one socket
+  // there with the same EVSE code (a new station code renames every point id).
+  // Otherwise it becomes a comment on the station in general.
+  `UPDATE comments SET
+     point_id = CASE
+       WHEN point_id IS NULL OR point_id IN (SELECT point_id FROM evses WHERE station_id = ?2) THEN point_id
+       ELSE (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(n.point_id) END
+               FROM evses o CROSS JOIN evses n ON n.station_id = ?2 AND n.evse_compact = o.evse_compact
+              WHERE o.station_id = ?1 AND o.point_id = comments.point_id) END,
+     station_id = ?2
+   WHERE station_id = ?1`,
   // Ratings and check-ins follow on a manual NAP re-key (src/feedback.ts).
   // Ratings keep the target station's score if the same user rated both.
   `INSERT INTO station_ratings (station_id, user_id, stars, updated_at)

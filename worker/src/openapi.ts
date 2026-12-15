@@ -87,7 +87,7 @@ export function openApiSpec() {
           tags: ['Stations'],
           operationId: 'getStationComments',
           summary: 'The published comments on a station',
-          description: 'Free text from signed-in accounts, newest first, already moderated. Plain text: show it escaped, with its line breaks. Comments are written on the station page (`url`), not through the API.',
+          description: 'Any station with a page: from the NAP, from OpenStreetMap or added by hand. Free text from signed-in accounts, newest first, already moderated. Plain text: show it escaped, with its line breaks. Comments are written on the station page (`url`), not through the API.',
           parameters: [
             idParam('id', 'Station id, e.g. `EZC-AMD-00051`.', 'EZC-AMD-00051'),
             { name: 'limit', in: 'query', required: false, description: 'How many, 1 to 50 (default 20).', schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } },
@@ -99,7 +99,16 @@ export function openApiSpec() {
                 station: str,
                 count: { type: 'integer', description: 'All published comments, also those beyond `limit`.' },
                 url: { type: 'string', description: 'The comments on the station page, where people read them all and write.' },
-                results: { type: 'array', items: { type: 'object', properties: { id: str, author: str, text: str, created_at: str } } },
+                results: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      id: str, author: str, text: str, created_at: str,
+                      socket: nullable({ type: 'object', properties: { id: str, evse: nstr }, description: 'The socket the comment is about (`id` and `evse` as in the station\'s `points`), or null: the station in general.' }),
+                    },
+                  },
+                },
               },
             }, 'The comments.'),
             301: { description: 'The station was renamed: follow `Location`.' },
@@ -145,6 +154,31 @@ export function openApiSpec() {
               },
             }, 'Aggregate feedback.'),
             301: { description: 'The station was renamed: follow `Location`.' },
+            404: err('`not_found`.'),
+          },
+        },
+      },
+      '/locations/{id}/comments': {
+        get: {
+          tags: ['Stations'],
+          operationId: 'getLocationComments',
+          summary: 'The published comments on a location',
+          description: 'As the comments on a station, for the place as a whole: how to get there, the entrance, where to park. The comments on its stations are not included.',
+          parameters: [
+            idParam('id', 'Location id, e.g. `EST-w1355046979`.', 'EST-w1355046979'),
+            { name: 'limit', in: 'query', required: false, description: 'How many, 1 to 50 (default 20).', schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } },
+          ],
+          responses: {
+            200: json({
+              type: 'object',
+              properties: {
+                location: str,
+                count: { type: 'integer', description: 'All published comments, also those beyond `limit`.' },
+                url: { type: 'string', description: 'The comments on the location page, where people read them all and write.' },
+                results: { type: 'array', items: { type: 'object', properties: { id: str, author: str, text: str, created_at: str } } },
+              },
+            }, 'The comments.'),
+            301: { description: 'The location was redrawn on OpenStreetMap: follow `Location`.' },
             404: err('`not_found`.'),
           },
         },

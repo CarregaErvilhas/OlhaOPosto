@@ -232,14 +232,15 @@ ${reasons('pt')}
 </ol>
 
 <h2 id="comentarios">Como se moderam os comentários</h2>
-<p>Os comentários dos postos estão em «Comentários» (<a href="/admin/comentarios">/admin/comentarios</a>), com duas listas, e contam no sino.</p>
+<p>Os comentários dos postos, das tomadas e dos locais estão em «Comentários» (<a href="/admin/comentarios">/admin/comentarios</a>), com duas listas, e contam no sino. Cada um diz se é de um «Posto» ou de um «Local», com a ligação para lá, e a tomada quando a pessoa escolheu uma.</p>
 <ol>
 <li>No topo, o que espera por ti, o mais antigo primeiro: o primeiro comentário de cada conta (os seguintes publicam direto) e os escondidos por três denúncias.</li>
 <li>O primeiro comentário: «Publicar» se cumpre as <a href="/condicoes#comentarios">condições</a>, senão «Esconder». Depois de um publicado, a conta comenta sem fila.</li>
 <li>Um denunciado: «Manter» publica-o de novo e apaga as denúncias; «Esconder» é definitivo.</li>
 <li>Em baixo, os últimos publicados, para veres o que entrou sem fila. «Esconder» também ali.</li>
 </ol>
-<p>Na página do posto, o teu «Denunciar» esconde o comentário logo, sem esperar por mais denúncias. Ninguém edita o texto de outra pessoa: ou fica, ou sai.</p>
+<p>Na página do posto ou do local, o teu «Denunciar» esconde o comentário logo, sem esperar por mais denúncias. Ninguém edita o texto de outra pessoa: ou fica, ou sai.</p>
+<p>Juntar um posto a outro, ou confirmar um local redesenhado, leva os comentários para o novo. Rejeitar um posto adicionado manualmente esconde os comentários dele.</p>
 
 <h2 id="construcao">Como se tratam postos em construção e postos fora do NAP</h2>
 <ul>
@@ -471,14 +472,15 @@ ${reasons('en')}
 </ol>
 
 <h2 id="comments">How to moderate comments</h2>
-<p>Station comments are in “Comments” (<a href="/en/admin/comments">/en/admin/comments</a>), with two lists, and count in the bell.</p>
+<p>Comments on stations, sockets and locations are in “Comments” (<a href="/en/admin/comments">/en/admin/comments</a>), with two lists, and count in the bell. Each says whether it is about a “Station” or a “Location”, with the link, and the socket when the person chose one.</p>
 <ol>
 <li>At the top, what waits for you, oldest first: each account’s first comment (the next ones publish directly) and those hidden by three reports.</li>
 <li>A first comment: “Publish” if it meets the <a href="/en/terms#comentarios">terms</a>, otherwise “Hide”. Once one is published, the account comments without the queue.</li>
 <li>A reported one: “Keep” publishes it again and deletes the reports; “Hide” is final.</li>
 <li>Below, the latest published, to see what came in without the queue. “Hide” works there too.</li>
 </ol>
-<p>On the station page, your own “Report” hides the comment at once, without waiting for more reports. Nobody edits someone else’s text: it stays or it goes.</p>
+<p>On the station or location page, your own “Report” hides the comment at once, without waiting for more reports. Nobody edits someone else’s text: it stays or it goes.</p>
+<p>Merging a station into another, or confirming a redrawn location, takes the comments to the new one. Rejecting a manually added station hides its comments.</p>
 
 <h2 id="construction">How to handle stations under construction and stations missing from the NAP</h2>
 <ul>

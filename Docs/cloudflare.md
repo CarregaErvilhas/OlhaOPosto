@@ -334,6 +334,8 @@ Uma remoção que tire uma principal faz *purge* da cópia do `/main-photos` e d
 
 **Migrações que reconstroem uma tabela** (com o índice FTS, como a `0018`) escrevem todas as linhas outra vez, mais os *triggers*: estimar as escritas antes, e não as juntar no mesmo dia com outra mudança grande.
 
+A `0043_comment_targets.sql` reconstrói `comments` e `comment_reports` (pequenas; o `station_id` era `NOT NULL`, e um comentário de um local não tem posto). Medido na D1 local com 1000 comentários e 100 denúncias: 5 318 linhas escritas e 11 910 lidas, uma só vez (cerca de 6 escritas por comentário e 3 por denúncia). Apagar uma tabela corre os `ON DELETE CASCADE` mesmo com `defer_foreign_keys`, por isso as denúncias são copiadas e apagadas antes dos comentários. Depois dela, uma página de local, ou de um posto do OSM ou manual, faz mais duas consultas por índice (a contagem e até 50 comentários), com o mesmo `memo` de 5 minutos.
+
 Quem chamar com a localização de uma pessoa deve arredondar as coordenadas a 3 casas decimais (cerca de 100 m) antes do pedido: os registos do Worker guardam o URL completo. A página de envio já o faz.
 
 ## 5. Importação dos postos

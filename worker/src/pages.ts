@@ -892,7 +892,7 @@ export function stationPage(
   lang: Lang, s: StationRow, points: PointRow[], mains: MainPhotos = {}, own: OwnPhoto[] = [],
   // The comments section, already rendered (src/comments.ts).
   comments = '',
-  // The feedback section, chip and per-socket badges (src/feedback.ts); only on NAP stations.
+  // The feedback section, chip and per-socket badges (src/feedback.ts).
   feedback?: StationFeedbackHtml,
 ): string {
   const t = T[lang];

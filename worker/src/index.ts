@@ -393,24 +393,22 @@ function stationHtml(lang: Lang) {
       ...HTML_HEADERS,
       'content-security-policy': found.own.length || Object.values(found.mains).some((m) => m.panoramax_id) ? csp.replace("img-src 'self'", `img-src 'self' ${PANORAMAX_IMAGES}`) : csp,
     };
-    // Comments on every station with a page; feedback only on NAP ones.
+    // Comments and feedback on every station with a page, whatever its source.
     const target = { kind: 'station', id } as const;
-    const commentsP = cachedComments(origin, env, target, PAGE_COMMENTS);
-    let feedback: { section: string; chip?: string; sockets?: Record<string, string> } | undefined;
-    if (found.station.source === 'nap') {
-      const [, fbSummary] = await Promise.all([commentsP, cachedStationFeedback(origin, env, id)]);
-      const sockets: Record<string, string> = {};
-      for (const [pid, sock] of Object.entries(fbSummary.sockets)) {
-        const badge = socketIssueBadge(lang, sock);
-        if (badge) sockets[pid] = badge;
-      }
-      feedback = {
-        section: feedbackSection(lang, id, found.points, fbSummary, url?.searchParams.get('avaliacao') ?? null),
-        chip: feedbackChip(lang, fbSummary),
-        sockets,
-      };
+    const [published, fbSummary] = await Promise.all([
+      cachedComments(origin, env, target, PAGE_COMMENTS), cachedStationFeedback(origin, env, id),
+    ]);
+    const sockets: Record<string, string> = {};
+    for (const [pid, sock] of Object.entries(fbSummary.sockets)) {
+      const badge = socketIssueBadge(lang, sock);
+      if (badge) sockets[pid] = badge;
     }
-    const comments = commentsSection(lang, target, await commentsP, {
+    const feedback = {
+      section: feedbackSection(lang, id, found.points, fbSummary, url?.searchParams.get('avaliacao') ?? null),
+      chip: feedbackChip(lang, fbSummary),
+      sockets,
+    };
+    const comments = commentsSection(lang, target, published, {
       msg: url?.searchParams.get('comentario'), points: found.points, socket: url?.searchParams.get('tomada'),
     });
     return new Response(stationPage(lang, found.station, found.points, found.mains, found.own, comments, feedback), {

@@ -213,7 +213,7 @@ test('a merge or re-key moves the comments to the new station', async () => {
   assert.equal((await targetComments(w.env, station('NEW-AMD-00001'), 50)).count, 1);
 });
 
-test('every station with a page takes comments, whatever its source; ratings stay on NAP stations', async () => {
+test('every station with a page takes comments, whatever its source', async () => {
   const w = await world();
   for (const id of ['OSM-w1', 'OSM-w2', 'MAN-AAAAAAAAAA', 'MAN-BBBBBBBBBB']) {
     assert.match(where(await w.post('tru', `sobre ${id}`, id)), /comentario=ok#comentarios$/, id);
@@ -222,8 +222,8 @@ test('every station with a page takes comments, whatever its source; ratings sta
       assert.match(page, /id="comentarios"/);
       assert.ok(page.includes(`sobre ${id}`));
       assert.ok(page.includes(`name="posto" value="${id}"`));
-      // No sockets, so no question about them, and no ratings.
-      assert.doesNotMatch(page, /name="tomada"|id="avaliacoes"/);
+      // No sockets, so no question about them.
+      assert.doesNotMatch(page, /name="tomada"/);
     }
     const body = await (await w.get(`/api/v1/stations/${id}/comments?limit=3`)).json() as { station: string; count: number; url: string; results: Record<string, unknown>[] };
     assert.deepEqual([body.station, body.count, body.url], [id, 1, `${SITE}/postos/${id}#comentarios`]);

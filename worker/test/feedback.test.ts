@@ -26,7 +26,8 @@ async function world() {
       ('${S}', 'AMD-00051', 'EZC3', 'EZ', 'Posto Amadora', 38.75, -9.23, 'active', 'x'),
       ('${S2}', 'AMD-00001', 'EZC3', 'EZ', 'Posto Novo', 38.75, -9.23, 'active', 'x');
     INSERT INTO stations (id, source, lat, lon, status, updated_at) VALUES
-      ('OSM-w1', 'osm', 41.1, -8.6, 'active', 'x');
+      ('OSM-w1', 'osm', 41.1, -8.6, 'active', 'x'), ('OSM-w2', 'osm', 41.1, -8.6, 'merged', 'x'),
+      ('MAN-AAAAAAAAAA', 'manual', 41.1, -8.6, 'active', 'x'), ('MAN-BBBBBBBBBB', 'manual', 41.1, -8.6, 'rejected', 'x');
     INSERT INTO evses (station_id, point_id, evse_id, evse_compact, connector, max_kw, dc, status, updated_at) VALUES
       ('${S}', 'AMD-00051-1', 'PT*EZC*E*AMD*00051*1', 'PTEZCEAMD000511', 'CCS', 150, 1, 'active', 'x'),
       ('${S}', 'AMD-00051-2', 'PT*EZC*E*AMD*00051*2', 'PTEZCEAMD000512', 'T2', 22, 0, 'active', 'x'),
@@ -90,7 +91,7 @@ test('validation: rejects empty submission, invalid stars, non-NAP stations, and
   assert.match(where(await w.post('ana', [])), /avaliacao=empty#avaliacoes$/);
   assert.match(where(await w.post('ana', [['estrelas', '9']])), /avaliacao=bad#avaliacoes$/);
   assert.match(
-    where(await submitFeedback(w.req('/avaliacoes', [['posto', 'OSM-w1'], ['resultado', 'ok']], 'ana'), w.env, NOW)),
+    where(await submitFeedback(w.req('/avaliacoes', [['posto', 'OSM-w2'], ['resultado', 'ok']], 'ana'), w.env, NOW)),
     /avaliacao=station#avaliacoes$/,
   );
   assert.match(
@@ -334,4 +335,29 @@ test('every feedback query uses an index, never a full table scan', () => {
   const purgePlan = plan(`DELETE FROM station_checkins WHERE deleted_at IS NOT NULL AND created_at < ?`, '2026-12-13T00:00:00Z');
   assert.match(purgePlan, /station_checkins_deleted/);
   assert.doesNotMatch(purgePlan, /^SCAN station_checkins$/m);
+});
+
+test('ratings and reports work the same on a station from OSM or added by hand, and follow its merge', async () => {
+  const w = await world();
+  const rate = (who: string, posto: string, stars: string) =>
+    submitFeedback(w.req('/avaliacoes', [['posto', posto], ['resultado', 'ok'], ['estrelas', stars]], who), w.env, NOW);
+  for (const id of ['OSM-w1', 'MAN-AAAAAAAAAA']) {
+    assert.match(where(await rate('ana', id, '4')), /avaliacao=ok/, id);
+    const page = await (await worker.fetch(new Request(`${SITE}/postos/${id}`), w.env, {} as never)).text();
+    assert.match(page, /id="avaliacoes"/);
+    assert.match(page, /4,0 ★ \(1\)/);
+    const api = await (await worker.fetch(new Request(`${SITE}/api/v1/stations/${id}/feedback`), w.env, {} as never)).json() as { stars: object };
+    assert.deepEqual(api.stars, { average: 4, count: 1 });
+  }
+  assert.match(where(await rate('ana', 'MAN-BBBBBBBBBB', '4')), /avaliacao=station/);
+  for (const [from, to] of [['MAN-AAAAAAAAAA', 'OSM-w1'], ['OSM-w1', S]]) {
+    for (const q of MERGE_SQL) w.db.sql.prepare(q).run(...(mergeBinds(q, [from, to, 'ana', 'x']) as never[]));
+  }
+  const got = await stationFeedback(w.env, S, NOW);
+  assert.deepEqual([got.stars, got.checkins.ok], [{ average: 4, count: 1 }, 2]);
+  // A rejected station has no page: its rating is listed without a link.
+  w.db.sql.exec(`INSERT INTO station_ratings (station_id, user_id, stars, updated_at) VALUES ('MAN-BBBBBBBBBB', 'bea', 3, 'x')`);
+  const mine = await (await myFeedbackHtml('pt', new Request(`${SITE}/conta/avaliacoes`, { headers: { cookie: '__Host-oop_session=bea' } }), w.env, {})).text();
+  assert.match(mine, /MAN-BBBBBBBBBB/);
+  assert.doesNotMatch(mine, /\/postos\/MAN-BBBBBBBBBB/);
 });

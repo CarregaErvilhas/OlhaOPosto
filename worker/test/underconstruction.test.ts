@@ -1,14 +1,16 @@
-// Stations under construction on the Worker side: no main photo before the
-// merge, the cron after it, the manual merge, the page and the API.
+// Stations from OSM on the Worker side: a main photo and a static link like any
+// other, what a merge keeps, the cron after it, the manual merge, the page and the API.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { rekey, missingStationsWithPhotos } from '../src/aliases.ts';
 import { tokenHash } from '../src/auth.ts';
-import { publishMergedMains, syncSiteTags } from '../src/construction.ts';
+import { publishMissingMains, syncSiteTags } from '../src/construction.ts';
 import worker from '../src/index.ts';
 import { MERGE_SQL, mergeBinds } from '../src/merge.ts';
-import { publishMain, type PublishEnv } from '../src/publish.ts';
+import { lostTargets } from '../src/mains.ts';
+import { deletePhoto } from '../src/photoapi.ts';
+import { chooseMain, publishMain, type PublishEnv } from '../src/publish.ts';
 import { d1 } from './d1.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
@@ -56,7 +58,7 @@ async function world() {
   const env = {
     DB: db, PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test',
     PICTURES: { async put(k: string) { r2.add(k); }, async delete(keys: string[]) { for (const k of keys) r2.delete(k); } },
-    STAGING: { async get(k: string) { const b = staging.get(k); return b ? { arrayBuffer: async () => b.buffer } : null; } },
+    STAGING: { async get(k: string) { const b = staging.get(k); return b ? { arrayBuffer: async () => b.buffer } : null; }, async delete() {} },
   } as unknown as PublishEnv;
   const merge = (from: string, to: string) => {
     for (const q of MERGE_SQL) db.sql.prepare(q).run(...(mergeBinds(q, [from, to, null, 'x']) as never[]));
@@ -64,25 +66,57 @@ async function world() {
   return { db, env, r2, calls, fetcher, merge };
 }
 
-test('a station under construction never gets a main photo or a static link', async () => {
+const keys = (id: string) => [`${id}.full.jpg`, `${id}.jpg`, `${id}.thumb.jpg`];
+
+test('a station from OSM gets a main photo and a static link, as any other', async () => {
   const w = await world();
-  assert.deepEqual(await publishMain(w.env, A, 'ana', w.fetcher, NOW), []);
-  assert.equal(w.r2.size, 0);
-  assert.equal(w.db.sql.prepare('SELECT COUNT(*) AS n FROM selections').get()!.n, 0);
+  assert.deepEqual(await publishMain(w.env, A, 'ana', w.fetcher, NOW), ['OSM-w1']);
+  assert.deepEqual([...w.r2].sort(), keys('OSM-w1'));
+  // A moderator swaps it.
+  assert.deepEqual((await chooseMain(w.env, 'OSM-w1', B, 'mod', w.fetcher, new Date(NOW.getTime() + 600_000))).targets, ['OSM-w1']);
+  // One approved before every station could have a main gets it from the cron.
+  const old = await world();
+  assert.deepEqual(await publishMissingMains(old.env, old.fetcher, NOW), ['OSM-w1']);
 });
 
-test('after a merge the cron publishes the first photo as the NAP station main, once', async () => {
+test('a merge keeps the old static link and the chosen main photo; removing the photo takes both links down', async () => {
+  const w = await world();
+  await publishMain(w.env, A, 'ana', w.fetcher, NOW);
+  await chooseMain(w.env, 'OSM-w1', B, 'mod', w.fetcher, new Date(NOW.getTime() + 600_000));
+  w.merge('OSM-w1', 'MOT-ALM-00114');
+  // The NAP station takes the photo the moderator had chosen, not the first approved.
+  assert.deepEqual(await publishMissingMains(w.env, w.fetcher, new Date(NOW.getTime() + 1_200_000)), ['MOT-ALM-00114']);
+  assert.equal(w.db.sql.prepare(`SELECT photo_id FROM selections WHERE target = 'MOT-ALM-00114'`).get()!.photo_id, B);
+  assert.deepEqual([...w.r2].sort(), [...keys('MOT-ALM-00114'), ...keys('OSM-w1')]);
+  // Only the NAP one is listed for apps that copy the main photos.
+  const main = await (await worker.fetch(new Request(`${SITE}/api/v1/main-photos`), w.env as never, { waitUntil() {} } as never)).json() as { photos: { target: string }[] };
+  assert.deepEqual(main.photos.map((p) => p.target), ['MOT-ALM-00114']);
+  // Privacy first: the photo goes, and so do the copies behind both links.
+  const purged: string[] = [];
+  const fetcher = async (url: string, init?: RequestInit) => {
+    if (url.includes('/purge_cache')) purged.push(...JSON.parse(String(init!.body)).files);
+    return new Response('{}');
+  };
+  const env = { ...w.env, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 'c' } as never;
+  assert.deepEqual(await deletePhoto(env, { id: 'mod', role: 'moderator' } as never, B, { reason: 'privacy' }, fetcher as never, NOW), { ok: true });
+  assert.deepEqual([...w.r2], []);
+  for (const k of [...keys('MOT-ALM-00114'), ...keys('OSM-w1')]) assert.ok(purged.includes(`https://pictures.ocarroeletrico.com/${k}`), k);
+  // Only the station that still has a page waits for another main photo.
+  assert.deepEqual((await lostTargets(w.env as never)).map((l) => l.target), ['MOT-ALM-00114']);
+});
+
+test('after a merge with no main photo the cron publishes the first as the NAP station main, once', async () => {
   const w = await world();
   w.merge('OSM-w1', 'MOT-ALM-00114');
-  assert.deepEqual(await publishMergedMains(w.env, w.fetcher, NOW), ['MOT-ALM-00114']);
+  assert.deepEqual(await publishMissingMains(w.env, w.fetcher, NOW), ['MOT-ALM-00114']);
   assert.deepEqual([...w.r2].sort(), ['MOT-ALM-00114.full.jpg', 'MOT-ALM-00114.jpg', 'MOT-ALM-00114.thumb.jpg']);
   const sel = w.db.sql.prepare('SELECT photo_id, published_at FROM selections WHERE target = ?').get('MOT-ALM-00114') as { photo_id: string; published_at: string };
   assert.equal(sel.photo_id, A);
   assert.ok(sel.published_at);
   // Nothing left to do on the next run; a lost main is a moderator's call.
-  assert.deepEqual(await publishMergedMains(w.env, w.fetcher, NOW), []);
+  assert.deepEqual(await publishMissingMains(w.env, w.fetcher, NOW), []);
   w.db.sql.exec(`UPDATE selections SET published_at = NULL, lost_at = 'y'`);
-  assert.deepEqual(await publishMergedMains(w.env, w.fetcher, NOW), []);
+  assert.deepEqual(await publishMissingMains(w.env, w.fetcher, NOW), []);
 });
 
 test('a photo that cannot be published does not hold the cron batch', async () => {
@@ -98,7 +132,7 @@ test('a photo that cannot be published does not hold the cron batch', async () =
   // A's copies are gone for good: it never publishes, B's station still does.
   const env = { ...w.env, STAGING: { async get(k: string) { return k.startsWith(A) ? null : (w.env.STAGING as unknown as { get(k: string): unknown }).get(k); } } } as unknown as PublishEnv;
   for (const at of [NOW, new Date(NOW.getTime() + 6 * 3_600_000)]) {
-    assert.deepEqual(await publishMergedMains(env, w.fetcher, at), ['MOT-ALM-00200']);
+    assert.deepEqual(await publishMissingMains(env, w.fetcher, at), ['MOT-ALM-00200']);
     w.db.sql.exec(`DELETE FROM selections`);
   }
 });
@@ -178,7 +212,7 @@ test('the moderator page suggests the NAP station; merging by hand moves the pho
 test('a NAP station page shows its other published photos, never its main twice', async () => {
   const w = await world();
   w.merge('OSM-w1', 'MOT-ALM-00114');
-  await publishMergedMains(w.env, w.fetcher, NOW);
+  await publishMissingMains(w.env, w.fetcher, NOW);
   const ctx = { waitUntil() {} } as never;
   const page = await (await worker.fetch(new Request(`${SITE}/postos/MOT-ALM-00114`), w.env as never, ctx)).text();
   assert.ok(page.includes('src="https://pictures.ocarroeletrico.com/MOT-ALM-00114.jpg?v='));

@@ -186,7 +186,7 @@ test('the manual queue: moderators see the stations and a suggestion; others get
   assert.equal(denied.status, 403);
 });
 
-test('keeping a manual station takes it out of the queue, and it can then have a main photo', async () => {
+test('keeping a manual station takes it out of the queue', async () => {
   const db = d1();
   await seed(db);
   db.sql.exec(`INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at)

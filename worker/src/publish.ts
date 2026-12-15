@@ -26,7 +26,7 @@ import { mainTargets } from './categories.ts';
 import type { PhotoEnv } from './photos.ts';
 import { fullBytes } from './galleries.ts';
 import { PICTURES, SITE, photoPath } from './pages.ts';
-import { STATION_ID } from './types.ts';
+import { PUBLIC_SQL, STATION_ID } from './types.ts';
 import { awardRefresh, type PointsDb } from './points.ts';
 import { forgetPhoto } from './placecache.ts';
 import { warn } from './tasks.ts';
@@ -321,11 +321,10 @@ async function publishMainNow(
 ): Promise<string[]> {
   if (!env.PICTURES || !env.STAGING) return [];
   const p = await db(env).prepare(
-    // A station under construction gets no main photo and no static link
-    // until it merges into its NAP station (Docs/arquitetura.md, *Postos em construção*).
+    // Any station with a public page, whatever its source.
     `SELECT p.id, p.station_id, p.evse_compact, p.location_id, p.part, p.credit, p.panoramax_id, l.status AS location_status
        FROM photos p JOIN stations s ON s.id = p.station_id
-        AND (s.source = 'nap' OR (s.source = 'manual' AND s.status = 'active' AND s.reviewed_at IS NOT NULL))
+        AND s.status IN ${PUBLIC_SQL}
        LEFT JOIN locations l ON l.id = p.location_id
       WHERE p.id = ? AND p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'`,
   ).bind(photoId).first<Approved>();
@@ -462,11 +461,10 @@ export async function chooseMain(
   const none: Chosen = { targets: [], cachePending: false };
   if (!env.PICTURES || !env.STAGING || !STATION_ID.test(target)) return none;
   const p = await db(env).prepare(
-    // A station under construction gets no main photo and no static link
-    // until it merges into its NAP station (Docs/arquitetura.md, *Postos em construção*).
+    // Any station with a public page, whatever its source.
     `SELECT p.id, p.station_id, p.evse_compact, p.location_id, p.part, p.credit, p.panoramax_id, l.status AS location_status
        FROM photos p JOIN stations s ON s.id = p.station_id
-        AND (s.source = 'nap' OR (s.source = 'manual' AND s.status = 'active' AND s.reviewed_at IS NOT NULL))
+        AND s.status IN ${PUBLIC_SQL}
        LEFT JOIN locations l ON l.id = p.location_id
       WHERE p.id = ? AND p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'`,
   ).bind(photoId).first<Approved>();

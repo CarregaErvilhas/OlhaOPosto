@@ -112,10 +112,10 @@ export const ALLOWED_SCANS: readonly AllowedScan[] = [
     match: /^WITH found AS \( SELECT p\.id, p\.station_id, p\.evse_compact, p\.kind, p\.location_id, p\.part, p\.credit, p\.taken_at, p\.created_at, p\.panoramax_set, p\.panoramax_id, p\.approved_at FROM photos p JOIN galleries o ON o\.upload_set = p\.panoramax_set/,
   },
   {
-    id: 'cron-merged-mains',
+    id: 'cron-missing-mains',
     file: 'construction.ts',
-    reason: '6-hour cron (4 runs/day) scanning small station_aliases table',
-    match: /^SELECT p\.id, p\.station_id, COALESCE\(p\.approved_by, p\.uploader_id\) AS by FROM station_aliases a JOIN stations o ON o\.id = a\.old_id/,
+    reason: '6-hour cron (4 runs/day) over published photos, about 3 rows read per photo',
+    match: /^SELECT p\.id, p\.station_id, COALESCE\(p\.approved_by, p\.uploader_id\) AS by FROM photos p JOIN stations s ON s\.id = p\.station_id/,
   },
   {
     id: 'admin-users-search',

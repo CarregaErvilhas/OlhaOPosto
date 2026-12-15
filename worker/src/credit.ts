@@ -271,6 +271,28 @@ async function finishRetire(
   await release();
 }
 
+// Takes a live selection of a photo being kept (src/takedown.ts) out under
+// the cleanup lease: lost with credit_pending = 1 in one compare-and-set, so
+// no publisher can write the target's keys meanwhile (claimTarget), then the
+// copies go and the lease is released. True when the target is clean and free.
+// A failed delete or purge keeps the lease, and syncCopies retries it.
+export async function retireLive(
+  env: PublishEnv, row: { target: string; photo_id: string; chosen_at: string }, fetcher: Fetch, now: Date,
+): Promise<boolean> {
+  const d = db(env);
+  const res = await d.prepare(
+    `UPDATE selections SET lost_at = ?, published_at = NULL, credit_pending = 1, cleanup_at = NULL, cleanup_by = NULL
+      WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL`,
+  ).bind(now.toISOString(), row.target, row.photo_id, row.chosen_at).run();
+  // Another choice owns the target now: its keys are not ours to delete.
+  if (!(res.meta.changes > 0)) return true;
+  await finishRetire(env, d, env.PICTURES as PicturesBucket | undefined, row, fetcher, now);
+  const left = await d.prepare(
+    `SELECT 1 AS x FROM selections WHERE target = ? AND photo_id = ? AND chosen_at = ? AND credit_pending = 1`,
+  ).bind(row.target, row.photo_id, row.chosen_at).first();
+  return !left;
+}
+
 // Rewrites the XMP of the copies whose credit changed, and purges them.
 async function syncCopies(env: PublishEnv, fetcher: Fetch): Promise<number> {
   const d = db(env);

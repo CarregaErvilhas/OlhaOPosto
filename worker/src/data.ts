@@ -197,7 +197,7 @@ export async function findEvse(env: Env, raw: string): Promise<EvseMatch[]> {
   return results;
 }
 
-// Every public indexable station (NAP, plus kept manual stations) with the last
+// Every public station with the last
 // time its page could have changed: its own row, any of its sockets, a photo
 // approved or a main photo published. Indexed lookups per station; cached a day.
 export async function listStations(env: Env): Promise<{ id: string; lastmod: string }[]> {
@@ -209,7 +209,6 @@ export async function listStations(env: Env): Promise<{ id: string; lastmod: str
                 coalesce((SELECT max(sel.published_at) FROM selections sel WHERE sel.station_id = s.id), '')) AS lastmod
        FROM stations s
       WHERE s.status IN ${PUBLIC_SQL}
-        AND (s.source = 'nap' OR (s.source = 'manual' AND s.status = 'active' AND s.reviewed_at IS NOT NULL))
       ORDER BY s.id`,
   ).all<{ id: string; lastmod: string }>();
   return results;
@@ -235,11 +234,11 @@ export function filterSql(f: StationFilters): { sql: string; binds: string[] } {
   const parts: string[] = [];
   const binds: string[] = [];
   if (f.opc) { parts.push('s.opc = ? COLLATE NOCASE'); binds.push(f.opc); }
+  if (f.operator) { parts.push('s.operator = ? COLLATE NOCASE'); binds.push(f.operator); }
   if (f.municipality) { parts.push('s.municipality = ? COLLATE NOCASE'); binds.push(f.municipality); }
   if (f.hasPhoto === true) parts.push(HAS_MAIN);
-  // Without a photo means a static link that would answer 404: a station
-  // under construction has no link to fill yet.
-  if (f.hasPhoto === false) parts.push(`NOT ${HAS_MAIN}`, `s.source = 'nap'`);
+  // Without a photo means a static link that would answer 404.
+  if (f.hasPhoto === false) parts.push(`NOT ${HAS_MAIN}`);
   return { sql: parts.map((p) => ` AND ${p}`).join(''), binds };
 }
 
@@ -303,7 +302,8 @@ export async function filterStations(env: Env, filters: StationFilters, limit: n
   return { rows, next: results.length > limit ? rows[rows.length - 1].id : null };
 }
 
-export interface Facet { value: string; label: string; n: number }
+// `name`: the value is the operator's name, for stations with no operator id.
+export interface Facet { value: string; label: string; n: number; name?: true }
 export interface NoPhotoFacets { total: number; municipalities: Facet[]; operators: Facet[] }
 
 export function buildNoPhotoFacets(
@@ -319,6 +319,10 @@ export function buildNoPhotoFacets(
     if (r.opc) {
       const prev = op.get(r.opc);
       op.set(r.opc, { value: r.opc, label: r.operator ?? r.opc, n: (prev?.n ?? 0) + n });
+    } else if (r.operator) {
+      const key = `name:${r.operator.toLowerCase()}`;
+      const prev = op.get(key);
+      op.set(key, { value: prev?.value ?? r.operator, label: prev?.label ?? r.operator, n: (prev?.n ?? 0) + n, name: true });
     }
   }
   const byLabel = (a: Facet, b: Facet) => a.label.localeCompare(b.label, 'pt');
@@ -335,7 +339,7 @@ export function buildNoPhotoFacets(
 export async function withoutPhotoFacets(env: Env): Promise<NoPhotoFacets> {
   const { results } = await env.DB.prepare(
     `SELECT s.municipality, s.opc, s.operator, COUNT(*) AS n
-       FROM stations s WHERE ${PUBLIC} AND s.source = 'nap' AND NOT ${HAS_MAIN}
+       FROM stations s WHERE ${PUBLIC} AND NOT ${HAS_MAIN}
       GROUP BY s.municipality, s.opc, s.operator`,
   ).all<{ municipality: string | null; opc: string | null; operator: string | null; n: number }>();
   return buildNoPhotoFacets(results);

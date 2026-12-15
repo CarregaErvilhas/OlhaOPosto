@@ -49,7 +49,7 @@ export function openApiSpec() {
           operationId: 'searchStations',
           summary: 'Search stations',
           description:
-            'By text (`q`), by place (`lat`, `lon`, `radius`), or by the filters alone (`opc`, `municipality`, `has_photo`, paged with `after`). ' +
+            'By text (`q`), by place (`lat`, `lon`, `radius`), or by the filters alone (`opc`, `operator`, `municipality`, `has_photo`, paged with `after`). ' +
             '`q` and coordinates cannot be combined. The filters also narrow a text or place search. `has_photo` is about the station\'s own static link.',
           parameters: [
             { name: 'q', in: 'query', schema: str, description: 'Words or OSM references (`way/…`, `node/…`, `OSM-w…`, OSM id or URL): every word must match, as a prefix, accents ignored.' },
@@ -57,6 +57,7 @@ export function openApiSpec() {
             { name: 'lon', in: 'query', schema: { type: 'number', minimum: -180, maximum: 180 } },
             { name: 'radius', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 5000, default: 500 }, description: 'Metres.' },
             { name: 'opc', in: 'query', schema: str, description: 'Operator id (as in `operator.id`), e.g. `EZC3`.' },
+            { name: 'operator', in: 'query', schema: str, description: 'Exact operator name (as in `operator.name`), case-insensitive: for stations with no operator id.' },
             { name: 'municipality', in: 'query', schema: str, description: 'Exact municipality name (concelho), case-insensitive.' },
             { name: 'has_photo', in: 'query', schema: { type: 'boolean' }, description: '`true`: only stations with a main photo; `false`: only those without.' },
             { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: API_MAX_RESULTS, default: 20 } },
@@ -411,7 +412,7 @@ export function openApiSpec() {
         Operator: { type: 'object', properties: { id: nstr, name: nstr } },
         SearchRow: {
           type: 'object',
-          properties: { id: str, name: nstr, operator: ref('Operator'), address: nstr, municipality: nstr, region: nstr, lat: num, lon: num, status: { enum: ['active', 'missing_from_nap', 'missing_from_osm'] }, lifecycle: { enum: ['construction', 'operating'], description: 'Only on stations from OSM that the NAP does not publish: `construction` (being built, they do not charge) or `operating` (in service according to OSM; no price or live status).' }, inServiceOnOsm: { const: true, description: 'Only on NAP stations missing from the NAP that OSM still maps as in service.' }, manual: { enum: ['pending', 'reviewed'], description: 'Only on stations added manually (`MAN-…`): `pending` while waiting for a moderator (no static link yet), or `reviewed` once kept.' }, distance_m: { type: 'integer', description: 'Only in a place search.' } },
+          properties: { id: str, name: nstr, operator: ref('Operator'), address: nstr, municipality: nstr, region: nstr, lat: num, lon: num, status: { enum: ['active', 'missing_from_nap', 'missing_from_osm'] }, lifecycle: { enum: ['construction', 'operating'], description: 'Only on stations from OSM that the NAP does not publish: `construction` (being built, they do not charge) or `operating` (in service according to OSM; no price or live status).' }, inServiceOnOsm: { const: true, description: 'Only on NAP stations missing from the NAP that OSM still maps as in service.' }, manual: { enum: ['pending', 'reviewed'], description: 'Only on stations added manually (`MAN-…`): `pending` while waiting for a moderator, or `reviewed` once kept.' }, distance_m: { type: 'integer', description: 'Only in a place search.' } },
         },
         SearchResponse: {
           type: 'object',
@@ -475,13 +476,14 @@ export function openApiSpec() {
             lat: num, lon: num, status: str, osm: nstr, photo: nullable(ref('PhotoLink')),
             points: { type: 'array', items: ref('Point') }, updatedAt: str,
             location: nullable({ type: 'object', properties: { id: str, name: nstr, page: str }, description: 'The hub, else the charging station, the station belongs to: `GET /locations/{id}`.' }),
-            lifecycle: { enum: ['construction', 'operating'], description: 'Only on stations from OpenStreetMap that the NAP does not publish (id OSM-w… or OSM-n…): `construction`, being built, they do not charge; `operating`, in service according to OSM, with no price or live status. Neither has sockets or a static link; they merge into their NAP station if it shows up, and the old id answers 301.' },
-            access: { enum: ['yes', 'customers'], description: 'Only with lifecycle `operating`: `customers` is for the customers of the place (a hotel, a shop).' },
+            lifecycle: { enum: ['construction', 'operating'], description: 'Only on stations from OpenStreetMap that the NAP does not publish (id OSM-w… or OSM-n…): `construction`, being built, they do not charge; `operating`, in service according to OSM, with no price or live status. Neither has sockets. They merge into their NAP station if it shows up, and the old id answers 301.' },
+            access: { enum: ['yes', 'customers', null], description: 'Who may use it, when the source says so: `customers` is for the customers of the place (a hotel, a shop).' },
             inServiceOnOsm: { const: true, description: 'Only on NAP stations missing from the NAP that OSM still maps as in service.' },
-            manual: { enum: ['pending', 'reviewed'], description: 'Only on stations added manually (`MAN-…`): `pending` while waiting for a moderator (no static link yet), or `reviewed` once kept.' },
-            reference: { type: 'string', description: 'Only on manually added stations when the contributor wrote a reference (a MOBI.E code, charger code, operator name, etc.).' },
-            codes: { type: 'array', items: str, description: 'Stations from OSM only: the MOBI.E codes in the OSM tags (on one in service, the code the NAP no longer publishes).' },
-            photos: { type: 'array', description: 'The other published photos, the ones that are not a main photo (for a station under construction, all of them). No static link: the thumbnail is on Panoramax, the page is the photo\'s credit page.', items: { type: 'object', properties: { id: str, kind: { enum: ['photo', 'plate'] }, category: { enum: ['posto', 'tomada', 'chapa'] }, socket: nstr, credit: nstr, license: str, attribution: str, page: str, thumb: str } } },
+            manual: { enum: ['pending', 'reviewed'], description: 'Only on stations added manually (`MAN-…`): `pending` while waiting for a moderator, or `reviewed` once kept.' },
+            reference: { ...nstr, description: 'What the person who added the station wrote as its reference (a MOBI.E code, charger code, operator name, etc.), or null.' },
+            codes: { type: 'array', items: str, description: 'The station\'s MOBI.E codes, when its source has them.' },
+            source: { enum: ['nap', 'osm', 'community'], description: 'Where the data comes from: the NAP, OpenStreetMap, or a person who added the station. It changes nothing in what a station can have.' },
+            photos: { type: 'array', description: 'The other published photos, the ones that are not a main photo. No static link: the thumbnail is on Panoramax, the page is the photo\'s credit page.', items: { type: 'object', properties: { id: str, kind: { enum: ['photo', 'plate'] }, category: { enum: ['posto', 'tomada', 'chapa'] }, socket: nstr, credit: nstr, license: str, attribution: str, page: str, thumb: str } } },
           },
         },
         Evse: {

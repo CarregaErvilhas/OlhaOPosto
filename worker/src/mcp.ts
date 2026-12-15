@@ -33,7 +33,7 @@ import { movePhoto } from './move.ts';
 import { ranking, type PointsDb } from './points.ts';
 import { chooseMain, type PublishEnv } from './publish.ts';
 import { canChooseMain, type Scope } from './tokens.ts';
-import { type StationFilters, compactCode, ftsQuery, MAX_QUERY, NEAR_MAX_M, STATION_ID } from './types.ts';
+import { type StationFilters, compactCode, ftsQuery, MAX_OPERATOR, MAX_QUERY, NEAR_MAX_M, STATION_ID } from './types.ts';
 
 export const MCP_NAME = 'OlhaOPosto';
 export const MCP_VERSION = '1.0.0';
@@ -84,11 +84,11 @@ export interface McpDeps {
 }
 
 const INSTRUCTIONS = `olh'o'posto is a community photo service for EV charging stations and sockets in Portugal.
-Stations are identified by their official NAP id (e.g. EZC-AMD-00051) and sockets by their EVSE code (e.g. PT*EZC*E*AMD*00051*1 or PTEZCEAMD000511).
+Every station is treated the same, wherever its data comes from (source: nap, osm or community). Most are identified by their official NAP id (e.g. EZC-AMD-00051), the others by OSM-… or MAN-…, and sockets by their EVSE code (e.g. PT*EZC*E*AMD*00051*1 or PTEZCEAMD000511).
 Every photo is CC BY-SA 4.0: whenever you show or link one, show its "attribution" text next to it.
 Static photo links (pictures.ocarroeletrico.com/<id>.jpg) never change; the photo behind them may.
-Stations with lifecycle "construction" (ids like OSM-w123) are being built according to OpenStreetMap and are not in the NAP yet: never present them as places to charge. They take photos, but have no sockets and no static links until they merge into their NAP station (the old id then redirects).
-Stations with lifecycle "operating" (ids like OSM-w123 too) work according to OpenStreetMap, but the NAP does not publish them: no price or live status here, and access "customers" means only for the customers of that place (a hotel, a shop). They take photos the same way and merge into their NAP station if it ever publishes them. A NAP station with inServiceOnOsm left the NAP, but OpenStreetMap still maps it as in service.
+Stations with lifecycle "construction" (ids like OSM-w123) are being built according to OpenStreetMap and are not in the NAP yet: never present them as places to charge. In everything else they are stations like any other: photos, a main photo with its static link, comments and ratings. When the NAP publishes one, it merges into its NAP station with all it has, and the old id redirects.
+Stations with lifecycle "operating" (ids like OSM-w123 too) work according to OpenStreetMap, but the NAP does not publish them: no price or live status here, and access "customers" means only for the customers of that place (a hotel, a shop). They too are stations like any other, and merge into their NAP station if it ever publishes them. A NAP station with inServiceOnOsm left the NAP, but OpenStreetMap still maps it as in service.
 Reading needs no sign-in. Sending photos and choosing main photos need an account (OpenStreetMap sign-in), and follow the terms at ${SITE}/condicoes.`;
 
 const LICENCE = { license: LICENSE, licenseUrl: LICENSE_URL };
@@ -140,6 +140,8 @@ function signedIn(caller: McpCaller | null, scope: Scope): Result | McpCaller {
 
 const operatorArg = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/).optional()
   .describe('NAP operator id (opc), e.g. EZC3; get_station and search results show it as operator.id.');
+const operatorNameArg = z.string().max(MAX_OPERATOR).optional()
+  .describe('Operator name as operator.name shows it, for stations with no operator id.');
 const municipalityArg = z.string().max(80).optional().describe('Municipality (concelho), e.g. "Sintra".');
 const limitArg = z.number().int().min(1).max(MAX_RESULTS).optional().describe(`At most this many results (default 20, max ${MAX_RESULTS}).`);
 const offsetArg = z.number().int().min(0).max(10_000).optional().describe('Skip this many results, to page through.');
@@ -147,8 +149,8 @@ const afterArg = z.string().max(160).optional().describe('The "next" value of th
 const photoInput = (px: number, bytes: string) => z.string().min(8)
   .describe(`The ${px} px version (longest side at most ${px}, at most ${bytes}): base64 JPEG (a data: URL works too), or an https URL to fetch it from. Faces and number plates already blurred, no metadata.`);
 
-const toFilter = (a: { operator?: string; municipality?: string; has_photo?: boolean }): StationFilters =>
-  ({ opc: a.operator, municipality: a.municipality?.trim() || undefined, hasPhoto: a.has_photo });
+const toFilter = (a: { operator?: string; operator_name?: string; municipality?: string; has_photo?: boolean }): StationFilters =>
+  ({ opc: a.operator, operator: a.operator_name?.trim() || undefined, municipality: a.municipality?.trim() || undefined, hasPhoto: a.has_photo });
 
 const OWN_DOMAIN = 'ocarroeletrico.com';
 
@@ -245,6 +247,7 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
       lon: z.number().min(-180).max(180).optional().describe('Longitude in decimal degrees (with lat).'),
       radius_m: z.number().int().min(1).max(NEAR_MAX_M).optional().describe('Radius in metres around lat/lon (default 500).'),
       operator: operatorArg,
+      operator_name: operatorNameArg,
       municipality: municipalityArg,
       has_photo: z.boolean().optional().describe('true: only stations with a main photo; false: only stations without one.'),
       limit: limitArg,
@@ -270,8 +273,8 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
       const rows = await searchStations(env, a.q, limit, filter);
       return ok({ q: a.q, results: rows.map(searchBody) });
     }
-    if (!filter.opc && !filter.municipality && filter.hasPhoto === undefined) {
-      return fail('filter_required', 'Give q, or lat and lon, or at least one of operator, municipality, has_photo.');
+    if (!filter.opc && !filter.operator && !filter.municipality && filter.hasPhoto === undefined) {
+      return fail('filter_required', 'Give q, or lat and lon, or at least one of operator, operator_name, municipality, has_photo.');
     }
     const page = await filterStations(env, filter, limit, a.after ?? '');
     return ok({ results: page.rows.map(searchBody), next: page.next });
@@ -392,6 +395,7 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
       kind: z.enum(['station', 'socket']).optional().describe('station (default) or socket.'),
       municipality: municipalityArg,
       operator: operatorArg,
+      operator_name: operatorNameArg,
       limit: limitArg,
       after: afterArg,
     }),

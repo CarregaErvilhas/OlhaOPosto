@@ -55,7 +55,7 @@ export const ALLOWED_SCANS: readonly AllowedScan[] = [
     id: 'sites-stations',
     file: 'sites.ts',
     reason: 'Hourly cron gated by 5-row fingerprint; served from R2 _internal/map/sites.json',
-    match: /^SELECT s\.id, s\.name, s\.lat, s\.lon, s\.location_id, s\.source, s\.municipality, s\.opc, s\.operator, EXISTS \(SELECT 1 FROM selections sel JOIN photos ph ON ph\.id = sel\.photo_id WHERE sel\.target = s\.id/,
+    match: /^SELECT s\.id, s\.name, s\.lat, s\.lon, s\.location_id, s\.municipality, s\.opc, s\.operator, EXISTS \(SELECT 1 FROM selections sel JOIN photos ph ON ph\.id = sel\.photo_id WHERE sel\.target = s\.id/,
   },
   {
     id: 'sites-locations',
@@ -97,7 +97,7 @@ export const ALLOWED_SCANS: readonly AllowedScan[] = [
     id: 'nophoto-facets-fallback',
     file: 'data.ts',
     reason: 'Fallback when R2 _internal/nophoto/facets.json is absent; cached 10m via memo()',
-    match: /^SELECT s\.municipality, s\.opc, s\.operator, COUNT\(\*\) AS n FROM stations s WHERE s\.status IN \('active', 'missing_from_nap', 'missing_from_osm'\) AND s\.source = 'nap' AND NOT EXISTS/,
+    match: /^SELECT s\.municipality, s\.opc, s\.operator, COUNT\(\*\) AS n FROM stations s WHERE s\.status IN \('active', 'missing_from_nap', 'missing_from_osm'\) AND NOT EXISTS/,
   },
   {
     id: 'ranking',

@@ -205,7 +205,7 @@ ${reasons('pt')}
 <li>Escolhe uma e carrega em «Tornar principal».</li>
 </ol>
 <p>Sem outras fotos, o alvo fica sem principal até chegar e ser aprovada uma nova, que passa a principal sozinha.</p>
-<p>Na mesma página, «Nunca tiveram foto principal» lista os alvos com fotos publicadas nos últimos 7 dias mas sem principal: a cópia para o link estático falhou (nas publicações diretas de antes das galerias, falhava sempre) ou ficou a meio. «Preencher» faz o que a aprovação teria feito, 10 alvos de cada vez: a primeira foto aprovada de cada um passa a principal. Também podes escolher outra à mão, com «Tornar principal».</p>
+<p>Na mesma página, «Nunca tiveram foto principal» lista os alvos com fotos publicadas nos últimos 90 dias mas sem principal: a cópia para o link estático falhou (nas publicações diretas de antes das galerias, falhava sempre) ou ficou a meio. «Preencher» faz o que a aprovação teria feito, 10 alvos de cada vez: a primeira foto aprovada de cada um passa a principal. Também podes escolher outra à mão, com «Tornar principal».</p>
 
 <h2 id="desfeitos">Como se tratam as fotos de um local desfeito</h2>
 <p>Quando o modelo da rede deixa de juntar um local, ele fica «desfeito». As fotos ${cat('pt', 'local')} dele aparecem no fim da fila, em «Fotos de locais desfeitos» (até ${DISSOLVED_LIMIT}), também as que estão por aprovar.</p>
@@ -244,23 +244,23 @@ ${reasons('pt')}
 
 <h2 id="construcao">Como se tratam postos em construção e postos fora do NAP</h2>
 <ul>
-<li><strong>Fotos de postos em construção:</strong> modera-as como as outras, com o aviso da fila em mente. Não têm foto principal nem link estático até o posto entrar no NAP.</li>
-<li><strong>Fusão automática:</strong> quando o NAP publica o posto, o import junta-o sozinho (mesmo elemento OSM e código), as fotos passam para o posto do NAP e o código antigo redireciona.</li>
+<li><strong>Fotos de postos em construção:</strong> modera-as como as outras, com o aviso da fila em mente. Um posto em construção é um posto como os outros: tem foto principal, link estático, comentários e avaliações.</li>
+<li><strong>Fusão automática:</strong> quando o NAP publica o posto, o import junta-o sozinho (mesmo elemento OSM e código), as fotos, os comentários e as avaliações passam para o posto do NAP e o código antigo redireciona. O link estático antigo continua com a última foto.</li>
 <li><strong>Postos só no OSM:</strong> postos ao serviço que o NAP não publica (um Continente, um hotel). Modera as fotos como as outras; juntam-se ao posto do NAP da mesma maneira.</li>
-<li><strong>Fusão à mão:</strong> abre «Postos fora do NAP». Os postos do OSM que o import não juntou têm a marca «Em construção (OSM)», «Fora da lista de obras do OSM», «Ao serviço, só no OSM» ou «Saiu do OSM» e, quando há, uma «Sugestão». Quando o NAP publica um posto por carregador, a sugestão é só um deles: escolhe o que a foto mostra. Confirma que é o mesmo posto, deixa ou escreve o «Código novo» e carrega em «Juntar ao posto do NAP».</li>
+<li><strong>Fusão à mão:</strong> abre «Postos fora do NAP». Aparecem também os postos do OSM e os adicionados manualmente (já mantidos) que podem ser um posto do NAP, com uma marca que diz de onde vêm e, quando há, uma «Sugestão». Quando o NAP publica um posto por carregador, a sugestão é só um deles: escolhe o que a foto mostra. Confirma que é o mesmo posto, deixa ou escreve o «Código novo» e carrega em «Juntar ao posto do NAP».</li>
 <li><strong>Posto que mudou de código no NAP:</strong> na mesma página, escreve o código do posto novo em «Código novo» e carrega em «Criar alias». O link antigo passa a responder 301 para o posto novo.</li>
 </ul>
 
 <h2 id="manuais">Como se revê um posto adicionado manualmente</h2>
-<p>Quando alguém procura um posto e não o encontra no NAP nem no OSM, pode adicioná-lo ao mapa: procura a morada, põe o pino, escreve o nome (obrigatório) e uma referência (opcional). O posto fica logo disponível para receber fotos, com um link <code>MAN-…</code>, e espera por uma decisão.</p>
+<p>Quando alguém procura um posto e não o encontra no NAP nem no OSM, pode adicioná-lo ao mapa: procura a morada, põe o pino, escreve o nome (obrigatório) e uma referência (opcional). O posto fica logo disponível como qualquer outro (fotos, foto principal, comentários, avaliações), com um link <code>MAN-…</code>, e espera por uma decisão.</p>
 <ol>
 <li>Abre «Postos adicionados manualmente» na conta. Cada posto mostra o nome, a referência, as coordenadas, quem o adicionou, quantas fotos tem e, quando há, uma «Sugestão» de posto do NAP ou do OSM que pode ser o mesmo.</li>
 <li>Confirma no mapa, pela página do posto (link, coordenadas) ou pelas fotos, se o posto existe mesmo.</li>
 <li>Decide:
 <ul>
-<li>«Manter como manual»: o posto fica como está e sai da fila. Só depois de mantido pode ter foto principal e link estático.</li>
+<li>«Manter como manual»: o posto fica como está e sai da fila. Enquanto espera já funciona como qualquer outro.</li>
 <li>«Rejeitar»: o posto desaparece do site e as fotos por aprovar dele são recusadas. Só se não tiver fotos publicadas: remove-as primeiro, na página de moderação do posto.</li>
-<li>«Juntar a outro posto»: escreve o código do posto de destino (o do NAP, ou o do OSM) e carrega em «Juntar». As fotos passam para o destino e o <code>MAN-…</code> antigo passa a responder 301.</li>
+<li>«Juntar a outro posto»: escreve o código do posto de destino (o do NAP, ou o do OSM) e carrega em «Juntar». As fotos, os comentários e as avaliações passam para o destino e o <code>MAN-…</code> antigo passa a responder 301.</li>
 </ul></li>
 </ol>
 
@@ -484,23 +484,23 @@ ${reasons('en')}
 
 <h2 id="construction">How to handle stations under construction and stations missing from the NAP</h2>
 <ul>
-<li><strong>Photos of stations under construction:</strong> moderate them like the others, with the queue’s warning in mind. They have no main photo and no static link until the station is in the NAP.</li>
-<li><strong>Automatic merge:</strong> when the NAP publishes the station, the import merges it on its own (same OSM element and code), the photos move to the NAP station and the old code redirects.</li>
+<li><strong>Photos of stations under construction:</strong> moderate them like the others, with the queue’s warning in mind. A station under construction is a station like any other: it has a main photo, a static link, comments and ratings.</li>
+<li><strong>Automatic merge:</strong> when the NAP publishes the station, the import merges it on its own (same OSM element and code), the photos, comments and ratings move to the NAP station and the old code redirects. The old static link keeps its last photo.</li>
 <li><strong>Stations only on OSM:</strong> stations in service that the NAP does not publish (a Continente, a hotel). Moderate their photos like the others; they merge into the NAP station the same way.</li>
-<li><strong>Merge by hand:</strong> open “Stations missing from the NAP”. Stations from OSM the import did not merge are marked “Under construction (OSM)”, “Off the OSM works list”, “In service, only on OSM” or “Off OSM” and, when there is one, have a “Suggestion”. When the NAP publishes one station per charger, the suggestion is only one of them: pick the one the photo shows. Check it is the same station, keep or type the “New code” and press “Merge into the NAP station”.</li>
+<li><strong>Merge by hand:</strong> open “Stations missing from the NAP”. It also lists the stations from OSM and the manually added ones (already kept) that may be a NAP station, with a mark that says where they come from and, when there is one, a “Suggestion”. When the NAP publishes one station per charger, the suggestion is only one of them: pick the one the photo shows. Check it is the same station, keep or type the “New code” and press “Merge into the NAP station”.</li>
 <li><strong>A station whose code changed in the NAP:</strong> on the same page, type the new station’s code under “New code” and press “Create alias”. The old link then answers 301 to the new station.</li>
 </ul>
 
 <h2 id="manuals">How to review a manually added station</h2>
-<p>When someone looks for a station and finds it neither in the NAP nor in OSM, they can add it to the map: search an address, put the pin, write the name (required) and a reference (optional). The station is usable at once for photos, with a <code>MAN-…</code> link, and waits for a decision.</p>
+<p>When someone looks for a station and finds it neither in the NAP nor in OSM, they can add it to the map: search an address, put the pin, write the name (required) and a reference (optional). The station is usable at once like any other (photos, main photo, comments, ratings), with a <code>MAN-…</code> link, and waits for a decision.</p>
 <ol>
 <li>Open “Manually added stations” on your account. Each station shows its name, reference, coordinates, who added it, how many photos it has and, when there is one, a “Suggestion” of a NAP or OSM station that may be the same.</li>
 <li>Check on the map, from the station page (link, coordinates) or from its photos, that the station really exists.</li>
 <li>Decide:
 <ul>
-<li>“Keep as manual”: it stays as it is and leaves the queue. Only once kept can it have a main photo and a static link.</li>
+<li>“Keep as manual”: it stays as it is and leaves the queue. While it waits it already works like any other.</li>
 <li>“Reject”: it disappears from the site and its pending photos are rejected. Only when it has no published photos: remove those first, from the station’s moderation page.</li>
-<li>“Merge into another station”: type the target station’s code (the NAP one, or the OSM one) and press “Merge”. The photos move to the target and the old <code>MAN-…</code> answers 301.</li>
+<li>“Merge into another station”: type the target station’s code (the NAP one, or the OSM one) and press “Merge”. The photos, comments and ratings move to the target and the old <code>MAN-…</code> answers 301.</li>
 </ul></li>
 </ol>
 

@@ -31,10 +31,10 @@ export type SitesEnv = Env & { PICTURES?: unknown };
 // Every public station (including those under construction, so visitors can
 // find them on the map and upload photos), and every active location, areas
 // included. Two scans grouped here: joining and grouping in SQL read about
-// twice the rows. Also carries source/municipality/opc/operator so the "sem
+// twice the rows. Also carries municipality/opc/operator so the "sem
 // foto" facets are built from the same pass with zero extra D1 reads.
 const STATIONS_SQL = `
-SELECT s.id, s.name, s.lat, s.lon, s.location_id, s.source, s.municipality, s.opc, s.operator, ${hasMainOf('s.id')} AS photo
+SELECT s.id, s.name, s.lat, s.lon, s.location_id, s.municipality, s.opc, s.operator, ${hasMainOf('s.id')} AS photo
   FROM stations s
  WHERE s.status IN ${PUBLIC_SQL}`;
 const LOCATIONS_SQL = `
@@ -79,12 +79,12 @@ export const MANUAL_CHANGED_SQL =
      ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
 // Bumped when the query or site format changes so the next hourly cron
 // rebuilds the R2 file without waiting for FORCED_HOUR.
-const SITES_VERSION = 3;
+const SITES_VERSION = 4;
 const fingerprintOf = (row: unknown) => JSON.stringify([SITES_VERSION, ...Object.values(row as object)]);
 
 interface Row { id: string; name: string | null; lat: number; lon: number; photo: number }
 type StationSiteRow = Row & {
-  location_id: string | null; source: string; municipality: string | null; opc: string | null; operator: string | null;
+  location_id: string | null; municipality: string | null; opc: string | null; operator: string | null;
 };
 type LocationSiteRow = Row & { hub_id: string | null };
 
@@ -114,10 +114,10 @@ export async function buildSites(
   }
   const sites = new Map<string, Site>();
   const stationNames = new Map<string, string>();
-  const noPhotoNap: { municipality: string | null; opc: string | null; operator: string | null }[] = [];
+  const noPhoto: { municipality: string | null; opc: string | null; operator: string | null }[] = [];
   for (const s of stations.results as StationSiteRow[]) {
-    if (s.source === 'nap' && !s.photo) {
-      noPhotoNap.push({ municipality: s.municipality, opc: s.opc, operator: s.operator });
+    if (!s.photo) {
+      noPhoto.push({ municipality: s.municipality, opc: s.opc, operator: s.operator });
     }
     const l = s.location_id ? active.get(s.location_id) : undefined;
     if (!l) {
@@ -138,7 +138,7 @@ export async function buildSites(
   for (const s of sorted) if (s[4] === 1) sitesWithPhoto++;
   return {
     body: JSON.stringify({ generatedAt: now.toISOString(), photos, sites: sorted }),
-    facetsBody: JSON.stringify(buildNoPhotoFacets(noPhotoNap)),
+    facetsBody: JSON.stringify(buildNoPhotoFacets(noPhoto)),
     fingerprint: fingerprintOf(mark.results[0]),
     stats: { photos, sitesWithPhoto, totalSites: sorted.length },
   };

@@ -103,19 +103,20 @@ export async function missingStationsWithPhotos(env: Env, since?: string): Promi
             a.new_id AS alias
        FROM stations s
        LEFT JOIN station_aliases a ON a.old_id = s.id
-      WHERE (s.status = 'missing_from_nap' OR (s.source = 'osm' AND s.status IN ('active', 'missing_from_osm')))
+      WHERE (s.status = 'missing_from_nap' OR (s.source = 'osm' AND s.status IN ('active', 'missing_from_osm'))
+             OR (s.source = 'manual' AND s.status = 'active' AND s.reviewed_at IS NOT NULL))
         AND ${WITH_PHOTOS}
         ${since === undefined ? '' : `AND (s.updated_at > ?1 OR EXISTS (SELECT 1 FROM photos p WHERE p.station_id = s.id AND p.origin = 'olhaoposto'
           AND p.status IN ('pending', 'published', 'hidden') AND p.created_at > ?1))`}
       ORDER BY s.id`,
   );
   const { results } = await (since === undefined ? query : query.bind(since)).all<Omit<MissingStation, 'suggest'> & OsmRow>();
-  const suggested = await suggestions(env, results.filter((r) => r.source === 'osm'));
+  const suggested = await suggestions(env, results.filter((r) => r.source !== 'nap'));
   const out: MissingStation[] = [];
   for (const r of results) {
     const suggest = suggested.get(r.id) ?? null;
-    // Still under construction and nothing in the NAP yet: nothing to do.
-    if (r.source === 'osm' && r.status === 'active' && !suggest) continue;
+    // Nothing in the NAP looks like it yet: nothing to do.
+    if (r.source !== 'nap' && r.status === 'active' && !suggest) continue;
     out.push({ id: r.id, name: r.name, operator: r.operator, photo_count: r.photo_count, alias: r.alias, source: r.source, status: r.status, lifecycle: r.lifecycle, suggest });
   }
   return out;
@@ -139,11 +140,12 @@ const db = (env: Env) => env.DB as unknown as { prepare(sql: string): Stmt };
 const T = {
   pt: {
     title: 'Postos fora do NAP',
-    intro: 'Postos que deixaram de aparecer no NAP mas ainda têm fotos, e postos em construção com fotos que o import não juntou sozinho a um posto do NAP. Escreve o código do posto novo para o link antigo passar a responder 301. Num posto em construção, as fotos passam também para o posto do NAP.',
+    intro: 'Postos que deixaram de aparecer no NAP mas ainda têm fotos, e postos do OpenStreetMap ou adicionados manualmente com fotos que podem ser um posto do NAP e que o import não juntou sozinho. Escreve o código do posto novo: o link antigo passa a responder 301, e as fotos, os comentários e as avaliações passam para o posto novo.',
     building: 'Em construção (OSM)',
     buildingGone: 'Fora da lista de obras do OSM',
     osmOnly: 'Ao serviço, só no OSM',
     osmOnlyGone: 'Saiu do OSM',
+    manual: 'Adicionado por uma pessoa',
     suggest: 'Sugestão',
     merge: 'Juntar ao posto do NAP',
     empty: 'Nenhum posto fora do NAP com fotos.',
@@ -160,11 +162,12 @@ const T = {
   },
   en: {
     title: 'Stations missing from the NAP',
-    intro: 'Stations that left the NAP but still have photos, and stations under construction with photos that the import did not merge into a NAP station on its own. Write the new station code so the old link answers 301. For a station under construction, its photos move to the NAP station too.',
+    intro: 'Stations that left the NAP but still have photos, and stations from OpenStreetMap or added by hand with photos that may be a NAP station and that the import did not merge on its own. Write the new station code: the old link answers 301, and the photos, comments and ratings move to the new station.',
     building: 'Under construction (OSM)',
     buildingGone: 'Off the OSM works list',
     osmOnly: 'In service, only on OSM',
     osmOnlyGone: 'Off OSM',
+    manual: 'Added by a person',
     suggest: 'Suggestion',
     merge: 'Merge into the NAP station',
     empty: 'No missing stations with photos.',
@@ -214,7 +217,7 @@ export async function aliasesHtml(lang: Lang, request: Request, env: Env & AuthE
       const alias = r.alias ? `<span>${esc(r.alias)}</span>` : '—';
       const gone = r.status === 'missing_from_osm';
       const label = r.lifecycle === 'operating' ? (gone ? t.osmOnlyGone : t.osmOnly) : (gone ? t.buildingGone : t.building);
-      const mark = r.source === 'osm' ? ` <span class="chip warn">${label}</span>` : '';
+      const mark = r.source === 'osm' ? ` <span class="chip">${label}</span>` : r.source === 'manual' ? ` <span class="chip">${t.manual}</span>` : '';
       const suggest = r.suggest ? ` · ${t.suggest}: <a href="${stationPath(lang, r.suggest)}">${esc(r.suggest)}</a>` : '';
       return `<article class="alias-item">
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.id)}">${esc(r.id)}</a>${r.name ? ` · ${esc(r.name)}` : ''}${r.operator ? ` · ${esc(r.operator)}` : ''}${mark}</p>
@@ -223,7 +226,7 @@ export async function aliasesHtml(lang: Lang, request: Request, env: Env & AuthE
 <input type="hidden" name="old" value="${esc(r.id)}">
 <input type="hidden" name="lang" value="${lang}">
 <label>${t.newCode} <input name="new" required maxlength="64"${r.suggest ? ` value="${esc(r.suggest)}"` : ''}></label>
-<button type="submit" class="button secondary">${r.source === 'osm' ? t.merge : t.save}</button>
+<button type="submit" class="button secondary">${r.source === 'nap' ? t.save : t.merge}</button>
 </form>
 </article>`;
     });
@@ -268,14 +271,15 @@ export async function rekey(
   if (!old || !nw) return back('erro=bad');
   if (old === nw) return back('erro=self');
 
-  // old must exist and be missing from the NAP, be under construction, or be
-  // a manual station still waiting for a decision.
+  // old must exist and be missing from the NAP, come from OSM, or have been
+  // added by hand.
   const oldRow = await db(env).prepare(`SELECT source, status, reviewed_at FROM stations WHERE id = ?`)
     .bind(old).first<{ source: string; status: string; reviewed_at: string | null }>();
   const building = oldRow?.source === 'osm' && (oldRow.status === 'active' || oldRow.status === 'missing_from_osm');
-  // A kept manual station left this queue: a stale merge form must not undo that decision.
-  const manual = oldRow?.source === 'manual' && oldRow.status === 'active' && !oldRow.reviewed_at;
-  if (oldRow?.source === 'manual' && oldRow.status === 'active' && oldRow.reviewed_at) return back('erro=stale');
+  // A kept manual station left its queue: a stale merge form there must not
+  // undo that decision. From this page it merges like any other.
+  const manual = oldRow?.source === 'manual' && oldRow.status === 'active';
+  if (manual && manualBack && oldRow.reviewed_at) return back('erro=stale');
   if (!oldRow || (oldRow.status !== 'missing_from_nap' && !building && !manual)) return back('erro=bad');
 
   const newRow = await db(env).prepare(`SELECT source, status, reviewed_at FROM stations WHERE id = ?`)
@@ -320,8 +324,8 @@ export async function rekey(
        SELECT ?1, NULL, NULL, ?2
         WHERE NOT EXISTS (SELECT 1 FROM stations WHERE id = ?1 AND (
           status = 'missing_from_nap' OR (source = 'osm' AND status IN ('active', 'missing_from_osm'))
-          OR (source = 'manual' AND status = 'active' AND reviewed_at IS NULL)))`,
-  ).bind(old, at);
+          OR (source = 'manual' AND status = 'active' AND (reviewed_at IS NULL OR ?3 = 0))))`,
+  ).bind(old, at, manualBack ? 1 : 0);
 
   // One transaction: the alias, the photos, the comments and (for OSM construction stations) status move together.
   try {

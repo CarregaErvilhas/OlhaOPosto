@@ -30,10 +30,10 @@ interface Stmt {
 const db = (env: PublishEnv) => env.DB as unknown as { prepare(sql: string): Stmt };
 
 export { SITE_TAG };
-export const MAIN_BATCH = 3;
+export const MAIN_BATCH = 1;
 // Stations tried per run before giving up until the next one (failures cost
 // a few requests each), and the cron period the start rotates with.
-export const MAIN_TRIES = 6;
+export const MAIN_TRIES = 3;
 const CRON_MS = 6 * 3_600_000;
 export const SITE_TAG_BATCH = 5;
 

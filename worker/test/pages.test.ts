@@ -50,8 +50,31 @@ test('an odd osm_ref is not linked; the map at the coordinates is', () => {
 
 test('stations gone from the NAP say so', () => {
   const page = stationPage('pt', station({ status: 'missing_from_nap' }), []);
-  assert.ok(page.includes('Fora do NAP'));
-  assert.ok(!page.includes('No NAP<'));
+  assert.match(page, /<span class="chip warn">Saiu do NAP<\/span>/);
+  assert.match(page, /deixou de aparecer no NAP/);
+  // The same words for a station whose data comes from OSM.
+  const osm = stationPage('en', station({ source: 'osm', lifecycle: 'operating', status: 'missing_from_osm' }), []);
+  assert.match(osm, /<span class="chip warn">No longer in OpenStreetMap<\/span>/);
+  assert.match(osm, /no longer appears in OpenStreetMap/);
+});
+
+test('a station page is the same whatever the source: only the line that names it changes', () => {
+  const mains = { 'EZC-AMD-00051': { credit: 'Ana', panoramax_id: 'pano-1', photo_id: 'ph1' } };
+  const own = [{ id: 'ph2', credit: 'Ana', panoramax_id: 'pano-2' }];
+  for (const lang of ['pt', 'en'] as const) {
+    for (const [points, main, photos] of [[[point()], mains, own], [[], {}, own], [[], {}, []]] as const) {
+      const page = (over: object) => stationPage(lang, station({ code: null, reviewed_at: 'x', ...over }), [...points], main, [...photos])
+        .replace(/<p>(Fonte|Source): [^<]+<\/p>/, '<p>SOURCE</p>');
+      const nap = page({ source: 'nap' });
+      assert.match(nap, /<p>SOURCE<\/p>/);
+      assert.equal(page({ source: 'osm', lifecycle: 'operating' }), nap);
+      assert.equal(page({ source: 'manual' }), nap);
+    }
+  }
+  // One still in the moderators' queue says so, and nothing else changes.
+  const kept = stationPage('pt', station({ source: 'manual', reviewed_at: 'x' }), []);
+  const pending = stationPage('pt', station({ source: 'manual', reviewed_at: null }), []);
+  assert.equal(pending.replace('<p class="notice">Um moderador ainda vai confirmar este posto.</p>\n', ''), kept);
 });
 
 test('a repeated EVSE code lists every station', () => {
@@ -171,7 +194,7 @@ test('search page: escapes the query, links each language, is not indexed', () =
   assert.ok(page.includes(`<title>Pesquisa: &lt;script&gt;&quot;x&quot; · ${esc(BRAND)}</title>`));
   assert.ok(page.includes('<meta name="robots" content="noindex">') && !page.includes('rel="canonical"'));
   assert.ok(page.includes('href="/en/search?q=%3Cscript%3E%22x%22"'));
-  assert.ok(page.includes('href="/postos/EZC-AMD-00051"') && page.includes('Fora do NAP'));
+  assert.ok(page.includes('href="/postos/EZC-AMD-00051"') && page.includes('Saiu do NAP'));
   const en = searchPage('en', 'nada', [], 20);
   assert.ok(en.includes('No stations or locations found for “nada”.') && en.includes('action="/en/search"'));
   assert.ok(searchPage('pt', 'a', null, 20).includes('pelo menos duas'));
@@ -255,22 +278,23 @@ test('station page: add-to-OSM tag and iD link only with a main photo on Panoram
   assert.doesNotMatch(stationPage('pt', station(), [point()], { 'EZC-AMD-00051': { credit: 'Ana', panoramax_id: null } }), /osm-tag/);
 });
 
-test('station under construction: banner, codes, gallery, no static links or sockets, not indexed', () => {
+test('station under construction: its state, codes and gallery, with the same cards as any other', () => {
   const s = station({ id: 'OSM-w1551836005', code: 'ALM-00114', opc: null, source: 'osm', codes: 'ALM-00114 ALM-00155', osm_ref: 'way/1551836005' });
   const empty = stationPage('pt', s, []);
-  assert.match(empty, /Em construção segundo o OpenStreetMap/);
+  assert.match(empty, /<span class="chip warn">Em construção<\/span>/);
+  assert.match(empty, /pode ainda não carregar/);
   assert.match(empty, /<code>ALM-00155<\/code>/);
   assert.match(empty, /enviar\?posto=OSM-w1551836005/);
-  assert.ok(!empty.includes('Links estáticos'));
-  assert.ok(!empty.includes('pictures.ocarroeletrico.com/OSM-w1551836005'));
+  assert.ok(empty.includes('pictures.ocarroeletrico.com/OSM-w1551836005'));
   assert.ok(!empty.includes('postos.ocarroeletrico.com/?posto='));
-  assert.match(empty, /<meta name="robots" content="noindex">/);
+  assert.match(empty, /Ainda não temos a lista de tomadas/);
+  assert.doesNotMatch(empty, /noindex/);
   const withPhotos = stationPage('en', s, [], {}, [{ id: 'ph1', credit: 'Ana', panoramax_id: 'pano-1' }]);
   assert.match(withPhotos, /panoramax\.ocarroeletrico\.com\/api\/pictures\/pano-1\/thumb\.jpg/);
   assert.match(withPhotos, /href="\/en\/p\/ph1"/);
-  assert.match(withPhotos, /Under construction according to OpenStreetMap/);
+  assert.match(withPhotos, /Under construction: it may not charge yet/);
   const gone = stationPage('pt', { ...s, status: 'missing_from_osm' }, []);
-  assert.match(gone, /saiu da lista de obras que vem do OpenStreetMap/);
+  assert.match(gone, /A obra deste posto saiu do OpenStreetMap/);
 });
 
 test('stationPage: each socket with an EVSE code links to the upload page with that socket picked', () => {
@@ -308,7 +332,7 @@ test('stationPage: link previews show the main photo with its credit, else the m
   assert.ok(socketOnly.includes(`<meta property="og:image" content="https://olhaoposto.ocarroeletrico.com/icon-512.png">`));
   assert.ok(socketOnly.includes('<meta name="twitter:card" content="summary">'));
   const building = stationPage('pt', station({ id: 'OSM-w1', source: 'osm', osm_ref: 'way/1' }), [], { 'OSM-w1': { credit: 'Ana' } });
-  assert.ok(!building.includes('og:image" content="https://pictures.'));
+  assert.ok(building.includes('og:image" content="https://pictures.ocarroeletrico.com/OSM-w1.jpg'));
 });
 
 test('every page has the back-to-top link, labelled in its language', () => {

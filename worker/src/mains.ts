@@ -54,7 +54,7 @@ const BACK: Record<string, (lang: Lang) => string> = {
 const LOST_LIMIT = 50;
 // Missing targets: only photos approved in the last days (the photos_approved_at
 // index), and a few per bulk request, for the subrequest limit of a Worker.
-const MISSING_DAYS = 7;
+const MISSING_DAYS = 90;
 const FILL_BATCH = 10;
 // Attempts per bulk request: a target that keeps failing (Panoramax never
 // serves its hd.jpg) must not hold back the ones after it. A failure costs
@@ -79,7 +79,7 @@ const T = {
     more: (n: number) => `Mostrados os ${n} mais antigos.`,
     done: 'Foto principal escolhida. O link estático já mostra a nova foto.',
     missingTitle: 'Nunca tiveram foto principal',
-    missingIntro: 'Alvos com fotos publicadas nos últimos 7 dias mas sem foto principal: a cópia para o link estático falhou na publicação direta. O botão faz o que a aprovação teria feito: a primeira foto aprovada de cada alvo passa a principal.',
+    missingIntro: 'Alvos com fotos publicadas nos últimos 90 dias mas sem foto principal: a cópia para o link estático falhou na publicação direta. O botão faz o que a aprovação teria feito: a primeira foto aprovada de cada alvo passa a principal.',
     waiting: 'À espera desde',
     socketsOnly: 'Só há fotos de tomadas deste posto. «Preencher» usa a primeira aprovada, como a aprovação teria feito.',
     fill: (n: number) => `Preencher os ${n} mais antigos`,
@@ -109,7 +109,7 @@ const T = {
     more: (n: number) => `Showing the ${n} oldest.`,
     done: 'Main photo chosen. The static link shows the new photo already.',
     missingTitle: 'Never had a main photo',
-    missingIntro: 'Targets with photos published in the last 7 days but no main photo: the copy to the static link failed on a direct publish. The button does what the approval would have done: the first approved photo of each target becomes main.',
+    missingIntro: 'Targets with photos published in the last 90 days but no main photo: the copy to the static link failed on a direct publish. The button does what the approval would have done: the first approved photo of each target becomes main.',
     waiting: 'Waiting since',
     socketsOnly: 'There are only socket photos of this station. «Fill» uses the first approved, as the approval would have.',
     fill: (n: number) => `Fill the ${n} oldest`,

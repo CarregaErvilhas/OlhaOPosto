@@ -53,7 +53,7 @@ export interface ManualStation {
 const T = {
   pt: {
     title: 'Postos adicionados manualmente',
-    intro: 'Postos que alguém adicionou ao site porque não os encontrou no NAP nem no OpenStreetMap. Mantém o posto, recusa-o (as fotos por aprovar dele também são recusadas) ou junta-o ao posto do NAP ou do OSM que entretanto apareceu. Enquanto espera, o posto já recebe fotos.',
+    intro: 'Postos que alguém adicionou ao site porque não os encontrou no NAP nem no OpenStreetMap. Mantém o posto, recusa-o (as fotos por aprovar dele também são recusadas) ou junta-o ao posto do NAP ou do OSM que entretanto apareceu. Enquanto espera, o posto já funciona como qualquer outro.',
     empty: 'Não há postos adicionados manualmente à espera.',
     station: 'Posto',
     ref: 'Referência',
@@ -98,7 +98,7 @@ const T = {
   },
   en: {
     title: 'Manually added stations',
-    intro: 'Stations someone added to the site because they found them neither in the NAP nor in OpenStreetMap. Keep the station, reject it (its pending photos are rejected too) or merge it into the NAP or OSM station that appeared meanwhile. While it waits, the station already takes photos.',
+    intro: 'Stations someone added to the site because they found them neither in the NAP nor in OpenStreetMap. Keep the station, reject it (its pending photos are rejected too) or merge it into the NAP or OSM station that appeared meanwhile. While it waits, the station already works like any other.',
     empty: 'No manually added stations waiting.',
     station: 'Station',
     ref: 'Reference',

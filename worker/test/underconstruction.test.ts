@@ -168,18 +168,18 @@ test('the page of a merged station redirects; the API says lifecycle and lists t
   const moved = await worker.fetch(new Request(`${SITE}/postos/OSM-w1`), w.env as never, ctx);
   assert.equal(moved.status, 301);
   assert.equal(moved.headers.get('location'), '/postos/MOT-ALM-00114');
-  // Not a station to photograph for a static link, and not in the sitemap.
+  // Every station with no main photo is one to photograph, whatever its source.
   const missing = await (await worker.fetch(new Request(`${SITE}/api/v1/stations?has_photo=false`), w.env as never, ctx)).json() as { results: { id: string }[] };
-  assert.deepEqual(missing.results.map((r) => r.id), ['MOT-ALM-00114']);
+  assert.deepEqual(missing.results.map((r) => r.id), ['MOT-ALM-00114', 'OSM-w2']);
 });
 
-test('sitemap.xml: stations, locations and photo pages; none under construction', async () => {
+test('sitemap.xml: stations of every source, locations and photo pages', async () => {
   const w = await world();
   const res = await worker.fetch(new Request(`${SITE}/sitemap.xml`), w.env as never, { waitUntil() {} } as never);
   assert.equal(res.status, 200);
   const xml = await res.text();
   assert.ok(xml.includes(`<loc>${SITE}/postos/MOT-ALM-00114</loc>`));
-  assert.ok(!xml.includes('/postos/OSM-w1<'));
+  assert.ok(xml.includes('/postos/OSM-w1<'));
   assert.ok(xml.includes(`<loc>${SITE}/p/${A}</loc>`));
 });
 
@@ -229,7 +229,7 @@ test('a NAP station page shows its other published photos, never its main twice'
 // Stations in service that only OSM has (lifecycle 'operating'): the same
 // mechanics, other words; and a NAP station that left the NAP but is still in
 // service on OSM.
-test('a station in service only on OSM: its own chip and notice, lifecycle and access in the API', async () => {
+test('a station in service on OSM: no chip of its own, lifecycle and access in the API', async () => {
   const w = await world();
   w.db.sql.exec(`
     INSERT INTO stations (id, code, name, municipality, lat, lon, source, status, osm_ref, osm_stalls, lifecycle, access, updated_at) VALUES
@@ -244,9 +244,9 @@ test('a station in service only on OSM: its own chip and notice, lifecycle and a
   assert.equal(api.access, 'customers');
   assert.deepEqual(api.codes, []);
   const page = await (await worker.fetch(new Request(`${SITE}/postos/OSM-w3`), w.env as never, ctx)).text();
-  assert.ok(page.includes('Ao serviço, só no OSM'));
-  assert.ok(page.includes('o NAP não o publica'));
-  assert.ok(page.includes('só para os clientes do local'));
+  assert.ok(page.includes('<p>Fonte: OpenStreetMap</p>'));
+  assert.ok(!page.includes('chip warn') && !page.includes('class="notice"'));
+  assert.ok(page.includes('Só para os clientes do local'));
   assert.ok(!page.includes('Em construção'));
   const search = await (await worker.fetch(new Request(`${SITE}/api/v1/stations?q=Peniche`), w.env as never, ctx)).json() as { results: { id: string; lifecycle?: string }[] };
   assert.deepEqual(search.results.map((r) => [r.id, r.lifecycle]), [['OSM-w3', 'operating']]);

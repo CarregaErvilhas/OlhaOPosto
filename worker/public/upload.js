@@ -673,10 +673,8 @@ function init(form, M) {
       // From the exact GPS, which stays on the device.
       d: meta?.lat != null ? distance(meta.lat, meta.lon, s.lat, s.lon) : null,
     }));
-    // NAP stations first, then OSM in service, then manual, then OSM under construction.
-    const late = (s) => ({ operating: 1, construction: 3 })[s.lifecycle] ?? (s.manual ? 2 : 0);
-    if (rows.every((s) => s.d !== null)) rows.sort((a, b) => late(a) - late(b) || a.d - b.d);
-    else rows.sort((a, b) => late(a) - late(b));
+    // Nearest first, whatever the source; without a position, the search's own order.
+    if (rows.every((s) => s.d !== null)) rows.sort((a, b) => a.d - b.d);
     if (rows.length === 0) {
       say(stationIntro, empty);
       return;
@@ -686,8 +684,6 @@ function init(form, M) {
       el('strong', {}, s.id),
       el('span', { className: 'meta', lang: 'pt-PT' }, [s.name, s.municipality].filter(Boolean).join(' · ')),
       ...(s.lifecycle === 'construction' ? [el('span', { className: 'meta' }, M.building)] : []),
-      ...(s.lifecycle === 'operating' ? [el('span', { className: 'meta' }, M.osmOnly)] : []),
-      ...(s.manual ? [el('span', { className: 'meta' }, M.manual)] : []),
     ], s.d === null ? null : showDistance(s.d))));
     stationsBox.hidden = false;
     const first = stationList.querySelector('input');

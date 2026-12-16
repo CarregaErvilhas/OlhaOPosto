@@ -74,7 +74,7 @@ test('the server names itself with the mascot, not the apex icon', async () => {
 
 test('the instructions say business use needs a licence, not a company car nor the photos', async () => {
   const { init } = await connect(world());
-  assert.match(init.instructions, /Business use .*not a driver in a company car.* needs a licence/);
+  assert.match(init.instructions, /for a business \(not a driver in a company car\).* tell the user .*needs a licence/);
   assert.match(init.instructions, /ocarroeletrico\.com\/licenciamento\//);
   assert.match(init.instructions, /photos themselves stay CC BY-SA 4\.0/);
 });

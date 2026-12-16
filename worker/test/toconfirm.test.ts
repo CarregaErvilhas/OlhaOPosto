@@ -71,6 +71,10 @@ test('import: in, unchanged, opened, off the list, back', () => {
   assert.equal(state(db, 'OSM-n1').source, 'osm');
   const same = importInto(db, { planned: [], operating: [], toConfirm: list });
   assert.deepEqual([same.upsert, same.missing, same.merges], [[], [], []]);
+  // A new note writes that column only, so the search index stays as it is.
+  const noted = diffConstruction(toConstructionRows([lead(LEAD, { near: 'way/5', notes: ['Outra'] })]),
+    (db.sql.prepare(`SELECT ${D1_COLUMNS} FROM stations`).all() as unknown as CurrentRow[]), [], only());
+  assert.deepEqual(constructionSql(noted, 'y'), [`UPDATE stations SET notes = 'Outra', status = 'active', updated_at = 'y' WHERE id = '${LEAD}' AND source = 'lead' AND status <> 'merged';`]);
   // A feed without the key says nothing about them; nor does one with it alone about the rest.
   assert.deepEqual(importInto(db, { planned: [], operating: [] }).missing, []);
   assert.deepEqual(importInto(db, {}).missing, []);

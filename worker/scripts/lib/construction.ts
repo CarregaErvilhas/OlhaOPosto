@@ -139,6 +139,9 @@ export interface Merge {
 
 export interface ConstructionDiff {
   upsert: ConstructionRow[];   // new, changed, or back from missing_from_osm or missing_from_list
+  // The fields that changed, for those of `upsert` D1 already has: only these
+  // are written, so a new note does not rebuild the search index.
+  fields?: Map<string, (typeof CONSTRUCTION_FIELDS)[number][]>;
   missing: string[];           // active, no longer in the feed, not merging
   merges: Merge[];
   // NAP stations missing from the NAP that OSM still maps as in service: their
@@ -156,8 +159,8 @@ export interface NapRow {
   lifecycle?: string | null;
 }
 
-function changed(a: ConstructionRow, b: CurrentRow): boolean {
-  return CONSTRUCTION_FIELDS.some((f) => (a[f] ?? null) !== (b[f] ?? null));
+function changed(a: ConstructionRow, b: CurrentRow) {
+  return CONSTRUCTION_FIELDS.filter((f) => (a[f] ?? null) !== (b[f] ?? null));
 }
 
 const ALL: ReadonlySet<Lifecycle> = new Set(LIFECYCLES);
@@ -264,7 +267,11 @@ export function diffConstruction(
       merging.add(c.id);
       continue;
     }
-    if (c.status !== 'active' || changed(r, c)) d.upsert.push(r);
+    const fields = changed(r, c);
+    if (c.status !== 'active' || fields.length) {
+      d.upsert.push(r);
+      (d.fields ??= new Map()).set(r.id, fields);
+    }
   }
   for (const c of cur.values()) {
     const listed = present.has((c.lifecycle ?? 'construction') as Lifecycle);
@@ -317,7 +324,13 @@ export function mergeStatements(m: Merge, at: string): string[] {
 export function constructionSql(d: ConstructionDiff, generatedAt: string): string[] {
   const at = sqlValue(generatedAt);
   const out: string[] = [];
-  for (const part of chunks(d.upsert, ROWS_PER_INSERT)) {
+  for (const r of d.upsert) {
+    const fields = d.fields?.get(r.id);
+    if (!fields) continue;
+    const sets = [...fields.map((f) => `${f} = ${sqlValue(r[f])}`), `status = 'active'`, `updated_at = ${at}`];
+    out.push(`UPDATE stations SET ${sets.join(', ')} WHERE id = ${sqlValue(r.id)} AND source = ${sqlValue(r.source)} AND status <> 'merged';`);
+  }
+  for (const part of chunks(d.upsert.filter((r) => !d.fields?.has(r.id)), ROWS_PER_INSERT)) {
     out.push(
       `INSERT INTO stations (${CONSTRUCTION_COLUMNS.join(', ')}, status, updated_at) VALUES\n  ` +
       part.map((r) => `(${CONSTRUCTION_COLUMNS.map((c) => sqlValue(r[c])).join(', ')}, 'active', ${at})`).join(',\n  ') +

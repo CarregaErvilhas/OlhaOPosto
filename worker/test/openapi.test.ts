@@ -115,3 +115,11 @@ test('openapi: every field bodies.ts sends is in its schema', () => {
   ];
   assert.deepEqual(problems, []);
 });
+
+test('openapi: includes hosted licensing metadata and LicenseMeta schema', () => {
+  const spec = openApiSpec();
+  assert.equal(spec.info['x-license'].url, 'https://ocarroeletrico.com/licenciamento/');
+  assert.equal(spec.info['x-license'].commercial, 'licence_required');
+  assert.equal(spec.externalDocs.url, 'https://ocarroeletrico.com/en/licensing/');
+  assert.ok('LicenseMeta' in spec.components.schemas);
+});

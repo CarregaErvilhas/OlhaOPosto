@@ -333,6 +333,11 @@ function siteView({ id }) {
 // What a station is, when it is not one to charge at.
 const stateOf = (s) => ({ construction: t.underConstruction, unconfirmed: t.unconfirmed })[s.lifecycle] ?? null;
 
+// A lead (CNF-…) is Alexandre Moleiro's work: its name and link go beside it
+// (Docs/licenca.md), also where the station's API answer is not at hand.
+const leadCredit = (id) => (id.startsWith('CNF-') && cfg.leads
+  ? h('p', { class: 'hint' }, h('a', { href: cfg.leads.url, target: '_blank', rel: 'noopener' }, fill(t.notesFrom, cfg.leads))) : null);
+
 const searchPage = (q) => `${cfg.paths.search}?q=${encodeURIComponent(q)}`;
 const searchLink = (q, text) => h('div', { class: 'panel-links' }, h('a', { href: searchPage(q) }, text));
 
@@ -355,7 +360,7 @@ function searchView({ q, text, rows, places = [] }) {
       stateOf(r) ? h('span', { class: 'panel-kicker' }, stateOf(r)) : null,
       meta ? h('span', { class: 'panel-kicker', lang: ptLang }, meta) : null,
       h('span', { class: 'mono' }, r.id));
-    return h('li', {}, button);
+    return h('li', {}, button, leadCredit(r.id));
   };
   panel.replaceChildren(...[
     head(null, title, null),
@@ -553,6 +558,7 @@ async function fillPanel(view, parts, turn) {
       parts.kicker.textContent = location ? [t.hub, plural(t.stations, site[3])].join(' · ') : stateOf({ lifecycle: site[6] }) ?? t.station;
       const items = [];
       if (site[6] === 'unconfirmed') items.push(h('p', { class: 'notice' }, t.unconfirmedNotice));
+      if (leadCredit(id)) items.push(leadCredit(id));
       if (site[4] && cfg.pictures) {
         const staticBase = `${cfg.pictures}/${encodeURIComponent(id)}`;
         const img = h('img', { src: `${staticBase}.jpg`, alt: fill(t.mainAlt, { name }), width: '1024', height: '768' });

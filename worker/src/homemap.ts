@@ -1,6 +1,7 @@
 // The map of the home page (Docs/arquitetura.md, *API e site*): the markup and
 // the strings public/homemap.js reads from the page, so the script holds no
 // translations and the page works without it (search and recent photos).
+import { LEADS } from './types.ts';
 import { locationPath } from './locations.ts';
 import { NUMBER_LOCALE, PICTURES, esc, photoPath, searchPath, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
 import type { HomeStats } from './sites.ts';
@@ -109,6 +110,8 @@ export const mapConfig = (lang: Lang) => ({
   tiles: MAPTILES,
   pictures: PICTURES,
   paths: { station: stationPath(lang, ''), location: locationPath(lang, ''), photo: photoPath(lang, ''), upload: uploadPath(lang), search: searchPath(lang) },
+  // Credited beside a lead's data wherever the map shows it (Docs/licenca.md).
+  leads: LEADS,
   t: S[lang],
 });
 

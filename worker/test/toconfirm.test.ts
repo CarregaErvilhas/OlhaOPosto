@@ -131,6 +131,34 @@ test('a station gone from the NAP never wins over several active ones', () => {
     ('EDP-TND-00007', 'TND-00007', 40.65, -8.61, 'node/9', 'active', 'x'), ('EDP-TND-00008', 'TND-00008', 40.65, -8.61, 'node/9', 'active', 'x')`);
   assert.deepEqual(importInto(db, { toConfirm: [osm('OSM-n9', { codes: ['TND-00002'] })] }).merges, []);
   assert.equal(state(db, 'OSM-n9').status, 'active');
+  // Nor in a later run, once it is stored.
+  assert.deepEqual(importInto(db, { toConfirm: [osm('OSM-n9', { codes: ['TND-00002'] })] }).merges, []);
+  assert.equal(state(db, 'OSM-n9').status, 'active');
+});
+
+test('a merge into a station that was re-keyed moves its content where the redirect goes', () => {
+  const db = d1();
+  db.sql.exec(`INSERT INTO stations (id, code, lat, lon, osm_ref, status, updated_at) VALUES
+    ('EDP-TND-00002', 'TND-00002', 40.65, -8.61, NULL, 'missing_from_nap', 'x'), ('EDP-TND-00005', 'TND-00005', 40.65, -8.61, NULL, 'active', 'x');
+    INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('EDP-TND-00002', 'EDP-TND-00005', 'x');
+    INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('u', 1, 'U', 'trusted', 'x', 'x');`);
+  importInto(db, { toConfirm: [osm('OSM-n9')] });
+  db.sql.exec(`INSERT INTO comments (id, station_id, user_id, body, status, created_at) VALUES ('c', 'OSM-n9', 'u', 'x', 'published', 'x')`);
+  importInto(db, { toConfirm: [osm('OSM-n9', { codes: ['TND-00002'] })] });
+  const row = (q: string) => ({ ...db.sql.prepare(q).get() });
+  assert.deepEqual([row(`SELECT new_id FROM station_aliases WHERE old_id = 'OSM-n9'`), row(`SELECT station_id FROM comments`)],
+    [{ new_id: 'EDP-TND-00005' }, { station_id: 'EDP-TND-00005' }]);
+});
+
+test('notes long enough split the insert below the size D1 takes', () => {
+  const note = (i: number, k: number) => `${i}-${k} ${'é'.repeat(480)}`;
+  const rows = toConstructionRows(Array.from({ length: 100 }, (_, i) => lead(hex(i), { notes: [0, 1, 2, 3, 4].map((k) => note(i, k)) })));
+  const sql = constructionSql({ upsert: rows, merges: [], missing: [] }, 'x');
+  assert.ok(sql.length > 1);
+  for (const s of sql) assert.ok(new TextEncoder().encode(s).length < 100_000);
+  const db = d1();
+  db.sql.exec(sql.join('\n'));
+  assert.equal(db.sql.prepare(`SELECT COUNT(*) AS n FROM stations`).get()!.n, 100);
 });
 
 test('the brake counts the ones to confirm on their own', () => {
@@ -312,6 +340,20 @@ test('a charge_point to confirm goes into the station that now has it, with its 
   assert.deepEqual((await missingStationsWithPhotos({ DB: two.db } as never)).map((r) => [r.id, r.status, r.comment_count]), [['OSM-n1', 'missing_from_osm', 1]]);
   assert.match(await two.merge('OSM-n1', 'OSM-w9'), /ok=merged/);
   assert.deepEqual(at(two, 'comments'), ['OSM-n2', 'OSM-w9']);
+
+  // The station that has it now is itself to confirm: nothing merges into it.
+  const unsure = await fill();
+  importInto(unsure.db, { planned: [], operating: [], toConfirm: [osm('OSM-w9', { osm: { element: 'way/9', stalls: ['node/1'] } }), osm('OSM-n2')] });
+  assert.equal(state(unsure.db, 'OSM-n1').status, 'missing_from_osm');
+
+  // Merged by a moderator before: it follows to where that one went.
+  const moved = await fill();
+  importInto(moved.db, { planned: [], operating: [whole('OSM-w8', [])], toConfirm: [osm('OSM-n1'), osm('OSM-n2')] });
+  moved.db.sql.exec(`INSERT INTO stations (id, source, lat, lon, osm_ref, lifecycle, status, updated_at) VALUES ('OSM-w9', 'osm', 40.65, -8.61, 'way/9', 'operating', 'merged', 'x');
+    INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('OSM-w9', 'OSM-w8', 'x')`);
+  importInto(moved.db, { planned: [], operating: [whole('OSM-w8', []), whole('OSM-w9', ['node/1'])], toConfirm: [osm('OSM-n2')] });
+  assert.equal((await moved.get('/postos/OSM-n1')).headers.get('location'), '/postos/OSM-w8');
+  assert.deepEqual(at(moved, 'comments'), ['OSM-n2', 'OSM-w8']);
 });
 
 test('migration 0045 writes no station row, and the moderators’ list reads by its index', () => {

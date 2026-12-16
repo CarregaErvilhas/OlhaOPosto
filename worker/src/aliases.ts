@@ -12,6 +12,7 @@ import { canModerate } from './moderation.ts';
 import { MERGE_SQL, mergeBinds, osmElements } from './merge.ts';
 import { distanceM, unconfirmed } from './types.ts';
 import { commentUrls } from './comments.ts';
+import { feedbackUrls } from './feedback.ts';
 import { placeUrls } from './placecache.ts';
 import { purgeUrls, type PublishEnv } from './publish.ts';
 
@@ -363,7 +364,7 @@ export async function rekey(
   } catch {
     return back('erro=stale');
   }
-  await purgeUrls(env as PublishEnv, [...placeUrls({ stations: [old, nw] }), ...commentUrls({ kind: 'station', id: old }, { kind: 'station', id: nw })], fetcher).catch(() => false);
+  await purgeUrls(env as PublishEnv, [...placeUrls({ stations: [old, nw] }), ...commentUrls({ kind: 'station', id: old }, { kind: 'station', id: nw }), ...feedbackUrls(old, nw)], fetcher).catch(() => false);
   return back(building || manual || lead ? 'ok=merged' : 'ok=1');
 }
 

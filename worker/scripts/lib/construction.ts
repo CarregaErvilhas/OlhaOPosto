@@ -267,8 +267,9 @@ export function diffConstruction(
     if (c.status === 'merged' || merging.has(c.id)) continue;
     // A stored one (built here, then opened) that is a NAP station gone from
     // the NAP: one page, the NAP one, with its photos and an alias. Only when
-    // it is exactly one; several are a moderator's call, like an active match.
-    if (twins.length === 1) {
+    // it is exactly one, and no active NAP station matches it too; several are
+    // a moderator's call, like an active match (napOf).
+    if (twins.length === 1 && !hitsOf(byElement, r).length) {
       d.merges.push({ from: c.id, to: twins[0].id });
       merging.add(c.id);
       continue;
@@ -289,20 +290,25 @@ export function diffConstruction(
   }
   const mergedInto = new Map(d.merges.map((m) => [m.from, m.to]));
   const written = new Set(d.upsert.map((r) => r.id));
+  // A station merged in an earlier run keeps its id here: its merge statements
+  // follow the alias it left (mergeStatements). One the NAP has, left out of
+  // D1, goes to that NAP station.
   const placeOf = (r: ConstructionRow): string | null => {
-    const at = cur.get(r.id);
     if (mergedInto.has(r.id)) return mergedInto.get(r.id)!;
-    if (at ? at.status !== 'merged' : written.has(r.id)) return r.id;
-    // Merged in an earlier run, or left out because the NAP has it.
+    if (cur.has(r.id) || written.has(r.id)) return r.id;
     return napOf(r, goneTwins(r));
   };
+  // Never into a place to confirm, as a moderator's merge (src/aliases.ts):
+  // there may be nothing there.
+  const toConfirm = (r: ConstructionRow, to: string) =>
+    to === r.id && r.lifecycle === 'unconfirmed' && cur.get(r.id)?.status !== 'merged';
   for (const c of cur.values()) {
     if (c.source !== 'osm' || c.status === 'merged' || merging.has(c.id) || inFeed.has(c.id) || !c.osm_ref) continue;
     // Its array is missing from this feed: it may still be listed.
     if (c.status === 'active' && !present.has((c.lifecycle ?? 'construction') as Lifecycle)) continue;
     const held = holders.get(c.osm_ref) ?? [];
     const to = held.length === 1 ? placeOf(held[0]) : null;
-    if (!to) continue;
+    if (!to || toConfirm(held[0], to)) continue;
     d.merges.push({ from: c.id, to });
     merging.add(c.id);
   }
@@ -339,7 +345,27 @@ export function checkConstructionMissing(d: ConstructionDiff, current: CurrentRo
 }
 
 const ROWS_PER_INSERT = 100;
+// D1 refuses a statement over 100 KB: the notes of the places to confirm are
+// long enough to reach it in fewer rows.
+const MAX_INSERT_BYTES = 90_000;
 const IDS_PER_UPDATE = 200;
+const bytes = (s: string) => new TextEncoder().encode(s).length;
+
+// Rows of one INSERT, at most `n` and `max` bytes of values each (a single row
+// over that goes on its own).
+function sized(values: string[], n: number, max: number): string[][] {
+  const out: string[][] = [];
+  let part: string[] = [];
+  let size = 0;
+  for (const v of values) {
+    const b = bytes(v) + 4;
+    if (part.length && (part.length >= n || size + b > max)) { out.push(part); part = []; size = 0; }
+    part.push(v);
+    size += b;
+  }
+  if (part.length) out.push(part);
+  return out;
+}
 
 function chunks<T>(xs: T[], n: number): T[][] {
   const out: T[][] = [];
@@ -348,8 +374,11 @@ function chunks<T>(xs: T[], n: number): T[][] {
 }
 
 // MERGE_SQL with its ?n placeholders as literals, for the import's SQL file.
+// The new station is the one its alias points to, if it has one (re-keyed or
+// merged before), so the content and the redirect end at the same station.
 export function mergeStatements(m: Merge, at: string): string[] {
-  const values = [m.from, m.to, null, at].map(sqlValue);
+  const to = sqlValue(m.to);
+  const values = [sqlValue(m.from), `COALESCE((SELECT new_id FROM station_aliases WHERE old_id = ${to}), ${to})`, sqlValue(null), sqlValue(at)];
   return MERGE_SQL.map((s) => s.replace(/\?([1-4])/g, (_, n: string) => values[Number(n) - 1]));
 }
 
@@ -363,10 +392,12 @@ export function constructionSql(d: ConstructionDiff, generatedAt: string): strin
     const sets = [...fields.map((f) => `${f} = ${sqlValue(r[f])}`), `status = 'active'`, `updated_at = ${at}`];
     out.push(`UPDATE stations SET ${sets.join(', ')} WHERE id = ${sqlValue(r.id)} AND source = ${sqlValue(r.source)} AND status <> 'merged';`);
   }
-  for (const part of chunks(d.upsert.filter((r) => !d.fields?.has(r.id)), ROWS_PER_INSERT)) {
+  const values = d.upsert.filter((r) => !d.fields?.has(r.id))
+    .map((r) => `(${CONSTRUCTION_COLUMNS.map((c) => sqlValue(r[c])).join(', ')}, 'active', ${at})`);
+  for (const part of sized(values, ROWS_PER_INSERT, MAX_INSERT_BYTES)) {
     out.push(
       `INSERT INTO stations (${CONSTRUCTION_COLUMNS.join(', ')}, status, updated_at) VALUES\n  ` +
-      part.map((r) => `(${CONSTRUCTION_COLUMNS.map((c) => sqlValue(r[c])).join(', ')}, 'active', ${at})`).join(',\n  ') +
+      part.join(',\n  ') +
       `\nON CONFLICT (id) DO UPDATE SET ${CONSTRUCTION_FIELDS.map((f) => `${f} = excluded.${f}`).join(', ')}, ` +
       `status = 'active', updated_at = excluded.updated_at\n` +
       // Never a row of another source, never one already merged.

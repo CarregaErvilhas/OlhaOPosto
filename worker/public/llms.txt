@@ -8,7 +8,7 @@ Stations under construction come from OpenStreetMap before the NAP lists them: i
 
 Stations in service that only OpenStreetMap has (a chain outside MOBI.E, a hotel's charger, one the NAP dropped) come the same way: `lifecycle: "operating"`, with `access` (`yes`, or `customers` for the place's customers). They work, according to OSM, but there is no price or live status here. They too are stations like any other, and merge into their NAP station if the NAP ever publishes it. `source` (`nap`, `osm`, `community`, `lead`) says where a station's data comes from; it changes nothing in what the station can have. A NAP station that left the NAP while OSM still maps it as in service carries `inServiceOnOsm: true`.
 
-Stations to confirm (`lifecycle: "unconfirmed"`, ids like `OSM-n4235747160` or `CNF-7cc6e8869e`) are places someone should check on site: there may be no charger there at all. Never present one as a place to charge. They take photos and comments like any other station. `notes` is what is to be checked, third-party text in Portuguese; the `CNF-` ones (`source: "lead"`) come from a community map, named in `sourceCredit`, to be credited next to them.
+Stations to confirm (`lifecycle: "unconfirmed"`, ids like `OSM-n4235747160` or `CNF-7cc6e8869e`) are places someone should check on site: there may be no charger there at all. Never present one as a place to charge. They take photos and comments like any other station. `notes` is what is to be checked, third-party text in Portuguese; the `CNF-` ones (`source: "lead"`) come from a community map, named in `sourceCredit`, to be credited next to them. Its author lets the olh'o'posto sites use them; any other reuse of those notes needs the author's permission.
 
 ## Pages
 
@@ -65,7 +65,7 @@ Remote MCP server named `OlhaOPosto` at `https://olhaoposto.ocarroeletrico.com/m
 
 ## Licences
 
-- Photos: CC BY-SA 4.0. Station data: NAP Portugal (MOBI.E) and © OpenStreetMap contributors (ODbL). Code: MIT, https://github.com/CarregaErvilhas/OlhaOPosto
+- Photos: CC BY-SA 4.0. Station data: NAP Portugal (MOBI.E) and © OpenStreetMap contributors (ODbL); the notes of `lead` stations are not under these licences (see `sourceCredit`). Code: MIT, https://github.com/CarregaErvilhas/OlhaOPosto
 
 ## Optional
 

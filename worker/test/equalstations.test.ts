@@ -90,6 +90,10 @@ test('stations of every source are in the lists, the filters, the sitemap and th
     const link = /href="(\/en\/stations\/without-photo\?[^"]+)"/.exec(pt)![1].replace(/&amp;/g, '&');
     assert.deepEqual(listed(await (await get(link)).text()), [want], `${typed} in English`);
   }
+  // A name that looks like a link's mark: the suggestion still picks it.
+  db.sql.exec(`INSERT INTO stations (id, opc, operator, name, lat, lon, updated_at) VALUES ('OSM-w16', NULL, 'codigo:ABC', 'h', 38.7, -9.2, 'x')`);
+  assert.ok((await (await get('/postos/sem-foto')).text()).includes('<option value="nome:codigo:ABC">'));
+  assert.deepEqual(listed(await (await get(`/postos/sem-foto?operador=${encodeURIComponent('nome:codigo:ABC')}`)).text()), ['OSM-w16']);
   // An operator's code that is another coded one's name: the link keeps the first.
   db.sql.exec(`DELETE FROM stations WHERE id = 'OSM-w11'; UPDATE stations SET operator = 'ABC' WHERE id = 'DEF-1'`);
   const zeta = await (await get('/postos/sem-foto?operador=Zeta')).text();

@@ -146,6 +146,9 @@ export async function confirmRedrawn(request: Request, env: PublishEnv, fetcher:
         `INSERT INTO location_aliases (old_id, new_id, created_by, created_at)
          SELECT ?1, (SELECT new_id FROM (${REDRAWN_PAIRS}) WHERE old_id = ?1 AND new_id = ?2), ?3, ?4`,
       ).bind(oldId, newId, user.id, at),
+      // Aliases stay one hop, as the stations' do: an older id goes where its
+      // photos and comments go now, even if the import revives the one between.
+      D.prepare('UPDATE location_aliases SET new_id = ?1 WHERE new_id = ?2').bind(newId, oldId),
       D.prepare('UPDATE photos SET location_id = ? WHERE location_id = ?').bind(newId, oldId),
       D.prepare('UPDATE comments SET location_id = ? WHERE location_id = ?').bind(newId, oldId),
       // The location's gallery on Panoramax (src/galleries.ts) goes with its

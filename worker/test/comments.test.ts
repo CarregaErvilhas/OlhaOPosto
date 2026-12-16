@@ -327,6 +327,57 @@ test('a redrawn location takes the old one’s comments, and a form left open on
   assert.match(where(await w.postTo('tru', { local: L })), /comentario=local/);
 });
 
+test('redrawn twice by moderators: the first id keeps leading to the comments when the one between comes back', async () => {
+  const w = await world();
+  await w.postTo('tru', { local: L, texto: 'Do primeiro' });
+  w.db.sql.exec(`INSERT INTO locations (id, level, lat, lon, status, updated_at) VALUES ('EST-w13', 'estacao', 38.5, -9.25, 'active', 'x')`);
+  for (const [from, to] of [[L, 'EST-w11'], ['EST-w11', 'EST-w13']]) {
+    w.db.sql.exec(`UPDATE locations SET status = 'dissolved' WHERE id = '${from}';
+      INSERT INTO location_successors (location_id, successor_id) VALUES ('${from}', '${to}');`);
+    assert.match(where(await confirmRedrawn(w.req('/admin/local-alias', { old: from, new: to }, 'mod'), w.env, async () => new Response('{}'))), /alias=ok/);
+  }
+  // What the import does to a location that comes back (scripts/lib/locations.ts).
+  w.db.sql.exec(`UPDATE locations SET status = 'active' WHERE id = 'EST-w11'; DELETE FROM location_aliases WHERE old_id = 'EST-w11'`);
+  assert.equal(where(await w.get(`/api/v1/locations/${L}/comments`)), '/api/v1/locations/EST-w13/comments');
+  assert.equal((await targetComments(w.env, location('EST-w13'), 50)).count, 1);
+});
+
+// Runs `sql` just before the Worker prepares the statement that starts with `start`.
+function before(w: Awaited<ReturnType<typeof world>>, start: string, sql: string) {
+  const prepare = w.db.prepare;
+  w.db.prepare = ((q: string) => {
+    if (q.trimStart().startsWith(start)) { w.db.prepare = prepare; w.db.sql.exec(sql); }
+    return prepare(q);
+  }) as typeof prepare;
+}
+
+test('an account whose only published comment is hidden while it posts waits for a moderator again', async () => {
+  const w = await world();
+  await w.post('ana', 'Primeiro');
+  await w.decide('mod', w.rows()[0].id, 'published');
+  before(w, 'INSERT INTO comments', `UPDATE comments SET status = 'hidden'`);
+  assert.match(where(await w.postTo('ana', { local: L, texto: 'Segundo' })), /comentario=pendente/);
+  assert.deepEqual(w.rows().map((r) => r.status), ['hidden', 'pending']);
+});
+
+test('hiding a comment that moved meanwhile drops the copy of where it is now', async (t) => {
+  const w = await world();
+  const gone: string[] = [];
+  (globalThis as { caches?: unknown }).caches = { default: {
+    match: async () => undefined, put: async () => {}, delete: async (u: string) => { gone.push(decodeURIComponent(u)); return true; },
+  } };
+  t.after(() => { delete (globalThis as { caches?: unknown }).caches; });
+  for (const how of ['decide', 'report'] as const) {
+    w.db.sql.exec('DELETE FROM comments');
+    await w.postTo('tru', { local: L });
+    gone.length = 0;
+    before(w, 'UPDATE comments SET status', `UPDATE comments SET location_id = 'EST-w11'`);
+    await (how === 'decide' ? w.decide('mod', w.rows()[0].id, 'hidden') : w.report('mod', w.rows()[0].id));
+    assert.equal(w.rows()[0].status, 'hidden');
+    assert.ok(gone.length && gone.every((u) => u.includes('EST-w11')), how);
+  }
+});
+
 test('merges keep the comments of every source, and the socket when the new station has it', async () => {
   const w = await world();
   const merge = (from: string, to: string) => {

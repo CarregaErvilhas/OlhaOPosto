@@ -198,7 +198,11 @@ export async function noPhotoData(env: SitesEnv, lang: Lang, url: URL): Promise<
   const seen = new Map<string, number>();
   for (const f of facets.operators) seen.set(f.label, (seen.get(f.label) ?? 0) + 1);
   const codes = new Set(facets.operators.filter((f) => !f.name).map((f) => fold(f.value)));
-  facets.operators = facets.operators.map((f) => (seen.get(f.label)! > 1 || (f.name && codes.has(fold(f.label))) ? { ...f, label: `${f.label} (${f.name ? T[lang].noCode : f.value})` } : f));
+  // A name that starts like a link's mark (`codigo:…`) is offered as the link
+  // writes it, or picking it would be read as that code.
+  const marked = (f: Facet) => f.label.startsWith(BY_NAME) || f.label.startsWith(BY_CODE);
+  facets.operators = facets.operators.map((f) => (marked(f) ? { ...f, label: (f.name ? BY_NAME : BY_CODE) + f.value }
+    : seen.get(f.label)! > 1 || (f.name && codes.has(fold(f.label))) ? { ...f, label: `${f.label} (${f.name ? T[lang].noCode : f.value})` } : f));
   const filters: StationFilters = { hasPhoto: false };
   if (town) filters.municipality = facetOf(facets.municipalities, town)?.value ?? town;
   const named = typedOp.startsWith(BY_NAME) ? typedOp.slice(BY_NAME.length) : null;

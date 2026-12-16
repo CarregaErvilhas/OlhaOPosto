@@ -58,8 +58,8 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 <h2 id="comentarios">Comentários</h2>
 <ul>
 <li>Comentar precisa de conta. O nome que aparece é o teu pseudónimo ou o nome do OpenStreetMap. O que escreves é teu, e és tu o responsável pelo que escreves.</li>
-<li>Escreve sobre o posto: acesso, horário, estado das tomadas, onde estacionar. Não são permitidos insultos, ameaças, publicidade, dados pessoais de terceiros (nomes, matrículas, contactos) nem acusações sem fundamento a pessoas ou empresas.</li>
-<li>O primeiro comentário de cada conta é visto por um moderador antes de aparecer. Cada conta pode fazer até 10 comentários por dia.</li>
+<li>Escreve sobre o posto, a tomada ou o local: acesso, horário, estado das tomadas, onde estacionar. Não são permitidos insultos, ameaças, publicidade, dados pessoais de terceiros (nomes, matrículas, contactos) nem acusações sem fundamento a pessoas ou empresas.</li>
+<li>Enquanto uma conta não tiver um comentário publicado, um moderador vê o que ela escreve antes de aparecer (exceto numa conta de confiança). Cada conta pode fazer até 10 comentários por dia.</li>
 <li>Um comentário denunciado por três contas fica escondido até um moderador decidir. Os moderadores podem esconder qualquer comentário e mudar ou retirar o papel de uma conta que não cumpra estas regras.</li>
 <li>Apagas os teus em «Os meus comentários», na conta. Se um comentário fala de ti ou da tua empresa e queres que saia, usa «Denunciar» ou escreve para ${mail}.</li>
 </ul>
@@ -129,8 +129,8 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 <h2 id="comentarios">Comments</h2>
 <ul>
 <li>Commenting needs an account. The name shown is your pseudonym or your OpenStreetMap name. What you write is yours, and you are responsible for it.</li>
-<li>Write about the station: access, opening hours, state of the sockets, where to park. No insults, threats, advertising, other people’s personal data (names, number plates, contacts) or unfounded accusations against people or companies.</li>
-<li>Each account’s first comment is seen by a moderator before it shows. Each account can make up to 10 comments a day.</li>
+<li>Write about the station, the socket or the location: access, opening hours, state of the sockets, where to park. No insults, threats, advertising, other people’s personal data (names, number plates, contacts) or unfounded accusations against people or companies.</li>
+<li>Until an account has a published comment, a moderator sees what it writes before it shows (except on a trusted account). Each account can make up to 10 comments a day.</li>
 <li>A comment reported by three accounts is hidden until a moderator decides. Moderators can hide any comment and change or withdraw the role of an account that breaks these rules.</li>
 <li>You delete your own in “My comments”, on your account. If a comment is about you or your company and you want it gone, use “Report” or write to ${mail}.</li>
 </ul>

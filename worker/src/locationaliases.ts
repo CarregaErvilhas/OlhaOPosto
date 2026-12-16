@@ -4,7 +4,7 @@
 // location of the same level, it is probably the same place drawn again; a
 // moderator confirms it on /admin/locais-mudados. Then the old id answers 301
 // (location_aliases, as station_aliases for stations), its «Local» photos
-// move to the new one with their parts, and the new one takes its main
+// (with their parts) and its comments move to the new one, which takes its main
 // photo when it has none. The old static link keeps its last photo: the link
 // never changes.
 
@@ -13,6 +13,7 @@ import { LOCATION_ID, locationPath } from './locations.ts';
 import { esc, type Lang } from './pages.ts';
 import type { PhotoEnv } from './photos.ts';
 import { chooseMain, purgeUrls, type PublishEnv } from './publish.ts';
+import { commentUrls } from './comments.ts';
 import { placeUrls } from './placecache.ts';
 import { EXPORT_GEN_SQL } from './exports.ts';
 import { RELOCATE_PENDING_SQL } from './relocate.ts';
@@ -53,12 +54,13 @@ const REDRAWN_FROM = `
      FROM location_successors s
      CROSS JOIN locations d ON d.id = s.location_id AND d.status = 'dissolved'
     WHERE NOT EXISTS (SELECT 1 FROM location_aliases a WHERE a.old_id = s.location_id)`;
-export const REDRAWN_SQL =
+const REDRAWN_PAIRS =
   `SELECT d.id AS old_id, d.name AS old_name, n.id AS new_id, n.name AS new_name, d.level
      FROM (SELECT s.location_id, MIN(s.successor_id) AS successor_id ${REDRAWN_FROM}
             GROUP BY s.location_id HAVING COUNT(*) = 1) x
      JOIN locations d ON d.id = x.location_id
-     JOIN locations n ON n.id = x.successor_id AND n.status = 'active' AND n.level = d.level
+     JOIN locations n ON n.id = x.successor_id AND n.status = 'active' AND n.level = d.level`;
+export const REDRAWN_SQL = `${REDRAWN_PAIRS}
     ORDER BY d.id
     LIMIT 100`;
 
@@ -69,7 +71,7 @@ export async function redrawnLocations(env: { DB: unknown }): Promise<Redrawn[]>
 const T = {
   pt: {
     title: 'Redesenhados no OSM?',
-    intro: 'Locais desfeitos cujos postos foram todos para um só local do mesmo nível: provavelmente o mesmo sítio, desenhado de novo no OSM. Ao confirmar, o ID antigo passa a redirecionar para o novo, as fotos «Local» passam para o novo com a mesma parte, e o novo fica com a foto principal se ainda não tiver. O link estático antigo continua com a última foto.',
+    intro: 'Locais desfeitos cujos postos foram todos para um só local do mesmo nível: provavelmente o mesmo sítio, desenhado de novo no OSM. Ao confirmar, o ID antigo passa a redirecionar para o novo, as fotos «Local» (com a mesma parte) e os comentários passam para o novo, e o novo fica com a foto principal se ainda não tiver. O link estático antigo continua com a última foto.',
     pair: (o: string, n: string) => `${o} → ${n}`,
     confirm: 'Confirmar: é o mesmo local',
     done: 'Alias criado.',
@@ -80,7 +82,7 @@ const T = {
   },
   en: {
     title: 'Redrawn in OSM?',
-    intro: 'Dissolved locations whose stations all went to one location of the same level: probably the same place, drawn again in OSM. Confirming makes the old id redirect to the new one, moves the «Location» photos to the new one with the same part, and gives the new one the main photo if it has none. The old static link keeps its last photo.',
+    intro: 'Dissolved locations whose stations all went to one location of the same level: probably the same place, drawn again in OSM. Confirming makes the old id redirect to the new one, moves the «Location» photos (with the same part) and the comments to the new one, and gives the new one the main photo if it has none. The old static link keeps its last photo.',
     pair: (o: string, n: string) => `${o} → ${n}`,
     confirm: 'Confirm: same location',
     done: 'Alias created.',
@@ -133,11 +135,22 @@ export async function confirmRedrawn(request: Request, env: PublishEnv, fetcher:
   if (!ok) return back('stale');
   const at = now.toISOString();
   const D = env.DB as D1Database;
-  // One transaction: the alias and the photos move together.
+  // One transaction: the alias, the photos and the comments move together.
   try {
     await D.batch([
-      D.prepare('INSERT INTO location_aliases (old_id, new_id, created_by, created_at) VALUES (?, ?, ?, ?)').bind(oldId, newId, user.id, at),
+      // The check above is a read: the import or another moderator may have
+      // dissolved or redirected the new location since. Checked again here: a
+      // pair that is no longer a candidate leaves new_id NULL, which breaks its
+      // NOT NULL and rolls everything back.
+      D.prepare(
+        `INSERT INTO location_aliases (old_id, new_id, created_by, created_at)
+         SELECT ?1, (SELECT new_id FROM (${REDRAWN_PAIRS}) WHERE old_id = ?1 AND new_id = ?2), ?3, ?4`,
+      ).bind(oldId, newId, user.id, at),
+      // Aliases stay one hop, as the stations' do: an older id goes where its
+      // photos and comments go now, even if the import revives the one between.
+      D.prepare('UPDATE location_aliases SET new_id = ?1 WHERE new_id = ?2').bind(newId, oldId),
       D.prepare('UPDATE photos SET location_id = ? WHERE location_id = ?').bind(newId, oldId),
+      D.prepare('UPDATE comments SET location_id = ? WHERE location_id = ?').bind(newId, oldId),
       // The location's gallery on Panoramax (src/galleries.ts) goes with its
       // photos when the new location has none; otherwise the cron moves each
       // photo into the new one's (src/relocate.ts).
@@ -165,6 +178,6 @@ export async function confirmRedrawn(request: Request, env: PublishEnv, fetcher:
   // (src/placecache.ts). Best effort, it expires on its own.
   const hubs = await db(env).prepare(`SELECT hub_id FROM locations WHERE id IN (?, ?) AND hub_id IS NOT NULL`)
     .bind(oldId, newId).all<{ hub_id: string }>().then((r) => r.results.map((h) => h.hub_id)).catch((): string[] => []);
-  await purgeUrls(env, placeUrls({ locations: [oldId, newId, ...hubs] }), fetcher).catch(() => false);
+  await purgeUrls(env, [...placeUrls({ locations: [oldId, newId, ...hubs] }), ...commentUrls({ kind: 'location', id: oldId }, { kind: 'location', id: newId })], fetcher).catch(() => false);
   return back('ok');
 }

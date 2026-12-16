@@ -1,16 +1,25 @@
-// Merging a station under construction (source 'osm', id OSM-w123) into the
-// NAP station it became (Docs/arquitetura.md, *Postos em construção*). The same
-// statements run in the hourly import (scripts/lib/construction.ts, as SQL
-// text) and in the Worker when a moderator merges by hand (src/aliases.ts),
-// so both do exactly the same thing.
+// Merging a station into the one it became (Docs/arquitetura.md, *Postos em
+// construção*): one from OSM (OSM-w123) or added by hand (MAN-…) into the NAP
+// station that showed up, one added by hand into one from OSM, or a NAP
+// station whose code changed (re-key). The same statements run in the hourly
+// import (scripts/lib/construction.ts, as SQL text) and in the Worker when a
+// moderator does it by hand (src/aliases.ts), so all do exactly the same thing.
 //
-// ?1 the station under construction, ?2 the NAP station, ?3 who (NULL for
-// the import), ?4 when. A station under construction never has a main photo
-// or a static link (they wait for the NAP id), so there is nothing to move in
-// `selections` or in the public bucket: the cron publishes a main for the NAP
-// station from the moved photos if it has none (src/construction.ts). The same
-// statements also re-key a NAP station missing from the NAP by hand
-// (src/aliases.ts), whose socket mains move below.
+// ?1 the old station, ?2 the new one, ?3 who (NULL for the import), ?4 when.
+// The old station's own static link stays where it is, with its last photo:
+// the link never changes. The cron publishes a main for the new station, if it
+// has none, from the photos that moved (src/construction.ts).
+
+// The socket a moved comment or check-in is about, when the new station has it:
+// the same point id, or else the one socket there with the same EVSE code (a
+// new station code renames every point id). Otherwise NULL, the station in
+// general. `table` is the one being updated.
+const movedPoint = (table: string) => `CASE
+       WHEN point_id IS NULL OR point_id IN (SELECT point_id FROM evses WHERE station_id = ?2) THEN point_id
+       ELSE (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(n.point_id) END
+               FROM evses o CROSS JOIN evses n ON n.station_id = ?2 AND n.evse_compact = o.evse_compact
+              WHERE o.station_id = ?1 AND o.point_id = ${table}.point_id) END`;
+
 export const MERGE_SQL: readonly string[] = [
   // The old page and API answer 301 from now on.
   `INSERT INTO station_aliases (old_id, new_id, created_by, created_at) VALUES (?1, ?2, ?3, ?4)
@@ -33,21 +42,15 @@ export const MERGE_SQL: readonly string[] = [
   // station's gallery (src/relocate.ts).
   `UPDATE galleries SET ref = ?2 WHERE kind = 'station' AND ref = ?1
      AND NOT EXISTS (SELECT 1 FROM galleries g WHERE g.kind = 'station' AND g.ref = ?2)`,
-  // Comments follow (src/comments.ts). New ones only go on NAP stations, but
-  // a re-key by hand (src/aliases.ts) moves a NAP station too.
-  `UPDATE comments SET station_id = ?2 WHERE station_id = ?1`,
-  // Ratings and check-ins follow on a manual NAP re-key (src/feedback.ts).
+  // Comments follow (src/comments.ts).
+  `UPDATE comments SET point_id = ${movedPoint('comments')}, station_id = ?2 WHERE station_id = ?1`,
+  // Ratings and check-ins follow (src/feedback.ts).
   // Ratings keep the target station's score if the same user rated both.
   `INSERT INTO station_ratings (station_id, user_id, stars, updated_at)
      SELECT ?2, user_id, stars, updated_at FROM station_ratings WHERE station_id = ?1
      ON CONFLICT (station_id, user_id) DO NOTHING`,
   `DELETE FROM station_ratings WHERE station_id = ?1`,
-  `UPDATE station_checkins SET
-     point_id = CASE WHEN point_id IS NULL
-                       OR point_id IN (SELECT point_id FROM evses WHERE station_id = ?2)
-                     THEN point_id ELSE NULL END,
-     station_id = ?2
-   WHERE station_id = ?1`,
+  `UPDATE station_checkins SET point_id = ${movedPoint('station_checkins')}, station_id = ?2 WHERE station_id = ?1`,
   // A re-key by hand of a NAP station can also carry main photos. A socket the
   // NAP station keeps under the same code keeps its main (src/data.ts matches
   // the socket's selection by station). The target is the key, so there is

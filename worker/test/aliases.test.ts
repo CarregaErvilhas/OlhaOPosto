@@ -3,7 +3,8 @@ import { test } from 'node:test';
 
 import { rekey, aliasesHtml, aliasPath } from '../src/aliases.ts';
 import { tokenHash, type AuthEnv } from '../src/auth.ts';
-import { publishMergedMains } from '../src/construction.ts';
+import { publishMissingMains } from '../src/construction.ts';
+import { commentUrls } from '../src/comments.ts';
 import { placeUrls } from '../src/placecache.ts';
 import { d1 } from './d1.ts';
 
@@ -77,7 +78,8 @@ test('rekey refuses a new station that is already an alias', async () => {
   }), { DB: db, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 'c' } as never, new Date('2026-11-29T12:00:00Z'), fetcher);
   assert.match((await post('EZC-AMD-00001', 'EZC-AMD-00002')).headers.get('location') ?? '', /ok=1/);
   // Both stations' cached JSON and moved photos/exports are purged.
-  assert.deepEqual(purges, [placeUrls({ stations: ['EZC-AMD-00001', 'EZC-AMD-00002'] })]);
+  assert.deepEqual(purges, [[...placeUrls({ stations: ['EZC-AMD-00001', 'EZC-AMD-00002'] }),
+    ...commentUrls({ kind: 'station', id: 'EZC-AMD-00001' }, { kind: 'station', id: 'EZC-AMD-00002' })]]);
   assert.match((await post('EZC-AMD-00002', 'EZC-AMD-00001')).headers.get('location') ?? '', /erro=chain/);
   assert.equal(purges.length, 1);   // a refusal purges nothing
   // B can still move on to C: A follows it, so every alias stays one hop.
@@ -136,7 +138,7 @@ test('rekey on missing_from_nap station moves photos/comments and cron publishes
   // the old station's own target and its other socket stay where they are.
   assert.deepEqual(db.sql.prepare('SELECT target, station_id FROM selections ORDER BY target').all().map((r) => [r.target, r.station_id]),
     [['OLD-1', 'OLD-1'], ['PTOLDE1', 'NEW-1'], ['PTOLDE2', 'OLD-1']]);
-  assert.deepEqual(await publishMergedMains(env as never, fetcher, new Date('2026-12-02T12:01:00Z')), ['NEW-1']);
+  assert.deepEqual(await publishMissingMains(env as never, fetcher, new Date('2026-12-02T12:01:00Z')), ['NEW-1']);
   assert.equal(r2.has('NEW-1.jpg'), true);
 });
 

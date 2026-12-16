@@ -482,7 +482,7 @@ test('parseMeta: new_station creates a manual station atomically and rejects con
   assert.equal(parseMeta(JSON.stringify({ ...base, new_station: { name: 'Paris', lat: 48.8, lon: 2.3 } }), NOW), 'station_outside');
 });
 
-test('submitPhoto with new_station: creates manual station + photo atomically, bumps manual_changed, and never auto-publishes for trusted', async () => {
+test('submitPhoto with new_station: creates manual station + photo atomically, bumps manual_changed, and publishes for trusted as on any station', async () => {
   const f = await fakes({ role: 'trusted' });
   const ctx = { waitUntil: (p: Promise<unknown>) => { f.waits.push(p); } };
   const newMeta = {
@@ -493,7 +493,7 @@ test('submitPhoto with new_station: creates manual station + photo atomically, b
   const res = await submitPhoto(upload({ meta: newMeta }), f.env, ctx, f.pano.fetch, NOW);
   assert.equal(res.status, 201);
   const body = await res.json() as { id: string; status: string; station: string };
-  assert.equal(body.status, 'pending'); // unreviewed manual station never auto-publishes for trusted
+  assert.equal(body.status, 'published'); // the same rule as on any station: trusted, on site
   assert.match(body.station, /^MAN-[0-9A-F]{10}$/);
   const st = f.db.sql.prepare('SELECT name, codes, lat, lon, source, status, added_by, added_at, reviewed_at FROM stations WHERE id = ?')
     .get(body.station) as Record<string, unknown>;
@@ -503,7 +503,7 @@ test('submitPhoto with new_station: creates manual station + photo atomically, b
   });
   const ph = f.rows().get(body.id)!;
   assert.equal(ph.station_id, body.station);
-  assert.equal(ph.status, 'pending');
+  assert.equal(ph.status, 'published');
   assert.equal(f.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'manual_changed'`).get()!.value, '1');
   assert.equal(f.r2.size, 3);
   assert.ok(f.licenseSet());

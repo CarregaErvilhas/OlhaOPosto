@@ -267,7 +267,7 @@ main { flex: 1 0 auto; padding: 24px 0 64px; }
 /* Stand-alone links that are easy to miss with a finger; set after their own
    display rules below, hence the extra class. */
 @media (pointer: coarse) {
-  .socket a.send-socket, .result a.result-send { display: inline-flex; align-items: center; min-height: 44px; }
+  .socket a.send-socket, .socket a.comment-socket, .result a.result-send { display: inline-flex; align-items: center; min-height: 44px; }
 }
 
 /* «Voltar ao topo» (theme.js adds .show after a screenful of scroll). */
@@ -359,7 +359,7 @@ main { flex: 1 0 auto; padding: 24px 0 64px; }
 }
 .socket .info { flex: 1 1 auto; min-width: 0; }
 .socket .code { overflow-wrap: anywhere; }
-.socket .send-socket { display: inline-block; margin-top: 0.25rem; font-size: 0.875rem; }
+.socket :is(.send-socket, .comment-socket) { display: inline-block; margin: 0.25rem 0.75rem 0 0; font-size: 0.875rem; }
 .socket .meta { font-size: 0.8125rem; color: var(--muted); }
 
 /* Search */
@@ -991,7 +991,7 @@ ul.uploads > .queue-item { list-style: none; }
 .socket-more img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; display: block; background: var(--line); }
 .admin-photo .move-photo select { max-width: 100%; }
 
-/* Station comments (src/comments.ts): plain text, its line breaks kept. */
+/* Comments on a station or location (src/comments.ts): plain text, its line breaks kept. */
 .comments { margin-top: 24px; }
 .comment-list { list-style: none; margin: 12px 0; padding: 0; }
 .comment { padding: 12px 0; border-bottom: 1px solid var(--line); }
@@ -1009,6 +1009,10 @@ ul.uploads > .queue-item { list-style: none; }
 .comment-form textarea {
   box-sizing: border-box; width: 100%; min-height: 96px; margin: 6px 0 8px; padding: 10px 14px; font: inherit; font-size: max(1rem, 1em);
   color: var(--text); background: var(--surface); border: 1px solid var(--control); border-radius: 10px; resize: vertical;
+}
+.comment-form select {
+  box-sizing: border-box; width: 100%; min-height: 44px; margin: 6px 0 8px; padding: 8px 12px; font: inherit;
+  color: var(--text); background: var(--surface); border: 1px solid var(--control); border-radius: 10px;
 }
 .comment .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .comment .actions form { margin: 0; }

@@ -7,6 +7,7 @@
 // pages.ts never imports this file (its footer uses helpPath from there), so
 // there is no import cycle.
 import { CATEGORY, PART_NAME } from './categories.ts';
+import { COMMENTS_PER_DAY, COMMENT_MAX, myCommentsPath } from './comments.ts';
 import { MAX_LEN, MIN_LEN } from './credit.ts';
 import { BRAND, PICTURES, accountPath, helpPath, layout, privacyPath, rankingPath, searchPath, termsPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
 import { DAILY_LIMIT, DAILY_LIMIT_OTHERS } from './photos.ts';
@@ -36,6 +37,7 @@ const PT_TOC: [string, string][] = [
   ['consentimentos', 'O que confirmas ao enviar'],
   ['depois', 'Depois de enviar'],
   ['links', 'Fotos principais e links estáticos'],
+  ['comentar', 'Comentar um posto, uma tomada ou um local'],
   ['conta', 'A tua conta: envios, pontos e nome'],
   ['tokens', 'Tokens de API e MCP'],
   ['errada', 'Uma foto na categoria errada'],
@@ -51,6 +53,7 @@ const EN_TOC: [string, string][] = [
   ['consents', 'What you confirm when sending'],
   ['next', 'After you send'],
   ['links', 'Main photos and static links'],
+  ['comment', 'Commenting on a station, socket or location'],
   ['account', 'Your account: uploads, points and name'],
   ['tokens', 'API tokens and MCP'],
   ['wrong', 'A photo in the wrong category'],
@@ -138,6 +141,15 @@ ${reasons('pt')}
 <li>Sem foto principal, o link responde 404.</li>
 <li>As outras fotos aparecem na página do posto, em «Outras fotos», e as chapas em «Chapas».</li>
 </ul>
+
+<h2 id="comentar">Comentar um posto, uma tomada ou um local</h2>
+<p>No fim da página de cada posto e de cada local há uma caixa «Comentários», para o que é útil saber: o acesso, o horário, o estado das tomadas, onde estacionar. Precisas de iniciar sessão.</p>
+<ul>
+<li><strong>Posto:</strong> qualquer um com página: do NAP, só do OpenStreetMap (em construção ou ao serviço) ou adicionado manualmente.</li>
+<li><strong>Tomada:</strong> na página do posto, carrega em «Comentar esta tomada» ou escolhe-a em «É sobre uma tomada?». O comentário fica no posto e diz de que tomada fala.</li>
+<li><strong>Local:</strong> na página do local, para o que vale para o sítio todo. Um local que deixou de existir mostra os comentários que tem, mas não aceita novos.</li>
+</ul>
+<p>Até ${COMMENT_MAX} caracteres e ${COMMENTS_PER_DAY} comentários por dia. Enquanto não tiveres um comentário publicado, o que escreves espera por um moderador; com um publicado, ou numa conta de confiança, aparece logo. Vês o estado de todos, e apagas os teus, em <a href="${myCommentsPath('pt')}">«Os meus comentários»</a>. «Denunciar» avisa os moderadores de um comentário que não cumpre as <a href="${termsPath('pt')}#comentarios">condições</a>.</p>
 
 <h2 id="conta">A tua conta: envios, pontos e nome</h2>
 <p>Na <a href="${accountPath('pt')}">conta</a>:</p>
@@ -254,6 +266,15 @@ ${reasons('en')}
 <li>Without a main photo, the link answers 404.</li>
 <li>The other photos show on the station page under “More photos”, and rating plates under “Rating plates”.</li>
 </ul>
+
+<h2 id="comment">Commenting on a station, socket or location</h2>
+<p>At the end of each station’s and each location’s page there is a “Comments” box, for what is useful to know: access, opening hours, the state of the sockets, where to park. You need to sign in.</p>
+<ul>
+<li><strong>Station:</strong> any with a page: from the NAP, only on OpenStreetMap (under construction or in service) or added manually.</li>
+<li><strong>Socket:</strong> on the station page, press “Comment on this socket” or choose it under “Is it about a socket?”. The comment stays on the station and says which socket it is about.</li>
+<li><strong>Location:</strong> on the location page, for what applies to the whole place. A location that no longer exists shows the comments it has but takes no new ones.</li>
+</ul>
+<p>Up to ${COMMENT_MAX} characters and ${COMMENTS_PER_DAY} comments a day. Until you have a published comment, what you write waits for a moderator; with one published, or on a trusted account, it shows at once. You see the state of them all, and delete your own, in <a href="${myCommentsPath('en')}">“My comments”</a>. “Report” tells the moderators about a comment that breaks the <a href="${termsPath('en')}#comentarios">terms</a>.</p>
 
 <h2 id="account">Your account: uploads, points and name</h2>
 <p>On your <a href="${accountPath('en')}">account</a> page:</p>

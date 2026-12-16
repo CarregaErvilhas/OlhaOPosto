@@ -122,3 +122,17 @@ test('alertCounts: a site under construction counts only when the missing page l
   db.sql.exec(`DELETE FROM stations WHERE id = 'NAP-NEAR'; UPDATE stations SET status = 'missing_from_osm' WHERE id = 'OSM-w1'`);
   assert.equal(await missing(), 2);
 });
+
+// The import never touches the row that waits, only the NAP station it adds.
+test('alertCounts: a NAP station that shows up next to an older station with photos counts', async () => {
+  const db = fixture();
+  db.sql.exec(`UPDATE users SET alerts_seen_at = '${SEEN}' WHERE id = 'mod';
+    INSERT INTO stations (id, source, lat, lon, status, reviewed_at, updated_at) VALUES ('MAN-AAAAAAAAAA', 'manual', 41.1, -8.6, 'active', '${T0}', '${T0}');
+    INSERT INTO photos (id, station_id, uploader_id, panoramax_id, status, created_at) VALUES ('p-man', 'MAN-AAAAAAAAAA', 'old', 'x7', 'published', '${T0}')`);
+  const missing = async () => (await alertCounts(db as unknown as AlertsDb, 'mod')).missing;
+  assert.equal(await missing(), 1);
+  db.sql.exec(`INSERT INTO stations (id, lat, lon, status, updated_at) VALUES ('NAP-NEAR', 41.1, -8.6, 'active', '${T0}')`);
+  assert.equal(await missing(), 1, 'there since before the mark');
+  db.sql.exec(`UPDATE stations SET updated_at = '${AFTER}' WHERE id = 'NAP-NEAR'`);
+  assert.equal(await missing(), 2);
+});

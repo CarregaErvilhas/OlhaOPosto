@@ -276,7 +276,7 @@ test('the hourly cron writes the map, facets and export snapshots to R2', async 
   assert.equal(r2.puts(), 2);
   assert.equal(staging.puts(), 2);
   assert.equal((JSON.parse(r2.objects.get(SITES_KEY)!.body) as { sites: Site[] }).sites.length, 7);
-  assert.equal((JSON.parse(r2.objects.get(FACETS_KEY)!.body) as { total: number }).total, 7);
+  assert.equal((JSON.parse(r2.objects.get(FACETS_KEY)!.body) as { total: number }).total, 11);
   assert.ok([...staging.objects.keys()].some((k) => k.startsWith(photosExportPrefix('1', '1'))));
   assert.ok([...staging.objects.keys()].some((k) => k.startsWith(sitemapPrefix('1', '1'))));
 });

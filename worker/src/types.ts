@@ -88,13 +88,11 @@ export function compactCode(raw: string): string | null {
 export const PUBLIC_STATUSES = ['active', 'missing_from_nap', 'missing_from_osm'] as const;
 export const PUBLIC_SQL = `(${PUBLIC_STATUSES.map((s) => `'${s}'`).join(', ')})`;
 export const isPublic = (s: { status: string }) => (PUBLIC_STATUSES as readonly string[]).includes(s.status);
-// A station only OpenStreetMap has: no sockets, no main photo, no static link
-// until it merges into its NAP station.
-export const fromOsm = (s: { source?: string | null }) => s.source === 'osm';
-// Added by hand (Docs/arquitetura.md, *Postos adicionados manualmente*): no
-// sockets, and no static link until a moderator keeps it (reviewed_at).
+// Where a station's data comes from. Only for what says it (the source line,
+// the API's fields) and for who updates the row (the import, the merges):
+// never to decide what people can see or do on a station.
 export const fromManual = (s: { source?: string | null }) => s.source === 'manual';
-// Still waiting for that decision.
+// Added by hand and still in the moderators' queue (reviewed_at).
 export const manualPending = (s: { source?: string | null; status?: string; reviewed_at?: string | null }) =>
   s.source === 'manual' && s.status === 'active' && !s.reviewed_at;
 // One of those being built (rows from before lifecycle existed are too).
@@ -291,11 +289,17 @@ export function parseNear(params: URLSearchParams): NearQuery | 'bad' | null {
 // own static link (its main photo), not about its sockets.
 export interface StationFilters {
   opc?: string;
+  // The operator's name, for the stations that have no operator id.
+  operator?: string;
+  // With `operator`: only the stations with no operator id (the «sem código»
+  // choice of /postos/sem-foto). The API's own name filter takes both.
+  noOpc?: true;
   municipality?: string;
   hasPhoto?: boolean;
 }
 const OPC = /^[A-Za-z0-9_-]{1,40}$/;
 export const MAX_MUNICIPALITY = 80;
+export const MAX_OPERATOR = 120;
 
 // 'bad': a filter was given but not usable. An empty value counts as absent.
 export function parseFilters(params: URLSearchParams): StationFilters | 'bad' {
@@ -304,6 +308,11 @@ export function parseFilters(params: URLSearchParams): StationFilters | 'bad' {
   if (opc) {
     if (!OPC.test(opc)) return 'bad';
     f.opc = opc;
+  }
+  const operator = params.get('operator')?.trim();
+  if (operator) {
+    if (operator.length > MAX_OPERATOR) return 'bad';
+    f.operator = operator;
   }
   const municipality = params.get('municipality')?.trim();
   if (municipality) {
@@ -319,7 +328,7 @@ export function parseFilters(params: URLSearchParams): StationFilters | 'bad' {
   return f;
 }
 
-export const hasFilters = (f: StationFilters) => f.opc !== undefined || f.municipality !== undefined || f.hasPhoto !== undefined;
+export const hasFilters = (f: StationFilters) => f.opc !== undefined || f.operator !== undefined || f.municipality !== undefined || f.hasPhoto !== undefined;
 
 const EARTH_M = 6_371_008.8; // mean radius
 const rad = (d: number) => (d * Math.PI) / 180;

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 
 import { addStationAction, addStationPage, manualStationId, presetNewStation } from '../src/addstation.ts';
 import { keepManualStation, manualQueueHtml, rejectManualStation } from '../src/manualqueue.ts';
-import { rekey } from '../src/aliases.ts';
+import { missingStationsWithPhotos, rekey } from '../src/aliases.ts';
 import { getStation, listStations } from '../src/data.ts';
 import { searchBody, stationBody } from '../src/bodies.ts';
 import worker from '../src/index.ts';
@@ -186,7 +186,7 @@ test('the manual queue: moderators see the stations and a suggestion; others get
   assert.equal(denied.status, 403);
 });
 
-test('keeping a manual station takes it out of the queue, and it can then have a main photo', async () => {
+test('keeping a manual station takes it out of the queue', async () => {
   const db = d1();
   await seed(db);
   db.sql.exec(`INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at)
@@ -375,15 +375,15 @@ test('API, sitemap, comments, search and recent list reflect manual station stat
   assert.equal(stationBody(kept).manual, 'reviewed');
   assert.equal(searchBody(pend.station).manual, 'pending');
   assert.equal(searchBody(kept.station).manual, 'reviewed');
-  // Sitemap includes reviewed manual stations, excludes pending and rejected ones.
+  // The sitemap has every station with a page, so not the rejected one.
   const listed = (await listStations({ DB: db as never })).map((s) => s.id);
-  assert.deepEqual(listed, ['MAN-KEPT000002']);
+  assert.deepEqual(listed, ['MAN-KEPT000002', 'MAN-PEND000001']);
   // Comments endpoint returns 404 for rejected manual stations.
   const commentsRes = await worker.fetch(new Request(`${SITE}/api/v1/stations/MAN-REJ0000003/comments`), { DB: db } as never, {} as never);
   assert.equal(commentsRes.status, 404);
-  // Search results and home recent list mark manual stations.
-  assert.match(searchPage('pt', 'Pendente', [pend.station], 20), /Adicionado manualmente/);
-  assert.match(homePage('pt', [{
+  // The search results and the home page's recent list do not set them apart.
+  assert.doesNotMatch(searchPage('pt', 'Pendente', [pend.station], 20), /manualmente|chip/i);
+  assert.doesNotMatch(homePage('pt', [{
     id: 'MAN-KEPT000002', name: 'Mantido', municipality: null, source: 'manual', status: 'active',
     photos: [{ id: 'p1', credit: 'Ana', panoramax_id: 'pano-1' }],
   }]), /Adicionado manualmente/);
@@ -419,6 +419,31 @@ test('a kept manual station is out of the merge queue: a stale merge form is ref
     async () => new Response('{}'));
   assert.match(res.headers.get('location')!, /erro=stale/);
   assert.equal(db.sql.prepare('SELECT COUNT(*) AS n FROM station_aliases').get()!.n, 0);
+});
+
+test('a kept manual station that turns up in the NAP is suggested, and merges with everything it has', async () => {
+  const db = d1();
+  await seed(db);
+  db.sql.exec(`
+    INSERT INTO stations (id, name, codes, lat, lon, source, status, added_by, added_at, reviewed_at, updated_at) VALUES
+      ('MAN-AAAAAAAAAA', 'Manual', 'AMD-00051', 38.7, -9.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', '2026-12-12T02:00:00Z', 'x'),
+      ('MAN-BBBBBBBBBB', 'Sem par', NULL, 40.7, -8.1, 'manual', 'active', 'ana', '2026-12-12T01:00:00Z', '2026-12-12T02:00:00Z', 'x');
+    INSERT INTO stations (id, code, name, lat, lon, source, status, updated_at) VALUES
+      ('EZC-AMD-00051', 'AMD-00051', 'NAP', 38.7, -9.1, 'nap', 'active', 'x');
+    INSERT INTO photos (id, station_id, uploader_id, credit, status, approved_at, created_at) VALUES
+      ('55555555-5555-5555-5555-555555555555', 'MAN-AAAAAAAAAA', 'ana', 'Ana', 'published', 'x', 'x'),
+      ('66666666-6666-6666-6666-666666666666', 'MAN-BBBBBBBBBB', 'ana', 'Ana', 'published', 'x', 'x');
+    INSERT INTO comments (id, station_id, user_id, body, status, created_at) VALUES ('c1', 'MAN-AAAAAAAAAA', 'ana', 'olá', 'published', 'x');
+    INSERT INTO station_ratings (station_id, user_id, stars, updated_at) VALUES ('MAN-AAAAAAAAAA', 'ana', 5, 'x');
+  `);
+  assert.deepEqual((await missingStationsWithPhotos({ DB: db } as never)).map((r) => [r.id, r.suggest]), [['MAN-AAAAAAAAAA', 'EZC-AMD-00051']]);
+  const res = await rekey(post('/admin/rekey', { old: 'MAN-AAAAAAAAAA', new: 'EZC-AMD-00051', lang: 'pt' }),
+    { DB: db, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 'c' } as never, new Date('2026-12-12T12:00:00Z'), async () => new Response('{}'));
+  assert.match(res.headers.get('location')!, /ok=merged/);
+  for (const table of ['photos', 'comments', 'station_ratings']) {
+    assert.equal(db.sql.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE station_id = 'EZC-AMD-00051'`).get()!.n, 1, table);
+  }
+  assert.equal(db.sql.prepare(`SELECT status FROM stations WHERE id = 'MAN-AAAAAAAAAA'`).get()!.status, 'merged');
 });
 
 test('a manual station never merges into another manual one', async () => {

@@ -16,9 +16,9 @@
 
 import { currentUser, page, sameOrigin, type AuthEnv } from './auth.ts';
 import { day } from './comments.ts';
-import type { PointRow } from './types.ts';
+import { PUBLIC_SQL, isPublic, type PointRow } from './types.ts';
 import { memo, memoUrl } from './memo.ts';
-import { BRAND, CONNECTORS, SITE, accountPath, esc, layout, stationPath, termsPath, type Lang } from './pages.ts';
+import { BRAND, SITE, accountPath, esc, layout, socketOptionLabel, stationPath, termsPath, type Lang } from './pages.ts';
 import { allowed, clientIp, type RateEnv } from './ratelimit.ts';
 
 interface Stmt {
@@ -383,13 +383,6 @@ export function socketIssueBadge(lang: Lang, sock?: SocketFeedback): string {
   return `<a class="chip warn socket-issue" href="${ANCHOR}">${esc(T[lang].socketIssue(sock.recent_issues_30d))}</a>`;
 }
 
-function socketOptionLabel(lang: Lang, p: PointRow): string {
-  const plug = p.connector ? (CONNECTORS[lang][p.connector] ?? p.connector) : '';
-  const kw = p.max_kw !== null ? `${p.max_kw.toLocaleString(LOCALE[lang], { maximumFractionDigits: 1 })} kW` : '';
-  const code = p.evse_id ?? p.point_id;
-  return [plug, kw, code].filter(Boolean).join(' · ');
-}
-
 // The feedback section and progressive <dialog> on the station page.
 // The page is public and cached, so the markup is identical for everyone.
 export function feedbackSection(
@@ -514,12 +507,12 @@ async function formOf(request: Request): Promise<FormData | null> {
   try { return await request.formData(); } catch { return null; }
 }
 
-// Feedback only on active/unaliased NAP stations: stations under construction
-// merge away, and re-keyed stations redirect to their replacement.
+// Any station with a public page, whatever its source. Merged and re-keyed ones
+// redirect to their replacement, where their feedback went (src/merge.ts).
 async function feedbackableStation(env: { DB: unknown }, id: string): Promise<boolean> {
   return Boolean(await db(env).prepare(
     `SELECT 1 AS ok FROM stations
-      WHERE id = ?1 AND source = 'nap' AND status IN ('active', 'missing_from_nap')
+      WHERE id = ?1 AND status IN ${PUBLIC_SQL}
         AND NOT EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ?1)`,
   ).bind(id).first<{ ok: number }>());
 }
@@ -577,6 +570,7 @@ export async function submitFeedback(request: Request, env: AuthEnv & RateEnv, n
         `INSERT INTO station_checkins (id, station_id, point_id, user_id, outcome, tags, created_at)
          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
           WHERE NOT EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ?2)
+            AND EXISTS (SELECT 1 FROM stations WHERE id = ?2 AND status IN ${PUBLIC_SQL})
             AND (SELECT COUNT(*) FROM station_checkins WHERE user_id = ?4 AND created_at > ?8) < ?9
             AND NOT EXISTS (SELECT 1 FROM station_checkins WHERE user_id = ?4 AND station_id = ?2 AND created_at > ?10)`,
       ).bind(
@@ -602,6 +596,7 @@ export async function submitFeedback(request: Request, env: AuthEnv & RateEnv, n
       `INSERT INTO station_ratings (station_id, user_id, stars, updated_at)
        SELECT ?1, ?2, ?3, ?4
         WHERE NOT EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ?1)
+          AND EXISTS (SELECT 1 FROM stations WHERE id = ?1 AND status IN ${PUBLIC_SQL})
        ON CONFLICT (station_id, user_id) DO UPDATE SET stars = excluded.stars, updated_at = excluded.updated_at`,
     ).bind(stationId, user.id, stars, iso).run();
     if (upserted.meta.changes === 0) ratingSkippedStation = true;
@@ -615,11 +610,17 @@ export async function submitFeedback(request: Request, env: AuthEnv & RateEnv, n
 
 // --- «As minhas avaliações» ---
 
-interface MyRatingRow { station_id: string; station_name: string | null; stars: number; updated_at: string }
+interface MyRatingRow { station_id: string; station_name: string | null; station_status: string; stars: number; updated_at: string }
 interface MyCheckinRow {
-  id: string; station_id: string; station_name: string | null; point_id: string | null;
+  id: string; station_id: string; station_name: string | null; station_status: string; point_id: string | null;
   outcome: Outcome; tags: string; created_at: string;
 }
+
+// A rejected manual station has no page to link to.
+const stationLink = (lang: Lang, r: { station_id: string; station_name: string | null; station_status: string }) => {
+  const name = esc(r.station_name ?? r.station_id);
+  return isPublic({ status: r.station_status }) ? `<a href="${stationPath(lang, r.station_id)}${ANCHOR}">${name}</a>` : name;
+};
 
 export async function myFeedbackHtml(lang: Lang, request: Request, env: AuthEnv, headers: Record<string, string>): Promise<Response> {
   const user = await currentUser(request, env).catch(() => null);
@@ -632,14 +633,14 @@ export async function myFeedbackHtml(lang: Lang, request: Request, env: AuthEnv,
   const t = T[lang];
   const [ratings, checkins] = await Promise.all([
     db(env).prepare(
-      `SELECT r.station_id, s.name AS station_name, r.stars, r.updated_at
+      `SELECT r.station_id, s.name AS station_name, s.status AS station_status, r.stars, r.updated_at
          FROM station_ratings r JOIN stations s ON s.id = r.station_id
         WHERE r.user_id = ?
         ORDER BY r.updated_at DESC
         LIMIT 200`,
     ).bind(user.id).all<MyRatingRow>(),
     db(env).prepare(
-      `SELECT c.id, c.station_id, s.name AS station_name, c.point_id, c.outcome, c.tags, c.created_at
+      `SELECT c.id, c.station_id, s.name AS station_name, s.status AS station_status, c.point_id, c.outcome, c.tags, c.created_at
          FROM station_checkins c JOIN stations s ON s.id = c.station_id
         WHERE c.user_id = ? AND c.deleted_at IS NULL
         ORDER BY c.created_at DESC
@@ -657,7 +658,7 @@ export async function myFeedbackHtml(lang: Lang, request: Request, env: AuthEnv,
   } else {
     for (const r of ratings.results) {
       parts.push(`<article class="lost-item comment">
-<p class="comment-meta"><a href="${stationPath(lang, r.station_id)}${ANCHOR}">${esc(r.station_name ?? r.station_id)}</a> · <strong>${esc(t.starsValue(r.stars))}</strong> · <time datetime="${esc(r.updated_at)}">${esc(day(lang, r.updated_at))}</time></p>
+<p class="comment-meta">${stationLink(lang, r)} · <strong>${esc(t.starsValue(r.stars))}</strong> · <time datetime="${esc(r.updated_at)}">${esc(day(lang, r.updated_at))}</time></p>
 <form method="post" action="${FEEDBACK_DELETE}"><input type="hidden" name="lang" value="${lang}"><input type="hidden" name="tipo" value="rating"><input type="hidden" name="posto" value="${esc(r.station_id)}"><button type="submit" class="button secondary">${t.delete}</button></form>
 </article>`);
     }
@@ -676,7 +677,7 @@ export async function myFeedbackHtml(lang: Lang, request: Request, env: AuthEnv,
       const tagText = tags.map((id) => TAG_MAP.get(id)?.label[lang] ?? id).join(' · ');
       const sock = c.point_id ? ` · ${t.socketPrefix} <code>${esc(c.point_id)}</code>` : '';
       parts.push(`<article class="lost-item comment">
-<p class="comment-meta"><a href="${stationPath(lang, c.station_id)}${ANCHOR}">${esc(c.station_name ?? c.station_id)}</a> · <strong>${esc(t.outcomeLabel[c.outcome])}</strong>${sock} · <time datetime="${esc(c.created_at)}">${esc(day(lang, c.created_at))}</time></p>
+<p class="comment-meta">${stationLink(lang, c)} · <strong>${esc(t.outcomeLabel[c.outcome])}</strong>${sock} · <time datetime="${esc(c.created_at)}">${esc(day(lang, c.created_at))}</time></p>
 ${tagText ? `<p class="hint">${esc(tagText)}</p>` : ''}
 <form method="post" action="${FEEDBACK_DELETE}"><input type="hidden" name="lang" value="${lang}"><input type="hidden" name="tipo" value="checkin"><input type="hidden" name="id" value="${esc(c.id)}"><button type="submit" class="button secondary">${t.delete}</button></form>
 </article>`);

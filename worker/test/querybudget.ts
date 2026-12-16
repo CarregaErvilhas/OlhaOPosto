@@ -55,7 +55,7 @@ export const ALLOWED_SCANS: readonly AllowedScan[] = [
     id: 'sites-stations',
     file: 'sites.ts',
     reason: 'Hourly cron gated by 5-row fingerprint; served from R2 _internal/map/sites.json',
-    match: /^SELECT s\.id, s\.name, s\.lat, s\.lon, s\.location_id, s\.source, s\.municipality, s\.opc, s\.operator, EXISTS \(SELECT 1 FROM selections sel JOIN photos ph ON ph\.id = sel\.photo_id WHERE sel\.target = s\.id/,
+    match: /^SELECT s\.id, s\.name, s\.lat, s\.lon, s\.location_id, s\.municipality, s\.opc, s\.operator, EXISTS \(SELECT 1 FROM selections sel JOIN photos ph ON ph\.id = sel\.photo_id WHERE sel\.target = s\.id/,
   },
   {
     id: 'sites-locations',
@@ -97,7 +97,7 @@ export const ALLOWED_SCANS: readonly AllowedScan[] = [
     id: 'nophoto-facets-fallback',
     file: 'data.ts',
     reason: 'Fallback when R2 _internal/nophoto/facets.json is absent; cached 10m via memo()',
-    match: /^SELECT s\.municipality, s\.opc, s\.operator, COUNT\(\*\) AS n FROM stations s WHERE s\.status IN \('active', 'missing_from_nap', 'missing_from_osm'\) AND s\.source = 'nap' AND NOT EXISTS/,
+    match: /^SELECT s\.municipality, s\.opc, s\.operator, COUNT\(\*\) AS n FROM stations s WHERE s\.status IN \('active', 'missing_from_nap', 'missing_from_osm'\) AND NOT EXISTS/,
   },
   {
     id: 'ranking',
@@ -112,10 +112,10 @@ export const ALLOWED_SCANS: readonly AllowedScan[] = [
     match: /^WITH found AS \( SELECT p\.id, p\.station_id, p\.evse_compact, p\.kind, p\.location_id, p\.part, p\.credit, p\.taken_at, p\.created_at, p\.panoramax_set, p\.panoramax_id, p\.approved_at FROM photos p JOIN galleries o ON o\.upload_set = p\.panoramax_set/,
   },
   {
-    id: 'cron-merged-mains',
+    id: 'cron-missing-mains',
     file: 'construction.ts',
-    reason: '6-hour cron (4 runs/day) scanning small station_aliases table',
-    match: /^SELECT p\.id, p\.station_id, COALESCE\(p\.approved_by, p\.uploader_id\) AS by FROM station_aliases a JOIN stations o ON o\.id = a\.old_id/,
+    reason: '6-hour cron (4 runs/day) over published photos, about 3 rows read per photo',
+    match: /^SELECT p\.id, p\.station_id, COALESCE\(p\.approved_by, p\.uploader_id\) AS by FROM photos p JOIN stations s ON s\.id = p\.station_id/,
   },
   {
     id: 'admin-users-search',
@@ -267,6 +267,11 @@ export function buildAnalyzedDb(): { db: DatabaseSync; tables: Set<string> } {
     const status = i < 85 ? 'published' : i < 90 ? 'pending' : i < 95 ? 'reported' : i < 98 ? 'hidden' : 'deleted';
     insC.run(`c-${i}`, `EDP-LSB-${String(i % 50).padStart(5, '0')}`, `u-${i % 20}`, 'ok', status, '2026-12-01T00:00:00Z');
   }
+
+  // Comments on sockets and on locations too.
+  db.exec(`UPDATE comments SET point_id = (SELECT MIN(e.point_id) FROM evses e WHERE e.station_id = comments.station_id) WHERE rowid % 4 = 0`);
+  const insCL = db.prepare(`INSERT INTO comments (id, location_id, user_id, body, status, created_at) VALUES (?, ?, ?, 'ok', ?, '2026-12-01T00:00:00Z')`);
+  for (let i = 0; i < 40; i++) insCL.run(`cl-${i}`, i % 3 === 0 ? `HUB-w${i}` : `EST-w${i}`, `u-${i % 20}`, i < 35 ? 'published' : 'pending');
 
   const insCR = db.prepare(
     `INSERT INTO comment_reports (comment_id, user_id, reported_at) VALUES (?, ?, ?)`,

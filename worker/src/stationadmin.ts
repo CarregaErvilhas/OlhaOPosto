@@ -22,7 +22,7 @@ import { deletePhoto } from './photoapi.ts';
 import { chooseMain } from './publish.ts';
 import { reasonOptions } from './reasons.ts';
 import type { TakedownEnv } from './takedown.ts';
-import { STATION_ID } from './types.ts';
+import { STATION_ID, isPublic } from './types.ts';
 
 type Fetch = typeof fetch;
 
@@ -55,7 +55,7 @@ const T = {
     sentBy: 'Enviada por',
     credit: 'Página da foto',
     promote: 'Tornar principal',
-    noMainHere: 'Posto em construção: ainda não tem foto principal.',
+    noMainHere: 'Este posto não tem página pública: não pode ter foto principal.',
     reason: 'Motivo',
     reasonPick: 'Escolhe o motivo',
     note: 'Nota (opcional)',
@@ -100,7 +100,7 @@ const T = {
     sentBy: 'Sent by',
     credit: 'Photo page',
     promote: 'Make main',
-    noMainHere: 'Under construction: no main photo yet.',
+    noMainHere: 'This station has no public page: it cannot have a main photo.',
     reason: 'Reason',
     reasonPick: 'Choose the reason',
     note: 'Note (optional)',
@@ -138,11 +138,10 @@ interface AdminPhoto {
   taken_at: string | null;
 }
 interface AdminPoint { evse_compact: string | null; evse_id: string | null; connector: string | null; max_kw: number | null }
-interface AdminStation { id: string; name: string | null; source: string | null; status: string; reviewed_at: string | null }
-// A station that can have a main photo: NAP ones, and manual ones a moderator
-// kept (not a rejected one, which has no public page).
-const canHaveMain = (s: AdminStation) =>
-  s.source === 'nap' || (s.source === 'manual' && s.status === 'active' && s.reviewed_at !== null);
+interface AdminStation { id: string; name: string | null; status: string }
+// Any station with a public page can have a main photo (not a rejected or
+// merged one).
+const canHaveMain = (s: AdminStation) => isPublic(s);
 interface Selection { target: string; photo_id: string; published_at: string | null; lost_at: string | null }
 
 export interface StationPhotos {
@@ -155,7 +154,7 @@ export interface StationPhotos {
 export async function stationPhotos(env: { DB: unknown }, id: string): Promise<StationPhotos | null> {
   const D = env.DB as D1Database;
   const [st, pts, ph, sel] = await D.batch([
-    D.prepare(`SELECT id, name, source, status, reviewed_at FROM stations WHERE id = ?`).bind(id),
+    D.prepare(`SELECT id, name, status FROM stations WHERE id = ?`).bind(id),
     D.prepare(`SELECT evse_compact, evse_id, connector, max_kw FROM evses WHERE station_id = ? ORDER BY point_id`).bind(id),
     D.prepare(
       `SELECT id, evse_compact, kind, credit, approved_at, taken_at FROM photos

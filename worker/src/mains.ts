@@ -29,7 +29,7 @@ import { BRAND, accountPath, esc, layout, socketPath, stationPath, type Lang } f
 import type { PhotoEnv } from './photos.ts';
 import { CLAIM_TTL_MS, chooseMain, publishMain, type PublishEnv } from './publish.ts';
 import { canModerate, queuePath, STAGING_PREFIX } from './moderation.ts';
-import { STATION_ID } from './types.ts';
+import { PUBLIC_SQL, STATION_ID } from './types.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -54,7 +54,7 @@ const BACK: Record<string, (lang: Lang) => string> = {
 const LOST_LIMIT = 50;
 // Missing targets: only photos approved in the last days (the photos_approved_at
 // index), and a few per bulk request, for the subrequest limit of a Worker.
-const MISSING_DAYS = 7;
+const MISSING_DAYS = 90;
 const FILL_BATCH = 10;
 // Attempts per bulk request: a target that keeps failing (Panoramax never
 // serves its hd.jpg) must not hold back the ones after it. A failure costs
@@ -79,7 +79,7 @@ const T = {
     more: (n: number) => `Mostrados os ${n} mais antigos.`,
     done: 'Foto principal escolhida. O link estático já mostra a nova foto.',
     missingTitle: 'Nunca tiveram foto principal',
-    missingIntro: 'Alvos com fotos publicadas nos últimos 7 dias mas sem foto principal: a cópia para o link estático falhou na publicação direta. O botão faz o que a aprovação teria feito: a primeira foto aprovada de cada alvo passa a principal.',
+    missingIntro: 'Alvos com fotos publicadas nos últimos 90 dias mas sem foto principal: a cópia para o link estático falhou na publicação direta. O botão faz o que a aprovação teria feito: a primeira foto aprovada de cada alvo passa a principal.',
     waiting: 'À espera desde',
     socketsOnly: 'Só há fotos de tomadas deste posto. «Preencher» usa a primeira aprovada, como a aprovação teria feito.',
     fill: (n: number) => `Preencher os ${n} mais antigos`,
@@ -109,7 +109,7 @@ const T = {
     more: (n: number) => `Showing the ${n} oldest.`,
     done: 'Main photo chosen. The static link shows the new photo already.',
     missingTitle: 'Never had a main photo',
-    missingIntro: 'Targets with photos published in the last 7 days but no main photo: the copy to the static link failed on a direct publish. The button does what the approval would have done: the first approved photo of each target becomes main.',
+    missingIntro: 'Targets with photos published in the last 90 days but no main photo: the copy to the static link failed on a direct publish. The button does what the approval would have done: the first approved photo of each target becomes main.',
     waiting: 'Waiting since',
     socketsOnly: 'There are only socket photos of this station. «Fill» uses the first approved, as the approval would have.',
     fill: (n: number) => `Fill the ${n} oldest`,
@@ -147,7 +147,8 @@ export interface LostTarget {
 export async function lostTargets(env: PhotoEnv): Promise<LostTarget[]> {
   const { results: rows } = await db(env).prepare(
     // A dissolved location takes no new main photo (src/publish.ts): it
-    // stays without one, and is not listed.
+    // stays without one, and is not listed. Nor does a station that merged:
+    // its photos are the new station's now.
     // A target under the retirement cleanup lease (src/credit.ts) has its
     // copies being deleted: choosing now would write under them. It comes
     // back to the list once the lease is released.
@@ -156,6 +157,7 @@ export async function lostTargets(env: PhotoEnv): Promise<LostTarget[]> {
        LEFT JOIN locations l ON l.id = sel.target
       WHERE sel.lost_at IS NOT NULL AND sel.credit_pending = 0
         AND (l.status IS NULL OR l.status <> 'dissolved')
+        AND (s.status IS NULL OR s.status <> 'merged')
       ORDER BY sel.lost_at, sel.target
       LIMIT ${LOST_LIMIT}`,
   ).all<Omit<LostTarget, 'photos'>>();
@@ -206,7 +208,7 @@ export async function missingTargets(env: PhotoEnv, now = new Date()): Promise<(
        SELECT p.id, p.station_id, s.name AS station_name, p.credit, p.approved_at, p.location_id, p.evse_compact
          FROM photos p INDEXED BY photos_approved_at
          JOIN stations s ON s.id = p.station_id
-          AND (s.source = 'nap' OR (s.source = 'manual' AND s.status = 'active' AND s.reviewed_at IS NOT NULL))
+          AND s.status IN ${PUBLIC_SQL}
          LEFT JOIN locations l ON l.id = p.location_id
         WHERE p.approved_at > ? AND +p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'
           AND (COALESCE(p.location_id, '') = '' OR (p.part = 'overview' AND l.status = 'active'))
@@ -231,7 +233,7 @@ export async function missingTargets(env: PhotoEnv, now = new Date()): Promise<(
        FROM selections x JOIN photos p ON p.id = x.photo_id AND p.status = 'published'
         AND p.origin = 'olhaoposto' AND p.kind = 'photo'
        JOIN stations s ON s.id = p.station_id
-        AND (s.source = 'nap' OR (s.source = 'manual' AND s.status = 'active' AND s.reviewed_at IS NOT NULL))
+        AND s.status IN ${PUBLIC_SQL}
        LEFT JOIN locations l ON l.id = p.location_id
       WHERE x.published_at IS NULL AND x.lost_at IS NULL AND x.chosen_at < ?
         AND (COALESCE(p.location_id, '') = '' OR (p.part = 'overview' AND l.status = 'active'))`,

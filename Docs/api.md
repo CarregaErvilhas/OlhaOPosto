@@ -28,13 +28,14 @@ Resposta: `{ "lat", "lon", "radius", "results": [ { ...searchBody, "distance_m" 
 
 Não se pode combinar `q` com coordenadas (erro `q_or_coordinates`).
 
-### Filtros: `opc`, `municipality`, `has_photo`
+### Filtros: `opc`, `operator`, `municipality`, `has_photo`
 
 Juntam-se à pesquisa por texto e por proximidade, ou usam-se sozinhos:
 
 | Parâmetro | Faz |
 | --- | --- |
 | `opc` | Só os postos deste operador (o `operator.id`, por exemplo `EZC3`; sem distinguir maiúsculas) |
+| `operator` | Só os postos com este nome de operador (o `operator.name` exato, sem distinguir maiúsculas), para os que não têm `operator.id` |
 | `municipality` | Só os postos deste concelho (o nome exato, sem distinguir maiúsculas) |
 | `has_photo` | `true`: só postos com foto principal; `false`: só os sem foto (o link estático do posto dá `404`). Aceita também `1` e `0` |
 
@@ -53,7 +54,9 @@ Posto e suas tomadas.
 curl 'https://olhaoposto.ocarroeletrico.com/api/v1/stations/EZC-AMD-00051'
 ```
 
-Resposta: `{ "id", "code", "name", "operator": { "id", "name" }, "address", "municipality", "region", "lat", "lon", "status", "osm", "photo", "photos": [ ... ], "points": [ { "id", "evse", "compact", "connector", "kw", "dc", "status", "photo" } ], "updatedAt" }`.
+Resposta: `{ "id", "code", "name", "operator": { "id", "name" }, "address", "municipality", "region", "lat", "lon", "status", "osm", "source", "codes", "reference", "access", "photo", "photos": [ ... ], "points": [ { "id", "evse", "compact", "connector", "kw", "dc", "status", "photo" } ], "updatedAt" }`.
+
+Todos os postos são iguais e trazem as mesmas chaves. `source` diz só de onde vêm os dados: `nap`, `osm` ou `community` (adicionado por uma pessoa, id `MAN-…`). `codes` são os códigos MOBI.E, `reference` o que escreveu quem o adicionou e `access` quem o pode usar (`yes`, `customers`); vazios ou `null` quando a fonte não os traz.
 
 `photo` é a foto principal do posto ou da tomada, ou `null` quando não há (ver *Objeto `photo`*, abaixo).
 
@@ -61,19 +64,23 @@ O Worker guarda a resposta 5 minutos em cada centro de dados (a do local também
 
 `photos` são as outras fotos enviadas pelo olh'o'posto e publicadas, as que não são principais de nada (no máximo 24): `[ { "id", "kind", "socket", "credit", "license", "attribution", "page", "thumb" } ]` (`socket` é o código EVSE compacto da tomada que a foto mostra, ou `null` para o posto em geral; `kind` é `photo`, ou `plate` para a chapa de um carregador, a placa de características, que nunca é a foto principal). Não têm link estático: `thumb` é a miniatura do Panoramax e `page` a página de crédito. Num posto sem mais fotos vem `[]`.
 
-**Postos em construção.** Um posto que o OpenStreetMap diz estar em obra e o NAP ainda não tem (id `OSM-w…` ou `OSM-n…`, o elemento OSM) traz também `"lifecycle": "construction"`, `"codes": ["ALM-00114", "ALM-00155"]` (os códigos MOBI.E que o OSM traz, pode ser vazio); em `photos` vêm todas as fotos publicadas, porque não tem principal. Não carrega: não o apresentes como sítio para carregar. Não tem tomadas, `photo` é sempre `null` e não há link estático. Quando o NAP o publica, junta-se ao posto do NAP: as fotos passam para lá e o id antigo responde `301`. Na pesquisa (`GET /stations?q=` e `?lat=&lon=`) também vêm com `lifecycle`; o `has_photo=false` deixa-os de fora.
+**Postos em construção.** Um posto que o OpenStreetMap diz estar em obra e o NAP ainda não tem (id `OSM-w…` ou `OSM-n…`, o elemento OSM) traz também `"lifecycle": "construction"`, `"codes": ["ALM-00114", "ALM-00155"]` (os códigos MOBI.E que o OSM traz, pode ser vazio). Não carrega: não o apresentes como sítio para carregar. No resto é um posto como os outros, com foto principal, link estático, comentários e avaliações. Quando o NAP o publica, junta-se ao posto do NAP com tudo o que tem, o id antigo responde `301` e o link estático antigo fica com a última foto. Na pesquisa (`GET /stations?q=` e `?lat=&lon=`) também vêm com `lifecycle`.
 
 **Postos só no OSM.** Um posto que o OpenStreetMap dá como ao serviço e o NAP não publica vem da mesma forma, com `"lifecycle": "operating"` e `"access"` (`yes`, ou `customers`: só para clientes do local, como um hotel). Carrega, segundo o OSM, mas não há preço nem estado ao vivo. Os `codes`, quando há, são o código MOBI.E que o NAP deixou de publicar. Um posto do NAP que saiu do NAP e que o OSM ainda dá como ao serviço traz `"inServiceOnOsm": true`.
 
 ### `GET /stations/{id}/comments`
 
-Os comentários publicados de um posto, o mais recente primeiro. `limit` de 1 a 50 (por omissão 20). Escrevem-se na página do posto, não pela API.
+Os comentários publicados de um posto, o mais recente primeiro. Vale para qualquer posto com página: do NAP, do OpenStreetMap (`OSM-…`) ou adicionado manualmente (`MAN-…`). `limit` de 1 a 50 (por omissão 20). Escrevem-se na página do posto, não pela API.
 
 ```bash
 curl 'https://olhaoposto.ocarroeletrico.com/api/v1/stations/EZC-AMD-00051/comments?limit=3'
 ```
 
-Resposta: `{ "station", "count", "url", "results": [{ "id", "author", "text", "created_at" }] }`. `count` conta todos os publicados, também os que ficam fora do `limit`. `url` é a secção de comentários da página do posto. `text` é texto simples: mostra-o escapado, com as quebras de linha. Um id antigo responde `301`, como o posto. Cache de 5 minutos.
+Resposta: `{ "station", "count", "url", "results": [{ "id", "author", "text", "created_at", "socket" }] }`. `count` conta todos os publicados, também os que ficam fora do `limit`. `url` é a secção de comentários da página do posto. `text` é texto simples: mostra-o escapado, com as quebras de linha. `socket` é a tomada de que o comentário fala (`{ "id", "evse" }`, como em `points` do posto), ou `null` se for do posto em geral. Um id antigo responde `301`, como o posto. Cache de 5 minutos.
+
+### `GET /locations/{id}/comments`
+
+O mesmo para um local (`EST-…` ou `HUB-…`): `{ "location", "count", "url", "results" }`, sem `socket`. Só os comentários do próprio local, não os dos postos dele. Um local `dissolved` responde com os que tem; um redesenhado responde `301`.
 
 ### `GET /stations/{id}/feedback`
 

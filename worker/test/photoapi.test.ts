@@ -282,20 +282,3 @@ test('DELETE /api/v1/photos/{id}: token or session, scope and ownership', async 
     globalThis.fetch = real;
   }
 });
-
-test('public JSON API sends Link, X-License-Notice headers and _license metadata', async () => {
-  const w = await world();
-  const out = await exportPhotos(w.env);
-  assert.equal(out._license.url, 'https://ocarroeletrico.com/licenciamento/');
-  assert.equal(out._license.commercial, 'licence_required');
-
-  for (const path of ['/api/v1/main-photos', '/api/v1/photos.json', '/api/v1/ranking']) {
-    const res = await api(w, path);
-    assert.equal(res.status, 200, path);
-    assert.equal(res.headers.get('link'), '<https://ocarroeletrico.com/licenciamento/>; rel="license"');
-    assert.match(res.headers.get('x-license-notice') ?? '', /Commercial use of the hosted service requires a licence/);
-    const body = await res.json() as { _license?: { url: string; commercial: string } };
-    assert.equal(body._license?.url, 'https://ocarroeletrico.com/licenciamento/');
-    assert.equal(body._license?.commercial, 'licence_required');
-  }
-});

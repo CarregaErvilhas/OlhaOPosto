@@ -9,7 +9,7 @@
 import { CATEGORY, PART_NAME } from './categories.ts';
 import { COMMENTS_PER_DAY, COMMENT_MAX, myCommentsPath } from './comments.ts';
 import { MAX_LEN, MIN_LEN } from './credit.ts';
-import { BRAND, PICTURES, accountPath, helpPath, layout, licensingUrl, privacyPath, rankingPath, searchPath, termsPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
+import { BRAND, PICTURES, accountPath, helpPath, layout, privacyPath, rankingPath, searchPath, termsPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
 import { DAILY_LIMIT, DAILY_LIMIT_OTHERS } from './photos.ts';
 import { MEDALS, POINTS, SAME_TARGET_DAYS } from './points.ts';
 import { REASONS, REASON_TEXT } from './reasons.ts';
@@ -166,7 +166,6 @@ ${reasons('pt')}
 <li><strong>Tokens de API:</strong> para enviar fotos a partir de um programa. Na conta, em «Tokens de API», dás um nome, escolhes o que o token pode fazer e a validade (${TTL_DAYS.join(', ')} dias) e carregas em «Criar token». O token aparece uma vez: copia-o logo. Até ${MAX_ACTIVE} ativos; «Revogar» desliga um. Age em teu nome, com o teu papel e os teus limites. Ler a API não precisa de token.</li>
 <li><strong>MCP:</strong> assistentes de IA podem usar o servidor MCP em <code>${MCP_URL}</code>. Procurar postos e ver fotos não pede nada; para enviar, o assistente pede-te para iniciar sessão com o OSM e dizer o que pode fazer. Os agentes autorizados aparecem na conta, em «Agentes ligados (MCP)»; «Desligar» tira-lhes o acesso.</li>
 </ul>
-<p><strong>Uso comercial ou em equipa:</strong> a API, os exports (<code>/api/v1/photos.json</code>) e o servidor MCP são gratuitos para condutores, investigação académica sem fins comerciais e associações sem fins lucrativos. Empresas, frotas, stands, consultoras e operadores precisam de <a href="${licensingUrl('pt')}" target="_blank" rel="noopener">licença comercial</a>.</p>
 
 <h2 id="errada">Uma foto na categoria errada</h2>
 <p>Viste uma foto de tomada marcada como posto, ou uma chapa na galeria errada? Abre a página da foto (carrega na foto) e carrega em «Categoria errada?». Escolhe a categoria certa e envia. Não precisas de conta e não guardamos quem enviou. Um moderador vê a marca e corrige a foto.</p>
@@ -292,7 +291,6 @@ ${reasons('en')}
 <li><strong>API tokens:</strong> to send photos from a program. On your account page, under “API tokens”, give it a name, choose what it may do and how long it lasts (${TTL_DAYS.join(', ')} days) and press “Create token”. The token shows once: copy it straight away. Up to ${MAX_ACTIVE} active; “Revoke” switches one off. It acts as you, with your role and limits. Reading the API needs no token.</li>
 <li><strong>MCP:</strong> AI assistants can use the MCP server at <code>${MCP_URL}</code>. Searching stations and viewing photos asks for nothing; to send, the assistant asks you to sign in with OSM and say what it may do. Authorised agents show on your account page under “Connected agents (MCP)”; “Disconnect” takes their access away.</li>
 </ul>
-<p><strong>Commercial or team use:</strong> the API, exports (<code>/api/v1/photos.json</code>) and the MCP server are free for drivers, non-commercial academic research and non-profit associations. Businesses, fleets, dealerships, consultancies and operators need a <a href="${licensingUrl('en')}" target="_blank" rel="noopener">commercial licence</a>.</p>
 
 <h2 id="wrong">A photo in the wrong category</h2>
 <p>Seen a socket photo marked as a station, or a plate in the wrong gallery? Open the photo’s page (press the photo) and press “Wrong category?”. Pick the right category and send. You need no account and we keep nothing about who sent it. A moderator sees the flag and fixes the photo.</p>

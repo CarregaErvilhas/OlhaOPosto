@@ -12,7 +12,7 @@ import { categoryOf } from './categories.ts';
 import { currentUser, type SessionUser } from './auth.ts';
 import { canModerate } from './moderation.ts';
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, photoPath, socketAnchor, stationPath } from './pages.ts';
-import { LICENSE, LICENSE_URL, SIZE_PX, reportPath } from './photolinks.ts';
+import { HOSTED_LICENSE, LICENSE, LICENSE_URL, SIZE_PX, reportPath } from './photolinks.ts';
 import { bearer, tokenUser, type TokenDb } from './tokens.ts';
 import { cleanNote, isReason, type Reason } from './reasons.ts';
 import { removePhoto, type TakedownEnv } from './takedown.ts';
@@ -190,7 +190,7 @@ export async function exportPhotos(env: { DB: unknown }) {
     `${SELECT} WHERE p.status = 'published' AND s.status IN ${PUBLIC_SQL}
      ORDER BY p.station_id, p.evse_compact, p.approved_at, p.id`,
   ).all<PhotoRow>();
-  return { license: LICENSE, licenseUrl: LICENSE_URL, count: results.length, photos: results.map(publicPhoto) };
+  return { license: LICENSE, licenseUrl: LICENSE_URL, _license: HOSTED_LICENSE, count: results.length, photos: results.map(publicPhoto) };
 }
 
 export type DeleteResult =

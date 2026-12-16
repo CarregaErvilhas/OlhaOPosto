@@ -123,8 +123,11 @@ export const commentsMemoKey = (t: CommentTarget, limit: number) =>
   (t.kind === 'location' ? `comments/local/${t.id}/${limit}` : `comments/${t.id}/${limit}`);
 
 // A target's comments cached per data centre, shared by the HTML page and API.
-export function cachedComments(origin: string, env: { DB: unknown }, target: CommentTarget, limit: number): Promise<TargetComments> {
-  return memo(origin, commentsMemoKey(target, limit), API_TTL, () => targetComments(env, target, limit));
+// Only in the sizes of MEMO_LIMITS, cut to what was asked: a purge knows them all.
+export async function cachedComments(origin: string, env: { DB: unknown }, target: CommentTarget, limit: number): Promise<TargetComments> {
+  const size = MEMO_LIMITS.find((l) => l >= limit) ?? API_COMMENTS_MAX;
+  const got = await memo(origin, commentsMemoKey(target, size), API_TTL, () => targetComments(env, target, size));
+  return { count: got.count, results: got.results.slice(0, limit) };
 }
 
 // GET /api/v1/stations/{id}/comments and /api/v1/locations/{id}/comments

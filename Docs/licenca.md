@@ -23,7 +23,7 @@ Quem envia aceita também as [condições de utilização](https://olhaoposto.oc
 
 ## Pistas do mapa «Caça aos Postos de Carregamento»
 
-As pistas dos postos por confirmar (ids `CNF-…`: a posição, o nome e as notas) são trabalho de Alexandre Moleiro, do mapa [Caça aos Postos de Carregamento](https://umap.openstreetmap.fr/pt-pt/map/caca-aos-postos-de-carregamento_1386222). O mapa não indica uma licença: usamo-las com autorização dele, para os sites do grupo, com o nome e o link ao lado. A API mostra-as com o mesmo crédito (`sourceCredit`). Não estão cobertas pelas licenças deste repositório nem pela das fotos: para outros usos, é preciso falar com ele. As fotos e os comentários que as pessoas deixam nessas páginas seguem as regras de sempre.
+As pistas dos postos por confirmar (ids `CNF-…`: a posição, o nome e as notas) são trabalho de Alexandre Moleiro, do mapa [Caça aos Postos de Carregamento](https://umap.openstreetmap.fr/pt-pt/map/caca-aos-postos-de-carregamento_1386222). O mapa não indica uma licença: usamo-las com autorização dele, para os sites do grupo, incluindo a API pública e o MCP, com o nome e o link ao lado (`sourceCredit` na API). Não estão cobertas pelas licenças deste repositório nem pela das fotos: para outros usos, é preciso falar com ele. As fotos e os comentários que as pessoas deixam nessas páginas seguem as regras de sempre.
 
 ## Fontes: SIL Open Font License 1.1
 

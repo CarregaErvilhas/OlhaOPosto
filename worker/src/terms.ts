@@ -29,7 +29,7 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 <ul>
 <li><strong>Fotos.</strong> Cada foto está sob <a href="${LINKS.ccbysa.pt}" target="_blank" rel="noopener">CC BY-SA 4.0</a>, salvo se a página dela disser outra licença: podes reutilizá-la se indicares o autor e a licença, e se partilhares os derivados sob a mesma licença.</li>
 <li><strong>Sem sobrecarregar.</strong> Respeita a cache. Para teres todas as fotos, lê a exportação <code>/api/v1/photos.json</code> uma vez por dia em vez de percorreres a API ou as páginas.</li>
-<li><strong>Limites.</strong> Não os contornes nem tentes aceder ao que não é público. Podemos limitar ou bloquear, sem aviso, quem sobrecarregue o serviço.</li>
+<li><strong>Limites.</strong> Não os contornes nem tentes aceder, sem autorização, ao que não é público. Podemos limitar ou bloquear, sem aviso, quem sobrecarregue o serviço.</li>
 </ul>
 
 <h2>As tuas fotos</h2>
@@ -107,7 +107,7 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 <ul>
 <li><strong>Photos.</strong> Each photo is under <a href="${LINKS.ccbysa.en}" target="_blank" rel="noopener">CC BY-SA 4.0</a>, unless its page names another licence: you can reuse it if you credit the author and the licence, and share derivatives under the same licence.</li>
 <li><strong>No overloading.</strong> Respect the cache. To get every photo, read the export <code>/api/v1/photos.json</code> once a day instead of walking the API or the pages.</li>
-<li><strong>Limits.</strong> Don’t get around them or try to reach anything that isn’t public. We may limit or block, without notice, anyone who overloads the service.</li>
+<li><strong>Limits.</strong> Don’t get around them or try to reach, without permission, anything that isn’t public. We may limit or block, without notice, anyone who overloads the service.</li>
 </ul>
 
 <h2>Your photos</h2>

@@ -118,7 +118,7 @@ Todos os pontos do mapa, num só pedido: um por local (`HUB-…` ou `EST-…`, o
 {"generatedAt":"<ISO 8601>","sites":[["HUB-w100",38.75,-9.19,3,1,"Centro Comercial X"],["EZC-AMD-00051",38.7536,-9.2302,1,0,null]]}
 ```
 
-Cada ponto é `[id, lat, lon, n, ph, nome]`: o tipo vê-se pelo `id` (`HUB-w…`/`EST-w…`, e o mesmo com `r`, é um local; o resto, um posto); `lat` e `lon` com 5 casas; `n`, os postos públicos no ponto; `ph`, `1` se há uma foto principal (de um dos postos, do local ou de uma das estações dentro do hub); `nome`, o do local, senão o de um posto, senão `null`.
+Cada ponto é `[id, lat, lon, n, ph, nome]` (e um sétimo valor, `"unconfirmed"`, só nos postos por confirmar, onde pode não haver nenhum posto): o tipo vê-se pelo `id` (`HUB-w…`/`EST-w…`, e o mesmo com `r`, é um local; o resto, um posto); `lat` e `lon` com 5 casas; `n`, os postos públicos no ponto; `ph`, `1` se há uma foto principal (de um dos postos, do local ou de uma das estações dentro do hub); `nome`, o do local, senão o de um posto, senão `null`.
 
 Verificado de hora a hora e refeito quando algo mudou (e pelo menos uma vez por dia); `generatedAt` é a última construção. Em cache 5 minutos, com `ETag` (`If-None-Match` responde `304`). Só logo a seguir ao primeiro deploy, enquanto o ficheiro é construído, pode responder `503` `not_ready`, com `Retry-After`.
 

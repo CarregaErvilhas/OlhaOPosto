@@ -550,8 +550,9 @@ async function fillPanel(view, parts, turn) {
       if (turn !== asked) return;
       const site = sites.get(id);
       const name = site[5] ?? (location ? t.unnamedLocation : t.unnamedStation);
-      parts.kicker.textContent = location ? [t.hub, plural(t.stations, site[3])].join(' · ') : t.station;
+      parts.kicker.textContent = location ? [t.hub, plural(t.stations, site[3])].join(' · ') : stateOf({ lifecycle: site[6] }) ?? t.station;
       const items = [];
+      if (site[6] === 'unconfirmed') items.push(h('p', { class: 'notice' }, t.unconfirmedNotice));
       if (site[4] && cfg.pictures) {
         const staticBase = `${cfg.pictures}/${encodeURIComponent(id)}`;
         const img = h('img', { src: `${staticBase}.jpg`, alt: fill(t.mainAlt, { name }), width: '1024', height: '768' });
@@ -620,7 +621,7 @@ function stationParts(s) {
     s.address ? h('p', { class: 'panel-kicker', lang: ptLang }, s.address) : null,
     s.lifecycle === 'unconfirmed' ? h('p', { class: 'notice' }, t.unconfirmedNotice) : null,
     ...(s.notes ?? []).map((n) => h('p', { lang: ptLang }, n)),
-    s.notes?.length && s.sourceCredit
+    s.sourceCredit
       ? h('p', { class: 'hint' }, h('a', { href: s.sourceCredit.url, target: '_blank', rel: 'noopener' }, fill(t.notesFrom, s.sourceCredit))) : null,
     s.photo ? figure(s.photo, s.name ?? s.id)
       : empty(n.photos ? t.noMain : t.noPhotos, n.photos ? '' : t.firstMain),

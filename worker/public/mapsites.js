@@ -4,7 +4,7 @@
 
 import { parseCoords } from './coords.js';
 
-/** @typedef {[id: string, lat: number, lon: number, stations: number, photo: 0 | 1, name: string | null]} Site */
+/** @typedef {[id: string, lat: number, lon: number, stations: number, photo: 0 | 1, name: string | null, state?: 'unconfirmed']} Site */
 
 /** The country with its islands: the map does not leave it. */
 export const LIMITS = [[-34, 28], [-3.5, 44.5]];
@@ -426,12 +426,12 @@ export function searchSites(sites, raw, limit = LISTED) {
   const osmId = osmSiteId(raw);
   if (osmId) {
     for (const s of all) {
-      if (s[0] === osmId) return [{ id: s[0], name: s[5], lat: s[1], lon: s[2], operator: null, municipality: null }];
+      if (s[0] === osmId) return [{ id: s[0], name: s[5], lat: s[1], lon: s[2], operator: null, municipality: null, ...(s[6] ? { lifecycle: s[6] } : {}) }];
     }
   }
   const tokens = q.split(/\s+/).filter((w) => w.length >= 2);
   if (!tokens.length) return [];
-  /** @type {{ rank: number, row: { id: string, name: string | null, lat: number, lon: number, operator: null, municipality: null } }[]} */
+  /** @type {{ rank: number, row: { id: string, name: string | null, lat: number, lon: number, operator: null, municipality: null, lifecycle?: string } }[]} */
   const hits = [];
   for (const s of all) {
     const id = foldText(s[0]);
@@ -439,7 +439,7 @@ export function searchSites(sites, raw, limit = LISTED) {
     const hay = name ? `${id} ${name}` : id;
     if (!tokens.every((w) => hay.includes(w))) continue;
     const rank = id === q ? 0 : id.startsWith(q) ? 1 : name.startsWith(q) ? 2 : 3;
-    hits.push({ rank, row: { id: s[0], name: s[5], lat: s[1], lon: s[2], operator: null, municipality: null } });
+    hits.push({ rank, row: { id: s[0], name: s[5], lat: s[1], lon: s[2], operator: null, municipality: null, ...(s[6] ? { lifecycle: s[6] } : {}) } });
   }
   hits.sort((a, b) => a.rank - b.rank || (a.row.id < b.row.id ? -1 : 1));
   return hits.slice(0, limit).map((h) => h.row);

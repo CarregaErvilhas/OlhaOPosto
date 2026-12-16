@@ -232,6 +232,12 @@ export function diffConstruction(
     return [...new Set([...byElement, ...codes.flatMap((c) => goneByCode.get(c) ?? [])])];
   };
 
+  // Where a station with no page of its own goes: the active NAP station it is,
+  // else the one gone from the NAP. Never the gone one when active ones match
+  // too and none was picked: that is for the moderators.
+  const napOf = (r: ConstructionRow, twins: NapRow[]): string | null =>
+    target(r) ?? (twins.length === 1 && !hitsOf(byElement, r).length ? twins[0].id : null);
+
   const inFeed = new Set<string>();
   for (const r of rows) {
     inFeed.add(r.id);
@@ -250,7 +256,7 @@ export function diffConstruction(
       // is a NAP station, active or gone, goes in already merged into it, so
       // its id redirects there.
       d.upsert.push(r);
-      const to = r.source === 'osm' ? target(r) ?? (twins.length === 1 ? twins[0].id : null) : null;
+      const to = r.source === 'osm' ? napOf(r, twins) : null;
       if (to) d.merges.push({ from: r.id, to });
       continue;
     }
@@ -288,8 +294,7 @@ export function diffConstruction(
     if (mergedInto.has(r.id)) return mergedInto.get(r.id)!;
     if (at ? at.status !== 'merged' : written.has(r.id)) return r.id;
     // Merged in an earlier run, or left out because the NAP has it.
-    const twins = goneTwins(r);
-    return target(r) ?? (twins.length === 1 ? twins[0].id : null);
+    return napOf(r, goneTwins(r));
   };
   for (const c of cur.values()) {
     if (c.source !== 'osm' || c.status === 'merged' || merging.has(c.id) || inFeed.has(c.id) || !c.osm_ref) continue;

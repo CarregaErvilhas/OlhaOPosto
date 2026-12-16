@@ -12,6 +12,7 @@ import { validateFeed } from '../scripts/lib/stations.ts';
 import { missingStationsWithPhotos, rekey } from '../src/aliases.ts';
 import { tokenHash } from '../src/auth.ts';
 import { submitComment } from '../src/comments.ts';
+import { searchSites } from '../public/mapsites.js';
 import worker from '../src/index.ts';
 import { buildSites } from '../src/sites.ts';
 import { LEADS } from '../src/types.ts';
@@ -123,6 +124,15 @@ test('merges: an OSM one as before, a lead never on its own, and one that is a N
   assert.equal(state(db, LEAD).status, 'active');
 });
 
+test('a station gone from the NAP never wins over several active ones', () => {
+  const db = d1();
+  db.sql.exec(`INSERT INTO stations (id, code, lat, lon, osm_ref, status, updated_at) VALUES
+    ('EDP-TND-00002', 'TND-00002', 40.65, -8.61, NULL, 'missing_from_nap', 'x'),
+    ('EDP-TND-00007', 'TND-00007', 40.65, -8.61, 'node/9', 'active', 'x'), ('EDP-TND-00008', 'TND-00008', 40.65, -8.61, 'node/9', 'active', 'x')`);
+  assert.deepEqual(importInto(db, { toConfirm: [osm('OSM-n9', { codes: ['TND-00002'] })] }).merges, []);
+  assert.equal(state(db, 'OSM-n9').status, 'active');
+});
+
 test('the brake counts the ones to confirm on their own', () => {
   const leads = toConstructionRows(Array.from({ length: 12 }, (_, i) => lead(hex(i)))).map((r) => current(r));
   const others = toConstructionRows(Array.from({ length: 40 }, (_, i) => osm(`OSM-n${i + 1}`, { lifecycle: 'operating' }))).map((r) => current(r));
@@ -192,8 +202,13 @@ test('API, search and map: marked as to confirm, and not counted as a site to co
   assert.match(await (await w.get('/pesquisa?q=aveiro')).text(), /Por confirmar/);
   w.db.sql.exec(`INSERT INTO stations (id, lat, lon, updated_at) VALUES ('EZC-AMD-00001', 38.7, -9.2, 'x')`);
   const built = await buildSites(w.env);
-  assert.equal((JSON.parse(built.body) as { sites: unknown[] }).sites.length, 3);
+  assert.deepEqual((JSON.parse(built.body) as { sites: unknown[][] }).sites.map((s) => [s[0], s.length, s[6]]),
+    [[LEAD, 7, 'unconfirmed'], ['EZC-AMD-00001', 6, undefined], ['OSM-n1', 7, 'unconfirmed']]);
   assert.equal(built.stats.totalSites, 1);
+  // The search without the API says it too.
+  const sites = (JSON.parse(built.body) as { sites: never[] }).sites;
+  assert.deepEqual(searchSites(sites, LEAD).map((r: { lifecycle?: string }) => r.lifecycle), ['unconfirmed']);
+  assert.deepEqual(searchSites(sites, 'amd 00001').map((r: { lifecycle?: string }) => r.lifecycle), [undefined]);
 });
 
 test('a lead takes a comment, is suggested to moderators, and merges by hand with all it has', async () => {
@@ -222,6 +237,16 @@ test('a lead takes a comment, is suggested to moderators, and merges by hand wit
   for (const to of [hex(7), 'MAN-AAAAAAAAAA']) assert.match(await w.merge(LEAD, to), /erro=missing/, to);
   for (const to of [LEAD, 'OSM-n1']) for (const from of ['OSM-n5', 'MAN-AAAAAAAAAA', 'OLD-1']) assert.match(await w.merge(from, to), /erro=missing/, `${from} ${to}`);
   assert.match(await w.merge(LEAD, 'OSM-n1'), /erro=missing/);
+  // The import makes the new one a place to confirm between the check and the write.
+  const prepare = w.db.prepare;
+  w.db.prepare = ((q: string) => {
+    if (q.startsWith('UPDATE comments SET')) w.db.sql.exec(`UPDATE stations SET lifecycle = 'unconfirmed' WHERE id = 'OSM-n5'`);
+    return prepare(q);
+  }) as typeof prepare;
+  assert.match(await w.merge(LEAD, 'OSM-n5'), /erro=stale/);
+  w.db.prepare = prepare;
+  w.db.sql.exec(`UPDATE stations SET lifecycle = 'construction' WHERE id = 'OSM-n5'`);
+  assert.equal(state(w.db, LEAD).status, 'active');
   assert.match(await w.merge(LEAD, 'OSM-n5'), /ok=merged/);
   assert.match(await w.merge(hex(7), 'MAN-BBBBBBBBBB'), /ok=merged/);
   assert.deepEqual(w.db.sql.prepare('SELECT station_id FROM comments').all().map((r) => r.station_id), ['OSM-n5']);

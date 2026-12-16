@@ -24,7 +24,7 @@ export const SITES_KEY = '_internal/map/sites.json';
 export const FACETS_KEY = '_internal/nophoto/facets.json';
 const TTL = 300;
 
-export type Site = [id: string, lat: number, lon: number, stations: number, photo: 0 | 1, name: string | null];
+export type Site = [id: string, lat: number, lon: number, stations: number, photo: 0 | 1, name: string | null, state?: 'unconfirmed'];
 
 export type SitesEnv = Env & { PICTURES?: unknown };
 
@@ -79,7 +79,7 @@ export const MANUAL_CHANGED_SQL =
      ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
 // Bumped when the query or site format changes so the next hourly cron
 // rebuilds the R2 file without waiting for FORCED_HOUR.
-const SITES_VERSION = 4;
+const SITES_VERSION = 5;
 const fingerprintOf = (row: unknown) => JSON.stringify([SITES_VERSION, ...Object.values(row as object)]);
 
 interface Row { id: string; name: string | null; lat: number; lon: number; photo: number }
@@ -125,7 +125,10 @@ export async function buildSites(
     const l = s.location_id ? active.get(s.location_id) : undefined;
     if (!l) {
       if (!s.photo && unconfirmed(s)) maybe++;
-      sites.set(s.id, site(s, 1, !!s.photo));
+      const at = site(s, 1, !!s.photo);
+      // Only on these: the map must say so also without the API (light mode).
+      if (unconfirmed(s)) at[6] = 'unconfirmed';
+      sites.set(s.id, at);
       continue;
     }
     let at = sites.get(l.id);

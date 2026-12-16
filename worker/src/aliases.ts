@@ -345,15 +345,17 @@ export async function rekey(
   const at = now.toISOString();
   // The checks above are reads outside the batch: another moderator may reject
   // the manual station between them and this. The batch checks its state again
-  // (a NULL new_id breaks NOT NULL, and everything rolls back).
+  // (a NULL new_id breaks NOT NULL, and everything rolls back). The import may
+  // also have made the new one a place to confirm.
   const stateGuard = env.DB.prepare(
     `INSERT INTO station_aliases (old_id, new_id, created_by, created_at)
        SELECT ?1, NULL, NULL, ?2
         WHERE NOT EXISTS (SELECT 1 FROM stations WHERE id = ?1 AND (
           status = 'missing_from_nap' OR (source = 'osm' AND status IN ('active', 'missing_from_osm'))
           OR (source = 'lead' AND status IN ('active', 'missing_from_list'))
-          OR (source = 'manual' AND status = 'active' AND (reviewed_at IS NULL OR ?3 = 0))))`,
-  ).bind(old, at, manualBack ? 1 : 0);
+          OR (source = 'manual' AND status = 'active' AND (reviewed_at IS NULL OR ?3 = 0))))
+           OR EXISTS (SELECT 1 FROM stations WHERE id = ?4 AND lifecycle = 'unconfirmed')`,
+  ).bind(old, at, manualBack ? 1 : 0, nw);
 
   // One transaction: the alias, the photos, the comments and (for OSM construction stations) status move together.
   try {

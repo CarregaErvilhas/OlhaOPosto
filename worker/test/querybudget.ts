@@ -97,7 +97,7 @@ export const ALLOWED_SCANS: readonly AllowedScan[] = [
     id: 'nophoto-facets-fallback',
     file: 'data.ts',
     reason: 'Fallback when R2 _internal/nophoto/facets.json is absent; cached 10m via memo()',
-    match: /^SELECT s\.municipality, s\.opc, s\.operator, COUNT\(\*\) AS n FROM stations s WHERE s\.status IN \('active', 'missing_from_nap', 'missing_from_osm'\) AND NOT EXISTS/,
+    match: /^SELECT s\.municipality, s\.opc, s\.operator, COUNT\(\*\) AS n FROM stations s WHERE s\.status IN \('active', 'missing_from_nap', 'missing_from_osm', 'missing_from_list'\) AND NOT EXISTS/,
   },
   {
     id: 'ranking',

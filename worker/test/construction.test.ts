@@ -13,7 +13,7 @@ const planned = (id: string, extra: Partial<FeedPlanned> = {}): FeedPlanned => (
   name: 'ALM-00114/155', operator: 'Mota-Engil', city: 'Almada', region: 'CONT', lat: 38.67, lon: -9.16, ...extra,
 });
 const current = (r: ReturnType<typeof toConstructionRows>[number], status = 'active'): CurrentRow =>
-  ({ ...r, source: 'osm', status });
+  ({ ...r, status });
 const napAt = (id: string, element: string | null, code: string | null, status = 'active') =>
   ({ id, status, code, osm_ref: element });
 
@@ -24,7 +24,7 @@ test('osmElement reads the feed id; anything else is not one', () => {
   assert.equal(osmElement('EZC-AMD-00051'), null);
 });
 
-test('only construction and operating are imported; codes are cleaned; odd ids are skipped', () => {
+test('planned ones are not imported; codes are cleaned; odd ids are skipped', () => {
   const rows = toConstructionRows([
     planned('OSM-w1'),
     planned('OSM-w2', { lifecycle: 'planned' }),
@@ -38,7 +38,7 @@ test('only construction and operating are imported; codes are cleaned; odd ids a
   assert.deepEqual(rows[0], {
     id: 'OSM-w1', code: 'ALM-00114', codes: 'ALM-00114 ALM-00155', operator: 'Mota-Engil',
     name: 'ALM-00114/155', municipality: 'Almada', region: 'CONT', lat: 38.67, lon: -9.16, osm_ref: 'way/1',
-    lifecycle: 'construction', osm_stalls: null, access: null,
+    lifecycle: 'construction', osm_stalls: null, access: null, source: 'osm', notes: null, near_osm: null,
   });
   assert.equal(rows[1].codes, 'ALM-00001');
   assert.equal(rows[2].codes, null);

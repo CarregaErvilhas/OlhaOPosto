@@ -24,7 +24,7 @@ import { STAGING_STALE_PREFIX, type PhotoEnv } from './photos.ts';
 import {
   PanoramaxError, deletePicture, deleteSet, hdBytes, leftoversGone, pictureGone, removeFromPanoramax, sendToGallery, stagedKeys, type GalleryPhoto,
 } from './galleries.ts';
-import { FAR_M } from './types.ts';
+import { FAR_M, unconfirmed, underConstruction } from './types.ts';
 import { publishMain } from './publish.ts';
 import { awardApproval, type PointsDb } from './points.ts';
 import { cleanNote, isReason, reasonOptions, type Reason } from './reasons.ts';
@@ -87,6 +87,7 @@ const T = {
     intro: `Fotos à espera de decisão, da mais antiga para a mais recente. Aprovar põe a foto, pública, na galeria do posto ou do local no Panoramax; recusar apaga-a do armazenamento privado. Fotos a mais de ${FAR_M} m do posto ou sem GPS podem ser de outro posto: confirma antes de aprovar.`,
     empty: 'Não há fotos à espera.',
     building: 'Posto em construção: numa obra há trabalhadores e carrinhas com o nome da empresa. Vê as caras e os letreiros com atenção antes de aprovar.',
+    unconfirmed: 'Posto por confirmar: pode não haver lá nenhum posto. A foto serve se mostrar o posto, a obra ou que já lá não está nada.',
     manualStation: 'Posto adicionado manualmente (ainda por rever): confirma no mapa se o posto existe no sítio indicado antes de aprovar.',
     rejectedStation: 'Este posto manual já foi recusado: esta foto não pode ser aprovada, só recusada.',
     station: 'Posto',
@@ -176,6 +177,7 @@ const T = {
     intro: `Photos waiting for a decision, oldest first. Approving puts the photo, public, in the gallery of its station or location on Panoramax; rejecting deletes it from the private storage. Photos more than ${FAR_M} m from the station, or without GPS, may be of another station: check before approving.`,
     empty: 'No photos waiting.',
     building: 'Station under construction: building sites have workers, and vans with the company name. Check faces and lettering carefully before approving.',
+    unconfirmed: 'Station to confirm: there may be no charger there. The photo is useful if it shows the station, the works, or that nothing is there any more.',
     manualStation: 'Manually added station (waiting for review): check on the map that the station exists where it says before approving.',
     rejectedStation: 'This manual station was already rejected: this photo can only be rejected, not approved.',
     station: 'Station',
@@ -366,7 +368,9 @@ function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = [], siblings: Qu
   // holds two forms). Hidden until public/moderation.js shows the bulk bar.
   const pick = `<label class="choice bulk-pick" hidden><input type="checkbox" name="photo" value="${esc(r.id)}" form="bulk-approve"> ${t.bulk.pick}</label>`;
   const why = failed ? `<p class="notice" role="alert">${t.bulk.why[failed]}</p>` : '';
-  const building = r.station_source === 'osm' && r.station_lifecycle !== 'operating' ? `<p class="notice">${t.building}</p>` : '';
+  const stated = { source: r.station_source, lifecycle: r.station_lifecycle };
+  const building = underConstruction(stated) ? `<p class="notice">${t.building}</p>`
+    : unconfirmed(stated) ? `<p class="notice">${t.unconfirmed}</p>` : '';
   const manual = r.station_status === 'rejected'
     ? `<p class="notice" role="alert">${t.rejectedStation}</p>`
     : r.station_source === 'manual' && !r.station_reviewed_at

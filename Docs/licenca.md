@@ -21,6 +21,10 @@ Quem envia uma foto aceita estas condições uma vez, ao entrar, e declara que �
 
 Quem envia aceita também as [condições de utilização](https://olhaoposto.ocarroeletrico.com/condicoes) (`worker/src/terms.ts`), que repetem estas regras.
 
+## Serviço alojado vs. licenças abertas
+
+As licenças MIT (código) e CC BY-SA 4.0 (fotografias individuais) não cobrem o uso comercial gratuito da infraestrutura alojada (`olhaoposto.ocarroeletrico.com`, `pictures.ocarroeletrico.com`, `panoramax.ocarroeletrico.com`, `/api/v1`, `/mcp`, exports agregados e extração automatizada). O uso pessoal, académico sem fins comerciais e por associações sem fins lucrativos é gratuito; o consumo comercial da infraestrutura alojada requer licença comercial prévia ([ocarroeletrico.com/licenciamento/](https://ocarroeletrico.com/licenciamento/), `info@ocarroeletrico.com`), conforme as [condições de utilização](https://olhaoposto.ocarroeletrico.com/condicoes) e as [condições gerais do grupo](https://ocarroeletrico.com/condicoes/).
+
 ## Fontes: SIL Open Font License 1.1
 
 O site usa a Inter, a Space Grotesk e a JetBrains Mono, alojadas no próprio Worker (`worker/public/fonts/`). Estão sob a [SIL Open Font License 1.1](https://openfontlicense.org/), e o texto da licença de cada uma vai ao lado dos ficheiros (`OFL-*.txt`), como a licença pede.

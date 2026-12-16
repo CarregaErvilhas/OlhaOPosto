@@ -306,9 +306,10 @@ export async function rekey(
   const lead = oldRow?.source === 'lead' && (oldRow.status === 'active' || oldRow.status === 'missing_from_list');
   if (!oldRow || (oldRow.status !== 'missing_from_nap' && !building && !manual && !lead)) return back('erro=bad');
 
-  const newRow = await db(env).prepare(`SELECT source, status, reviewed_at FROM stations WHERE id = ?`)
-    .bind(nw).first<{ source: string; status: string; reviewed_at: string | null }>();
-  if (!newRow) return back('erro=missing');
+  const newRow = await db(env).prepare(`SELECT source, status, reviewed_at, lifecycle FROM stations WHERE id = ?`)
+    .bind(nw).first<{ source: string; status: string; reviewed_at: string | null; lifecycle: string | null }>();
+  // Nor into a place to confirm, whatever its source: there may be nothing there.
+  if (!newRow || unconfirmed(newRow)) return back('erro=missing');
   const usable = (source: string, status: string, reviewed: string | null) => building
     // A station under construction only merges into an active NAP station.
     ? source === 'nap' && status === 'active'
@@ -320,9 +321,8 @@ export async function rekey(
         || (source === 'osm' && (status === 'active' || status === 'missing_from_osm'))
       // A NAP re-key (or a missing one), or a lead: never into an unreviewed
       // manual station, which can still be rejected and leave the redirect at a
-      // 404, nor into a lead, which may be nothing. A lead may also be one from
-      // OSM that left the list.
-      : source !== 'lead' && (status === 'active' || status === 'missing_from_nap' || (lead && status === 'missing_from_osm')) && !(source === 'manual' && !reviewed);
+      // 404. A lead may also be one from OSM that left it.
+      : (status === 'active' || status === 'missing_from_nap' || (lead && status === 'missing_from_osm')) && !(source === 'manual' && !reviewed);
   if (!usable(newRow.source, newRow.status, newRow.reviewed_at)) return back('erro=missing');
 
   const existing = await getStationAlias(env, old);

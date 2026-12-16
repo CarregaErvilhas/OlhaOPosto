@@ -87,18 +87,35 @@ test('import: in, unchanged, opened, off the list, back', () => {
   assert.equal(state(db, LEAD).status, 'active');
 });
 
-test('merges: an OSM one as before, a lead never on its own, and no second page for a station gone from the NAP', () => {
+test('merges: an OSM one as before, a lead never on its own, and one that is a NAP station redirects to it', () => {
   const db = d1();
   db.sql.exec(`INSERT INTO stations (id, code, lat, lon, osm_ref, status, updated_at) VALUES
     ('EDP-TND-00002', 'TND-00002', 40.65, -8.61, 'node/9', 'missing_from_nap', 'x')`);
   const gone = importInto(db, { toConfirm: [osm('OSM-n9', { codes: ['TND-00002'] }), osm('OSM-n1'), lead(LEAD, { codes: ['TND-00002'] })] });
-  assert.deepEqual(gone.upsert.map((r) => r.id), ['OSM-n1', LEAD]);
+  assert.deepEqual(gone.merges, [{ from: 'OSM-n9', to: 'EDP-TND-00002' }]);
+  // Every id of the list answers: that one with a redirect.
+  assert.deepEqual(['OSM-n9', 'OSM-n1', LEAD].map((id) => state(db, id).status), ['merged', 'active', 'active']);
+  const alias = (id: string) => db.sql.prepare('SELECT new_id FROM station_aliases WHERE old_id = ?').get(id)?.new_id;
+  assert.equal(alias('OSM-n9'), 'EDP-TND-00002');
+  // The same list again: nothing to do.
+  const again = importInto(db, { toConfirm: [osm('OSM-n9', { codes: ['TND-00002'] }), osm('OSM-n1'), lead(LEAD, { codes: ['TND-00002'] })] });
+  assert.deepEqual([again.upsert, again.merges, again.missing], [[], [], []]);
+  // Into a NAP station a moderator re-keyed: one hop, to the new one.
+  db.sql.exec(`INSERT INTO stations (id, code, lat, lon, status, updated_at) VALUES
+    ('EDP-TND-00003', 'TND-00003', 40.65, -8.61, 'missing_from_nap', 'x'), ('EDP-TND-00004', 'TND-00004', 40.65, -8.61, 'active', 'x');
+    INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('EDP-TND-00003', 'EDP-TND-00004', 'x')`);
+  importInto(db, { toConfirm: [osm('OSM-n8', { codes: ['TND-00003'] }), osm('OSM-n1'), lead(LEAD, { codes: ['TND-00002'] })] });
+  assert.equal(alias('OSM-n8'), 'EDP-TND-00004');
   // It says nothing about the NAP station being in service.
   assert.equal(db.sql.prepare(`SELECT lifecycle FROM stations WHERE id = 'EDP-TND-00002'`).get()!.lifecycle, null);
   // The NAP publishes both, at the very same place and with the same code.
   db.sql.exec(`INSERT INTO stations (id, code, lat, lon, osm_ref, updated_at) VALUES ('EDP-AVR-00001', 'AVR-00001', 40.65, -8.61, 'node/1', 'x');
     UPDATE stations SET status = 'active' WHERE id = 'EDP-TND-00002'`);
   assert.deepEqual(importInto(db, { toConfirm: [osm('OSM-n1'), lead(LEAD, { codes: ['TND-00002'] })] }).merges, [{ from: 'OSM-n1', to: 'EDP-AVR-00001' }]);
+  // New and already an active one's: the same, in one run.
+  db.sql.exec(`INSERT INTO stations (id, code, lat, lon, osm_ref, updated_at) VALUES ('EDP-AVR-00002', 'AVR-00002', 40.65, -8.61, 'node/7', 'x')`);
+  importInto(db, { toConfirm: [osm('OSM-n7'), lead(LEAD, { codes: ['TND-00002'] })] });
+  assert.equal(alias('OSM-n7'), 'EDP-AVR-00002');
   assert.equal(state(db, LEAD).status, 'active');
 });
 
@@ -199,7 +216,8 @@ test('a lead takes a comment, is suggested to moderators, and merges by hand wit
     INSERT INTO stations (id, code, lat, lon, status, updated_at) VALUES ('OLD-1', 'OLD-1', 40.65, -8.61, 'missing_from_nap', 'x')`);
   // Never into another lead or a station still in the queue, nor anything into a lead.
   for (const to of [hex(7), 'MAN-AAAAAAAAAA']) assert.match(await w.merge(LEAD, to), /erro=missing/, to);
-  for (const from of ['OSM-n5', 'MAN-AAAAAAAAAA', 'OLD-1']) assert.match(await w.merge(from, LEAD), /erro=missing/, from);
+  for (const to of [LEAD, 'OSM-n1']) for (const from of ['OSM-n5', 'MAN-AAAAAAAAAA', 'OLD-1']) assert.match(await w.merge(from, to), /erro=missing/, `${from} ${to}`);
+  assert.match(await w.merge(LEAD, 'OSM-n1'), /erro=missing/);
   assert.match(await w.merge(LEAD, 'OSM-n5'), /ok=merged/);
   assert.match(await w.merge(hex(7), 'MAN-BBBBBBBBBB'), /ok=merged/);
   assert.deepEqual(w.db.sql.prepare('SELECT station_id FROM comments').all().map((r) => r.station_id), ['OSM-n5']);

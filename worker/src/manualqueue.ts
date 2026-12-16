@@ -191,7 +191,7 @@ async function suggestions(env: Env, rows: ManualStation[]): Promise<Map<string,
          FROM json_each(?1) b CROSS JOIN stations n
         WHERE n.lat BETWEEN json_extract(b.value, '$[0]') AND json_extract(b.value, '$[1]')
           AND n.lon BETWEEN json_extract(b.value, '$[2]') AND json_extract(b.value, '$[3]')
-          AND ((n.source = 'nap' AND n.status = 'active') OR (n.source = 'osm' AND n.status IN ('active', 'missing_from_osm')))`,
+          AND ((n.source = 'nap' AND n.status = 'active') OR (n.source = 'osm' AND n.status IN ('active', 'missing_from_osm') AND n.lifecycle IS NOT 'unconfirmed'))`,
     ).bind(JSON.stringify(boxes)),
     db(env).prepare(
       `SELECT n.code AS code, n.id, n.source, n.lat, n.lon
@@ -202,7 +202,7 @@ async function suggestions(env: Env, rows: ManualStation[]): Promise<Map<string,
       `SELECT n.id AS code, n.id, n.source, n.lat, n.lon
          FROM json_each(?1) c JOIN stations n ON n.id = c.value
         WHERE (n.source = 'nap' AND n.status = 'active')
-           OR (n.source = 'osm' AND n.status IN ('active', 'missing_from_osm'))`,
+           OR (n.source = 'osm' AND n.status IN ('active', 'missing_from_osm') AND n.lifecycle IS NOT 'unconfirmed')`,
     ).bind(JSON.stringify(tokens)),
   ])).map((r) => r.results as unknown as (BoxHit & CodeHit)[]);
   const boxOf = Map.groupBy(byBox, (n) => n.box);

@@ -242,6 +242,15 @@ export function diffConstruction(
     // already carries is that station (the NAP wins; OSM is behind): leave it
     // out. Also when it matches several NAP stations, which no merge could
     // pick from. It has no photos to keep.
+    if (!c && r.lifecycle === 'unconfirmed') {
+      // Always a page: the postos site links to each one by its id. One that
+      // is a NAP station, active or gone, goes in already merged into it, so
+      // its id redirects there.
+      d.upsert.push(r);
+      const to = r.source === 'osm' ? target(r) ?? (twins.length === 1 ? twins[0].id : null) : null;
+      if (to) d.merges.push({ from: r.id, to });
+      continue;
+    }
     if (!c) {
       if (!hitsOf(byElement, r).length && !twins.length) d.upsert.push(r);
       continue;
@@ -335,6 +344,9 @@ export function constructionSql(d: ConstructionDiff, generatedAt: string): strin
     // Aliases stay one hop, as in the Worker's re-key: a manual station merged
     // into an OSM one that now merges into the NAP follows it.
     out.push(`UPDATE station_aliases SET new_id = ${sqlValue(m.to)} WHERE new_id = ${sqlValue(m.from)};`);
+    // And into a station that was itself re-keyed: straight to the new one.
+    out.push(`UPDATE station_aliases SET new_id = (SELECT new_id FROM station_aliases WHERE old_id = ${sqlValue(m.to)}) ` +
+      `WHERE old_id = ${sqlValue(m.from)} AND EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ${sqlValue(m.to)});`);
   }
   return out;
 }

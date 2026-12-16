@@ -15,13 +15,14 @@ O link nunca muda. Muda só a foto para onde aponta.
 - Fila de moderação; a aprovação publica a foto principal no link estático.
 - API `/api/v1` (leitura aberta, escrita com sessão ou *token*) e servidor MCP em `/mcp`.
 - Pontos, ranking, locais (hubs e áreas de carregamento), comentários e pedidos de remoção.
+- Postos por confirmar: sítios onde alguém tem de ir ver se há posto (dúvidas no OSM e pistas do mapa «Caça aos Postos de Carregamento»), com página, fotos e comentários como os outros.
 - Servidor Panoramax próprio em `panoramax.ocarroeletrico.com`, federado na rede Panoramax (`api.panoramax.xyz`).
 
 O detalhe está em [`Docs/arquitetura.md`](Docs/arquitetura.md); o que falta, em [`Docs/plan.md`](Docs/plan.md).
 
 ## Como funciona
 
-- **Postos oficiais como base.** A lista de postos e tomadas vem de hora a hora dos dados abertos do NAP/MOBI.E. O OSM é um complemento.
+- **Postos oficiais como base.** A lista de postos e tomadas vem de hora a hora dos dados abertos do NAP/MOBI.E. O OSM é um complemento, e a lista inclui os postos por confirmar que o NAP dashboard publica.
 - **Envio com login OSM.** Quem contribui escolhe o posto ou a tomada e envia a foto. No browser, a foto é redimensionada, as caras e matrículas são desfocadas e o EXIF é removido.
 - **Moderação.** As fotos passam por uma fila de revisão antes de serem públicas.
 - **Foto principal.** Quando há várias fotos de um posto ou tomada, escolhe-se a que alimenta o link estático.

@@ -134,7 +134,7 @@ export function toConstructionRows(planned: FeedPlanned[]): ConstructionRow[] {
 
 export interface Merge {
   from: string;   // OSM-w…
-  to: string;     // the NAP station
+  to: string;     // the NAP station, or the one from OSM that has it as a charge_point
 }
 
 export interface ConstructionDiff {
@@ -272,6 +272,34 @@ export function diffConstruction(
       d.upsert.push(r);
       (d.fields ??= new Map()).set(r.id, fields);
     }
+  }
+  // One charge_point mapped on its own (OSM-n1) whose whole station is mapped
+  // now (OSM-w9, with node/1 among its stalls): the same place under another
+  // id, so it merges there, or into the NAP station that one is. Only when one
+  // station has it; with several it is left for the moderators.
+  const holders = new Map<string, ConstructionRow[]>();
+  for (const r of rows) {
+    for (const e of (r.osm_stalls ?? '').split(' ').filter(Boolean)) holders.set(e, [...(holders.get(e) ?? []), r]);
+  }
+  const mergedInto = new Map(d.merges.map((m) => [m.from, m.to]));
+  const written = new Set(d.upsert.map((r) => r.id));
+  const placeOf = (r: ConstructionRow): string | null => {
+    const at = cur.get(r.id);
+    if (mergedInto.has(r.id)) return mergedInto.get(r.id)!;
+    if (at ? at.status !== 'merged' : written.has(r.id)) return r.id;
+    // Merged in an earlier run, or left out because the NAP has it.
+    const twins = goneTwins(r);
+    return target(r) ?? (twins.length === 1 ? twins[0].id : null);
+  };
+  for (const c of cur.values()) {
+    if (c.source !== 'osm' || c.status === 'merged' || merging.has(c.id) || inFeed.has(c.id) || !c.osm_ref) continue;
+    // Its array is missing from this feed: it may still be listed.
+    if (c.status === 'active' && !present.has((c.lifecycle ?? 'construction') as Lifecycle)) continue;
+    const held = holders.get(c.osm_ref) ?? [];
+    const to = held.length === 1 ? placeOf(held[0]) : null;
+    if (!to) continue;
+    d.merges.push({ from: c.id, to });
+    merging.add(c.id);
   }
   for (const c of cur.values()) {
     const listed = present.has((c.lifecycle ?? 'construction') as Lifecycle);

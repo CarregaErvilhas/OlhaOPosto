@@ -74,7 +74,7 @@ const BY_BOX = `SELECT b.key AS box, ${NAP_COLUMNS}
 async function suggestions(env: Env, rows: OsmRow[]): Promise<Map<string, Nap>> {
   const out = new Map<string, Nap>();
   if (rows.length === 0) return out;
-  const wanted = rows.map((r) => ({ r, elements: r.near_osm ? [r.near_osm] : osmElements(r), codes: (r.codes ?? '').split(' ').filter(Boolean) }));
+  const wanted = rows.map((r) => ({ r, elements: [...osmElements(r), ...(r.near_osm ? [r.near_osm] : [])], codes: (r.codes ?? '').split(' ').filter(Boolean) }));
   const d = 0.001;
   const lists: [string, unknown[]][] = [
     [BY_ELEMENT, [...new Set(wanted.flatMap((w) => w.elements))]],
@@ -118,7 +118,7 @@ export async function missingStationsWithPhotos(env: Env, since?: string): Promi
       WHERE (s.status = 'missing_from_nap' OR (s.source = 'osm' AND s.status IN ('active', 'missing_from_osm'))
              OR (s.source = 'manual' AND s.status = 'active' AND s.reviewed_at IS NOT NULL)
              OR (s.source = 'lead' AND s.status IN ('active', 'missing_from_list')))
-        AND (${WITH_PHOTOS} OR (s.source = 'lead' AND (s.near_osm IS NOT NULL OR (${COMMENTS}) > 0)))
+        AND (${WITH_PHOTOS} OR (s.source <> 'nap' AND (s.near_osm IS NOT NULL OR (${COMMENTS}) > 0)))
       ORDER BY s.id`,
   );
   const { results } = await (since === undefined ? query : query.bind(since)).all<Omit<MissingStation, 'suggest'> & OsmRow & { fresh?: number }>();
@@ -130,8 +130,8 @@ export async function missingStationsWithPhotos(env: Env, since?: string): Promi
     if (since !== undefined && !r.fresh && !(target && target.updated_at > since)) continue;
     // Nothing in the NAP looks like it yet: nothing to do.
     if (r.source !== 'nap' && r.status === 'active' && !suggest) continue;
-    // Off the list with nothing to keep.
-    if (r.source === 'lead' && !suggest && !r.photo_count && !r.comment_count) continue;
+    // Nothing to keep and nothing like it.
+    if (r.source !== 'nap' && !suggest && !r.photo_count && !r.comment_count) continue;
     out.push({ id: r.id, name: r.name, operator: r.operator, photo_count: r.photo_count, comment_count: r.comment_count, alias: r.alias, source: r.source, status: r.status, lifecycle: r.lifecycle, suggest });
   }
   return out;
@@ -311,8 +311,9 @@ export async function rekey(
   // Nor into a place to confirm, whatever its source: there may be nothing there.
   if (!newRow || unconfirmed(newRow)) return back('erro=missing');
   const usable = (source: string, status: string, reviewed: string | null) => building
-    // A station under construction only merges into an active NAP station.
-    ? source === 'nap' && status === 'active'
+    // One from OSM merges into an active NAP station, or into another from OSM
+    // (the same place mapped again).
+    ? (source === 'nap' || source === 'osm') && status === 'active'
     // A manual station merges into whatever replaced it: an active NAP
     // station, or one from OSM (under construction, in service, or gone from
     // OSM too). Never another manual one.

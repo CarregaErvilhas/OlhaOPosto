@@ -235,6 +235,60 @@ test('a lead takes a comment, is suggested to moderators, and merges by hand wit
   assert.equal((await w.get(`/postos/${LEAD}`)).headers.get('location'), '/postos/EDP-AVR-00001');
 });
 
+// One charge_point mapped alone, then its whole station mapped with another id.
+test('a charge_point to confirm goes into the station that now has it, with its photos and comments', async () => {
+  const whole = (id: string, stalls: string[], extra: Partial<FeedPlanned> = {}) =>
+    osm(id, { lifecycle: 'operating', access: 'yes', osm: { element: `way/${id.slice(5)}`, stalls }, ...extra });
+  const fill = async () => {
+    const w = await world();
+    importInto(w.db, { planned: [], operating: [], toConfirm: [osm('OSM-n1'), osm('OSM-n2')] });
+    for (const [i, id] of ['OSM-n1', 'OSM-n2'].entries()) {
+      await submitComment(w.req('/comentarios', 't', { posto: id, texto: id }), w.env);
+      w.db.sql.exec(`INSERT INTO photos (id, station_id, uploader_id, panoramax_id, status, created_at) VALUES ('p${i}', '${id}', 'tru', 'x${i}', 'published', 'x')`);
+    }
+    return w;
+  };
+  const at = (w: Awaited<ReturnType<typeof world>>, table: string) =>
+    w.db.sql.prepare(`SELECT station_id FROM ${table} ORDER BY station_id`).all().map((r) => r.station_id);
+  const both = { planned: [], operating: [whole('OSM-w9', ['node/1', 'node/2'])], toConfirm: [] };
+
+  // The station is new in the same feed that drops them.
+  const w = await fill();
+  importInto(w.db, both);
+  assert.deepEqual([at(w, 'comments'), at(w, 'photos')], [['OSM-w9', 'OSM-w9'], ['OSM-w9', 'OSM-w9']]);
+  assert.equal((await w.get('/postos/OSM-n1')).headers.get('location'), '/postos/OSM-w9');
+  assert.equal(state(w.db, 'OSM-n1').status, 'merged');
+  const again = importInto(w.db, both);
+  assert.deepEqual([again.upsert, again.missing, again.merges], [[], [], []]);
+
+  // Dropped one run before the station shows up: it still follows.
+  const late = await fill();
+  importInto(late.db, { planned: [], operating: [], toConfirm: [osm('OSM-n2')] });
+  assert.equal(state(late.db, 'OSM-n1').status, 'missing_from_osm');
+  importInto(late.db, { planned: [whole('OSM-w9', ['node/1'], { lifecycle: 'construction' })], operating: [], toConfirm: [osm('OSM-n2')] });
+  assert.deepEqual(at(late, 'comments'), ['OSM-n2', 'OSM-w9']);
+
+  // Still on the list, or its list not in this feed: nothing moves.
+  const still = await fill();
+  assert.deepEqual(importInto(still.db, { ...both, toConfirm: [osm('OSM-n1'), osm('OSM-n2')] }).merges, []);
+  assert.deepEqual(importInto(still.db, { planned: [], operating: both.operating }).merges, []);
+
+  // The station is already the NAP's: there at once, not through the OSM one.
+  const nap = await fill();
+  nap.db.sql.exec(`INSERT INTO stations (id, code, lat, lon, osm_ref, updated_at) VALUES ('EDP-AVR-00001', 'AVR-00001', 40.65, -8.61, 'way/9', 'x')`);
+  importInto(nap.db, both);
+  assert.deepEqual(at(nap, 'comments'), ['EDP-AVR-00001', 'EDP-AVR-00001']);
+  assert.equal((await nap.get('/postos/OSM-n2')).headers.get('location'), '/postos/EDP-AVR-00001');
+
+  // Two stations have it: a moderator decides, with only a comment to go by too.
+  const two = await fill();
+  two.db.sql.exec(`DELETE FROM photos`);
+  importInto(two.db, { planned: [], operating: [whole('OSM-w8', ['node/1']), whole('OSM-w9', ['node/1'])], toConfirm: [osm('OSM-n2')] });
+  assert.deepEqual((await missingStationsWithPhotos({ DB: two.db } as never)).map((r) => [r.id, r.status, r.comment_count]), [['OSM-n1', 'missing_from_osm', 1]]);
+  assert.match(await two.merge('OSM-n1', 'OSM-w9'), /ok=merged/);
+  assert.deepEqual(at(two, 'comments'), ['OSM-n2', 'OSM-w9']);
+});
+
 test('migration 0045 writes no station row, and the moderators’ list reads by its index', () => {
   const db = d1();
   const plan = db.sql.prepare(`EXPLAIN QUERY PLAN SELECT s.id FROM stations s

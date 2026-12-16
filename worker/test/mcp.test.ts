@@ -61,7 +61,7 @@ async function connect(db: ReturnType<typeof d1>, caller: McpCaller | null = nul
     assert.ok(r.result, JSON.stringify(r.error));
     return { data: JSON.parse(r.result.content[0].text) as Record<string, any>, isError: r.result.isError === true };
   };
-  return { request, call, init: init.result as unknown as { serverInfo: Record<string, any> } };
+  return { request, call, init: init.result as unknown as { serverInfo: Record<string, any>; instructions: string } };
 }
 
 test('the server names itself with the mascot, not the apex icon', async () => {
@@ -70,6 +70,13 @@ test('the server names itself with the mascot, not the apex icon', async () => {
   assert.equal(init.serverInfo.websiteUrl, 'https://olhaoposto.ocarroeletrico.com');
   const srcs = (init.serverInfo.icons as { src: string }[]).map((i) => i.src);
   assert.ok(srcs.length && srcs.every((s) => s.startsWith('https://olhaoposto.ocarroeletrico.com/')));
+});
+
+test('the instructions say business use needs a licence, not a company car nor the photos', async () => {
+  const { init } = await connect(world());
+  assert.match(init.instructions, /Business use .*not a driver in a company car.* needs a licence/);
+  assert.match(init.instructions, /ocarroeletrico\.com\/licenciamento\//);
+  assert.match(init.instructions, /photos themselves stay CC BY-SA 4\.0/);
 });
 
 test('lists every tool, read and write, with English descriptions', async () => {

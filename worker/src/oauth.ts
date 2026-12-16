@@ -42,9 +42,7 @@ const DAY = 86_400;
 // A fresh server per request, as the stateless handler wants.
 function serve(request: Request, env: OAuthEnv, ctx: ExecutionContext, caller: McpCaller | null): Promise<Response> {
   const ip = request.headers.get('cf-connecting-ip');
-  const sessionId = request.headers.get('mcp-session-id');
-  const lang = consentLang(request.headers.get('accept-language'));
-  return createMcpHandler(() => mcpServer(env, caller, { ctx, ip, sessionId, lang }), { route: MCP_PATH })(request, env, ctx);
+  return createMcpHandler(() => mcpServer(env, caller, { ctx, ip }), { route: MCP_PATH })(request, env, ctx);
 }
 
 const jsonError = (status: number, error: string, headers: Record<string, string> = {}) =>

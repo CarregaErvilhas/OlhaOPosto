@@ -72,9 +72,10 @@ export interface NoPhotoView {
   operatorText: string;
 }
 
-// In a link, an operator with no id goes as `nome:<name>`: its name may be
-// another operator's id. Ids go plain, as in older links.
+// In a link, an operator goes as `codigo:<id>`, or `nome:<name>` with no id: one
+// operator's name may be another one's id. Older links have the id plain.
 const BY_NAME = 'nome:';
+const BY_CODE = 'codigo:';
 // Room for the marks around a name («nome:…», «… (sem código)»).
 const MAX_OPERATOR_TEXT = MAX_OPERATOR + 20;
 
@@ -82,7 +83,7 @@ const query = (lang: Lang, f: StationFilters, after?: string, text = '') => {
   const q = new URLSearchParams();
   if (text) q.set(PARAM[lang].q, text);
   if (f.municipality) q.set(PARAM[lang].town, f.municipality);
-  const operator = f.opc ?? (f.operator && BY_NAME + f.operator);
+  const operator = f.opc ? BY_CODE + f.opc : f.operator && BY_NAME + f.operator;
   if (operator) q.set(PARAM[lang].operator, operator);
   if (after) q.set(PARAM[lang].after, after);
   const s = q.toString();
@@ -156,6 +157,7 @@ export function facetOf(facets: Facet[], typed: string): Facet | undefined {
   const t = fold(typed);
   const exact = facets.find((f) => f.label === typed)
     ?? facets.find((f) => !f.name && fold(f.value) === t)
+    ?? facets.find((f) => noCase(f.label) === noCase(typed))
     ?? facets.find((f) => fold(f.label) === t);
   if (exact) return exact;
   const some = facets.filter((f) => fold(f.label).includes(t) || fold(f.value).includes(t));
@@ -200,11 +202,13 @@ export async function noPhotoData(env: SitesEnv, lang: Lang, url: URL): Promise<
   const filters: StationFilters = { hasPhoto: false };
   if (town) filters.municipality = facetOf(facets.municipalities, town)?.value ?? town;
   const named = typedOp.startsWith(BY_NAME) ? typedOp.slice(BY_NAME.length) : null;
+  const code = typedOp.startsWith(BY_CODE) ? typedOp.slice(BY_CODE.length) : null;
   const op = named !== null ? facets.operators.find((f) => f.name && noCase(f.value) === noCase(named))
+    : code !== null ? facets.operators.find((f) => !f.name && noCase(f.value) === noCase(code))
     : typedOp ? facetOf(facets.operators, typedOp) : undefined;
   if (op?.name) { filters.operator = op.value; filters.noOpc = true; }
   else if (op) filters.opc = op.value;
-  else if (/^[A-Za-z0-9_-]{1,40}$/.test(typedOp)) filters.opc = typedOp;
+  else if (/^[A-Za-z0-9_-]{1,40}$/.test(code ?? typedOp)) filters.opc = code ?? typedOp;
   // A name that is no operator with stations left to photograph: nothing matches.
   const nothing = typedOp !== '' && filters.opc === undefined && filters.operator === undefined;
   const page = nothing

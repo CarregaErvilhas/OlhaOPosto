@@ -9,7 +9,7 @@ import { test } from 'node:test';
 
 import { tokenHash } from '../src/auth.ts';
 import {
-  COMMENTS_PER_DAY, COMMENT_MAX, OPEN_SQL, RECENT_SQL, cleanBody, commentsAdminHtml, commentsBody, commentsSection,
+  COMMENTS_PER_DAY, COMMENT_MAX, OPEN_SQL, RECENT_SQL, cleanBody, commentUrls, commentsAdminHtml, commentsBody, commentsSection,
   decideComment, deleteComment, myCommentsHtml, purgeDeleted, reportComment, submitComment, targetComments, type CommentTarget,
 } from '../src/comments.ts';
 import worker from '../src/index.ts';
@@ -439,4 +439,19 @@ test('migration 0043 keeps every comment and report, the constraints and the ind
   // The cascades still work on the rebuilt tables.
   sql.exec(`DELETE FROM comments WHERE id = 'c2'`);
   assert.deepEqual(all('SELECT * FROM comment_reports'), []);
+});
+
+test('every limit of the comments API reads a copy a purge reaches', async (t) => {
+  const w = await world();
+  const kept = new Map<string, Response>();
+  (globalThis as { caches?: unknown }).caches = { default: {
+    match: async (r: Request) => kept.get(r.url)?.clone(), put: async (r: Request, v: Response) => { kept.set(r.url, v); },
+    delete: async (u: string) => kept.delete(u),
+  } };
+  t.after(() => { delete (globalThis as { caches?: unknown }).caches; });
+  const read = async (n: number) => (await commentsBody(SITE, w.env, station(S), String(n))).results.length;
+  for (let i = 0; i < 12; i++) w.db.sql.exec(`INSERT INTO comments (id, station_id, user_id, body, status, created_at) VALUES ('c${i}', '${S}', 'ana', 'x', 'published', '2026-11-0${i % 9 + 1}')`);
+  for (const n of [1, 3, 10, 50]) assert.equal(await read(n), Math.min(n, 12), String(n));
+  const purged = commentUrls(station(S));
+  assert.ok([...kept.keys()].every((u) => purged.includes(u)), [...kept.keys()].join('\n'));
 });

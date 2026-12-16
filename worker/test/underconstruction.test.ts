@@ -203,7 +203,8 @@ test('the moderator page suggests the NAP station; merging by hand moves the pho
   assert.match(r.headers.get('location') ?? '', /ok=merged/);
   // The photos moved: both stations' cached memos go (photos.json refreshes via R2 cron).
   const memo = (k: string) => `${SITE}/__memo/${encodeURIComponent(k)}`;
-  assert.deepEqual(purges, [[memo('station/OSM-w1'), memo('station/MOT-ALM-00114')]]);
+  assert.deepEqual(purges, [[memo('station/OSM-w1'), memo('station/MOT-ALM-00114'),
+    ...['OSM-w1', 'MOT-ALM-00114'].flatMap((id) => [3, 20, 50].map((n) => memo(`comments/${id}/${n}`)))]]);
   assert.deepEqual(w.db.sql.prepare('SELECT DISTINCT station_id FROM photos').all().map((x) => x.station_id), ['MOT-ALM-00114']);
   assert.equal((w.db.sql.prepare('SELECT status FROM stations WHERE id = ?').get('OSM-w1') as { status: string }).status, 'merged');
   assert.equal((w.db.sql.prepare('SELECT created_by FROM station_aliases WHERE old_id = ?').get('OSM-w1') as { created_by: string }).created_by, 'mod');

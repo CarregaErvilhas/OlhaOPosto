@@ -146,11 +146,18 @@ export async function commentsBody(origin: string, env: { DB: unknown }, target:
   };
 }
 
+const MEMO_LIMITS = [3, 20, PAGE_COMMENTS];
+
+// The same memos by URL, to purge in every data centre when comments move with
+// a merge or a redrawn location (src/aliases.ts, src/locationaliases.ts).
+export const commentUrls = (...targets: CommentTarget[]): string[] =>
+  targets.flatMap((t) => MEMO_LIMITS.map((l) => memoUrl(SITE, commentsMemoKey(t, l))));
+
 // The memo in this data centre, for the limits the postos site, the default
 // API and the HTML page use; other data centres see the change within API_TTL.
 async function purge(origin: string, target: CommentTarget) {
   if (typeof caches === 'undefined') return;
-  await Promise.all([3, 20, PAGE_COMMENTS].map((l) => caches.default.delete(memoUrl(origin, commentsMemoKey(target, l))).catch(() => false)));
+  await Promise.all(MEMO_LIMITS.map((l) => caches.default.delete(memoUrl(origin, commentsMemoKey(target, l))).catch(() => false)));
 }
 
 // --- texts ---
@@ -167,11 +174,11 @@ const T = {
     none: 'Ainda não há comentários.',
     more: (n: number) => `Há mais ${n} comentário${n === 1 ? '' : 's'} mais antigo${n === 1 ? '' : 's'}.`,
     write: 'O teu comentário', send: 'Comentar',
-    rules: (terms: string) => `Até ${COMMENT_MAX} caracteres, texto simples. O primeiro comentário de cada conta é visto por um moderador antes de aparecer. Regras nas <a href="${terms}#comentarios">condições</a>.`,
+    rules: (terms: string) => `Até ${COMMENT_MAX} caracteres, texto simples. Enquanto não tiveres um comentário publicado, um moderador vê-o antes de aparecer. Regras nas <a href="${terms}#comentarios">condições</a>.`,
     signIn: 'Precisas de entrar com a conta do OpenStreetMap para comentar ou denunciar.',
     report: 'Denunciar', by: (a: string, d: string) => `${a} · ${d}`,
     posted: 'Comentário publicado.',
-    pending: 'Recebido. Como é o primeiro comentário desta conta, um moderador vê-o antes de aparecer. Podes acompanhá-lo em «Os meus comentários».',
+    pending: 'Recebido. Como esta conta ainda não tem comentários publicados, um moderador vê-o antes de aparecer. Podes acompanhá-lo em «Os meus comentários».',
     reported: 'Obrigado. Um moderador vai ver o comentário.',
     errors: {
       empty: `Escreve entre 1 e ${COMMENT_MAX} caracteres.`,
@@ -202,11 +209,11 @@ const T = {
     none: 'No comments yet.',
     more: (n: number) => `There ${n === 1 ? 'is' : 'are'} ${n} older comment${n === 1 ? '' : 's'}.`,
     write: 'Your comment', send: 'Comment',
-    rules: (terms: string) => `Up to ${COMMENT_MAX} characters, plain text. Each account’s first comment is seen by a moderator before it shows. Rules in the <a href="${terms}#comentarios">terms</a>.`,
+    rules: (terms: string) => `Up to ${COMMENT_MAX} characters, plain text. Until you have a published comment, a moderator sees it before it shows. Rules in the <a href="${terms}#comentarios">terms</a>.`,
     signIn: 'You need to sign in with your OpenStreetMap account to comment or report.',
     report: 'Report', by: (a: string, d: string) => `${a} · ${d}`,
     posted: 'Comment published.',
-    pending: 'Received. As it is this account’s first comment, a moderator sees it before it shows. You can follow it in “My comments”.',
+    pending: 'Received. As this account has no published comment yet, a moderator sees it before it shows. You can follow it in “My comments”.',
     reported: 'Thank you. A moderator will look at the comment.',
     errors: {
       empty: `Write between 1 and ${COMMENT_MAX} characters.`,
@@ -311,7 +318,7 @@ async function formOf(request: Request): Promise<FormData | null> {
 // stay one hop (src/aliases.ts and the import repoint them); a location redrawn
 // twice leaves a chain, followed up to MAX_REDRAWN. Null when there is no such
 // target, or it takes no comments.
-const MAX_REDRAWN = 5;
+export const MAX_REDRAWN = 5;
 const OPEN_TARGET_SQL = {
   station:
     `SELECT s.id FROM stations s
@@ -369,9 +376,17 @@ export async function submitComment(request: Request, env: AuthEnv, now = new Da
     const has = await db(env).prepare(`SELECT 1 AS ok FROM evses WHERE station_id = ? AND point_id = ?`)
       .bind(target.id, socket).first<{ ok: number }>();
     if (has) pointId = socket;
-    // On a station that merged meanwhile the socket may have another id: the
-    // comment goes in without it, as the merge does with the older ones.
     else if (target.id === asked.id) return redirect(backTo(lang, target, 'socket'));
+    // On a station that merged meanwhile the socket may have another id: the
+    // one there with the same EVSE code, or else no socket, as the merge does
+    // with the older comments (src/merge.ts).
+    else {
+      pointId = (await db(env).prepare(
+        `SELECT CASE WHEN COUNT(*) = 1 THEN MIN(n.point_id) END AS point_id
+           FROM evses o CROSS JOIN evses n ON n.station_id = ?2 AND n.evse_compact = o.evse_compact
+          WHERE o.station_id = ?1 AND o.point_id = ?3`,
+      ).bind(asked.id, target.id, socket).first<{ point_id: string | null }>())?.point_id ?? null;
+    }
   }
   const since = new Date(now.getTime() - 24 * 3600 * 1000).toISOString();
   const mine = await db(env).prepare(
@@ -426,9 +441,14 @@ export async function reportComment(request: Request, env: AuthEnv, now = new Da
 }
 
 async function decideOne(env: { DB: unknown }, id: string, to: 'published' | 'hidden', by: string, now: Date) {
-  await db(env).prepare(`UPDATE comments SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?`)
-    .bind(to, by, now.toISOString(), id).run();
-  if (to === 'published') await db(env).prepare('DELETE FROM comment_reports WHERE comment_id = ?').bind(id).run();
+  // Never published on a station without a page: rejecting one hides its
+  // comments, and a form open since before must not undo that.
+  const done = await db(env).prepare(
+    `UPDATE comments SET status = ?1, decided_by = ?2, decided_at = ?3
+      WHERE id = ?4 AND (?1 = 'hidden' OR station_id IS NULL
+        OR EXISTS (SELECT 1 FROM stations s WHERE s.id = comments.station_id AND s.status IN ${PUBLIC_SQL}))`,
+  ).bind(to, by, now.toISOString(), id).run();
+  if (to === 'published' && done.meta.changes) await db(env).prepare('DELETE FROM comment_reports WHERE comment_id = ?').bind(id).run();
 }
 
 // --- lists of comments on any target («Os meus comentários», moderation) ---

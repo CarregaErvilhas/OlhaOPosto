@@ -11,6 +11,7 @@ interface Env { DB: D1Database; }
 import { canModerate } from './moderation.ts';
 import { MERGE_SQL, mergeBinds, osmElements } from './merge.ts';
 import { distanceM } from './types.ts';
+import { commentUrls } from './comments.ts';
 import { placeUrls } from './placecache.ts';
 import { purgeUrls, type PublishEnv } from './publish.ts';
 
@@ -43,9 +44,9 @@ export const SUGGEST_M = 60;
 const WITH_PHOTOS = `EXISTS (SELECT 1 FROM photos p WHERE p.station_id = s.id AND p.origin = 'olhaoposto' AND p.status IN ('pending', 'published', 'hidden'))`;
 
 type OsmRow = { id: string; osm_ref: string | null; osm_stalls: string | null; codes: string | null; lat: number; lon: number };
-type Nap = { id: string; code: string | null; osm_ref: string | null; lat: number; lon: number };
+type Nap = { id: string; code: string | null; osm_ref: string | null; lat: number; lon: number; updated_at: string };
 
-const NAP_COLUMNS = `n.id, n.code, n.osm_ref, n.lat, n.lon`;
+const NAP_COLUMNS = `n.id, n.code, n.osm_ref, n.lat, n.lon, n.updated_at`;
 const NAP_LIVE = `n.source = 'nap' AND n.status = 'active'`;
 const BY_ELEMENT = `SELECT ${NAP_COLUMNS} FROM stations n WHERE n.osm_ref IN (SELECT value FROM json_each(?1)) AND ${NAP_LIVE}`;
 const BY_CODE = `SELECT ${NAP_COLUMNS} FROM stations n WHERE n.code IN (SELECT value FROM json_each(?1)) AND ${NAP_LIVE}`;
@@ -63,8 +64,8 @@ const BY_BOX = `SELECT b.key AS box, ${NAP_COLUMNS}
 // that only OSM has right. Three queries in one batch for the whole list, never
 // per station: each trip to D1 takes tens of milliseconds and they add up. The
 // lists go as one JSON parameter each, under D1's bound-parameter limit.
-async function suggestions(env: Env, rows: OsmRow[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
+async function suggestions(env: Env, rows: OsmRow[]): Promise<Map<string, Nap>> {
+  const out = new Map<string, Nap>();
   if (rows.length === 0) return out;
   const wanted = rows.map((r) => ({ r, elements: osmElements(r), codes: (r.codes ?? '').split(' ').filter(Boolean) }));
   const d = 0.001;
@@ -87,7 +88,7 @@ async function suggestions(env: Env, rows: OsmRow[]): Promise<Map<string, string
       ...(boxOf.get(i) ?? []).filter((n) => distance(n) <= SUGGEST_M),
     ];
     const best = found.sort((a, b) => score(b) - score(a) || distance(a) - distance(b))[0];
-    if (best) out.set(r.id, best.id);
+    if (best) out.set(r.id, best);
   });
   return out;
 }
@@ -95,26 +96,29 @@ async function suggestions(env: Env, rows: OsmRow[]): Promise<Map<string, string
 // Stations gone from the NAP with photos, and stations under construction
 // with photos that the import did not merge: gone from OSM, or with a NAP
 // station that looks like them. With `since` (the alert bell), only those
-// that changed or got a photo after it.
+// that changed or got a photo after it, or whose suggested NAP station did: the
+// import does not touch the row that waits when its NAP station shows up.
 export async function missingStationsWithPhotos(env: Env, since?: string): Promise<MissingStation[]> {
   const query = db(env).prepare(
     `SELECT s.id, s.name, s.operator, s.source, s.status, s.lifecycle, s.osm_ref, s.osm_stalls, s.codes, s.lat, s.lon,
             (SELECT COUNT(*) FROM photos p WHERE p.station_id = s.id AND p.origin = 'olhaoposto' AND p.status IN ('pending', 'published', 'hidden')) AS photo_count,
-            a.new_id AS alias
+            a.new_id AS alias${since === undefined ? '' : `,
+            (s.updated_at > ?1 OR EXISTS (SELECT 1 FROM photos p WHERE p.station_id = s.id AND p.origin = 'olhaoposto'
+               AND p.status IN ('pending', 'published', 'hidden') AND p.created_at > ?1)) AS fresh`}
        FROM stations s
        LEFT JOIN station_aliases a ON a.old_id = s.id
       WHERE (s.status = 'missing_from_nap' OR (s.source = 'osm' AND s.status IN ('active', 'missing_from_osm'))
              OR (s.source = 'manual' AND s.status = 'active' AND s.reviewed_at IS NOT NULL))
         AND ${WITH_PHOTOS}
-        ${since === undefined ? '' : `AND (s.updated_at > ?1 OR EXISTS (SELECT 1 FROM photos p WHERE p.station_id = s.id AND p.origin = 'olhaoposto'
-          AND p.status IN ('pending', 'published', 'hidden') AND p.created_at > ?1))`}
       ORDER BY s.id`,
   );
-  const { results } = await (since === undefined ? query : query.bind(since)).all<Omit<MissingStation, 'suggest'> & OsmRow>();
+  const { results } = await (since === undefined ? query : query.bind(since)).all<Omit<MissingStation, 'suggest'> & OsmRow & { fresh?: number }>();
   const suggested = await suggestions(env, results.filter((r) => r.source !== 'nap'));
   const out: MissingStation[] = [];
   for (const r of results) {
-    const suggest = suggested.get(r.id) ?? null;
+    const target = suggested.get(r.id);
+    const suggest = target?.id ?? null;
+    if (since !== undefined && !r.fresh && !(target && target.updated_at > since)) continue;
     // Nothing in the NAP looks like it yet: nothing to do.
     if (r.source !== 'nap' && r.status === 'active' && !suggest) continue;
     out.push({ id: r.id, name: r.name, operator: r.operator, photo_count: r.photo_count, alias: r.alias, source: r.source, status: r.status, lifecycle: r.lifecycle, suggest });
@@ -333,7 +337,7 @@ export async function rekey(
   } catch {
     return back('erro=stale');
   }
-  await purgeUrls(env as PublishEnv, placeUrls({ stations: [old, nw] }), fetcher).catch(() => false);
+  await purgeUrls(env as PublishEnv, [...placeUrls({ stations: [old, nw] }), ...commentUrls({ kind: 'station', id: old }, { kind: 'station', id: nw })], fetcher).catch(() => false);
   return back(building || manual ? 'ok=merged' : 'ok=1');
 }
 

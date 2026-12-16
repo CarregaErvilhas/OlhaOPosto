@@ -234,7 +234,7 @@ ${reasons('pt')}
 <h2 id="comentarios">Como se moderam os comentários</h2>
 <p>Os comentários dos postos, das tomadas e dos locais estão em «Comentários» (<a href="/admin/comentarios">/admin/comentarios</a>), com duas listas, e contam no sino. Cada um diz se é de um «Posto» ou de um «Local», com a ligação para lá, e a tomada quando a pessoa escolheu uma.</p>
 <ol>
-<li>No topo, o que espera por ti, o mais antigo primeiro: o primeiro comentário de cada conta (os seguintes publicam direto) e os escondidos por três denúncias.</li>
+<li>No topo, o que espera por ti, o mais antigo primeiro: os comentários de contas que ainda não têm nenhum publicado (depois de um, publicam direto) e os escondidos por três denúncias.</li>
 <li>O primeiro comentário: «Publicar» se cumpre as <a href="/condicoes#comentarios">condições</a>, senão «Esconder». Depois de um publicado, a conta comenta sem fila.</li>
 <li>Um denunciado: «Manter» publica-o de novo e apaga as denúncias; «Esconder» é definitivo.</li>
 <li>Em baixo, os últimos publicados, para veres o que entrou sem fila. «Esconder» também ali.</li>
@@ -474,7 +474,7 @@ ${reasons('en')}
 <h2 id="comments">How to moderate comments</h2>
 <p>Comments on stations, sockets and locations are in “Comments” (<a href="/en/admin/comments">/en/admin/comments</a>), with two lists, and count in the bell. Each says whether it is about a “Station” or a “Location”, with the link, and the socket when the person chose one.</p>
 <ol>
-<li>At the top, what waits for you, oldest first: each account’s first comment (the next ones publish directly) and those hidden by three reports.</li>
+<li>At the top, what waits for you, oldest first: the comments of accounts with none published yet (after one, they publish directly) and those hidden by three reports.</li>
 <li>A first comment: “Publish” if it meets the <a href="/en/terms#comentarios">terms</a>, otherwise “Hide”. Once one is published, the account comments without the queue.</li>
 <li>A reported one: “Keep” publishes it again and deletes the reports; “Hide” is final.</li>
 <li>Below, the latest published, to see what came in without the queue. “Hide” works there too.</li>

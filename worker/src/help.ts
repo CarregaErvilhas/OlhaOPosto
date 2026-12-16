@@ -149,7 +149,7 @@ ${reasons('pt')}
 <li><strong>Tomada:</strong> na página do posto, carrega em «Comentar esta tomada» ou escolhe-a em «É sobre uma tomada?». O comentário fica no posto e diz de que tomada fala.</li>
 <li><strong>Local:</strong> na página do local, para o que vale para o sítio todo. Um local que deixou de existir mostra os comentários que tem, mas não aceita novos.</li>
 </ul>
-<p>Até ${COMMENT_MAX} caracteres e ${COMMENTS_PER_DAY} comentários por dia. O primeiro de cada conta espera por um moderador; depois de um publicado, os seguintes aparecem logo. Vês o estado de todos, e apagas os teus, em <a href="${myCommentsPath('pt')}">«Os meus comentários»</a>. «Denunciar» avisa os moderadores de um comentário que não cumpre as <a href="${termsPath('pt')}#comentarios">condições</a>.</p>
+<p>Até ${COMMENT_MAX} caracteres e ${COMMENTS_PER_DAY} comentários por dia. Enquanto não tiveres um comentário publicado, o que escreves espera por um moderador; com um publicado, ou numa conta de confiança, aparece logo. Vês o estado de todos, e apagas os teus, em <a href="${myCommentsPath('pt')}">«Os meus comentários»</a>. «Denunciar» avisa os moderadores de um comentário que não cumpre as <a href="${termsPath('pt')}#comentarios">condições</a>.</p>
 
 <h2 id="conta">A tua conta: envios, pontos e nome</h2>
 <p>Na <a href="${accountPath('pt')}">conta</a>:</p>
@@ -274,7 +274,7 @@ ${reasons('en')}
 <li><strong>Socket:</strong> on the station page, press “Comment on this socket” or choose it under “Is it about a socket?”. The comment stays on the station and says which socket it is about.</li>
 <li><strong>Location:</strong> on the location page, for what applies to the whole place. A location that no longer exists shows the comments it has but takes no new ones.</li>
 </ul>
-<p>Up to ${COMMENT_MAX} characters and ${COMMENTS_PER_DAY} comments a day. Each account’s first one waits for a moderator; once one is published, the next ones show at once. You see the state of them all, and delete your own, in <a href="${myCommentsPath('en')}">“My comments”</a>. “Report” tells the moderators about a comment that breaks the <a href="${termsPath('en')}#comentarios">terms</a>.</p>
+<p>Up to ${COMMENT_MAX} characters and ${COMMENTS_PER_DAY} comments a day. Until you have a published comment, what you write waits for a moderator; with one published, or on a trusted account, it shows at once. You see the state of them all, and delete your own, in <a href="${myCommentsPath('en')}">“My comments”</a>. “Report” tells the moderators about a comment that breaks the <a href="${termsPath('en')}#comentarios">terms</a>.</p>
 
 <h2 id="account">Your account: uploads, points and name</h2>
 <p>On your <a href="${accountPath('en')}">account</a> page:</p>

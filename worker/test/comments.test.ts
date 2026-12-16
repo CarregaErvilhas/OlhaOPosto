@@ -343,10 +343,14 @@ test('merges keep the comments of every source, and the socket when the new stat
   await w.postTo('tru', { posto: S, tomada: 'AMD-00051-1', texto: 'tomada 1' });
   await w.postTo('tru', { posto: S, tomada: 'AMD-00051-2', texto: 'tomada 2' });
   merge(S, 'NEW-AMD-00001');
+  // A form with a socket, open since before the merge: the same rule.
+  await w.postTo('tru', { posto: S, tomada: 'AMD-00051-1', texto: 'tarde 1' });
+  await w.postTo('tru', { posto: S, tomada: 'AMD-00051-2', texto: 'tarde 2' });
   const got = (await targetComments(w.env, station('NEW-AMD-00001'), 50)).results;
   // Socket 1 has the same EVSE code there under another point id; socket 2 has none.
   assert.deepEqual(Object.fromEntries(got.map((c) => [c.body, c.point_id])), {
     manual: null, osm: null, tarde: null, 'tomada 1': 'AMD-00001-9', 'tomada 2': null,
+    'tarde 1': 'AMD-00001-9', 'tarde 2': null,
   });
 });
 
@@ -373,6 +377,10 @@ test('rejecting a manual station hides its comments, and nobody is sent to a pag
   const res = await rejectManualStation(w.req('/admin/postos-manuais/rejeitar', { id: 'MAN-AAAAAAAAAA' }, 'mod'), w.env, async () => new Response('{}'), NOW);
   assert.match(where(res), /ok=rejected/);
   assert.deepEqual(w.rows().map((r) => [r.body, r.status]).sort(), [['outro posto', 'published'], ['primeiro', 'hidden'], ['publicado', 'hidden']]);
+  // A queue left open since before the rejection cannot publish it again.
+  const late = w.rows().find((r) => r.body === 'primeiro')!;
+  await w.decide('mod', late.id, 'published');
+  assert.equal(w.rows().find((r) => r.id === late.id)!.status, 'hidden');
   const mine = await w.html('/conta/comentarios', 'ana');
   assert.match(mine, /Por rever \(já não tem página\)/);
   assert.doesNotMatch(mine, /\/postos\/MAN-AAAAAAAAAA/);

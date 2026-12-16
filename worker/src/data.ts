@@ -235,6 +235,7 @@ export function filterSql(f: StationFilters): { sql: string; binds: string[] } {
   const binds: string[] = [];
   if (f.opc) { parts.push('s.opc = ? COLLATE NOCASE'); binds.push(f.opc); }
   if (f.operator) { parts.push('s.operator = ? COLLATE NOCASE'); binds.push(f.operator); }
+  if (f.noOpc) parts.push('s.opc IS NULL');
   if (f.municipality) { parts.push('s.municipality = ? COLLATE NOCASE'); binds.push(f.municipality); }
   if (f.hasPhoto === true) parts.push(HAS_MAIN);
   // Without a photo means a static link that would answer 404.
@@ -320,7 +321,8 @@ export function buildNoPhotoFacets(
       const prev = op.get(r.opc);
       op.set(r.opc, { value: r.opc, label: r.operator ?? r.opc, n: (prev?.n ?? 0) + n });
     } else if (r.operator) {
-      const key = `name:${r.operator.toLowerCase()}`;
+      // ASCII case only, as the filter's COLLATE NOCASE compares.
+      const key = `name:${r.operator.replace(/[A-Z]/g, (c) => c.toLowerCase())}`;
       const prev = op.get(key);
       op.set(key, { value: prev?.value ?? r.operator, label: prev?.label ?? r.operator, n: (prev?.n ?? 0) + n, name: true });
     }

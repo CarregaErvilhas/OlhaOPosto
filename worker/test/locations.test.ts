@@ -218,6 +218,16 @@ test('a station area redrawn in OSM: a moderator confirms it, the old id answers
   assert.equal((await post('a', { old: 'EST-w200', new: 'EST-w300' })).status, 403);
   assert.equal((await post('m', { old: 'EST-w200', new: 'EST-w300' }, 'https://evil.test')).status, 403);
   assert.match((await post('m', { old: 'EST-w200', new: 'HUB-w100' })).headers.get('location') ?? '', /alias=stale/);
+  // Dissolved between the check and the write: refused, and nothing moves.
+  const prepare = db.prepare;
+  db.prepare = ((q: string) => {
+    if (q.startsWith('INSERT INTO location_aliases')) db.sql.exec(`UPDATE locations SET status = 'dissolved' WHERE id = 'EST-w300'`);
+    return prepare(q);
+  }) as typeof prepare;
+  assert.match((await post('m', { old: 'EST-w200', new: 'EST-w300' })).headers.get('location') ?? '', /alias=stale/);
+  db.prepare = prepare;
+  assert.equal(db.sql.prepare(`SELECT location_id FROM photos WHERE id = ?`).get(PHOTO)!.location_id, 'EST-w200');
+  db.sql.exec(`UPDATE locations SET status = 'active' WHERE id = 'EST-w300'`);
   // The new area sits in a hub: the hub's JSON carries its areas' photos.
   db.sql.exec(`UPDATE locations SET hub_id = 'HUB-w100' WHERE id = 'EST-w300'`);
   const ok = await post('m', { old: 'EST-w200', new: 'EST-w300' });
@@ -226,7 +236,8 @@ test('a station area redrawn in OSM: a moderator confirms it, the old id answers
   // before purged nothing (src/placecache.ts). /api/v1/photos.json is served
   // from R2 and refreshed by the hourly cron.
   const memo = (k: string) => `${SITE}/__memo/${encodeURIComponent(k)}`;
-  assert.deepEqual(purges, [[memo('location/EST-w200'), memo('location/EST-w300'), memo('location/HUB-w100')]]);
+  assert.deepEqual(purges, [[memo('location/EST-w200'), memo('location/EST-w300'), memo('location/HUB-w100'),
+    ...['EST-w200', 'EST-w300'].flatMap((id) => [3, 20, 50].map((n) => memo(`comments/local/${id}/${n}`)))]]);
   assert.deepEqual(candidates(), []);
   const ph = db.sql.prepare(`SELECT location_id, part FROM photos WHERE id = ?`).get(PHOTO) as Record<string, string>;
   assert.deepEqual({ ...ph }, { location_id: 'EST-w300', part: 'entrance' });

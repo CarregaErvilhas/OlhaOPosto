@@ -570,6 +570,7 @@ export async function submitFeedback(request: Request, env: AuthEnv & RateEnv, n
         `INSERT INTO station_checkins (id, station_id, point_id, user_id, outcome, tags, created_at)
          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
           WHERE NOT EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ?2)
+            AND EXISTS (SELECT 1 FROM stations WHERE id = ?2 AND status IN ${PUBLIC_SQL})
             AND (SELECT COUNT(*) FROM station_checkins WHERE user_id = ?4 AND created_at > ?8) < ?9
             AND NOT EXISTS (SELECT 1 FROM station_checkins WHERE user_id = ?4 AND station_id = ?2 AND created_at > ?10)`,
       ).bind(
@@ -595,6 +596,7 @@ export async function submitFeedback(request: Request, env: AuthEnv & RateEnv, n
       `INSERT INTO station_ratings (station_id, user_id, stars, updated_at)
        SELECT ?1, ?2, ?3, ?4
         WHERE NOT EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ?1)
+          AND EXISTS (SELECT 1 FROM stations WHERE id = ?1 AND status IN ${PUBLIC_SQL})
        ON CONFLICT (station_id, user_id) DO UPDATE SET stars = excluded.stars, updated_at = excluded.updated_at`,
     ).bind(stationId, user.id, stars, iso).run();
     if (upserted.meta.changes === 0) ratingSkippedStation = true;

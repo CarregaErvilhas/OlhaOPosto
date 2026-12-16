@@ -304,3 +304,16 @@ test('submit_photo: forwards client IP for per-IP UPLOAD_LIMIT enforcement', asy
   assert.equal(res.data.error, 'too_fast');
   assert.deepEqual(keys, ['u', 'ip:198.51.100.7']);
 });
+
+test('get_comments: an old id answers with the comments of what took its place', async () => {
+  const db = world();
+  db.sql.exec(`INSERT INTO stations (id, source, lat, lon, status, updated_at) VALUES ('OSM-w77', 'osm', 38.7, -9.2, 'merged', 'x');
+    INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('OSM-w77', 'EZC-SNT-00001', 'x');
+    INSERT INTO locations (id, level, lat, lon, status, updated_at) VALUES ('EST-w71', 'estacao', 38.7, -9.2, 'dissolved', 'x'),
+      ('EST-w72', 'estacao', 38.7, -9.2, 'dissolved', 'x'), ('EST-w73', 'estacao', 38.7, -9.2, 'active', 'x'), ('EST-w74', 'estacao', 38.7, -9.2, 'dissolved', 'x');
+    INSERT INTO location_aliases (old_id, new_id, created_at) VALUES ('EST-w71', 'EST-w72', 'x'), ('EST-w72', 'EST-w73', 'x')`);
+  const { call } = await connect(db);
+  assert.equal((await call('get_comments', { id: 'OSM-w77' })).data.station, 'EZC-SNT-00001');
+  assert.equal((await call('get_comments', { id: 'EST-w71' })).data.location, 'EST-w73');
+  assert.equal((await call('get_comments', { id: 'EST-w74' })).data.location, 'EST-w74');
+});

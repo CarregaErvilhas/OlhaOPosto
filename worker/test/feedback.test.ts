@@ -350,6 +350,18 @@ test('ratings and reports work the same on a station from OSM or added by hand, 
     assert.deepEqual(api.stars, { average: 4, count: 1 });
   }
   assert.match(where(await rate('ana', 'MAN-BBBBBBBBBB', '4')), /avaliacao=station/);
+  // Rejected between the check and the writes: neither goes in.
+  const prepare = w.db.prepare;
+  w.db.prepare = ((q: string) => {
+    if (q.startsWith('INSERT INTO station_')) w.db.sql.exec(`UPDATE stations SET status = 'rejected' WHERE id = 'MAN-AAAAAAAAAA'`);
+    return prepare(q);
+  }) as typeof prepare;
+  assert.match(where(await rate('bea', 'MAN-AAAAAAAAAA', '1')), /avaliacao=station/);
+  const only = w.req('/avaliacoes', [['posto', 'MAN-AAAAAAAAAA'], ['estrelas', '1']], 'bea');
+  w.db.sql.exec(`UPDATE stations SET status = 'active' WHERE id = 'MAN-AAAAAAAAAA'`);
+  assert.match(where(await submitFeedback(only, w.env, NOW)), /avaliacao=station/);
+  w.db.prepare = prepare;
+  w.db.sql.exec(`UPDATE stations SET status = 'active' WHERE id = 'MAN-AAAAAAAAAA'`);
   for (const [from, to] of [['MAN-AAAAAAAAAA', 'OSM-w1'], ['OSM-w1', S]]) {
     for (const q of MERGE_SQL) w.db.sql.prepare(q).run(...(mergeBinds(q, [from, to, 'ana', 'x']) as never[]));
   }

@@ -17,7 +17,9 @@ import * as z from 'zod';
 import type { SessionUser, Waiter } from './auth.ts';
 import { evseBody, mainPhotoBody, searchBody, stationBody } from './bodies.ts';
 import { LOCATION_ID, getLocation, locationBody } from './locations.ts';
-import { commentsBody } from './comments.ts';
+import { getStationAlias } from './aliases.ts';
+import { MAX_REDRAWN, commentsBody } from './comments.ts';
+import { getLocationAlias } from './locationaliases.ts';
 import { feedbackBody } from './feedback.ts';
 import {
   filterStations, findEvse, getStation, listMainPhotos, nearStations, searchStations, socketsWithoutPhoto, type Env,
@@ -330,8 +332,16 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
     const key = id.trim();
     const max = limit === undefined ? null : String(limit);
     if (LOCATION_ID.test(key)) {
-      const location = await getLocation(env, key);
-      if (location) return ok(await commentsBody(SITE, env, { kind: 'location', id: key }, max));
+      // A redrawn location's comments moved with it, and it may have been
+      // redrawn again: follow the aliases, as the API's 301s do.
+      let at = key;
+      for (let i = 0; i < MAX_REDRAWN; i++) {
+        const next = await getLocationAlias(env, at);
+        if (!next) break;
+        at = next;
+      }
+      const location = await getLocation(env, at);
+      if (location) return ok(await commentsBody(SITE, env, { kind: 'location', id: at }, max));
     }
     const found = await stationOrSocket(env, key);
     if ('error' in found) return fail(found.error, LOCATION_ID.test(key) ? `No location ${key}.` : found.detail, found.extra);
@@ -596,7 +606,9 @@ type Found =
 async function stationOrSocket(env: McpEnv, id: string): Promise<Found> {
   for (const s of new Set([id, id.toUpperCase()])) {
     if (STATION_ID.test(s)) {
-      const station = await getStation(env, s);
+      // A merged or re-keyed id answers as the station it became, where its
+      // photos, comments and ratings are (a 301 in the API).
+      const station = await getStation(env, (await getStationAlias(env, s)) ?? s);
       if (station) return { station };
     }
   }

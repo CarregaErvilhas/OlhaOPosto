@@ -291,6 +291,9 @@ export interface StationFilters {
   opc?: string;
   // The operator's name, for the stations that have no operator id.
   operator?: string;
+  // With `operator`: only the stations with no operator id (the «sem código»
+  // choice of /postos/sem-foto). The API's own name filter takes both.
+  noOpc?: true;
   municipality?: string;
   hasPhoto?: boolean;
 }

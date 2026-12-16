@@ -296,14 +296,21 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
       usage_context: usageContextArg,
     }),
     annotations: read,
-  }, async (a) => withCommercialCheck({
-    tool: 'search_stations',
-    usageContext: a.usage_context,
-    operator: a.operator ?? a.operator_name,
-    municipality: a.municipality,
-    lat: a.lat,
-    lon: a.lon,
-  }, async () => {
+  }, async (a) => {
+    const trimmedQ = a.q?.trim();
+    const directTarget = trimmedQ && /\d/.test(trimmedQ) && !/\s/.test(trimmedQ)
+      && (STATION_ID.test(trimmedQ.toUpperCase()) || compactCode(trimmedQ))
+      ? trimmedQ
+      : undefined;
+    return withCommercialCheck({
+      tool: 'search_stations',
+      usageContext: a.usage_context,
+      targetId: directTarget,
+      operator: a.operator ?? a.operator_name,
+      municipality: a.municipality,
+      lat: a.lat,
+      lon: a.lon,
+    }, async () => {
     const limit = a.limit ?? 20;
     const filter = toFilter(a);
     const hasPlace = a.lat !== undefined || a.lon !== undefined;
@@ -327,7 +334,8 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
     }
     const page = await filterStations(env, filter, limit, a.after ?? '');
     return ok({ results: page.rows.map(searchBody), next: page.next });
-  }));
+    });
+  });
 
   server.registerTool('get_station', {
     title: 'Station details',
@@ -636,7 +644,7 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
     }),
     annotations: read,
   }, async ({ id, usage_context }) => withCommercialCheck({
-    tool: 'get_photo', usageContext: usage_context, targetId: id.trim(),
+    tool: 'get_photo', usageContext: usage_context,
   }, async () => {
     const r = await getPhoto(env, id, caller?.user ?? null);
     if ('notFound' in r) return fail('not_found', 'No photo with this id that you can see.');

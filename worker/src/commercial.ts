@@ -139,14 +139,16 @@ export interface SessionIdentity {
 }
 
 export function resolveSessionKey(id: SessionIdentity): string | null {
-  const sid = id.sessionId?.trim();
-  if (sid) return `sid:${hashKey(sid)}`;
   if (id.userId) return `user:${hashKey(id.userId)}`;
   const ip = id.ip?.trim();
-  if (!ip || isSharedAiProxyIp(ip, id.userAgent)) return null;
-  const ua = id.userAgent?.trim() ?? '';
-  const client = id.clientName?.trim() ?? '';
-  return `anon:${hashKey(`${ip}|${ua}|${client}`)}`;
+  if (ip && !isSharedAiProxyIp(ip, id.userAgent)) {
+    const ua = id.userAgent?.trim() ?? '';
+    const client = id.clientName?.trim() ?? '';
+    return `anon:${hashKey(`${ip}|${ua}|${client}`)}`;
+  }
+  const sid = id.sessionId?.trim();
+  if (sid) return `sid:${hashKey(sid)}`;
+  return null;
 }
 
 export interface CommercialSignal {
@@ -277,20 +279,28 @@ export class CommercialStore {
     let heuristicTriggered = false;
 
     if (signal.targetId) {
-      state.targets.add(signal.targetId.toUpperCase());
+      if (state.targets.size <= MAX_DISTINCT_TARGETS) {
+        state.targets.add(signal.targetId.toUpperCase());
+      }
       if (state.targets.size > MAX_DISTINCT_TARGETS) heuristicTriggered = true;
     }
     if (signal.operator) {
-      state.operators.add(signal.operator.trim().toLowerCase());
+      if (state.operators.size < MAX_DISTINCT_OPERATORS) {
+        state.operators.add(signal.operator.trim().toLowerCase());
+      }
       if (state.operators.size >= MAX_DISTINCT_OPERATORS) heuristicTriggered = true;
     }
     if (signal.municipality) {
-      state.municipalities.add(signal.municipality.trim().toLowerCase());
+      if (state.municipalities.size < MAX_DISTINCT_MUNICIPALITIES) {
+        state.municipalities.add(signal.municipality.trim().toLowerCase());
+      }
       if (state.municipalities.size >= MAX_DISTINCT_MUNICIPALITIES) heuristicTriggered = true;
     }
     if (signal.lat !== undefined && signal.lon !== undefined) {
-      const isDistant = state.geoPoints.every((p) => haversineKm(p.lat, p.lon, signal.lat!, signal.lon!) > DISTANT_GEO_KM);
-      if (isDistant) state.geoPoints.push({ lat: signal.lat, lon: signal.lon });
+      if (state.geoPoints.length <= MAX_DISTANT_GEO_SEARCHES) {
+        const isDistant = state.geoPoints.every((p) => haversineKm(p.lat, p.lon, signal.lat!, signal.lon!) > DISTANT_GEO_KM);
+        if (isDistant) state.geoPoints.push({ lat: signal.lat, lon: signal.lon });
+      }
       if (state.geoPoints.length > MAX_DISTANT_GEO_SEARCHES) heuristicTriggered = true;
     }
     if (signal.tool === 'list_main_photos') {

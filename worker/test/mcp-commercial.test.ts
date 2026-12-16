@@ -183,6 +183,15 @@ test('session isolation, authenticated commercial flag, shared AI proxy IPs, LRU
   assert.equal(isSharedAiProxyIp('198.51.100.5', 'CustomClient/1.0'), false);
   assert.equal(resolveSessionKey({ ip: '20.171.206.42', userAgent: 'Mozilla/5.0' }), null);
   assert.ok(resolveSessionKey({ sessionId: 'mcp-123', ip: '20.171.206.42' })?.startsWith('sid:'));
+  // Authenticated user and non-shared IP cannot reset counter by rotating Mcp-Session-Id.
+  assert.equal(
+    resolveSessionKey({ userId: 'u1', sessionId: 's1' }),
+    resolveSessionKey({ userId: 'u1', sessionId: 's2' }),
+  );
+  assert.equal(
+    resolveSessionKey({ ip: '198.51.100.5', userAgent: 'Bot/1', sessionId: 's1' }),
+    resolveSessionKey({ ip: '198.51.100.5', userAgent: 'Bot/1', sessionId: 's2' }),
+  );
 
   // Session A reaching limit does not affect Session B.
   for (let i = 0; i < 4; i++) {

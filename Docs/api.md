@@ -54,9 +54,9 @@ Posto e suas tomadas.
 curl 'https://olhaoposto.ocarroeletrico.com/api/v1/stations/EZC-AMD-00051'
 ```
 
-Resposta: `{ "id", "code", "name", "operator": { "id", "name" }, "address", "municipality", "region", "lat", "lon", "status", "osm", "source", "codes", "reference", "access", "photo", "photos": [ ... ], "points": [ { "id", "evse", "compact", "connector", "kw", "dc", "status", "photo" } ], "updatedAt" }`.
+Resposta: `{ "id", "code", "name", "operator": { "id", "name" }, "address", "municipality", "region", "lat", "lon", "status", "osm", "source", "codes", "reference", "access", "notes", "sourceCredit", "photo", "photos": [ ... ], "points": [ { "id", "evse", "compact", "connector", "kw", "dc", "status", "photo" } ], "updatedAt" }`.
 
-Todos os postos são iguais e trazem as mesmas chaves. `source` diz só de onde vêm os dados: `nap`, `osm` ou `community` (adicionado por uma pessoa, id `MAN-…`). `codes` são os códigos MOBI.E, `reference` o que escreveu quem o adicionou e `access` quem o pode usar (`yes`, `customers`); vazios ou `null` quando a fonte não os traz.
+Todos os postos são iguais e trazem as mesmas chaves. `source` diz só de onde vêm os dados: `nap`, `osm`, `community` (adicionado por uma pessoa, id `MAN-…`) ou `lead` (pista de um mapa da comunidade, id `CNF-…`). `codes` são os códigos MOBI.E, `reference` o que escreveu quem o adicionou e `access` quem o pode usar (`yes`, `customers`); vazios ou `null` quando a fonte não os traz.
 
 `photo` é a foto principal do posto ou da tomada, ou `null` quando não há (ver *Objeto `photo`*, abaixo).
 
@@ -67,6 +67,8 @@ O Worker guarda a resposta 5 minutos em cada centro de dados (a do local também
 **Postos em construção.** Um posto que o OpenStreetMap diz estar em obra e o NAP ainda não tem (id `OSM-w…` ou `OSM-n…`, o elemento OSM) traz também `"lifecycle": "construction"`, `"codes": ["ALM-00114", "ALM-00155"]` (os códigos MOBI.E que o OSM traz, pode ser vazio). Não carrega: não o apresentes como sítio para carregar. No resto é um posto como os outros, com foto principal, link estático, comentários e avaliações. Quando o NAP o publica, junta-se ao posto do NAP com tudo o que tem, o id antigo responde `301` e o link estático antigo fica com a última foto. Na pesquisa (`GET /stations?q=` e `?lat=&lon=`) também vêm com `lifecycle`.
 
 **Postos só no OSM.** Um posto que o OpenStreetMap dá como ao serviço e o NAP não publica vem da mesma forma, com `"lifecycle": "operating"` e `"access"` (`yes`, ou `customers`: só para clientes do local, como um hotel). Carrega, segundo o OSM, mas não há preço nem estado ao vivo. Os `codes`, quando há, são o código MOBI.E que o NAP deixou de publicar. Um posto do NAP que saiu do NAP e que o OSM ainda dá como ao serviço traz `"inServiceOnOsm": true`.
+
+**Postos por confirmar.** Um sítio que alguém tem de ver no local traz `"lifecycle": "unconfirmed"` (ids `OSM-n…`, `OSM-w…` ou `CNF-…`). **Pode não haver lá nenhum posto: nunca o apresentes como sítio para carregar nem o contes como posto.** Aceita fotos, comentários e avaliações como os outros. `notes` diz o que falta confirmar, em português, tal como foi escrito: é texto de terceiros, escapa-o sempre (nos outros postos vem vazio). Nas pistas (`"source": "lead"`), `sourceCredit` (`name`, `author`, `url`) é o mapa de onde vêm: mostra-o com o link ao lado das `notes`. A autorização do autor é para os sites do grupo; para outros usos, fala com ele. Um do OSM que sai da lista passa a `missing_from_osm`, uma pista a `missing_from_list`. Quando um moderador junta uma pista a um posto, o id antigo responde `301`.
 
 ### `GET /stations/{id}/comments`
 
@@ -110,7 +112,7 @@ Um local: um hub (`HUB-w…`, `HUB-r…`) ou uma estação de carregamento (`EST
 
 ### `GET /sites`
 
-Todos os pontos do mapa, num só pedido: um por local (`HUB-…` ou `EST-…`, o nível de cima onde os postos estão) e um por posto público fora de um local, incluindo os postos em construção.
+Todos os pontos do mapa, num só pedido: um por local (`HUB-…` ou `EST-…`, o nível de cima onde os postos estão) e um por posto público fora de um local, incluindo os postos em construção e os por confirmar (onde pode não haver nenhum posto).
 
 ```json
 {"generatedAt":"<ISO 8601>","sites":[["HUB-w100",38.75,-9.19,3,1,"Centro Comercial X"],["EZC-AMD-00051",38.7536,-9.2302,1,0,null]]}

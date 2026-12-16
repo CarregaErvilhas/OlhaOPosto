@@ -1,6 +1,7 @@
 // Merging a station into the one it became (Docs/arquitetura.md, *Postos em
 // construção*): one from OSM (OSM-w123) or added by hand (MAN-…) into the NAP
-// station that showed up, one added by hand into one from OSM, or a NAP
+// station that showed up, one added by hand into one from OSM, a lead (CNF-…)
+// into any of those, or a NAP
 // station whose code changed (re-key). The same statements run in the hourly
 // import (scripts/lib/construction.ts, as SQL text) and in the Worker when a
 // moderator does it by hand (src/aliases.ts), so all do exactly the same thing.
@@ -65,7 +66,7 @@ export const MERGE_SQL: readonly string[] = [
           reviewed_by = CASE WHEN source = 'manual' THEN COALESCE(reviewed_by, ?3) ELSE reviewed_by END,
           reviewed_at = CASE WHEN source = 'manual' THEN COALESCE(reviewed_at, ?4) ELSE reviewed_at END,
           updated_at = ?4
-    WHERE id = ?1 AND source IN ('osm', 'manual')`,
+    WHERE id = ?1 AND source IN ('osm', 'manual', 'lead')`,
   // Signal the 6-hour cron (src/relocate.ts) to check whether merged photos
   // need to move into the target station's gallery.
   `INSERT INTO import_state (key, value) VALUES ('relocate_pending', '1')
@@ -78,6 +79,9 @@ export function mergeBinds(sql: string, values: readonly unknown[]): unknown[] {
   const top = Math.max(0, ...[...sql.matchAll(/\?(\d)/g)].map((m) => Number(m[1])));
   return values.slice(0, top);
 }
+
+// A lead from a community map (Docs/arquitetura.md, *Postos por confirmar*).
+export const LEAD_ID = /^CNF-[0-9a-f]{10}$/;
 
 // The OSM element of a station under construction from its id, in the form
 // the NAP stations carry it (osm.element): OSM-w123 -> way/123.

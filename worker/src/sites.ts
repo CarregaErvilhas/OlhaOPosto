@@ -9,7 +9,7 @@
 // this data centre's Cache API.
 import { buildNoPhotoFacets, hasMainOf, type Env } from './data.ts';
 import { memoUrl } from './memo.ts';
-import { PUBLIC_SQL } from './types.ts';
+import { PUBLIC_SQL, unconfirmed } from './types.ts';
 
 // The cron of wrangler.json that refreshes the file; any other runs the tasks
 // of scheduled() (src/index.ts).
@@ -34,7 +34,7 @@ export type SitesEnv = Env & { PICTURES?: unknown };
 // twice the rows. Also carries municipality/opc/operator so the "sem
 // foto" facets are built from the same pass with zero extra D1 reads.
 const STATIONS_SQL = `
-SELECT s.id, s.name, s.lat, s.lon, s.location_id, s.municipality, s.opc, s.operator, ${hasMainOf('s.id')} AS photo
+SELECT s.id, s.name, s.lat, s.lon, s.location_id, s.municipality, s.opc, s.operator, ${hasMainOf('s.id')} AS photo, s.lifecycle
   FROM stations s
  WHERE s.status IN ${PUBLIC_SQL}`;
 const LOCATIONS_SQL = `
@@ -84,7 +84,7 @@ const fingerprintOf = (row: unknown) => JSON.stringify([SITES_VERSION, ...Object
 
 interface Row { id: string; name: string | null; lat: number; lon: number; photo: number }
 type StationSiteRow = Row & {
-  location_id: string | null; municipality: string | null; opc: string | null; operator: string | null;
+  location_id: string | null; municipality: string | null; opc: string | null; operator: string | null; lifecycle: string | null;
 };
 type LocationSiteRow = Row & { hub_id: string | null };
 
@@ -114,6 +114,9 @@ export async function buildSites(
   }
   const sites = new Map<string, Site>();
   const stationNames = new Map<string, string>();
+  // Places to confirm are on the map, but do not count as sites to cover until
+  // someone photographs one: there may be nothing there.
+  let maybe = 0;
   const noPhoto: { municipality: string | null; opc: string | null; operator: string | null }[] = [];
   for (const s of stations.results as StationSiteRow[]) {
     if (!s.photo) {
@@ -121,6 +124,7 @@ export async function buildSites(
     }
     const l = s.location_id ? active.get(s.location_id) : undefined;
     if (!l) {
+      if (!s.photo && unconfirmed(s)) maybe++;
       sites.set(s.id, site(s, 1, !!s.photo));
       continue;
     }
@@ -140,7 +144,7 @@ export async function buildSites(
     body: JSON.stringify({ generatedAt: now.toISOString(), photos, sites: sorted }),
     facetsBody: JSON.stringify(buildNoPhotoFacets(noPhoto)),
     fingerprint: fingerprintOf(mark.results[0]),
-    stats: { photos, sitesWithPhoto, totalSites: sorted.length },
+    stats: { photos, sitesWithPhoto, totalSites: sorted.length - maybe },
   };
 }
 

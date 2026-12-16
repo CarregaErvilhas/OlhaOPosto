@@ -330,6 +330,9 @@ function siteView({ id }) {
   fillPanel(top(), { kicker, title, code, body }, asked);
 }
 
+// What a station is, when it is not one to charge at.
+const stateOf = (s) => ({ construction: t.underConstruction, unconfirmed: t.unconfirmed })[s.lifecycle] ?? null;
+
 const searchPage = (q) => `${cfg.paths.search}?q=${encodeURIComponent(q)}`;
 const searchLink = (q, text) => h('div', { class: 'panel-links' }, h('a', { href: searchPage(q) }, text));
 
@@ -349,7 +352,7 @@ function searchView({ q, text, rows, places = [] }) {
     const meta = [r.operator?.name, r.municipality].filter(Boolean).join(' · ');
     const button = h('button', { type: 'button', class: 'map-result', 'data-id': r.id, onClick: () => showSite(r.id, { center: true }) },
       h('strong', { lang: r.name ? ptLang : null }, r.name ?? t.unnamedStation),
-      r.lifecycle === 'construction' ? h('span', { class: 'panel-kicker' }, t.underConstruction) : null,
+      stateOf(r) ? h('span', { class: 'panel-kicker' }, stateOf(r)) : null,
       meta ? h('span', { class: 'panel-kicker', lang: ptLang }, meta) : null,
       h('span', { class: 'mono' }, r.id));
     return h('li', {}, button);
@@ -579,7 +582,7 @@ async function fillPanel(view, parts, turn) {
       centre();
     }
     const level = data.level === 'hub' ? t.hub : t.area;
-    const stationKind = data.lifecycle === 'construction' ? t.underConstruction : t.station;
+    const stationKind = stateOf(data) ?? t.station;
     parts.kicker.textContent = (location ? [level, data.municipality] : [stationKind, data.operator?.name, data.municipality]).filter(Boolean).join(' · ');
     if (data.name) {
       parts.title.textContent = data.name;
@@ -615,6 +618,10 @@ function stationParts(s) {
   const counts = [n.photos ? plural(t.photos, n.photos) : '', sockets].filter(Boolean).join(' · ');
   return [
     s.address ? h('p', { class: 'panel-kicker', lang: ptLang }, s.address) : null,
+    s.lifecycle === 'unconfirmed' ? h('p', { class: 'notice' }, t.unconfirmedNotice) : null,
+    ...(s.notes ?? []).map((n) => h('p', { lang: ptLang }, n)),
+    s.notes?.length && s.sourceCredit
+      ? h('p', { class: 'hint' }, h('a', { href: s.sourceCredit.url, target: '_blank', rel: 'noopener' }, fill(t.notesFrom, s.sourceCredit))) : null,
     s.photo ? figure(s.photo, s.name ?? s.id)
       : empty(n.photos ? t.noMain : t.noPhotos, n.photos ? '' : t.firstMain),
     counts ? h('p', {}, counts) : null,

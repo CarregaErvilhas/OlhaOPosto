@@ -37,7 +37,7 @@ export async function getStation(env: Env, id: string): Promise<{ station: Stati
   const [station, points, mains, own] = await env.DB.batch([
     env.DB.prepare(
       `SELECT s.id, s.code, s.opc, s.operator, s.name, s.address, s.municipality, s.region, s.lat, s.lon,
-              s.status, s.osm_ref, s.updated_at, s.source, s.codes, s.lifecycle, s.access, s.location_id,
+              s.status, s.osm_ref, s.updated_at, s.source, s.codes, s.lifecycle, s.access, s.notes, s.location_id,
               s.reviewed_at,
               (SELECT name FROM locations WHERE id = s.location_id) AS location_name,
               lp.id AS location_photo_id, lp.credit AS location_photo_credit
@@ -208,7 +208,7 @@ export async function listStations(env: Env): Promise<{ id: string; lastmod: str
                 coalesce((SELECT max(p.approved_at) FROM photos p WHERE p.station_id = s.id AND p.status = 'published'), ''),
                 coalesce((SELECT max(sel.published_at) FROM selections sel WHERE sel.station_id = s.id), '')) AS lastmod
        FROM stations s
-      WHERE s.status IN ${PUBLIC_SQL}
+      WHERE s.status IN ${PUBLIC_SQL} AND s.lifecycle IS NOT 'unconfirmed'
       ORDER BY s.id`,
   ).all<{ id: string; lastmod: string }>();
   return results;

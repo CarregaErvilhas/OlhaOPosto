@@ -21,6 +21,10 @@ Quem envia uma foto aceita estas condições uma vez, ao entrar, e declara que �
 
 Quem envia aceita também as [condições de utilização](https://olhaoposto.ocarroeletrico.com/condicoes) (`worker/src/terms.ts`), que repetem estas regras.
 
+## Pistas do mapa «Caça aos Postos de Carregamento»
+
+As pistas dos postos por confirmar (ids `CNF-…`: a posição, o nome e as notas) são trabalho de Alexandre Moleiro, do mapa [Caça aos Postos de Carregamento](https://umap.openstreetmap.fr/pt-pt/map/caca-aos-postos-de-carregamento_1386222). O mapa não indica uma licença: usamo-las com autorização dele, para os sites do grupo, com o nome e o link ao lado. A API mostra-as com o mesmo crédito (`sourceCredit`). Não estão cobertas pelas licenças deste repositório nem pela das fotos: para outros usos, é preciso falar com ele. As fotos e os comentários que as pessoas deixam nessas páginas seguem as regras de sempre.
+
 ## Fontes: SIL Open Font License 1.1
 
 O site usa a Inter, a Space Grotesk e a JetBrains Mono, alojadas no próprio Worker (`worker/public/fonts/`). Estão sob a [SIL Open Font License 1.1](https://openfontlicense.org/), e o texto da licença de cada uma vai ao lado dos ficheiros (`OFL-*.txt`), como a licença pede.

@@ -36,6 +36,8 @@ export interface Feed {
   planned?: FeedPlanned[];
   // Stations OSM maps as in service that the NAP does not publish.
   operating?: FeedPlanned[];
+  // Places that may have a charger, to check on site.
+  toConfirm?: FeedPlanned[];
   // Hubs and station areas (scripts/lib/locations.ts). Absent in older feeds.
   stationAreas?: FeedStationArea[];
   hubs?: FeedHub[];
@@ -99,6 +101,7 @@ export function validateFeed(feed: unknown): Feed {
   }
   if (f.planned !== undefined && !Array.isArray(f.planned)) throw new Error('feed: planned must be an array');
   if (f.operating !== undefined && !Array.isArray(f.operating)) throw new Error('feed: operating must be an array');
+  if (f.toConfirm !== undefined && !Array.isArray(f.toConfirm)) throw new Error('feed: toConfirm must be an array');
   return f;
 }
 

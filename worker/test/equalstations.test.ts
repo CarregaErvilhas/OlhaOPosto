@@ -14,18 +14,18 @@ const SITE = 'https://olhaoposto.ocarroeletrico.com';
 
 // file -> why it may look at the source, and how many lines do.
 const ALLOWED: Record<string, { lines: number; why: string }> = {
-  'types.ts': { lines: 5, why: 'the helpers below, for texts and API fields' },
-  'bodies.ts': { lines: 5, why: 'the API fields that say where the data comes from' },
-  'pages.ts': { lines: 5, why: 'the source line, the reference written by whoever added it, the link to the postos site' },
+  'types.ts': { lines: 6, why: 'the helpers below, for texts and API fields' },
+  'bodies.ts': { lines: 6, why: 'the API fields that say where the data comes from' },
+  'pages.ts': { lines: 6, why: 'the source line (with the credit of a lead), the reference written by whoever added it, the link to the postos site' },
   'merge.ts': { lines: 3, why: 'merging one station into another (identity)' },
-  'aliases.ts': { lines: 15, why: 'which station merges into which (identity)' },
+  'aliases.ts': { lines: 22, why: 'which station merges into which (identity)' },
   'manualqueue.ts': { lines: 6, why: 'the moderators queue of stations people added' },
   'alerts.ts': { lines: 1, why: 'the count of that queue' },
   'addstation.ts': { lines: 1, why: 'the daily cap of added stations' },
   'photos.ts': { lines: 2, why: 'creating an added station, and its daily cap' },
-  'moderation.ts': { lines: 2, why: 'the notices on building sites and on stations still in the queue' },
+  'moderation.ts': { lines: 1, why: 'the notice on stations still in the queue' },
 };
-const READS = /\bsource\s*(?:===|!==|=|<>|!=|IN)\s*\(?\s*'(?:nap|osm|manual)|\b(?:fromManual|manualPending|osmInService|goneButInService)\(|'manual', '(?:uploading|active)'/;
+const READS = /\bsource\s*(?:===|!==|=|<>|!=|IN)\s*\(?\s*'(?:nap|osm|manual|lead)|\b(?:fromManual|fromLead|manualPending|osmInService|goneButInService)\(|'manual', '(?:uploading|active)'/;
 
 test('only identity, provenance and moderation code reads a station source', () => {
   const found: Record<string, string[]> = {};

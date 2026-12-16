@@ -145,7 +145,7 @@ ${reasons('pt')}
 <h2 id="comentar">Comentar um posto, uma tomada ou um local</h2>
 <p>No fim da página de cada posto e de cada local há uma caixa «Comentários», para o que é útil saber: o acesso, o horário, o estado das tomadas, onde estacionar. Precisas de iniciar sessão.</p>
 <ul>
-<li><strong>Posto:</strong> qualquer um com página: do NAP, só do OpenStreetMap (em construção ou ao serviço) ou adicionado manualmente.</li>
+<li><strong>Posto:</strong> qualquer um com página: do NAP, só do OpenStreetMap (em construção ou ao serviço), adicionado manualmente ou por confirmar. Num posto «Por confirmar» pode não haver nada: diz o que viste, mesmo que seja isso.</li>
 <li><strong>Tomada:</strong> na página do posto, carrega em «Comentar esta tomada» ou escolhe-a em «É sobre uma tomada?». O comentário fica no posto e diz de que tomada fala.</li>
 <li><strong>Local:</strong> na página do local, para o que vale para o sítio todo. Um local que deixou de existir mostra os comentários que tem, mas não aceita novos.</li>
 </ul>
@@ -270,7 +270,7 @@ ${reasons('en')}
 <h2 id="comment">Commenting on a station, socket or location</h2>
 <p>At the end of each station’s and each location’s page there is a “Comments” box, for what is useful to know: access, opening hours, the state of the sockets, where to park. You need to sign in.</p>
 <ul>
-<li><strong>Station:</strong> any with a page: from the NAP, only on OpenStreetMap (under construction or in service) or added manually.</li>
+<li><strong>Station:</strong> any with a page: from the NAP, only on OpenStreetMap (under construction or in service), added manually or to confirm. At a station “To confirm” there may be nothing: say what you saw, even if that is it.</li>
 <li><strong>Socket:</strong> on the station page, press “Comment on this socket” or choose it under “Is it about a socket?”. The comment stays on the station and says which socket it is about.</li>
 <li><strong>Location:</strong> on the location page, for what applies to the whole place. A location that no longer exists shows the comments it has but takes no new ones.</li>
 </ul>

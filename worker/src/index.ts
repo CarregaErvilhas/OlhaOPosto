@@ -61,7 +61,6 @@ import { runTasks } from './tasks.ts';
 import { ADD_STATION_ACTION, ADD_STATION_PATH, addStationAction, addStationHtml } from './addstation.ts';
 import { MANUAL_KEEP_ACTION, MANUAL_REJECT_ACTION, keepManualStation, manualQueueHtml, rejectManualStation } from './manualqueue.ts';
 import { isMcpPath } from './mcp.ts';
-import { HOSTED_LICENSE, HOSTED_LICENSE_NOTICE, HOSTED_LICENSE_URL } from './photolinks.ts';
 import type { OAuthEnv } from './oauth.ts';
 
 // The MCP server and its OAuth provider load only when used: the provider
@@ -77,8 +76,6 @@ const JSON_HEADERS = {
   'content-type': 'application/json; charset=utf-8',
   'access-control-allow-origin': '*',
   'x-robots-tag': 'noindex',
-  link: `<${HOSTED_LICENSE_URL}>; rel="license"`,
-  'x-license-notice': HOSTED_LICENSE_NOTICE,
 };
 
 // The pages load nothing from third parties: fonts, CSS and script are ours,
@@ -207,7 +204,7 @@ const cachedLocation = (env: Env, id: string, origin: string) =>
 async function stationJson(env: Env, id: string, url: URL): Promise<Response> {
   const got = await cachedStation(env, id, url.origin);
   if ('alias' in got && got.alias) return movedJson(`/api/v1/stations/${encodeURIComponent(got.alias)}`);
-  return 'found' in got && got.found ? json({ ...stationBody(got.found), _license: HOSTED_LICENSE }, 200, PAGE_CACHE) : notFound();
+  return 'found' in got && got.found ? json(stationBody(got.found), 200, PAGE_CACHE) : notFound();
 }
 
 
@@ -249,7 +246,7 @@ async function feedbackJson(env: Env, id: string, url: URL): Promise<Response> {
 async function locationJson(env: Env, id: string, url: URL): Promise<Response> {
   const got = await cachedLocation(env, id, url.origin);
   if (got.alias) return movedJson(`/api/v1/locations/${encodeURIComponent(got.alias)}`);
-  return got.found ? json({ ...locationBody(got.found), _license: HOSTED_LICENSE }, 200, PAGE_CACHE) : notFound();
+  return got.found ? json(locationBody(got.found), 200, PAGE_CACHE) : notFound();
 }
 
 function locationHtml(lang: Lang) {
@@ -279,7 +276,7 @@ async function photoJson(request: Request, env: Env, id: string): Promise<Respon
   const user = request.headers.has('authorization') || request.headers.has('cookie') ? await optionalCaller(request, env) : null;
   const r = await getPhoto(env, id, user);
   if ('notFound' in r) return notFound();
-  return json(r.private ? r.photo : { ...r.photo, _license: HOSTED_LICENSE }, 200, r.private ? 'private, no-store' : 'public, max-age=300');
+  return json(r.photo, 200, r.private ? 'private, no-store' : 'public, max-age=300');
 }
 
 // DELETE /api/v1/photos/{id}: the author, or a moderator (src/photoapi.ts).
@@ -335,7 +332,7 @@ async function evseJson(env: Env, raw: string): Promise<Response> {
   // The NAP does not promise one code per socket. When it repeats, say so and
   // list the candidates instead of picking one at random.
   if (results.length > 1) return json({ error: 'ambiguous', candidates: results.map(evseBody) }, 300);
-  return json({ ...evseBody(results[0]), _license: HOSTED_LICENSE });
+  return json(evseBody(results[0]));
 }
 
 // How long the public D1 reads below are kept (src/memo.ts): the same five
@@ -352,7 +349,6 @@ async function mainPhotosJson(env: Env, url: URL): Promise<Response> {
   const rows = await memo(url.origin, MAIN_PHOTOS_MEMO, PUBLIC_D1_TTL, () => listMainPhotos(env));
   return json({
     license: 'CC-BY-SA-4.0',
-    _license: HOSTED_LICENSE,
     photos: rows.map(mainPhotoBody),
   });
 }
@@ -465,7 +461,6 @@ async function rankingJson(env: Env, url: URL): Promise<Response> {
   const now = new Date();
   const rows = await cachedRanking(url, env, period, now);
   return json({
-    _license: HOSTED_LICENSE,
     period,
     month: period === 'month' ? now.toISOString().slice(0, 7) : undefined,
     contributors: rows.map((r, i) => ({ rank: i + 1, name: r.name, points: r.points, photos: r.photos, medal: r.medal })),
@@ -524,20 +519,20 @@ async function searchJson(env: Env, url: URL): Promise<Response> {
       }, 400, 'no-store');
     }
     const results = await nearStations(env, near, limitOf(url), filters);
-    return json({ _license: HOSTED_LICENSE, ...near, results: results.map((r) => ({ ...searchBody(r), distance_m: r.distance_m })) });
+    return json({ ...near, results: results.map((r) => ({ ...searchBody(r), distance_m: r.distance_m })) });
   }
   const q = queryOf(url);
   if (!ftsQuery(q)) {
     if (!q && hasFilters(filters)) {
       const page = await filterStations(env, filters, limitOf(url), (url.searchParams.get('after') ?? '').slice(0, 64));
-      return json({ _license: HOSTED_LICENSE, results: page.rows.map(searchBody), next: page.next });
+      return json({ results: page.rows.map(searchBody), next: page.next });
     }
     return json({
       error: 'q_required',
       detail: 'q needs a word of at least two letters or digits, or search by place with lat and lon, or give opc, municipality or has_photo',
     }, 400, 'no-store');
   }
-  return json({ _license: HOSTED_LICENSE, q, results: (await searchStations(env, q, limitOf(url), filters)).map(searchBody) });
+  return json({ q, results: (await searchStations(env, q, limitOf(url), filters)).map(searchBody) });
 }
 
 // A typed station or socket code goes straight to its page; anything else is

@@ -15,23 +15,21 @@ const LINKS = {
   ccbysa: { pt: 'https://creativecommons.org/licenses/by-sa/4.0/deed.pt', en: 'https://creativecommons.org/licenses/by-sa/4.0/deed.en' },
   ccby: { pt: 'https://creativecommons.org/licenses/by/4.0/deed.pt', en: 'https://creativecommons.org/licenses/by/4.0/deed.en' },
   odbl: 'https://opendatacommons.org/licenses/odbl/1-0/',
-  groupTerms: { pt: 'https://ocarroeletrico.com/condicoes/', en: 'https://ocarroeletrico.com/en/terms/' },
-  licensing: { pt: 'https://ocarroeletrico.com/licenciamento/', en: 'https://ocarroeletrico.com/en/licensing/' },
   history: 'https://github.com/CarregaErvilhas/OlhaOPosto/commits/main/worker/src/terms.ts',
 };
 
 export const TERMS: Record<Lang, { title: string; description: string; body: string }> = {
   pt: {
     title: `Condições de utilização · ${BRAND}`,
-    description: `Regras do ${BRAND}: envio de fotos (CC BY-SA 4.0), privacidade, moderação, API, MCP e uso comercial da infraestrutura alojada.`,
+    description: `Regras do ${BRAND}: envio de fotos (CC BY-SA 4.0), privacidade, moderação, API e MCP.`,
     body: `<h1>Condições de utilização</h1>
-<p>Para ver o site em uso pessoal não precisas de conta. Estas condições aplicam-se a todo o uso da infraestrutura alojada do ${BRAND} (site, API, servidor MCP, links estáticos e Panoramax), e completam as <a href="${LINKS.groupTerms.pt}" target="_blank" rel="noopener">condições gerais dos serviços alojados d'O Carro Elétrico</a>. Quem inicia sessão para enviar fotos, comentar, avaliar, usar um <i>token</i> de API ou ligar um agente pelo MCP aceita também as regras de contribuição abaixo; ao enviar a primeira foto, guardamos a data em que aceitaste.</p>
+<p>Para ver o site e usar a API de leitura não precisas de conta. Estas condições aplicam-se a todo o uso do ${BRAND}: site, API, servidor MCP, links estáticos e Panoramax. Quem inicia sessão para enviar fotos, comentar, avaliar, usar um <i>token</i> de API ou ligar um agente pelo MCP aceita também as regras de contribuição abaixo; ao enviar a primeira foto, guardamos a data em que aceitaste.</p>
 
-<h2>Serviço alojado e uso comercial</h2>
+<h2>Usar o site, a API e as fotos</h2>
 <ul>
-<li><strong>Uso gratuito.</strong> O serviço alojado em <code>olhaoposto.ocarroeletrico.com</code> (incluindo <code>pictures.ocarroeletrico.com</code> e <code>panoramax.ocarroeletrico.com</code>) é suportado de forma independente pela comunidade e é gratuito para condutores individuais em uso estritamente pessoal (incluindo quem conduz carro de empresa nas suas deslocações pessoais), investigação académica sem fins comerciais e associações sem fins lucrativos.</li>
-<li><strong>Uso comercial.</strong> Fora dos casos gratuitos acima, qualquer consumo comercial, profissional ou empresarial da infraestrutura alojada — incluindo chamadas à API (<code>/api/v1</code>), ao servidor MCP (<code>/mcp</code>), exports agregados, <em>scraping</em> automatizado ou integração em produtos, aplicações, bots ou agentes comerciais ou usados em contexto empresarial (por CEMEs, OPCs, marcas ou stands automóveis, gestores de frota, consultoras ou media comercial) — requer licença comercial prévia (<a href="${LINKS.licensing.pt}" target="_blank" rel="noopener">ocarroeletrico.com/licenciamento/</a> ou ${mail}).</li>
-<li><strong>Licenças abertas vs. infraestrutura alojada.</strong> As fotografias individuais dos autores mantêm intacta a sua licença <a href="${LINKS.ccbysa.pt}" target="_blank" rel="noopener">CC BY-SA 4.0</a> (e os dados não fotográficos extraídos das fotos <a href="${LINKS.ccby.pt}" target="_blank" rel="noopener">CC BY 4.0</a> / <a href="${LINKS.odbl}" target="_blank" rel="noopener">ODbL</a>), e o código no GitHub está sob licença MIT. A restrição comercial destas condições aplica-se apenas ao acesso e consumo comercial da infraestrutura alojada por nós, não às licenças abertas das fotografias individuais nem ao código quando o corres por tua conta.</li>
+<li><strong>Fotos.</strong> Cada foto está sob <a href="${LINKS.ccbysa.pt}" target="_blank" rel="noopener">CC BY-SA 4.0</a>, salvo se a página dela disser outra licença: podes reutilizá-la se indicares o autor e a licença, e se partilhares os derivados sob a mesma licença.</li>
+<li><strong>Sem sobrecarregar.</strong> Respeita a cache. Para teres todas as fotos, lê a exportação <code>/api/v1/photos.json</code> uma vez por dia em vez de percorreres a API ou as páginas.</li>
+<li><strong>Limites.</strong> Não os contornes nem tentes aceder ao que não é público. Podemos limitar ou bloquear, sem aviso, quem sobrecarregue o serviço.</li>
 </ul>
 
 <h2>As tuas fotos</h2>
@@ -93,23 +91,23 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 </ul>
 
 <h2>Sem garantias</h2>
-<p>O ${BRAND} é um projeto comunitário, gratuito para uso pessoal, académico sem fins comerciais e associações sem fins lucrativos. Os dados dos postos vêm do NAP Portugal (MOBI.E) e do OpenStreetMap e podem estar errados ou desatualizados. O serviço pode parar, mudar ou perder dados sem aviso. Na medida em que a lei o permite, não respondemos por danos causados pelo uso do site, da API ou das fotos. Isto não retira os direitos imperativos que a lei portuguesa reconhece aos consumidores.</p>
+<p>O ${BRAND} é um projeto comunitário e gratuito. Os dados dos postos vêm do NAP Portugal (MOBI.E) e do OpenStreetMap e podem estar errados ou desatualizados. O serviço pode parar, mudar ou perder dados sem aviso. Na medida em que a lei o permite, não respondemos por danos causados pelo uso do site, da API ou das fotos. Isto não retira os direitos imperativos que a lei portuguesa reconhece aos consumidores.</p>
 
 <h2>Alterações e contacto</h2>
-<p>Quando estas condições mudarem, a versão nova fica nesta página e aplica-se aos usos e envios seguintes. As versões anteriores estão no <a href="${LINKS.history}" target="_blank" rel="noopener">histórico do código</a>. Dúvidas ou pedidos de licença comercial: ${mail} ou <a href="${LINKS.licensing.pt}" target="_blank" rel="noopener">ocarroeletrico.com/licenciamento/</a>. A lei aplicável é a portuguesa, sem prejuízo dos direitos imperativos do consumidor.</p>
+<p>Quando estas condições mudarem, a versão nova fica nesta página e aplica-se aos usos e envios seguintes. As versões anteriores estão no <a href="${LINKS.history}" target="_blank" rel="noopener">histórico do código</a>. Dúvidas: ${mail}. A lei aplicável é a portuguesa, sem prejuízo dos direitos imperativos do consumidor.</p>
 <p><a href="${uploadPath('pt')}">Enviar fotos</a> · <a href="${privacyPath('pt')}">Privacidade</a> · <a href="${homePath('pt')}">Início</a></p>`,
   },
   en: {
     title: `Terms of use · ${BRAND}`,
-    description: `Rules for ${BRAND}: photo uploads (CC BY-SA 4.0), privacy, moderation, API, MCP and commercial use of the hosted infrastructure.`,
+    description: `Rules for ${BRAND}: photo uploads (CC BY-SA 4.0), privacy, moderation, API and MCP.`,
     body: `<h1>Terms of use</h1>
-<p>You need no account to browse the site for personal use. These terms apply to all use of ${BRAND}’s hosted infrastructure (site, API, MCP server, static photo links and Panoramax), alongside the <a href="${LINKS.groupTerms.en}" target="_blank" rel="noopener">O Carro Elétrico hosted services terms</a>. Anyone who signs in to upload photos, comment, rate, use an API token or connect an agent through MCP also accepts the contributor rules below; when you send your first photo, we record the date you accepted.</p>
+<p>You need no account to browse the site or use the read-only API. These terms apply to all use of ${BRAND}: site, API, MCP server, static links and Panoramax. Anyone who signs in to upload photos, comment, rate, use an API token or connect an agent through MCP also accepts the contributor rules below; when you send your first photo, we record the date you accepted.</p>
 
-<h2>Hosted service and commercial use</h2>
+<h2>Using the site, the API and the photos</h2>
 <ul>
-<li><strong>Free use.</strong> The hosted service at <code>olhaoposto.ocarroeletrico.com</code> (including <code>pictures.ocarroeletrico.com</code> and <code>panoramax.ocarroeletrico.com</code>) is independently funded by the community and free for individual drivers in strictly personal use (including a driver with a company car in strictly personal use), non-commercial academic research and non-profit associations.</li>
-<li><strong>Commercial use.</strong> Outside the free uses above, any commercial, professional or business consumption of the hosted infrastructure — including API calls (<code>/api/v1</code>), MCP requests (<code>/mcp</code>), aggregated exports, automated scraping or integration into commercial products, apps, bots or agents used in a business context (by CEMEs, OPCs, car brands or dealerships, fleet managers, consultancies or commercial media) — requires a prior commercial licence (<a href="${LINKS.licensing.en}" target="_blank" rel="noopener">ocarroeletrico.com/en/licensing/</a> or ${mail}).</li>
-<li><strong>Open licences vs hosted infrastructure.</strong> Individual photos keep their <a href="${LINKS.ccbysa.en}" target="_blank" rel="noopener">CC BY-SA 4.0</a> licence intact (and non-photographic data extracted from the photos <a href="${LINKS.ccby.en}" target="_blank" rel="noopener">CC BY 4.0</a> / <a href="${LINKS.odbl}" target="_blank" rel="noopener">ODbL</a>), and the GitHub repository code is MIT-licensed. The commercial restriction in these terms applies only to commercial consumption of the hosted infrastructure we operate, not to the open licences of individual photos or to self-hosting the code.</li>
+<li><strong>Photos.</strong> Each photo is under <a href="${LINKS.ccbysa.en}" target="_blank" rel="noopener">CC BY-SA 4.0</a>, unless its page names another licence: you can reuse it if you credit the author and the licence, and share derivatives under the same licence.</li>
+<li><strong>No overloading.</strong> Respect the cache. To get every photo, read the export <code>/api/v1/photos.json</code> once a day instead of walking the API or the pages.</li>
+<li><strong>Limits.</strong> Don’t get around them or try to reach anything that isn’t public. We may limit or block, without notice, anyone who overloads the service.</li>
 </ul>
 
 <h2>Your photos</h2>
@@ -171,10 +169,10 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 </ul>
 
 <h2>No warranty</h2>
-<p>${BRAND} is a community project, free for personal, non-commercial academic and non-profit use. Station data comes from NAP Portugal (MOBI.E) and OpenStreetMap and may be wrong or out of date. The service may stop, change or lose data without notice. As far as the law allows, we are not liable for damage caused by using the site, the API or the photos. This does not take away mandatory consumer rights granted under Portuguese law.</p>
+<p>${BRAND} is a free community project. Station data comes from NAP Portugal (MOBI.E) and OpenStreetMap and may be wrong or out of date. The service may stop, change or lose data without notice. As far as the law allows, we are not liable for damage caused by using the site, the API or the photos. This does not take away mandatory consumer rights granted under Portuguese law.</p>
 
 <h2>Changes and contact</h2>
-<p>When these terms change, the new version is on this page and applies to later use and uploads. Earlier versions are in the <a href="${LINKS.history}" target="_blank" rel="noopener">code history</a>. Questions or commercial licensing requests: ${mail} or <a href="${LINKS.licensing.en}" target="_blank" rel="noopener">ocarroeletrico.com/en/licensing/</a>. Portuguese law applies, without prejudice to mandatory consumer rights.</p>
+<p>When these terms change, the new version is on this page and applies to later use and uploads. Earlier versions are in the <a href="${LINKS.history}" target="_blank" rel="noopener">code history</a>. Questions: ${mail}. Portuguese law applies, without prejudice to mandatory consumer rights.</p>
 <p><a href="${uploadPath('en')}">Upload photos</a> · <a href="${privacyPath('en')}">Privacy</a> · <a href="${homePath('en')}">Home</a></p>`,
   },
 };

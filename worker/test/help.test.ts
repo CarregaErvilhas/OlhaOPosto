@@ -67,15 +67,6 @@ test('help: linked from every footer and from the upload page', () => {
   assert.ok(uploadPage('en', { enabled: true, user: null }).includes('href="/en/help"'));
 });
 
-test('help and footer: B2B licensing notice and footer links in both languages', () => {
-  assert.ok(HELP.pt.body.includes('href="https://ocarroeletrico.com/licenciamento/"'));
-  assert.ok(HELP.en.body.includes('href="https://ocarroeletrico.com/en/licensing/"'));
-  const ptLayout = layout({ lang: 'pt', title: 'x', description: 'x', body: '' });
-  const enLayout = layout({ lang: 'en', title: 'x', description: 'x', body: '' });
-  assert.ok(ptLayout.includes('href="https://ocarroeletrico.com/licenciamento/"'));
-  assert.ok(enLayout.includes('href="https://ocarroeletrico.com/en/licensing/"'));
-});
-
 test('manual: sign-in redirect, 403 for non-moderators, moderators and admins in both languages', async () => {
   const { get } = await world();
   for (const [path, lang, h1] of [['/admin/manual', 'pt-PT', 'Manual de moderação'], ['/en/admin/manual', 'en', 'Moderators’ manual']] as const) {

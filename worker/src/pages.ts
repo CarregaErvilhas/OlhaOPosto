@@ -54,7 +54,6 @@ export const photoPath = (lang: Lang, id: string) => `${lang === 'pt' ? '/p/' : 
 export const searchPath = (lang: Lang) => (lang === 'pt' ? '/pesquisa' : '/en/search');
 export const privacyPath = (lang: Lang) => (lang === 'pt' ? '/privacidade' : '/en/privacy');
 export const termsPath = (lang: Lang) => (lang === 'pt' ? '/condicoes' : '/en/terms');
-export const licensingUrl = (lang: Lang) => (lang === 'pt' ? 'https://ocarroeletrico.com/licenciamento/' : 'https://ocarroeletrico.com/en/licensing/');
 // The user guide (src/help.ts) and the moderators' manual (src/manual.ts).
 export const helpPath = (lang: Lang) => (lang === 'pt' ? '/ajuda' : '/en/help');
 export const manualPath = (lang: Lang) => (lang === 'pt' ? '/admin/manual' : '/en/admin/manual');
@@ -89,8 +88,6 @@ const T = {
     toTop: 'Voltar ao topo',
     footerPrivacy: 'Privacidade',
     footerTerms: 'Condições',
-    footerLicensing: 'Licenciamento',
-    footerLicenseLine: 'Gratuito para condutores e comunidade. Uso comercial requer licença.',
     footerGroup: 'O grupo',
     footerHelp: 'Ajuda',
     installOpen: 'Instalar app',
@@ -156,7 +153,6 @@ const T = {
     hint: 'A foto principal é escolhida pela comunidade. O link estático continua o mesmo quando ela muda.',
     linksTitle: 'Links estáticos',
     linksIntro: 'Para apps, mapas e o OSM. Devolvem 404 enquanto não houver foto principal.',
-    linksLicense: 'Uso comercial em apps, sites ou produtos empresariais requer <a href="https://ocarroeletrico.com/licenciamento/" target="_blank" rel="noopener">licença comercial</a>.',
     size: 'Tamanho',
     stationLabel: 'Posto',
     copyStation: 'Copiar link: posto',
@@ -320,8 +316,6 @@ const T = {
     toTop: 'Back to top',
     footerPrivacy: 'Privacy',
     footerTerms: 'Terms',
-    footerLicensing: 'Licensing',
-    footerLicenseLine: 'Free for drivers and the community. Commercial use requires a licence.',
     footerGroup: 'The group',
     footerHelp: 'Help',
     installOpen: 'Install app',
@@ -387,7 +381,6 @@ const T = {
     hint: 'The community picks the main photo. The static link stays the same when it changes.',
     linksTitle: 'Static links',
     linksIntro: 'For apps, maps and OSM. They return 404 until there is a main photo.',
-    linksLicense: 'Commercial use in business apps, sites or products requires a <a href="https://ocarroeletrico.com/en/licensing/" target="_blank" rel="noopener">commercial licence</a>.',
     size: 'Size',
     stationLabel: 'Station',
     copyStation: 'Copy link: station',
@@ -740,12 +733,10 @@ ${p.body}
 <footer class="site-footer">
   <div class="wrap">
     <span>${t.footerData}</span>
-    <span>${t.footerLicenseLine}</span>
     <nav class="footer-nav" aria-label="${esc(t.footerNavLabel)}">
       <a href="${helpPath(p.lang)}">${t.footerHelp}</a>
       <a href="${privacyPath(p.lang)}">${t.footerPrivacy}</a>
       <a href="${termsPath(p.lang)}">${t.footerTerms}</a>
-      <a href="${licensingUrl(p.lang)}" target="_blank" rel="noopener">${t.footerLicensing}</a>
       <a href="${groupPath(p.lang)}">${t.footerGroup}</a>
       <a target="_blank" rel="noopener" href="https://github.com/CarregaErvilhas/OlhaOPosto">${t.footerCode}</a>
     </nav>
@@ -1049,7 +1040,6 @@ ${notice ? `<p class="notice">${notice}</p>\n` : ''}${manualPending(s) ? `<p cla
           ${copyRow('l-s', `${PICTURES}/${encodeURIComponent(s.id)}`, t.copyStation)}
         </div>
       </div>
-      <p class="muted">${t.linksLicense}</p>
       <p id="copy-status" class="sr-only" role="status" data-copied="${esc(t.copied)}" data-failed="${esc(t.copyFailed)}"></p>
     </section>
     <section class="card" id="osm">

@@ -2,7 +2,7 @@
 // are relative to the server URL (…/api/v1). test/openapi.test.ts reads
 // src/index.ts and fails when a /api/v1 route is missing here, so the two
 // cannot drift apart. Docs/api.md is the prose version.
-import { HOSTED_LICENSE, HOSTED_LICENSE_URL, LICENSE, LICENSE_URL } from './photolinks.ts';
+import { LICENSE, LICENSE_URL } from './photolinks.ts';
 import { API_MAX_RESULTS } from './types.ts';
 import { SITE } from './pages.ts';
 
@@ -32,15 +32,8 @@ export function openApiSpec() {
       summary: 'Community photos of EV charging stations and sockets in Portugal.',
       description:
         'Reads are open (CORS `*`, no key). Writes need a personal access token (`Authorization: Bearer oop_…`, created on the account page) or, from the site\'s own pages, the session cookie. ' +
-        'A token acts as its account, with that account\'s role and limits. Photos are CC BY-SA 4.0: credit the author (each photo carries a ready `attribution`). ' +
-        'Hosted service licensing: free for personal, non-commercial academic and non-profit use; commercial, professional or business use of the hosted API, exports or MCP requires a prior commercial licence (' + HOSTED_LICENSE_URL + '). ' +
-        'Prose docs: https://github.com/CarregaErvilhas/OlhaOPosto/blob/main/Docs/api.md',
+        'A token acts as its account, with that account\'s role and limits. Photos are CC BY-SA 4.0: credit the author (each photo carries a ready `attribution`). Prose docs: https://github.com/CarregaErvilhas/OlhaOPosto/blob/main/Docs/api.md',
       license: { name: 'CC BY-SA 4.0 (photos)', url: LICENSE_URL },
-      'x-license': HOSTED_LICENSE,
-    },
-    externalDocs: {
-      description: 'Hosted service commercial licensing',
-      url: 'https://ocarroeletrico.com/en/licensing/',
     },
     servers: [{ url: `${SITE}/api/v1` }],
     tags: [
@@ -254,7 +247,7 @@ export function openApiSpec() {
           description:
             'The whole gallery, not only the main photos, for reusers. Cached for a day: fetch it once a day and drop the photos that are no longer listed. ' +
             'The position is the station\'s; the photo\'s own GPS is never published.',
-          responses: { 200: json({ type: 'object', properties: { license: str, licenseUrl: str, _license: ref('LicenseMeta'), count: { type: 'integer' }, photos: { type: 'array', items: ref('Photo') } } }, 'All published photos.') },
+          responses: { 200: json({ type: 'object', properties: { license: str, licenseUrl: str, count: { type: 'integer' }, photos: { type: 'array', items: ref('Photo') } } }, 'All published photos.') },
         },
       },
       '/photos/{id}': {
@@ -421,19 +414,9 @@ export function openApiSpec() {
           type: 'object',
           properties: { id: str, name: nstr, operator: ref('Operator'), address: nstr, municipality: nstr, region: nstr, lat: num, lon: num, status: { enum: ['active', 'missing_from_nap', 'missing_from_osm', 'missing_from_list'] }, lifecycle: { enum: ['construction', 'operating', 'unconfirmed'], description: 'Only on stations the NAP does not publish: `construction` (being built, they do not charge), `operating` (in service according to OSM; no price or live status) or `unconfirmed` (to check on site: there may be no charger, never show it as a place to charge).' }, inServiceOnOsm: { const: true, description: 'Only on NAP stations missing from the NAP that OSM still maps as in service.' }, manual: { enum: ['pending', 'reviewed'], description: 'Only on stations added manually (`MAN-…`): `pending` while waiting for a moderator, or `reviewed` once kept.' }, distance_m: { type: 'integer', description: 'Only in a place search.' } },
         },
-        LicenseMeta: {
-          type: 'object',
-          description: 'Hosted service licensing metadata (personal/community use is free; commercial use requires a licence).',
-          properties: {
-            url: { type: 'string', format: 'uri' },
-            personal: { const: 'free' },
-            commercial: { const: 'licence_required' },
-            notice: str,
-          },
-        },
         SearchResponse: {
           type: 'object',
-          properties: { _license: ref('LicenseMeta'), q: str, lat: num, lon: num, radius: { type: 'integer' }, results: { type: 'array', items: ref('SearchRow') }, next: { ...nstr, description: 'Filters-only listing: pass as `after` for the next page; null on the last.' } },
+          properties: { q: str, lat: num, lon: num, radius: { type: 'integer' }, results: { type: 'array', items: ref('SearchRow') }, next: { ...nstr, description: 'Filters-only listing: pass as `after` for the next page; null on the last.' } },
         },
         Sizes: {
           type: 'object',
@@ -466,7 +449,7 @@ export function openApiSpec() {
             stations: { type: 'array', items: { type: 'object', properties: { id: str, code: nstr, name: nstr, operator: nstr, municipality: nstr, status: str, sockets: { type: 'integer' }, hasPhoto: { type: 'boolean' }, page: str } } },
             photo: nullable(ref('LocationPhoto')),
             photos: { type: 'array', items: ref('LocationOtherPhoto') },
-            page: str, updatedAt: str, _license: ref('LicenseMeta'),
+            page: str, updatedAt: str,
           },
         },
         LocationPhoto: {
@@ -503,7 +486,6 @@ export function openApiSpec() {
             sourceCredit: nullable({ type: 'object', properties: { name: str, author: str, url: str }, description: 'The community map a `lead` comes from: credit and link it next to its `notes`. Used here with the author\'s permission; ask them before any other reuse. Null on the others.' }),
             source: { enum: ['nap', 'osm', 'community', 'lead'], description: 'Where the data comes from: the NAP, OpenStreetMap, a person who added the station, or a community map of places to check (`lead`, ids CNF-…). It changes nothing in what a station can have.' },
             photos: { type: 'array', description: 'The other published photos, the ones that are not a main photo. No static link: the thumbnail is on Panoramax, the page is the photo\'s credit page.', items: { type: 'object', properties: { id: str, kind: { enum: ['photo', 'plate'] }, category: { enum: ['posto', 'tomada', 'chapa'] }, socket: nstr, credit: nstr, license: str, attribution: str, page: str, thumb: str } } },
-            _license: ref('LicenseMeta'),
           },
         },
         Evse: {
@@ -512,14 +494,13 @@ export function openApiSpec() {
             evse: str, compact: str,
             station: { type: 'object', properties: { id: str, name: nstr, operator: ref('Operator'), photo: nullable(ref('PhotoLink')) } },
             point: { type: 'object', properties: { id: str, connector: nstr, kw: { type: ['number', 'null'] }, dc: { type: 'boolean' }, status: str } },
-            photo: nullable(ref('PhotoLink')), updatedAt: str, _license: ref('LicenseMeta'),
+            photo: nullable(ref('PhotoLink')), updatedAt: str,
           },
         },
         MainPhotos: {
           type: 'object',
           properties: {
             license: str,
-            _license: ref('LicenseMeta'),
             photos: { type: 'array', items: { type: 'object', properties: { target: str, station: { type: 'object', properties: { id: str, code: nstr } }, credit: nstr, thumb: str, main: str, full: str, page: str, panoramax: nstr, photoId: { type: 'string', description: 'The photo behind the static link now: add `?v=<photoId>` where you show it.' }, publishedAt: str } } },
           },
         },
@@ -556,7 +537,6 @@ export function openApiSpec() {
             sizes: nullable(ref('Sizes')), page: str, creditPage: nstr, panoramaxId: nstr, panoramax: nstr, report: nstr,
             status: { type: 'string', description: 'Only for the author and moderators.', enum: ['pending', 'published', 'hidden', 'removed'] },
             refusal: { type: 'object', properties: { reason: str, note: nstr } },
-            _license: ref('LicenseMeta'),
           },
         },
       },

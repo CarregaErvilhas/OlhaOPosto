@@ -9,15 +9,6 @@ import { BRAND, PANORAMAX_URL, PICTURES, SITE, socketAnchor, stationPath } from 
 
 export const LICENSE = 'CC-BY-SA-4.0';
 export const LICENSE_URL = 'https://creativecommons.org/licenses/by-sa/4.0/';
-export const HOSTED_LICENSE_URL = 'https://ocarroeletrico.com/licenciamento/';
-export const HOSTED_LICENSE_NOTICE =
-  'Hosted API, exports and MCP are free for personal, academic and non-profit use. Commercial use of the hosted service requires a licence: https://ocarroeletrico.com/licenciamento/';
-export const HOSTED_LICENSE = {
-  url: HOSTED_LICENSE_URL,
-  personal: 'free',
-  commercial: 'licence_required',
-  notice: 'Hosted API, exports and MCP are free for personal, academic and non-profit use. Commercial use of the hosted service requires a licence.',
-} as const;
 export const SIZE_PX = { thumb: 400, main: 1024, full: 2048 } as const;
 
 export const reportPath = (target?: string) =>

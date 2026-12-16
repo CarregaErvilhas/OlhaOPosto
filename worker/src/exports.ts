@@ -28,7 +28,7 @@ export interface ExportsEnv extends Env {
 }
 
 const EXPORT_TTL = 86400;
-const EXPORT_VERSION = 2;
+const EXPORT_VERSION = 3;
 // One import_state row per obsolete R2 key (`export_stale:<r2Key>`) so concurrent
 // record/remove operations never overwrite each other. Range end `;` is ASCII ':' + 1.
 export const STALE_KEY_PREFIX = 'export_stale:';

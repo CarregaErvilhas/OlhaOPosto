@@ -293,7 +293,7 @@ test('public JSON API sends Link, X-License-Notice headers and _license metadata
     const res = await api(w, path);
     assert.equal(res.status, 200, path);
     assert.equal(res.headers.get('link'), '<https://ocarroeletrico.com/licenciamento/>; rel="license"');
-    assert.match(res.headers.get('x-license-notice') ?? '', /Commercial use requires a licence/);
+    assert.match(res.headers.get('x-license-notice') ?? '', /Commercial use of the hosted service requires a licence/);
     const body = await res.json() as { _license?: { url: string; commercial: string } };
     assert.equal(body._license?.url, 'https://ocarroeletrico.com/licenciamento/');
     assert.equal(body._license?.commercial, 'licence_required');

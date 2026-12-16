@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import {
-  checkMissing, diff, sqlValue, toRows, toSql, validateFeed,
+  checkMissing, diff, feedHeaders, sqlValue, toRows, toSql, validateFeed,
   type CurrentEvse, type CurrentStation, EVSE_COLUMNS, STATION_COLUMNS,
 } from './lib/stations.ts';
 import {
@@ -50,7 +50,12 @@ const target: Target = values.remote ? 'remote' : 'local';
 
 async function loadFeed(src: string): Promise<unknown> {
   if (!/^https?:\/\//.test(src)) return JSON.parse(readFileSync(src, 'utf8'));
-  const res = await fetch(src, { headers: { 'user-agent': 'OlhaOPosto-import' } });
+  const headers = feedHeaders(src);
+  const res = await fetch(src, {
+    headers,
+    // Refuse redirects when carrying the internal secret so it cannot be forwarded off-host.
+    redirect: 'X-OCE-Internal' in headers ? 'error' : 'follow',
+  });
   if (!res.ok) throw new Error(`feed: HTTP ${res.status} from ${src}`);
   return res.json();
 }

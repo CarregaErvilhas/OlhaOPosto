@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  checkMissing, compactEvse, diff, sqlValue, toRows, toSql, validateFeed,
+  checkMissing, compactEvse, diff, feedHeaders, sqlValue, toRows, toSql, validateFeed,
   type CurrentEvse, type CurrentStation, type Feed,
 } from '../scripts/lib/stations.ts';
 
@@ -154,4 +154,27 @@ test('toSql batches inserts and keeps stations before points', () => {
   assert.equal(evses.length, 3);
   assert.ok(sql.indexOf(stations[2]) < sql.indexOf(evses[0]));
   assert.ok(sql.every((s) => s.length < 100_000));
+});
+
+test('feedHeaders sends X-OCE-Internal only to proximacentauri over HTTPS when secret is set', () => {
+  const url = 'https://proximacentauri.ocarroeletrico.com/chargers.json';
+  assert.deepEqual(feedHeaders(url, undefined), { 'user-agent': 'OlhaOPosto-import' });
+  assert.deepEqual(feedHeaders(url, ''), { 'user-agent': 'OlhaOPosto-import' });
+  assert.deepEqual(feedHeaders(url, '   '), { 'user-agent': 'OlhaOPosto-import' });
+  assert.deepEqual(feedHeaders(url, 'secret-123'), {
+    'user-agent': 'OlhaOPosto-import',
+    'X-OCE-Internal': 'secret-123',
+  });
+  assert.deepEqual(feedHeaders('https://PROXIMACENTAURI.ocarroeletrico.com/chargers.json', 'secret-123'), {
+    'user-agent': 'OlhaOPosto-import',
+    'X-OCE-Internal': 'secret-123',
+  });
+  for (const other of [
+    'http://proximacentauri.ocarroeletrico.com/chargers.json',
+    'https://proximacentauri.ocarroeletrico.com.evil.example/chargers.json',
+    'https://example.invalid/chargers.json',
+    '/tmp/chargers.json',
+  ]) {
+    assert.deepEqual(feedHeaders(other, 'secret-123'), { 'user-agent': 'OlhaOPosto-import' }, other);
+  }
 });

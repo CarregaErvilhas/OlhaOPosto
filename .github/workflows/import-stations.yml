@@ -52,6 +52,7 @@ jobs:
           # API token with D1 Edit on the account; both are repository secrets.
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          OCE_INTERNAL_SECRET: ${{ secrets.OCE_INTERNAL_SECRET }}
           WRANGLER_SEND_METRICS: "false"
           FORCE: ${{ inputs.force }}
         run: |

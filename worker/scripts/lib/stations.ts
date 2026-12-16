@@ -325,3 +325,22 @@ export function checkMissing(d: Diff, current: CurrentStation[]): string | null 
       `(over ${MAX_MISSING_SHARE * 100}%). Check the feed; rerun with --allow-mass-missing if it is right.`
     : null;
 }
+
+const INTERNAL_HOSTS = new Set(['proximacentauri.ocarroeletrico.com']);
+
+// Attach X-OCE-Internal only on HTTPS requests to our own R2 feed host, so a
+// custom --feed URL can never leak the secret to a third party.
+export function feedHeaders(url: string, secret = process.env.OCE_INTERNAL_SECRET): Record<string, string> {
+  const headers: Record<string, string> = { 'user-agent': 'OlhaOPosto-import' };
+  const value = secret?.trim();
+  if (!value) return headers;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'https:' && INTERNAL_HOSTS.has(parsed.hostname.toLowerCase())) {
+      headers['X-OCE-Internal'] = value;
+    }
+  } catch {
+    // Non-URL or invalid URL: never attach the internal header.
+  }
+  return headers;
+}

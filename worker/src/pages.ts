@@ -7,7 +7,7 @@
 import { homeMap, searchNotice } from './homemap.ts';
 import type { HomeStats } from './sites.ts';
 import { locationPath, type LocationHit } from './locations.ts';
-import { MAX_QUERY, fromManual, goneButInService, manualPending, underConstruction, type EvseMatch, type MainPhotos, type OwnPhoto, type PointRow, type RecentStation, type SearchRow, type StationRow } from './types.ts';
+import { LEADS, MAX_QUERY, fromLead, fromManual, goneButInService, manualPending, unconfirmed, underConstruction, type EvseMatch, type MainPhotos, type OwnPhoto, type PointRow, type RecentStation, type SearchRow, type StationRow } from './types.ts';
 import type { AlertCounts, AlertKind } from './alerts.ts';
 import { MEDALS, POINTS, SAME_TARGET_DAYS, type Medal, type RankingRow } from './points.ts';
 
@@ -110,8 +110,14 @@ const T = {
       'desktop': { before: [], steps: ['Chrome e Edge: clica no ícone de instalar, à direita na barra de endereço.', 'Safari no Mac: menu Ficheiro → «Adicionar à Dock».', 'Firefox: se a tua versão não tiver a opção, usa um dos outros.'], after: 'No telemóvel é igual: abre o site lá e toca em «Instalar app».' },
     } as Record<string, InstallSteps>,
     ogImageAlt: `Pic, a mascote do ${BRAND}`,
-    source: { nap: 'NAP', osm: 'OpenStreetMap', manual: 'Comunidade' } as Record<string, string>,
+    source: { nap: 'NAP', osm: 'OpenStreetMap', manual: 'Comunidade', lead: LEADS.name } as Record<string, string>,
     sourceLine: 'Fonte:',
+    leadBy: (map: string, author: string) => `mapa ${map}, de ${author}`,
+    unconfirmed: 'Por confirmar',
+    unconfirmedGone: 'Saiu da lista por confirmar',
+    unconfirmedNotice: 'Por confirmar: pode não haver aqui nenhum posto. Não contes com ele para carregar. Se passares por lá, envia uma foto ou deixa um comentário com o que viste.',
+    unconfirmedGoneNotice: 'Este sítio saiu da lista dos postos por confirmar: pode já ter página com outro código, ou não haver aqui nenhum posto. Fica aqui com tudo o que tem.',
+    notesTitle: 'O que falta confirmar',
     gone: (s: string) => `Saiu do ${s}`,
     building: 'Em construção',
     buildingGone: 'Obra fora do mapa',
@@ -332,8 +338,14 @@ const T = {
       'desktop': { before: [], steps: ['Chrome and Edge: click the install icon at the right of the address bar.', 'Safari on a Mac: File menu → “Add to Dock”.', 'Firefox: if your version lacks the option, use one of the others.'], after: 'On your phone it’s the same: open the site there and tap “Install app”.' },
     } as Record<string, InstallSteps>,
     ogImageAlt: `Pic, the ${BRAND} mascot`,
-    source: { nap: 'NAP', osm: 'OpenStreetMap', manual: 'Community' } as Record<string, string>,
+    source: { nap: 'NAP', osm: 'OpenStreetMap', manual: 'Community', lead: LEADS.name } as Record<string, string>,
     sourceLine: 'Source:',
+    leadBy: (map: string, author: string) => `the map ${map}, by ${author}`,
+    unconfirmed: 'To confirm',
+    unconfirmedGone: 'Off the to-confirm list',
+    unconfirmedNotice: 'To confirm: there may be no charger here. Do not count on it to charge. If you go past, send a photo or leave a comment saying what you saw.',
+    unconfirmedGoneNotice: 'This place left the list of stations to confirm: it may have a page under another code by now, or there may be no charger here. It stays here with everything it has.',
+    notesTitle: 'What is to be confirmed',
     gone: (s: string) => `No longer in ${s === 'NAP' ? 'the NAP' : s}`,
     building: 'Under construction',
     buildingGone: 'Works off the map',
@@ -863,18 +875,20 @@ function ownGallery(lang: Lang, stationId: string, photos: OwnPhoto[], heading =
     </section>`;
 }
 
-// The state of a station, the same words for every source: being built, or gone
+// The state of a station, the same words for every source: to confirm, being built, or gone
 // from the source its data comes from. Null: nothing to say.
 type Stated = { source?: string | null; status: string; lifecycle?: string | null };
-const gone = (s: Stated) => s.status === 'missing_from_nap' || s.status === 'missing_from_osm';
+const gone = (s: Stated) => s.status !== 'active';
 const sourceName = (lang: Lang, s: Stated) => T[lang].source[s.source ?? 'nap'] ?? T[lang].source.nap;
 export function stateLabel(lang: Lang, s: Stated): string | null {
   const t = T[lang];
+  if (unconfirmed(s)) return gone(s) ? t.unconfirmedGone : t.unconfirmed;
   if (underConstruction(s)) return gone(s) ? t.buildingGone : t.building;
   return gone(s) ? t.gone(sourceName(lang, s)) : null;
 }
 function stateNotice(lang: Lang, s: Stated): string | null {
   const t = T[lang];
+  if (unconfirmed(s)) return gone(s) ? t.unconfirmedGoneNotice : t.unconfirmedNotice;
   if (underConstruction(s)) return gone(s) ? t.buildingGoneNotice : t.buildingNotice;
   if (goneButInService(s)) return t.goneInServiceNotice;
   return gone(s) ? t.goneNotice(sourceName(lang, s)) : null;
@@ -935,7 +949,7 @@ export function stationPage(
   // The NAP dashboard only lists what the NAP publishes today; the Panoramax
   // viewer opens on a photo, so it only gets a link once there is one.
   const also = [
-    s.status === 'active' && s.code && s.source !== 'osm'
+    s.status === 'active' && s.code && s.source !== 'osm' && !unconfirmed(s)
       ? `<li><a target="_blank" rel="noopener" href="${NAP_DASHBOARD}/?posto=${encodeURIComponent(s.code)}">${t.alsoNap}</a></li>`
       : '',
     main?.panoramax_id
@@ -958,6 +972,18 @@ export function stationPage(
     codes.length ? `${t.codes} ${codes.map((c) => `<code>${esc(c)}</code>`).join(', ')}` : '',
     fromManual(s) && s.codes ? `${t.reference} ${esc(s.codes)}` : '',
   ].filter(Boolean).map((f) => `\n      <p>${f}</p>`).join('');
+  const source = fromLead(s)
+    ? t.leadBy(`<a target="_blank" rel="noopener" href="${esc(LEADS.url)}">${nap(lang, LEADS.name)}</a>`, esc(LEADS.author))
+    : sourceName(lang, s);
+  // Third-party text, as written, with where it comes from beside it.
+  const notes = s.notes
+    ? `<section class="card" id="por-confirmar">
+      <h2>${t.notesTitle}</h2>
+      <ul class="plain-list">${s.notes.split('\n').map((n) => `<li>${nap(lang, n)}</li>`).join('')}</ul>
+      <p class="hint">${t.sourceLine} ${source}</p>
+    </section>
+    `
+    : '';
   const operatorData = [s.operator ? nap(lang, s.operator) : null, s.opc ? `(${esc(s.opc)})` : null].filter(Boolean).join(' ');
   const body = `<p class="operator">${operator ? nap(lang, operator) : t.unknownOperator}</p>
 <div class="title-row">
@@ -993,7 +1019,7 @@ ${notice ? `<p class="notice">${notice}</p>\n` : ''}${manualPending(s) ? `<p cla
     <p class="mod-link" hidden><a href="${stationAdminPath(lang, s.id)}">${t.moderate}</a></p>
   </section>
   <div class="side">
-    <section class="card">
+    ${notes}<section class="card">
       <h2>${t.socketsTitle}</h2>
       ${points.length ? `<p>${t.socketsIntro}</p>
       <ul class="sockets" role="list">
@@ -1029,7 +1055,7 @@ ${notice ? `<p class="notice">${notice}</p>\n` : ''}${manualPending(s) ? `<p cla
     ` : ''}<section class="card">
       <h2>${t.dataTitle}</h2>
       <p>${operatorData}${region ? `${operatorData ? ' · ' : ''}${esc(region)}` : ''}</p>
-      <p>${t.sourceLine} ${sourceName(lang, s)}</p>${facts}
+      <p>${t.sourceLine} ${source}</p>${facts}
       <a target="_blank" rel="noopener" href="/api/v1/stations/${encodeURIComponent(s.id)}">${t.dataJson}</a>
     </section>
   </div>
@@ -1037,7 +1063,9 @@ ${notice ? `<p class="notice">${notice}</p>\n` : ''}${manualPending(s) ? `<p cla
   return layout({
     lang,
     title: `${s.id}${s.name ? ` · ${s.name}` : ''} · ${BRAND}`,
-    description: t.stationDesc(s.id, s.operator, s.municipality),
+    description: unconfirmed(s) ? notice ?? '' : t.stationDesc(s.id, s.operator, s.municipality),
+    // There may be no charger: nobody should find it in a search engine as one.
+    noindex: unconfirmed(s),
     path: stationPath(lang, s.id),
     alternates: { pt: stationPath('pt', s.id), en: stationPath('en', s.id) },
     body,

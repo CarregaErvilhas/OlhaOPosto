@@ -16,14 +16,19 @@ export interface StationRow {
   osm_ref: string | null;
   updated_at: string;
   // 'osm': a station only OpenStreetMap has (Docs/arquitetura.md, *Postos em construção*
-  // and *Postos só no OSM*), with its MOBI.E codes, space separated.
+  // and *Postos só no OSM*), with its MOBI.E codes, space separated. 'manual': added
+  // by a person. 'lead': from a community map (*Postos por confirmar*).
   source: string;
   codes: string | null;
-  // On an OSM row: 'construction' | 'operating'. On a NAP row missing from the
+  // On an OSM row: 'construction' | 'operating' | 'unconfirmed' (a lead: always
+  // this one). On a NAP row missing from the
   // NAP: 'operating' while OSM still maps it as in service, else null.
   lifecycle?: string | null;
   // An OSM row in service: 'yes' or 'customers'.
   access?: string | null;
+  // On one to confirm: what is written about it at its source, one note per
+  // line, in Portuguese. Third-party text. Only from getStation.
+  notes?: string | null;
   // Its location (src/locations.ts): the hub, else the station area. Only from getStation.
   location_id?: string | null;
   location_name?: string | null;
@@ -85,19 +90,28 @@ export function compactCode(raw: string): string | null {
 
 // The statuses with a public page. A merged station is not one: its id
 // answers with a redirect to the NAP station (station_aliases).
-export const PUBLIC_STATUSES = ['active', 'missing_from_nap', 'missing_from_osm'] as const;
+export const PUBLIC_STATUSES = ['active', 'missing_from_nap', 'missing_from_osm', 'missing_from_list'] as const;
 export const PUBLIC_SQL = `(${PUBLIC_STATUSES.map((s) => `'${s}'`).join(', ')})`;
 export const isPublic = (s: { status: string }) => (PUBLIC_STATUSES as readonly string[]).includes(s.status);
 // Where a station's data comes from. Only for what says it (the source line,
 // the API's fields) and for who updates the row (the import, the merges):
 // never to decide what people can see or do on a station.
 export const fromManual = (s: { source?: string | null }) => s.source === 'manual';
+export const fromLead = (s: { source?: string | null }) => s.source === 'lead';
 // Added by hand and still in the moderators' queue (reviewed_at).
 export const manualPending = (s: { source?: string | null; status?: string; reviewed_at?: string | null }) =>
   s.source === 'manual' && s.status === 'active' && !s.reviewed_at;
 // One of those being built (rows from before lifecycle existed are too).
 export const underConstruction = (s: { source?: string | null; lifecycle?: string | null }) =>
-  s.source === 'osm' && s.lifecycle !== 'operating';
+  s.source === 'osm' && (s.lifecycle ?? 'construction') === 'construction';
+// A place that may have a charger, to check on site: never one to charge at.
+export const unconfirmed = (s: { lifecycle?: string | null }) => s.lifecycle === 'unconfirmed';
+// The community map the leads come from, credited wherever they show.
+export const LEADS = {
+  name: 'Caça aos Postos de Carregamento',
+  author: 'Alexandre Moleiro',
+  url: 'https://umap.openstreetmap.fr/pt-pt/map/caca-aos-postos-de-carregamento_1386222',
+} as const;
 // One of those in service, that the NAP does not publish.
 export const osmInService = (s: { source?: string | null; lifecycle?: string | null }) =>
   s.source === 'osm' && s.lifecycle === 'operating';

@@ -221,6 +221,9 @@ export async function stationFeedback(env: { DB: unknown }, stationId: string, n
 }
 
 export const feedbackMemoKey = (stationId: string) => `feedback/${stationId}`;
+// The same memos by URL, to purge in every data centre when a merge moves the
+// ratings and check-ins (src/aliases.ts).
+export const feedbackUrls = (...stationIds: string[]): string[] => stationIds.map((id) => memoUrl(SITE, feedbackMemoKey(id)));
 
 export function cachedStationFeedback(
   origin: string, env: { DB: unknown }, stationId: string, now = new Date(),

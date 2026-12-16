@@ -1,6 +1,7 @@
 // The map of the home page (Docs/arquitetura.md, *API e site*): the markup and
 // the strings public/homemap.js reads from the page, so the script holds no
 // translations and the page works without it (search and recent photos).
+import { LEADS } from './types.ts';
 import { locationPath } from './locations.ts';
 import { NUMBER_LOCALE, PICTURES, esc, photoPath, searchPath, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
 import type { HomeStats } from './sites.ts';
@@ -39,7 +40,7 @@ const S = {
     panelLight: 'Modo leve: a base de dados volta às 00:00 UTC. Os detalhes completos e o envio de fotos estão pausados até lá.',
     panelDown: 'Modo leve: a base de dados está temporariamente indisponível. Os detalhes completos e o envio de fotos voltam logo que ela responder.',
     staticPhoto: 'Abrir foto principal',
-    station: 'Posto', underConstruction: 'Em construção', hub: 'Hub', area: 'Estação de carregamento', unnamedStation: 'Posto sem nome', unnamedLocation: 'Local sem nome',
+    station: 'Posto', underConstruction: 'Em construção', unconfirmed: 'Por confirmar', unconfirmedNotice: 'Pode não haver aqui nenhum posto. Não contes com ele para carregar.', notesFrom: 'Fonte: {name}, de {author}', hub: 'Hub', area: 'Estação de carregamento', unnamedStation: 'Posto sem nome', unnamedLocation: 'Local sem nome',
     noPhotos: 'Ainda sem fotos', noMain: 'Ainda sem foto principal', firstMain: 'A primeira passa a foto principal do posto',
     missingParts: 'Faltam:', parts: { overview: 'vista geral', entrance: 'entrada', signs: 'sinalética' },
     mainAlt: 'Foto principal de {name}', creditPage: 'Foto e crédito',
@@ -78,7 +79,7 @@ const S = {
     panelLight: 'Light mode: the database returns at 00:00 UTC. Full details and photo uploads are paused until then.',
     panelDown: 'Light mode: the database is temporarily unavailable. Full details and photo uploads return as soon as it responds.',
     staticPhoto: 'Open main photo',
-    station: 'Station', underConstruction: 'Under construction', hub: 'Hub', area: 'Charging area', unnamedStation: 'Unnamed station', unnamedLocation: 'Unnamed location',
+    station: 'Station', underConstruction: 'Under construction', unconfirmed: 'To confirm', unconfirmedNotice: 'There may be no charger here. Do not count on it to charge.', notesFrom: 'Source: {name}, by {author}', hub: 'Hub', area: 'Charging area', unnamedStation: 'Unnamed station', unnamedLocation: 'Unnamed location',
     noPhotos: 'No photos yet', noMain: 'No main photo yet', firstMain: 'The first one becomes the station’s main photo',
     missingParts: 'Missing:', parts: { overview: 'overview', entrance: 'entrance', signs: 'signs' },
     mainAlt: 'Main photo of {name}', creditPage: 'Photo and credit',
@@ -109,6 +110,8 @@ export const mapConfig = (lang: Lang) => ({
   tiles: MAPTILES,
   pictures: PICTURES,
   paths: { station: stationPath(lang, ''), location: locationPath(lang, ''), photo: photoPath(lang, ''), upload: uploadPath(lang), search: searchPath(lang) },
+  // Credited beside a lead's data wherever the map shows it (Docs/licenca.md).
+  leads: LEADS,
   t: S[lang],
 });
 

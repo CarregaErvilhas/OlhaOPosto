@@ -684,6 +684,7 @@ function init(form, M) {
       el('strong', {}, s.id),
       el('span', { className: 'meta', lang: 'pt-PT' }, [s.name, s.municipality].filter(Boolean).join(' · ')),
       ...(s.lifecycle === 'construction' ? [el('span', { className: 'meta' }, M.building)] : []),
+      ...(s.lifecycle === 'unconfirmed' ? [el('span', { className: 'meta' }, M.unconfirmed)] : []),
     ], s.d === null ? null : showDistance(s.d))));
     stationsBox.hidden = false;
     const first = stationList.querySelector('input');

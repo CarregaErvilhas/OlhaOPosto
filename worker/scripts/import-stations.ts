@@ -1,6 +1,7 @@
 // Import of stations and charge points from the NAP dashboard network model
-// into D1, and of the stations only OSM knows of: under construction (the
-// feed's `planned` array) and in service (`operating`), scripts/lib/construction.ts, with their merges
+// into D1, and of the stations the NAP does not have: under construction (the
+// feed's `planned` array), in service only on OSM (`operating`) and to confirm
+// on site (`toConfirm`), scripts/lib/construction.ts, with their merges
 // into the NAP stations they become. Runs in GitHub Actions (.github/workflows/import-stations.yml),
 // not in the Worker: parsing the ~12 MB feed does not fit the 10 ms CPU limit
 // of a Free-plan Cron Trigger.
@@ -80,7 +81,7 @@ d1(target, (db) => {
   // location memberships instead of four separate full-table reads.
   type StationSnapshot = CurrentStation & CurrentRow & Membership;
   const allStations = db.query<StationSnapshot>(
-    `SELECT ${STATION_COLUMNS.join(', ')}, source, status, codes, lifecycle, osm_stalls, access, location_id, area_id FROM stations`,
+    `SELECT ${STATION_COLUMNS.join(', ')}, source, status, codes, lifecycle, osm_stalls, access, notes, near_osm, location_id, area_id FROM stations`,
   );
   const current = {
     stations: allStations,
@@ -96,7 +97,7 @@ d1(target, (db) => {
 
   // Stations under construction. The NAP stations they may merge into are D1
   // as this run leaves it: the feed's rows active, the ones it dropped gone.
-  const osmCurrent = allStations.filter((s) => s.source === 'osm');
+  const osmCurrent = allStations.filter((s) => s.source === 'osm' || s.source === 'lead');
   // NAP stations flagged as still in service on OSM (missing from the NAP).
   const flagged = new Set(allStations.filter((s) => s.source === 'nap' && s.lifecycle === 'operating').map((s) => s.id));
   const gone = new Set(d.missingStations);
@@ -105,17 +106,22 @@ d1(target, (db) => {
   for (const s of rows.stations) {
     if (!d.conflicts.includes(s.id)) nap.set(s.id, { id: s.id, status: 'active', code: s.code, osm_ref: s.osm_ref, lifecycle: flagged.has(s.id) ? 'operating' : null });
   }
-  // Under construction (`planned`) and in service only on OSM (`operating`),
-  // one list: a site that opens keeps its id and moves from one to the other.
+  // Under construction (`planned`), in service only on OSM (`operating`) and to
+  // confirm (`toConfirm`), one list: a site that opens keeps its id and moves
+  // from one to the other.
   const present = new Set<Lifecycle>([...(feed.planned === undefined ? [] : ['construction' as const]),
-    ...(feed.operating === undefined ? [] : ['operating' as const])]);
-  const osmRows = present.size ? toConstructionRows([...(feed.planned ?? []), ...(feed.operating ?? [])]) : null;
-  const cd = diffConstruction(osmRows, osmCurrent, [...nap.values()], present);
+    ...(feed.operating === undefined ? [] : ['operating' as const]),
+    ...(feed.toConfirm === undefined ? [] : ['unconfirmed' as const])]);
+  const osmRows = present.size ? toConstructionRows([...(feed.planned ?? []), ...(feed.operating ?? []), ...(feed.toConfirm ?? [])]) : null;
+  // A few hundred rows at most, read only on a run with a new feed.
+  const aliases = new Map(db.query<{ old_id: string; new_id: string }>(`SELECT old_id, new_id FROM station_aliases`).map((a) => [a.old_id, a.new_id]));
+  const cd = diffConstruction(osmRows, osmCurrent, [...nap.values()], present, aliases);
   const count = (l: Lifecycle) => (osmRows ?? []).filter((r) => r.lifecycle === l).length;
   console.log(osmRows === null
-    ? `from OSM: no planned or operating array in the feed; merges ${cd.merges.length}`
+    ? `from OSM: no planned, operating or toConfirm array in the feed; merges ${cd.merges.length}`
     : `from OSM: ${count('construction')} under construction, ${count('operating')} in service` +
       (present.has('operating') ? '' : ' (no operating array)') +
+      (present.has('unconfirmed') ? `, ${count('unconfirmed')} to confirm` : ' (no toConfirm array)') +
       `, +/~${cd.upsert.length} missing ${cd.missing.length} merges ${cd.merges.length}` +
       (cd.merges.length ? ` (${cd.merges.map((m) => `${m.from}->${m.to}`).join(', ')})` : '') +
       ` | NAP stations gone but in service on OSM: +${cd.napInService?.length ?? 0} -${cd.napCleared?.length ?? 0}`);

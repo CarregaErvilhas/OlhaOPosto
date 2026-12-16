@@ -58,3 +58,7 @@ INSERT INTO comment_reports (comment_id, user_id, reported_at)
   SELECT comment_id, user_id, reported_at FROM comment_reports_copy;
 DROP TABLE comment_reports_copy;
 CREATE INDEX comment_reports_user ON comment_reports (user_id, reported_at);
+
+-- Confirming a redrawn location repoints the aliases that led to the old one
+-- (src/locationaliases.ts), so they stay one hop. A handful of rows.
+CREATE INDEX location_aliases_new ON location_aliases (new_id);

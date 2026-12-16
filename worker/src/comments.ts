@@ -318,9 +318,9 @@ async function formOf(request: Request): Promise<FormData | null> {
 // Where a new comment goes. A station with a public page or an active
 // location; one that merged or was redrawn while the form was open sends it to
 // the one that took its place, where its other comments went. Station aliases
-// stay one hop (src/aliases.ts and the import repoint them); a location redrawn
-// twice leaves a chain, followed up to MAX_REDRAWN. Null when there is no such
-// target, or it takes no comments.
+// stay one hop (src/aliases.ts and the import repoint them), and so do the
+// locations' (src/locationaliases.ts); older chains are followed up to
+// MAX_REDRAWN. Null when there is no such target, or it takes no comments.
 export const MAX_REDRAWN = 5;
 const OPEN_TARGET_SQL = {
   station:
@@ -343,17 +343,23 @@ async function openTarget(env: { DB: unknown }, t: CommentTarget): Promise<Comme
 
 // The check above is a read: a merge (hourly, from the import) or a rejection
 // may land before the write, and a comment on a station without a page would
-// be lost. The INSERT checks the target again.
+// be lost. The INSERT checks the target again, and decides there whether the
+// account publishes directly (?6: its role does; otherwise a published
+// comment), so hiding its last one meanwhile counts.
+const STATUS_SQL =
+  `CASE WHEN ?6 OR EXISTS (SELECT 1 FROM comments WHERE user_id = ?4 AND status = 'published') THEN 'published' ELSE 'pending' END`;
 const INSERT_SQL = {
   station:
     `INSERT INTO comments (id, station_id, point_id, user_id, body, status, created_at)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+     SELECT ?1, ?2, ?3, ?4, ?5, ${STATUS_SQL}, ?7
       WHERE EXISTS (SELECT 1 FROM stations WHERE id = ?2 AND status IN ${PUBLIC_SQL})
-        AND NOT EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ?2)`,
+        AND NOT EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ?2)
+     RETURNING status`,
   location:
     `INSERT INTO comments (id, location_id, point_id, user_id, body, status, created_at)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
-      WHERE EXISTS (SELECT 1 FROM locations WHERE id = ?2 AND status = 'active')`,
+     SELECT ?1, ?2, ?3, ?4, ?5, ${STATUS_SQL}, ?7
+      WHERE EXISTS (SELECT 1 FROM locations WHERE id = ?2 AND status = 'active')
+     RETURNING status`,
 };
 
 // POST /comentarios: `posto` (and `tomada`, one of its sockets) or `local`.
@@ -393,16 +399,15 @@ export async function submitComment(request: Request, env: AuthEnv, now = new Da
   }
   const since = new Date(now.getTime() - 24 * 3600 * 1000).toISOString();
   const mine = await db(env).prepare(
-    `SELECT (SELECT COUNT(*) FROM comments WHERE user_id = ?1 AND created_at > ?2) AS today,
-            EXISTS (SELECT 1 FROM comments WHERE user_id = ?1 AND status = 'published') AS approved`,
-  ).bind(user.id, since).first<{ today: number; approved: number }>();
+    `SELECT COUNT(*) AS today FROM comments WHERE user_id = ? AND created_at > ?`,
+  ).bind(user.id, since).first<{ today: number }>();
   if (Number(mine?.today ?? 0) >= COMMENTS_PER_DAY) return redirect(backTo(lang, target, 'limit'));
-  const trusted = user.role !== 'contributor' || Boolean(mine?.approved);
   const done = await db(env).prepare(INSERT_SQL[target.kind])
-    .bind(crypto.randomUUID(), target.id, pointId, user.id, body, trusted ? 'published' : 'pending', now.toISOString()).run();
-  if (!done.meta.changes) return redirect(backTo(lang, target, refused));
-  if (trusted) await purge(new URL(request.url).origin, target);
-  return redirect(backTo(lang, target, trusted ? 'ok' : 'pendente'));
+    .bind(crypto.randomUUID(), target.id, pointId, user.id, body, user.role !== 'contributor' ? 1 : 0, now.toISOString()).first<{ status: string }>();
+  if (!done) return redirect(backTo(lang, target, refused));
+  const published = done.status === 'published';
+  if (published) await purge(new URL(request.url).origin, target);
+  return redirect(backTo(lang, target, published ? 'ok' : 'pendente'));
 }
 
 // POST /comentarios/denunciar
@@ -421,8 +426,9 @@ export async function reportComment(request: Request, env: AuthEnv, now = new Da
   const user = await currentUser(request, env).catch(() => null);
   if (!user) return loginTo(here);
   if (c.status === 'published' && user.id !== c.user_id) {
+    let hidden: TargetRow | null;
     if (canModerate(user.role)) {
-      await decideOne(env, id.toLowerCase(), 'hidden', user.id, now);
+      hidden = await decideOne(env, id.toLowerCase(), 'hidden', user.id, now);
     } else {
       const since = new Date(now.getTime() - 24 * 3600 * 1000).toISOString();
       const recent = await db(env).prepare(
@@ -432,27 +438,31 @@ export async function reportComment(request: Request, env: AuthEnv, now = new Da
       await db(env).prepare(
         `INSERT INTO comment_reports (comment_id, user_id, reported_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`,
       ).bind(id.toLowerCase(), user.id, now.toISOString()).run();
-      await db(env).prepare(
+      hidden = await db(env).prepare(
         `UPDATE comments SET status = 'reported'
           WHERE id = ?1 AND status = 'published'
-            AND (SELECT COUNT(*) FROM comment_reports WHERE comment_id = ?1) >= ${REPORTS_TO_HIDE}`,
-      ).bind(id.toLowerCase()).run();
+            AND (SELECT COUNT(*) FROM comment_reports WHERE comment_id = ?1) >= ${REPORTS_TO_HIDE}
+          RETURNING station_id, location_id`,
+      ).bind(id.toLowerCase()).first<TargetRow>();
     }
-    await purge(new URL(request.url).origin, target);
+    await purge(new URL(request.url).origin, hidden ? targetOf(hidden) : target);
   }
   return redirect(backTo(lang, target, 'denuncia'));
 }
 
-async function decideOne(env: { DB: unknown }, id: string, to: 'published' | 'hidden', by: string, now: Date): Promise<boolean> {
+// Returns where the comment was when it was decided (a merge or a redraw may have
+// moved it since it was read), whose cached copies go; null when nothing changed.
+async function decideOne(env: { DB: unknown }, id: string, to: 'published' | 'hidden', by: string, now: Date): Promise<TargetRow | null> {
   // Never published on a station without a page: rejecting one hides its
   // comments, and a form open since before must not undo that.
   const done = await db(env).prepare(
     `UPDATE comments SET status = ?1, decided_by = ?2, decided_at = ?3
       WHERE id = ?4 AND (?1 = 'hidden' OR station_id IS NULL
-        OR EXISTS (SELECT 1 FROM stations s WHERE s.id = comments.station_id AND s.status IN ${PUBLIC_SQL}))`,
-  ).bind(to, by, now.toISOString(), id).run();
-  if (to === 'published' && done.meta.changes) await db(env).prepare('DELETE FROM comment_reports WHERE comment_id = ?').bind(id).run();
-  return Boolean(done.meta.changes);
+        OR EXISTS (SELECT 1 FROM stations s WHERE s.id = comments.station_id AND s.status IN ${PUBLIC_SQL}))
+      RETURNING station_id, location_id`,
+  ).bind(to, by, now.toISOString(), id).first<TargetRow>();
+  if (to === 'published' && done) await db(env).prepare('DELETE FROM comment_reports WHERE comment_id = ?').bind(id).run();
+  return done;
 }
 
 // --- lists of comments on any target («Os meus comentários», moderation) ---
@@ -604,8 +614,9 @@ export async function decideComment(request: Request, env: AuthEnv, now = new Da
   const c = await db(env).prepare('SELECT station_id, location_id FROM comments WHERE id = ?').bind(id.toLowerCase()).first<TargetRow>();
   let applied = true;
   if (c) {
-    applied = await decideOne(env, id.toLowerCase(), to, user.id, now);
-    await purge(new URL(request.url).origin, targetOf(c));
+    const done = await decideOne(env, id.toLowerCase(), to, user.id, now);
+    applied = done !== null;
+    await purge(new URL(request.url).origin, targetOf(done ?? c));
   }
   return redirect(`${commentsAdminPath(lang)}?feito=${applied ? 1 : 0}`);
 }

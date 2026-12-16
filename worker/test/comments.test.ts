@@ -379,7 +379,8 @@ test('rejecting a manual station hides its comments, and nobody is sent to a pag
   assert.deepEqual(w.rows().map((r) => [r.body, r.status]).sort(), [['outro posto', 'published'], ['primeiro', 'hidden'], ['publicado', 'hidden']]);
   // A queue left open since before the rejection cannot publish it again.
   const late = w.rows().find((r) => r.body === 'primeiro')!;
-  await w.decide('mod', late.id, 'published');
+  assert.equal(where(await w.decide('mod', late.id, 'published')), '/admin/comentarios?feito=0');
+  assert.match(await w.html('/admin/comentarios?feito=0', 'mod'), /continua escondido/);
   assert.equal(w.rows().find((r) => r.id === late.id)!.status, 'hidden');
   const mine = await w.html('/conta/comentarios', 'ana');
   assert.match(mine, /Por rever \(já não tem página\)/);

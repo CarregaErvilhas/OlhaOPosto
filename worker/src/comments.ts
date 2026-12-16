@@ -196,7 +196,7 @@ const T = {
     adminNone: 'Nada à espera.', recentTitle: 'Últimos publicados', recentIntro: 'Para ver o que entrou sem passar pela fila. «Esconder» é definitivo.',
     approve: 'Publicar', keep: 'Manter (apaga as denúncias)', hide: 'Esconder',
     firstOf: 'Primeiro comentário da conta', reports: (n: number) => `${n} denúncia${n === 1 ? '' : 's'}`,
-    decided: 'Feito.', target: { station: 'Posto', location: 'Local' }, noPage: 'já não tem página',
+    decided: 'Feito.', notDecided: 'O comentário continua escondido: o posto dele já não tem página.', target: { station: 'Posto', location: 'Local' }, noPage: 'já não tem página',
   },
   en: {
     heading: 'Comments',
@@ -231,7 +231,7 @@ const T = {
     adminNone: 'Nothing waiting.', recentTitle: 'Latest published', recentIntro: 'To see what came in without going through the queue. “Hide” is final.',
     approve: 'Publish', keep: 'Keep (deletes the reports)', hide: 'Hide',
     firstOf: 'Account’s first comment', reports: (n: number) => `${n} report${n === 1 ? '' : 's'}`,
-    decided: 'Done.', target: { station: 'Station', location: 'Location' }, noPage: 'no longer has a page',
+    decided: 'Done.', notDecided: 'The comment stays hidden: its station no longer has a page.', target: { station: 'Station', location: 'Location' }, noPage: 'no longer has a page',
   },
 };
 
@@ -440,7 +440,7 @@ export async function reportComment(request: Request, env: AuthEnv, now = new Da
   return redirect(backTo(lang, target, 'denuncia'));
 }
 
-async function decideOne(env: { DB: unknown }, id: string, to: 'published' | 'hidden', by: string, now: Date) {
+async function decideOne(env: { DB: unknown }, id: string, to: 'published' | 'hidden', by: string, now: Date): Promise<boolean> {
   // Never published on a station without a page: rejecting one hides its
   // comments, and a form open since before must not undo that.
   const done = await db(env).prepare(
@@ -449,6 +449,7 @@ async function decideOne(env: { DB: unknown }, id: string, to: 'published' | 'hi
         OR EXISTS (SELECT 1 FROM stations s WHERE s.id = comments.station_id AND s.status IN ${PUBLIC_SQL}))`,
   ).bind(to, by, now.toISOString(), id).run();
   if (to === 'published' && done.meta.changes) await db(env).prepare('DELETE FROM comment_reports WHERE comment_id = ?').bind(id).run();
+  return Boolean(done.meta.changes);
 }
 
 // --- lists of comments on any target («Os meus comentários», moderation) ---
@@ -573,7 +574,7 @@ export async function commentsAdminHtml(lang: Lang, request: Request, env: AuthE
   const done = new URL(request.url).searchParams.get('feito');
   const parts = [
     `<h1>${t.adminTitle}</h1>`,
-    done ? `<p class="notice" role="status">${t.decided}</p>` : '',
+    done === '0' ? `<p class="notice" role="alert">${t.notDecided}</p>` : done ? `<p class="notice" role="status">${t.decided}</p>` : '',
     `<p>${t.adminIntro}</p>`,
     open.results.length ? open.results.map((c) => adminItem(lang, c)).join('\n') : `<p class="muted">${t.adminNone}</p>`,
     `<h2>${t.recentTitle}</h2>`, `<p>${t.recentIntro}</p>`,
@@ -598,11 +599,12 @@ export async function decideComment(request: Request, env: AuthEnv, now = new Da
   const to = form.get('para');
   if (!UUID.test(id) || (to !== 'published' && to !== 'hidden')) return noStore('bad request', 400);
   const c = await db(env).prepare('SELECT station_id, location_id FROM comments WHERE id = ?').bind(id.toLowerCase()).first<TargetRow>();
+  let applied = true;
   if (c) {
-    await decideOne(env, id.toLowerCase(), to, user.id, now);
+    applied = await decideOne(env, id.toLowerCase(), to, user.id, now);
     await purge(new URL(request.url).origin, targetOf(c));
   }
-  return redirect(`${commentsAdminPath(lang)}?feito=1`);
+  return redirect(`${commentsAdminPath(lang)}?feito=${applied ? 1 : 0}`);
 }
 
 // From the cron: deleted comments leave once they no longer count for the

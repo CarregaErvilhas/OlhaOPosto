@@ -81,9 +81,11 @@ test('stations of every source are in the lists, the filters, the sitemap and th
     ('OSM-w12', NULL, '${long} Norte', 'c', 38.7, -9.2, 'x'), ('OSM-w13', NULL, '${long} Sul', 'd', 38.7, -9.2, 'x'),
     ('OSM-w14', NULL, 'Évora', 'e', 38.7, -9.2, 'x'), ('OSM-w15', NULL, 'évora', 'f', 38.7, -9.2, 'x')`);
   const listed = (h: string) => [...new Set([...h.matchAll(/href="(?:\/en\/stations|\/postos)\/([A-Z]{3}-[\w-]+)"/g)].map((m) => m[1]))];
-  for (const [typed, want] of [['Zeta', 'ABC-1'], ['ABC (sem código)', 'OSM-w11'], ['ABC', 'ABC-1'], ['Norte', 'OSM-w12'], ['Évora', 'OSM-w14'], ['évora', 'OSM-w15']]) {
+  for (const [typed, want] of [['Zeta', 'ABC-1'], ['ABC (sem código)', 'OSM-w11'], ['ABC', 'ABC-1'], ['Norte', 'OSM-w12'], ['Évora', 'OSM-w14'], ['évora', 'OSM-w15'],
+    ['nome:zeta', null], ['nome:abc', 'OSM-w11'], ['nome:ÉVORA', 'OSM-w14'], ['nome:évorA', 'OSM-w15']] as [string, string | null][]) {
     const pt = await (await get(`/postos/sem-foto?operador=${encodeURIComponent(typed)}`)).text();
-    assert.deepEqual(listed(pt), [want], typed);
+    assert.deepEqual(listed(pt), want ? [want] : [], typed);
+    if (!want) continue;
     const link = /href="(\/en\/stations\/without-photo\?[^"]+)"/.exec(pt)![1].replace(/&amp;/g, '&');
     assert.deepEqual(listed(await (await get(link)).text()), [want], `${typed} in English`);
   }

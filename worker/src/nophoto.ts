@@ -1,7 +1,7 @@
 // Stations without a photo: a page to pick one to photograph, searched by text
 // and filtered by town or operator. The same list is GET /api/v1/stations?has_photo=false. A
 // station counts as without a photo while its static link answers 404.
-import { filterStations, searchStations, withoutPhotoFacets, type Env, type Facet, type NoPhotoFacets } from './data.ts';
+import { filterStations, noCase, searchStations, withoutPhotoFacets, type Env, type Facet, type NoPhotoFacets } from './data.ts';
 import { BRAND, esc, layout, nap, stateLabel, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
 import { ftsQuery, MAX_MUNICIPALITY, MAX_OPERATOR, MAX_QUERY, type SearchRow, type StationFilters } from './types.ts';
 import { memo } from './memo.ts';
@@ -200,7 +200,7 @@ export async function noPhotoData(env: SitesEnv, lang: Lang, url: URL): Promise<
   const filters: StationFilters = { hasPhoto: false };
   if (town) filters.municipality = facetOf(facets.municipalities, town)?.value ?? town;
   const named = typedOp.startsWith(BY_NAME) ? typedOp.slice(BY_NAME.length) : null;
-  const op = named !== null ? facets.operators.find((f) => f.name && f.value === named)
+  const op = named !== null ? facets.operators.find((f) => f.name && noCase(f.value) === noCase(named))
     : typedOp ? facetOf(facets.operators, typedOp) : undefined;
   if (op?.name) { filters.operator = op.value; filters.noOpc = true; }
   else if (op) filters.opc = op.value;

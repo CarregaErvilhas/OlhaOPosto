@@ -307,6 +307,9 @@ export async function filterStations(env: Env, filters: StationFilters, limit: n
 export interface Facet { value: string; label: string; n: number; name?: true }
 export interface NoPhotoFacets { total: number; municipalities: Facet[]; operators: Facet[] }
 
+// ASCII case only, as the filter's COLLATE NOCASE compares.
+export const noCase = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
 export function buildNoPhotoFacets(
   rows: { municipality: string | null; opc: string | null; operator: string | null; n?: number }[],
 ): NoPhotoFacets {
@@ -321,8 +324,7 @@ export function buildNoPhotoFacets(
       const prev = op.get(r.opc);
       op.set(r.opc, { value: r.opc, label: r.operator ?? r.opc, n: (prev?.n ?? 0) + n });
     } else if (r.operator) {
-      // ASCII case only, as the filter's COLLATE NOCASE compares.
-      const key = `name:${r.operator.replace(/[A-Z]/g, (c) => c.toLowerCase())}`;
+      const key = `name:${noCase(r.operator)}`;
       const prev = op.get(key);
       op.set(key, { value: prev?.value ?? r.operator, label: prev?.label ?? r.operator, n: (prev?.n ?? 0) + n, name: true });
     }

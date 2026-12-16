@@ -43,9 +43,8 @@ const DAY = 86_400;
 function serve(request: Request, env: OAuthEnv, ctx: ExecutionContext, caller: McpCaller | null): Promise<Response> {
   const ip = request.headers.get('cf-connecting-ip');
   const sessionId = request.headers.get('mcp-session-id');
-  const userAgent = request.headers.get('user-agent');
   const lang = consentLang(request.headers.get('accept-language'));
-  return createMcpHandler(() => mcpServer(env, caller, { ctx, ip, sessionId, userAgent, lang }), { route: MCP_PATH })(request, env, ctx);
+  return createMcpHandler(() => mcpServer(env, caller, { ctx, ip, sessionId, lang }), { route: MCP_PATH })(request, env, ctx);
 }
 
 const jsonError = (status: number, error: string, headers: Record<string, string> = {}) =>

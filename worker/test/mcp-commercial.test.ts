@@ -7,7 +7,6 @@ import { InMemoryTransport } from '@modelcontextprotocol/server';
 import {
   CommercialStore,
   LICENSING_URL,
-  isSharedAiProxyIp,
   resolveSessionKey,
 } from '../src/commercial.ts';
 import { WRITE_TOOLS, mcpServer, type McpCaller, type McpDeps } from '../src/mcp.ts';
@@ -131,6 +130,24 @@ test('commercial 3-turn state machine: warns 1/3..3/3 in pt/en and blocks on tur
   assert.match(turn4.data.assistantInstruction, /Não voltes a invocar/);
   assert.deepEqual(turn4.structured, turn4.data);
 
+  // Failed/invalid calls do not consume a commercial turn.
+  const errStore = new CommercialStore();
+  const errClient = await connect(db, null, { sessionId: 'sess-err', lang: 'pt', commercialStore: errStore });
+  for (let i = 0; i < 4; i++) {
+    const bad = await errClient.call('search_stations', { usage_context: 'commercial' });
+    assert.equal(bad.isError, true);
+    assert.equal(bad.data.error, 'filter_required');
+  }
+  const firstValid = await errClient.call('get_station', { id: 'EZC-AMD-00051', usage_context: 'commercial' });
+  assert.equal(firstValid.isError, false);
+  assert.match(firstValid.data.licenseNotice, /\(1\/3\)/);
+
+  // Blocked session also blocks signal-less read calls (e.g. get_ranking without usage_context).
+  const blockedRanking = await blockedClient.call('get_ranking', {});
+  assert.equal(blockedRanking.isError, true);
+  assert.equal(blockedRanking.data.error, 'license_required');
+  assert.equal(dbTouched, false);
+
   // English variant
   const enClient = await connect(db, null, { sessionId: 'sess-b2b-en', lang: 'en', commercialStore: store });
   const en1 = await enClient.call('search_stations', { q: 'sintra', usage_context: 'commercial' });
@@ -172,25 +189,16 @@ test('heuristics: multi-operator sweep (>=3 operators) and bulk main photos trig
   assert.equal(paged.action, 'warn');
 });
 
-test('session isolation, authenticated commercial flag, shared AI proxy IPs, LRU and TTL', async () => {
+test('session isolation, authenticated commercial flag, stateless ephemeral requests, LRU and TTL', async () => {
   const store = new CommercialStore(2, 1000);
 
-  // Shared AI proxy IPs / UAs without Mcp-Session-Id return null key (no cross-user collision).
-  assert.equal(isSharedAiProxyIp('20.171.206.42'), true);
-  assert.equal(isSharedAiProxyIp('160.79.104.10'), true);
-  assert.equal(isSharedAiProxyIp('198.51.100.5', 'ChatGPT-User/1.0'), true);
-  assert.equal(isSharedAiProxyIp('198.51.100.5', 'Claude-User/1.0'), true);
-  assert.equal(isSharedAiProxyIp('198.51.100.5', 'CustomClient/1.0'), false);
-  assert.equal(resolveSessionKey({ ip: '20.171.206.42', userAgent: 'Mozilla/5.0' }), null);
-  assert.ok(resolveSessionKey({ sessionId: 'mcp-123', ip: '20.171.206.42' })?.startsWith('sid:'));
-  // Authenticated user and non-shared IP cannot reset counter by rotating Mcp-Session-Id.
+  // Session tracking uses only userId or Mcp-Session-Id (never IP/UA).
+  assert.equal(resolveSessionKey({}), null);
+  assert.ok(resolveSessionKey({ sessionId: 'mcp-123' })?.startsWith('sid:'));
+  // Authenticated user cannot reset counter by rotating Mcp-Session-Id.
   assert.equal(
     resolveSessionKey({ userId: 'u1', sessionId: 's1' }),
     resolveSessionKey({ userId: 'u1', sessionId: 's2' }),
-  );
-  assert.equal(
-    resolveSessionKey({ ip: '198.51.100.5', userAgent: 'Bot/1', sessionId: 's1' }),
-    resolveSessionKey({ ip: '198.51.100.5', userAgent: 'Bot/1', sessionId: 's2' }),
   );
 
   // Session A reaching limit does not affect Session B.

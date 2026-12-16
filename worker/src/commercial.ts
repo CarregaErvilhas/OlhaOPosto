@@ -1,14 +1,16 @@
 // Commercial-use detection and 3-turn licensing state machine for the MCP server.
 //
 // Keeps individual drivers (including those driving a company car for personal
-// travel) 100% free and unblocked, while detecting commercial/B2B usage via:
+// travel) free for normal lookups, while detecting commercial/B2B usage via:
 // 1. Explicit `usage_context: "commercial"` signalled by the assistant.
 // 2. Objective server-side sweep heuristics within a session (multi-station,
 //    multi-operator, multi-municipality, distant geo-sweeps, bulk pagination).
 // 3. Authenticated commercial integration signals when present.
 //
-// State lives only in a bounded in-memory LRU (max 10,000 entries, 24 h TTL),
-// with zero database writes and zero PII stored.
+// Session tracking uses only the authenticated account id or the MCP
+// `Mcp-Session-Id` header (never IP or User-Agent), stored in a bounded
+// in-memory LRU (max 10,000 entries, 24 h TTL) with irreversible hashes only:
+// zero database writes and zero PII/coordinates retained.
 
 import type { Lang } from './pages.ts';
 
@@ -35,78 +37,8 @@ export const LICENSE_NOTICE_INSTRUCTION =
 const MAX_DISTINCT_TARGETS = 8;
 const MAX_DISTINCT_OPERATORS = 3;
 const MAX_DISTINCT_MUNICIPALITIES = 4;
-const MAX_DISTANT_GEO_SEARCHES = 3;
-const DISTANT_GEO_KM = 25;
+const MAX_DISTANT_GEO_CELLS = 3;
 const MAX_MAIN_PHOTO_CALLS = 3;
-
-// Known shared egress CIDR ranges for OpenAI (ChatGPT-User) and Anthropic (Claude-User).
-// Anonymous requests from these ranges without Mcp-Session-Id must not share a
-// fallback IP key, to avoid colliding distinct users.
-const SHARED_AI_PROXY_CIDRS: readonly string[] = [
-  // OpenAI ChatGPT-User / Actions
-  '23.102.140.112/28',
-  '13.66.11.96/28',
-  '104.210.133.240/28',
-  '20.97.188.144/28',
-  '20.161.76.48/28',
-  '52.234.32.208/28',
-  '52.156.132.32/28',
-  '40.84.220.192/28',
-  '23.98.178.64/28',
-  '40.84.180.128/28',
-  '20.169.72.192/28',
-  '52.190.190.16/28',
-  '20.171.206.0/24',
-  '20.171.207.0/24',
-  '4.227.36.0/25',
-  '13.65.240.240/28',
-  '20.42.10.176/28',
-  '20.15.240.64/28',
-  '20.15.240.80/28',
-  '20.15.240.96/28',
-  '20.15.240.176/28',
-  '20.15.241.0/28',
-  '20.15.242.128/28',
-  '20.15.242.144/28',
-  '20.15.242.192/28',
-  '40.83.2.64/28',
-  '20.9.164.0/24',
-  // Anthropic Claude outbound
-  '160.79.104.0/21',
-];
-
-const SHARED_AI_PROXY_UA = /chatgpt-user|oai-searchbot|claude-user|anthropic/i;
-
-function parseIpv4(ip: string): number | null {
-  const parts = ip.trim().split('.');
-  if (parts.length !== 4) return null;
-  let out = 0;
-  for (const p of parts) {
-    if (!/^\d{1,3}$/.test(p)) return null;
-    const n = Number(p);
-    if (n < 0 || n > 255) return null;
-    out = (out * 256) + n;
-  }
-  return out >>> 0;
-}
-
-const PARSED_CIDRS: readonly { net: number; mask: number }[] = SHARED_AI_PROXY_CIDRS.map((cidr) => {
-  const [ip, bitsStr] = cidr.split('/');
-  const bits = Number(bitsStr);
-  const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
-  const net = (parseIpv4(ip)! & mask) >>> 0;
-  return { net, mask };
-});
-
-export function isSharedAiProxyIp(ip: string | null | undefined, userAgent?: string | null): boolean {
-  if (userAgent && SHARED_AI_PROXY_UA.test(userAgent)) return true;
-  if (!ip) return false;
-  const trimmed = ip.trim().toLowerCase();
-  if (trimmed.startsWith('2607:6bc0:')) return true; // Anthropic IPv6
-  const v4 = parseIpv4(trimmed);
-  if (v4 === null) return false;
-  return PARSED_CIDRS.some(({ net, mask }) => ((v4 & mask) >>> 0) === net);
-}
 
 // Fast non-cryptographic 64-bit FNV-1a hex hash for ephemeral in-memory keys (no PII).
 function hashKey(input: string): string {
@@ -120,32 +52,21 @@ function hashKey(input: string): string {
   return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
 }
 
-function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const toRad = (d: number) => (d * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a = Math.sin(dLat / 2) ** 2
-    + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+// ~25 km grid cell hash so no raw GPS coordinates are stored in memory.
+function geoCellHash(lat: number, lon: number): string {
+  const latCell = Math.round(lat * 4);
+  const lonCell = Math.round(lon * 4);
+  return hashKey(`${latCell},${lonCell}`);
 }
 
 export interface SessionIdentity {
   sessionId?: string | null;
   userId?: string | null;
-  ip?: string | null;
-  userAgent?: string | null;
-  clientName?: string | null;
   commercialAccount?: boolean;
 }
 
 export function resolveSessionKey(id: SessionIdentity): string | null {
   if (id.userId) return `user:${hashKey(id.userId)}`;
-  const ip = id.ip?.trim();
-  if (ip && !isSharedAiProxyIp(ip, id.userAgent)) {
-    const ua = id.userAgent?.trim() ?? '';
-    const client = id.clientName?.trim() ?? '';
-    return `anon:${hashKey(`${ip}|${ua}|${client}`)}`;
-  }
   const sid = id.sessionId?.trim();
   if (sid) return `sid:${hashKey(sid)}`;
   return null;
@@ -168,7 +89,7 @@ interface SessionState {
   targets: Set<string>;
   operators: Set<string>;
   municipalities: Set<string>;
-  geoPoints: { lat: number; lon: number }[];
+  geoCells: Set<string>;
   mainPhotoCalls: number;
 }
 
@@ -231,15 +152,18 @@ export class CommercialStore {
     this.entries.clear();
   }
 
-  private getOrCreate(key: string, nowMs: number): SessionState {
+  private getValid(key: string, nowMs: number): SessionState | null {
     const existing = this.entries.get(key);
-    if (existing) {
-      this.entries.delete(key);
-      if (existing.expiresAt > nowMs) {
-        this.entries.set(key, existing);
-        return existing;
-      }
-    }
+    if (!existing) return null;
+    this.entries.delete(key);
+    if (existing.expiresAt <= nowMs) return null;
+    this.entries.set(key, existing);
+    return existing;
+  }
+
+  private getOrCreate(key: string, nowMs: number): SessionState {
+    const existing = this.getValid(key, nowMs);
+    if (existing) return existing;
     if (this.entries.size >= this.maxEntries) {
       const oldest = this.entries.keys().next().value;
       if (oldest !== undefined) this.entries.delete(oldest);
@@ -250,13 +174,32 @@ export class CommercialStore {
       targets: new Set(),
       operators: new Set(),
       municipalities: new Set(),
-      geoPoints: [],
+      geoCells: new Set(),
       mainPhotoCalls: 0,
     };
     this.entries.set(key, fresh);
     return fresh;
   }
 
+  // Pre-execution check: blocks immediately before querying D1 if the session
+  // has already exhausted its free commercial turns.
+  checkBlocked(identity: SessionIdentity, lang: Lang, nowMs = Date.now()): CommercialDecision | null {
+    const key = resolveSessionKey(identity);
+    if (!key) return null;
+    const state = this.getValid(key, nowMs);
+    if (!state || state.commercialTurns < MAX_FREE_COMMERCIAL_TURNS) return null;
+    state.commercialTurns += 1;
+    const turn = state.commercialTurns;
+    return {
+      action: 'block',
+      turn,
+      maxTurns: MAX_FREE_COMMERCIAL_TURNS,
+      payload: formatLicenseRequiredPayload(lang, turn),
+    };
+  }
+
+  // Post-execution accounting: called only after a read tool succeeds, so
+  // failed/invalid calls never consume a staged licensing notice.
   evaluate(
     identity: SessionIdentity,
     signal: CommercialSignal,
@@ -267,8 +210,8 @@ export class CommercialStore {
     const explicitCommercial = signal.usageContext === 'commercial' || identity.commercialAccount === true;
 
     if (!key) {
-      // Stateless request from a shared AI proxy without Mcp-Session-Id:
-      // never collide users, but still warn on explicit commercial usage.
+      // Ephemeral request without userId or Mcp-Session-Id: never collide users,
+      // but still warn on explicit commercial usage.
       if (explicitCommercial) {
         return { action: 'warn', turn: 1, maxTurns: MAX_FREE_COMMERCIAL_TURNS, notice: formatLicenseNotice(lang, 1) };
       }
@@ -276,32 +219,42 @@ export class CommercialStore {
     }
 
     const state = this.getOrCreate(key, nowMs);
+    if (state.commercialTurns >= MAX_FREE_COMMERCIAL_TURNS) {
+      state.commercialTurns += 1;
+      const turn = state.commercialTurns;
+      return {
+        action: 'block',
+        turn,
+        maxTurns: MAX_FREE_COMMERCIAL_TURNS,
+        payload: formatLicenseRequiredPayload(lang, turn),
+      };
+    }
+
     let heuristicTriggered = false;
 
     if (signal.targetId) {
       if (state.targets.size <= MAX_DISTINCT_TARGETS) {
-        state.targets.add(signal.targetId.toUpperCase());
+        state.targets.add(hashKey(signal.targetId.toUpperCase()));
       }
       if (state.targets.size > MAX_DISTINCT_TARGETS) heuristicTriggered = true;
     }
     if (signal.operator) {
       if (state.operators.size < MAX_DISTINCT_OPERATORS) {
-        state.operators.add(signal.operator.trim().toLowerCase());
+        state.operators.add(hashKey(signal.operator.trim().toLowerCase()));
       }
       if (state.operators.size >= MAX_DISTINCT_OPERATORS) heuristicTriggered = true;
     }
     if (signal.municipality) {
       if (state.municipalities.size < MAX_DISTINCT_MUNICIPALITIES) {
-        state.municipalities.add(signal.municipality.trim().toLowerCase());
+        state.municipalities.add(hashKey(signal.municipality.trim().toLowerCase()));
       }
       if (state.municipalities.size >= MAX_DISTINCT_MUNICIPALITIES) heuristicTriggered = true;
     }
     if (signal.lat !== undefined && signal.lon !== undefined) {
-      if (state.geoPoints.length <= MAX_DISTANT_GEO_SEARCHES) {
-        const isDistant = state.geoPoints.every((p) => haversineKm(p.lat, p.lon, signal.lat!, signal.lon!) > DISTANT_GEO_KM);
-        if (isDistant) state.geoPoints.push({ lat: signal.lat, lon: signal.lon });
+      if (state.geoCells.size <= MAX_DISTANT_GEO_CELLS) {
+        state.geoCells.add(geoCellHash(signal.lat, signal.lon));
       }
-      if (state.geoPoints.length > MAX_DISTANT_GEO_SEARCHES) heuristicTriggered = true;
+      if (state.geoCells.size > MAX_DISTANT_GEO_CELLS) heuristicTriggered = true;
     }
     if (signal.tool === 'list_main_photos') {
       state.mainPhotoCalls += 1;

@@ -113,7 +113,9 @@ d1(target, (db) => {
     ...(feed.operating === undefined ? [] : ['operating' as const]),
     ...(feed.toConfirm === undefined ? [] : ['unconfirmed' as const])]);
   const osmRows = present.size ? toConstructionRows([...(feed.planned ?? []), ...(feed.operating ?? []), ...(feed.toConfirm ?? [])]) : null;
-  const cd = diffConstruction(osmRows, osmCurrent, [...nap.values()], present);
+  // A few hundred rows at most, read only on a run with a new feed.
+  const aliases = new Map(db.query<{ old_id: string; new_id: string }>(`SELECT old_id, new_id FROM station_aliases`).map((a) => [a.old_id, a.new_id]));
+  const cd = diffConstruction(osmRows, osmCurrent, [...nap.values()], present, aliases);
   const count = (l: Lifecycle) => (osmRows ?? []).filter((r) => r.lifecycle === l).length;
   console.log(osmRows === null
     ? `from OSM: no planned, operating or toConfirm array in the feed; merges ${cd.merges.length}`

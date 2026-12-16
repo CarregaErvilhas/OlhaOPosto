@@ -39,6 +39,7 @@ function importInto(db: ReturnType<typeof d1>, feed: { planned?: FeedPlanned[]; 
   const d = diffConstruction(
     present.size ? toConstructionRows([...(feed.planned ?? []), ...(feed.operating ?? []), ...(feed.toConfirm ?? [])]) : null,
     all.filter((s) => s.source === 'osm' || s.source === 'lead'), all.filter((s) => s.source === 'nap'), present,
+    new Map(db.sql.prepare('SELECT old_id, new_id FROM station_aliases').all().map((a) => [String(a.old_id), String(a.new_id)])),
   );
   db.sql.exec(constructionSql(d, at).join('\n'));
   return d;
@@ -354,6 +355,32 @@ test('a charge_point to confirm goes into the station that now has it, with its 
   importInto(moved.db, { planned: [], operating: [whole('OSM-w8', []), whole('OSM-w9', ['node/1'])], toConfirm: [osm('OSM-n2')] });
   assert.equal((await moved.get('/postos/OSM-n1')).headers.get('location'), '/postos/OSM-w8');
   assert.deepEqual(at(moved, 'comments'), ['OSM-n2', 'OSM-w8']);
+  // That station is now to confirm itself: nothing moves.
+  const unsureNow = await fill();
+  importInto(unsureNow.db, { planned: [], operating: [whole('OSM-w8', [])], toConfirm: [osm('OSM-n1'), osm('OSM-n2')] });
+  unsureNow.db.sql.exec(`INSERT INTO stations (id, source, lat, lon, osm_ref, lifecycle, status, updated_at) VALUES ('OSM-w9', 'osm', 40.65, -8.61, 'way/9', 'operating', 'merged', 'x');
+    INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('OSM-w9', 'OSM-w8', 'x')`);
+  const d = importInto(unsureNow.db, { planned: [], operating: [whole('OSM-w9', ['node/1'])], toConfirm: [osm('OSM-w8', { osm: { element: 'way/8' } }), osm('OSM-n2')] });
+  assert.deepEqual(d.merges, []);
+  assert.deepEqual(at(unsureNow, 'comments'), ['OSM-n1', 'OSM-n2']);
+
+  // A moderator merged its station into it: never into itself, and it keeps its ratings.
+  const back = await fill();
+  back.db.sql.exec(`INSERT INTO stations (id, source, lat, lon, osm_ref, lifecycle, status, updated_at) VALUES ('OSM-w9', 'osm', 40.65, -8.61, 'way/9', 'operating', 'merged', 'x');
+    INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('OSM-w9', 'OSM-n1', 'x');
+    INSERT INTO station_ratings (station_id, user_id, stars, updated_at) VALUES ('OSM-n1', 'tru', 5, 'x')`);
+  assert.deepEqual(importInto(back.db, { planned: [], operating: [whole('OSM-w9', ['node/1'])], toConfirm: [osm('OSM-n2')] }).merges, []);
+  assert.equal(state(back.db, 'OSM-n1').status, 'missing_from_osm');
+  assert.equal(back.db.sql.prepare(`SELECT COUNT(*) AS n FROM station_ratings WHERE station_id = 'OSM-n1'`).get()!.n, 1);
+});
+
+test('a merge a moderator made after the import read D1 keeps its redirect', () => {
+  const db = d1();
+  importInto(db, { planned: [], operating: [osm('OSM-w8', { lifecycle: 'operating', osm: { element: 'way/8' } }), osm('OSM-w7', { lifecycle: 'operating', osm: { element: 'way/7' } })], toConfirm: [osm('OSM-n1'), osm('OSM-n5')] });
+  // The moderator sent it to OSM-n5; the station the import picked moved on too, this run.
+  db.sql.exec(`INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('OSM-n1', 'OSM-n5', 'x'), ('OSM-w8', 'OSM-w7', 'x')`);
+  db.sql.exec(constructionSql({ upsert: [], missing: [], merges: [{ from: 'OSM-n1', to: 'OSM-w8' }] }, 'y').join('\n'));
+  assert.equal(db.sql.prepare(`SELECT new_id FROM station_aliases WHERE old_id = 'OSM-n1'`).get()!.new_id, 'OSM-n5');
 });
 
 test('migration 0045 writes no station row, and the moderators’ list reads by its index', () => {

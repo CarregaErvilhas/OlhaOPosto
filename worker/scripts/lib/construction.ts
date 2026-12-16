@@ -175,6 +175,9 @@ export function diffConstruction(
   current: CurrentRow[],
   nap: NapRow[],
   present: ReadonlySet<Lifecycle> = ALL,
+  // station_aliases (old id -> new id): where a station merged or re-keyed
+  // before went, so a merge into it lands where its redirect does.
+  aliases: ReadonlyMap<string, string> = new Map(),
 ): ConstructionDiff {
   const d: ConstructionDiff = { upsert: [], missing: [], merges: [] };
   const index = (keep: (n: NapRow) => boolean) => {
@@ -201,6 +204,20 @@ export function diffConstruction(
   // or code OSM no longer has must not merge it.
   const fresh = new Map((rows ?? []).map((r) => [r.id, r]));
   const merging = new Set<string>();
+  // Each merge lands where its target's redirect goes (aliases stay one hop),
+  // so content and redirect end at the same station. Not into itself (that
+  // station already is the other one), and never into a place to confirm, as
+  // this run leaves it: there may be nothing there (src/aliases.ts refuses it
+  // too). A merge dropped here leaves its station as any other.
+  const lifecycleOf = (id: string) => fresh.get(id)?.lifecycle ?? cur.get(id)?.lifecycle ?? nap.find((n) => n.id === id)?.lifecycle ?? null;
+  const settle = () => {
+    d.merges = d.merges.flatMap((m) => {
+      const to = aliases.get(m.to) ?? m.to;
+      if (to !== m.from && lifecycleOf(to) !== 'unconfirmed') return [{ from: m.from, to }];
+      merging.delete(m.from);
+      return [];
+    });
+  };
   // Every station from OSM in D1, also the ones the feed dropped: the NAP and
   // OSM change at their own pace, so the merge cannot wait to see both in the
   // same run.
@@ -213,7 +230,7 @@ export function diffConstruction(
       merging.add(c.id);
     }
   }
-  if (rows === null) return d;
+  if (rows === null) { settle(); return d; }
 
   // A station in service on OSM that is a NAP station gone from the NAP (same
   // element or charge_point, or one of its codes): no second page. The NAP
@@ -312,6 +329,7 @@ export function diffConstruction(
     d.merges.push({ from: c.id, to });
     merging.add(c.id);
   }
+  settle();
   for (const c of cur.values()) {
     const listed = present.has((c.lifecycle ?? 'construction') as Lifecycle);
     if (c.status === 'active' && listed && !inFeed.has(c.id) && !merging.has(c.id)) d.missing.push(c.id);
@@ -374,11 +392,9 @@ function chunks<T>(xs: T[], n: number): T[][] {
 }
 
 // MERGE_SQL with its ?n placeholders as literals, for the import's SQL file.
-// The new station is the one its alias points to, if it has one (re-keyed or
-// merged before), so the content and the redirect end at the same station.
+// diffConstruction already resolved the target's alias.
 export function mergeStatements(m: Merge, at: string): string[] {
-  const to = sqlValue(m.to);
-  const values = [sqlValue(m.from), `COALESCE((SELECT new_id FROM station_aliases WHERE old_id = ${to}), ${to})`, sqlValue(null), sqlValue(at)];
+  const values = [m.from, m.to, null, at].map(sqlValue);
   return MERGE_SQL.map((s) => s.replace(/\?([1-4])/g, (_, n: string) => values[Number(n) - 1]));
 }
 
@@ -420,10 +436,13 @@ export function constructionSql(d: ConstructionDiff, generatedAt: string): strin
     out.push(...mergeStatements(m, generatedAt).map((s) => `${s};`));
     // Aliases stay one hop, as in the Worker's re-key: a manual station merged
     // into an OSM one that now merges into the NAP follows it.
-    out.push(`UPDATE station_aliases SET new_id = ${sqlValue(m.to)} WHERE new_id = ${sqlValue(m.from)};`);
-    // And into a station that was itself re-keyed: straight to the new one.
+    // Only if this merge's redirect is the one D1 has: a moderator may have
+    // merged the station elsewhere since the import read D1, and that stands.
+    const ours = `EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ${sqlValue(m.from)} AND new_id = ${sqlValue(m.to)})`;
+    out.push(`UPDATE station_aliases SET new_id = ${sqlValue(m.to)} WHERE new_id = ${sqlValue(m.from)} AND ${ours};`);
+    // And into a station that this run merged on: straight to the new one.
     out.push(`UPDATE station_aliases SET new_id = (SELECT new_id FROM station_aliases WHERE old_id = ${sqlValue(m.to)}) ` +
-      `WHERE old_id = ${sqlValue(m.from)} AND EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ${sqlValue(m.to)});`);
+      `WHERE old_id = ${sqlValue(m.from)} AND ${ours} AND EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ${sqlValue(m.to)});`);
   }
   return out;
 }

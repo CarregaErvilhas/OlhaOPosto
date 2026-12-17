@@ -29,6 +29,7 @@
 // else is still a refusal (wrong_station). A photo moved to «Local» stays on its
 // station and takes that station's location (its hub or its station area).
 import { canModerate } from './moderation.ts';
+import { retireLost } from './credit.ts';
 import { categoryOf, columnsFor, isMovable, isPart, mainTargets, type Category, type Movable, type Part } from './categories.ts';
 import { EVSE_TAG, KIND_TAG, LOCATION_TAG } from './galleries.ts';
 import { SITE_TAG } from './construction.ts';
@@ -68,8 +69,8 @@ export type MoveResult =
     lost: string[]; published: string[];
     // Panoramax did not take the new tags yet: the cron repeats them.
     tagsPending: boolean;
-    // R2 did not delete the old copies: they keep serving this photo until
-    // a moderator chooses the next main photo.
+    // R2 did not delete the old copies yet: they keep serving this photo
+    // until the cron deletes them (src/credit.ts).
     storageError?: boolean;
     // Becoming the main photo of the new target failed: choose it by hand.
     mainError?: boolean;
@@ -236,21 +237,26 @@ export async function movePhoto(
     return fail(same ? 'unchanged' : 'stale', 409);
   }
   // Then the copies. If R2 fails, the target is already in «Sem foto
-  // principal» while its old copies still show this (real) photo, until a
-  // moderator chooses the next main photo, which writes over the same keys.
-  // One try only: by now the target may have a new main photo on the same
-  // keys, and a later retry would delete it.
+  // principal» while its old copies still show this (real) photo. A plain
+  // retry could delete a new main photo, which has the same keys, so the
+  // target is reserved first and the cron repeats what fails (retireLost).
   let storageError = false;
+  let purge = urls.length > 0;
   if (lost.length && env.PICTURES) {
     const keys = urls.map((u) => decodeURIComponent(u.slice(u.lastIndexOf('/') + 1)));
     try {
       await (env.PICTURES as Buckets).delete(keys);
     } catch {
-      storageError = true;
+      // retireLost also purges what it deletes.
+      purge = false;
+      storageError = !(await retireLost(env, id, lost, nowIso, fetcher, now).catch((e) => {
+        warn(`move: reserve the cleanup of ${id}`)(e);
+        return false;
+      }));
     }
   }
   // The edge keeps a 200 for 30 days: a purge that fails goes to the queue.
-  if (urls.length && !storageError && !(await purgeUrls(env, urls, fetcher))) await queuePurge(env, urls, now).catch(warn(`move: queue the purge for ${id}`));
+  if (purge && !(await purgeUrls(env, urls, fetcher))) await queuePurge(env, urls, now).catch(warn(`move: queue the purge for ${id}`));
 
   // 3. A new main photo where the new target has none.
   let mainError = false;

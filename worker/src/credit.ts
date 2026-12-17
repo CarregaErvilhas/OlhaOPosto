@@ -293,6 +293,30 @@ export async function retireLive(
   return !left;
 }
 
+// Cleans up targets already marked lost whose copies R2 did not delete
+// (src/move.ts): takes the same cleanup lease and tries once more; what still
+// fails, syncCopies retries. Only rows lost at `lostAt` and not leased yet, so
+// a target with a new main photo by now keeps its files. True when none of
+// them is left to clean.
+export async function retireLost(
+  env: PublishEnv, photoId: string, targets: string[], lostAt: string, fetcher: Fetch, now: Date,
+): Promise<boolean> {
+  const d = db(env);
+  const list = targets.map(() => '?').join(', ');
+  await d.prepare(
+    `UPDATE selections SET credit_pending = 1, cleanup_at = NULL, cleanup_by = NULL
+      WHERE target IN (${list}) AND photo_id = ? AND lost_at = ? AND credit_pending = 0`,
+  ).bind(...targets, photoId, lostAt).run();
+  const leased = () => d.prepare(
+    `SELECT target, photo_id, chosen_at FROM selections
+      WHERE target IN (${list}) AND photo_id = ? AND lost_at = ? AND credit_pending = 1`,
+  ).bind(...targets, photoId, lostAt).all<Retired>();
+  for (const row of (await leased()).results) {
+    await finishRetire(env, d, env.PICTURES as PicturesBucket | undefined, row, fetcher, now);
+  }
+  return !(await leased()).results.length;
+}
+
 // Rewrites the XMP of the copies whose credit changed, and purges them.
 async function syncCopies(env: PublishEnv, fetcher: Fetch): Promise<number> {
   const d = db(env);

@@ -70,7 +70,8 @@ export type MoveResult =
     // Panoramax did not take the new tags yet: the cron repeats them.
     tagsPending: boolean;
     // R2 did not delete the old copies yet: they keep serving this photo
-    // until the cron deletes them (src/credit.ts).
+    // until the cron deletes them (src/credit.ts) or, when D1 refused the
+    // reservation too, until a moderator chooses the next main photo.
     storageError?: boolean;
     // Becoming the main photo of the new target failed: choose it by hand.
     mainError?: boolean;

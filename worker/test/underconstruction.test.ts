@@ -151,6 +151,24 @@ test('the cron swaps the site tag on Panoramax and clears the marker', async () 
   assert.equal(await syncSiteTags(w.env, w.fetcher), 0);
 });
 
+test('a socket the new station does not have takes its tag off Panoramax; one it has stays', async () => {
+  const w = await world();
+  w.db.sql.exec(`
+    INSERT INTO evses (station_id, point_id, evse_id, evse_compact, dc, updated_at) VALUES
+      ('OSM-w1', 'old-1', 'PT*MOT*E*OLD*1', 'PTMOTEOLD1', 0, 'x'),
+      ('OSM-w1', 'old-2', 'PT*MOT*E*ALM*2', 'PTMOTEALM2', 0, 'x'),
+      ('MOT-ALM-00114', 'new-2', 'PT*MOT*E*ALM*2', 'PTMOTEALM2', 0, 'x');
+    UPDATE photos SET evse_compact = 'PTMOTEOLD1' WHERE id = '${A}';
+    UPDATE photos SET evse_compact = 'PTMOTEALM2' WHERE id = '${B}';
+  `);
+  w.merge('OSM-w1', 'MOT-ALM-00114');
+  assert.equal(await syncSiteTags(w.env, w.fetcher), 2);
+  const sockets = (pic: string) => (JSON.parse(w.calls.find((c) => c.url.endsWith(`/pictures/${pic}`))!.body!).semantics as { action: string; key: string; value: string }[])
+    .filter((t) => t.key === 'osm|ref:EU:EVSE').map((t) => `${t.action} ${t.value}`).sort();
+  assert.deepEqual(sockets('pic-a'), ['delete PT*MOT*E*ALM*2', 'delete PT*MOT*E*OLD*1']);
+  assert.deepEqual(sockets('pic-b'), []);
+});
+
 test('the page of a merged station redirects; the API says lifecycle and lists the photos', async () => {
   const w = await world();
   const ctx = { waitUntil() {} } as never;

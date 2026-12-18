@@ -34,7 +34,7 @@ const T = {
     stepPhoto: '1 · Foto',
     photoLabel: 'Escolher a foto',
     photoProgress: 'Progresso da leitura da foto',
-    photoHint: 'JPEG ou HEIC, até 40 MB. Podes escolher várias, de uma vez ou aos poucos: tratas uma de cada vez, e o posto da anterior fica sugerido para a seguinte.',
+    photoHint: 'JPEG, PNG ou HEIC, até 40 MB. Podes escolher várias, de uma vez ou aos poucos: tratas uma de cada vez, e o posto da anterior fica sugerido para a seguinte.',
     dropHint: 'Ou arrasta as fotos para aqui.',
     stepCategory: '2 · Categoria',
     categoryLegend: 'O que mostra esta foto?',
@@ -100,10 +100,10 @@ const T = {
     // Read by upload.js; {name} is replaced there.
     js: {
       reading: 'A abrir a foto…',
-      notJpeg: 'Não foi possível abrir esta foto. Escolhe um JPEG ou um HEIC.',
-      heicFailed: 'Não foi possível converter esta foto HEIC. Recarrega a página para tentar de novo, ou escolhe um JPEG.',
-      dropSkipped: 'Alguns ficheiros ficaram de fora: só JPEG ou HEIC.',
-      dropNone: 'Nenhum dos ficheiros largados é JPEG ou HEIC.',
+      notJpeg: 'Não foi possível abrir esta foto. Escolhe um JPEG, PNG ou HEIC.',
+      heicFailed: 'Não foi possível converter esta foto HEIC. Recarrega a página para tentar de novo, ou escolhe um JPEG ou PNG.',
+      dropSkipped: 'Alguns ficheiros ficaram de fora: só JPEG, PNG ou HEIC.',
+      dropNone: 'Nenhum dos ficheiros largados é JPEG, PNG ou HEIC.',
       heic: 'A converter a foto HEIC no teu dispositivo…',
       queue: 'Foto {n} de {all}.',
       queueDone: 'Já trataste todas as fotos que escolheste.',
@@ -238,7 +238,7 @@ const T = {
     stepPhoto: '1 · Photo',
     photoLabel: 'Choose the photo',
     photoProgress: 'Photo loading progress',
-    photoHint: 'JPEG or HEIC, up to 40 MB. You can pick several, all at once or a few at a time: you handle one at a time, and the previous photo’s station is suggested for the next.',
+    photoHint: 'JPEG, PNG or HEIC, up to 40 MB. You can pick several, all at once or a few at a time: you handle one at a time, and the previous photo’s station is suggested for the next.',
     dropHint: 'Or drag your photos here.',
     stepCategory: '2 · Category',
     categoryLegend: 'What does this photo show?',
@@ -303,10 +303,10 @@ const T = {
     stationPage: 'See the station page →',
     js: {
       reading: 'Opening the photo…',
-      notJpeg: 'Couldn’t open this photo. Choose a JPEG or a HEIC.',
-      heicFailed: 'Couldn’t convert this HEIC photo. Reload the page to try again, or choose a JPEG.',
-      dropSkipped: 'Some files were left out: JPEG or HEIC only.',
-      dropNone: 'None of the dropped files is a JPEG or HEIC.',
+      notJpeg: 'Couldn’t open this photo. Choose a JPEG, PNG or HEIC.',
+      heicFailed: 'Couldn’t convert this HEIC photo. Reload the page to try again, or choose a JPEG or PNG.',
+      dropSkipped: 'Some files were left out: JPEG, PNG or HEIC only.',
+      dropNone: 'None of the dropped files is a JPEG, PNG or HEIC.',
       heic: 'Converting the HEIC photo on your device…',
       queue: 'Photo {n} of {all}.',
       queueDone: 'You have handled every photo you picked.',
@@ -503,7 +503,7 @@ function form(
   <h2 id="h-photo">${t.stepPhoto}</h2>
   <div id="photo-drop" class="drop-zone">
     <label for="photo">${t.photoLabel}</label>
-    <input id="photo" name="photo" type="file" accept="image/jpeg,image/heic,image/heif,.heic,.heif,.jpg,.jpeg" multiple required aria-describedby="photo-hint">
+    <input id="photo" name="photo" type="file" accept="image/jpeg,image/png,image/heic,image/heif,.heic,.heif,.jpg,.jpeg,.png" multiple required aria-describedby="photo-hint">
     <p class="drop-hint">${t.dropHint}</p>
   </div>
   <p id="photo-hint" class="hint">${t.photoHint}</p>

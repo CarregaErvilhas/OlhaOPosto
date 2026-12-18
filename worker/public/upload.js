@@ -1,4 +1,4 @@
-// Upload page: open the photos (JPEG or HEIC, one or several), read their
+// Upload page: open the photos (JPEG, PNG or HEIC, one or several), read their
 // EXIF, ask what the photo shows (its category), suggest the station (from the GPS, a map or a search), look for faces and let the person mark faces and
 // number plates, and re-encode each photo without metadata.
 // Everything that touches the photo runs on the device; the only requests
@@ -118,13 +118,13 @@ function init(form, M) {
   const saySendError = (text) => { say(sendStatus, ''); say(sendError, text); };
   const sayPhoto = (text) => { say(photoError, ''); say(photoStatus, text); };
   const sayPhotoError = (text) => { say(photoStatus, ''); say(photoError, text); };
-  // Preview of each queued File: a blob: URL for a JPEG not opened yet, then a
+  // Preview of each queued File: a blob: URL for a JPEG or PNG not opened yet, then a
   // small canvas (the page's CSP allows no data: images).
   const thumbs = new Map();
-  const isJpegFile = (f) => /^image\/jpe?g$/i.test(f.type) || /\.jpe?g$/i.test(f.name);
+  const isBrowserImageFile = (f) => /^image\/(jpe?g|png)$/i.test(f.type) || /\.(jpe?g|png)$/i.test(f.name);
   function thumbFor(file) {
     let t = thumbs.get(file);
-    if (!t && isJpegFile(file)) {
+    if (!t && isBrowserImageFile(file)) {
       t = URL.createObjectURL(file);
       thumbs.set(file, t);
     }
@@ -263,7 +263,7 @@ function init(form, M) {
   }
 
   // Dropped files go into the same input as picked ones. A drop ignores
-  // `accept`, and the browser would also decode a PNG or WebP, so filter here.
+  // `accept`, and the browser would also decode a WebP, so filter here.
   const hasFiles = (e) => e.dataTransfer?.types.includes('Files');
 
   dropZone.addEventListener('dragover', (e) => {
@@ -280,7 +280,7 @@ function init(form, M) {
     e.preventDefault();
     dropZone.classList.remove('drag-over');
     const files = [...e.dataTransfer.files];
-    const photos = files.filter((f) => /^image\/(jpeg|heic|heif)$/.test(f.type) || /\.(jpe?g|heic|heif)$/i.test(f.name));
+    const photos = files.filter((f) => /^image\/(jpeg|png|heic|heif)$/i.test(f.type) || /\.(jpe?g|png|heic|heif)$/i.test(f.name));
     if (!photos.length) return say(dropNote, M.dropNone);
     const picked = new DataTransfer();
     for (const f of photos) picked.items.add(f);
@@ -439,6 +439,8 @@ function init(form, M) {
     base.width = Math.round(image.width * scale);
     base.height = Math.round(image.height * scale);
     const ctx = base.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, base.width, base.height);
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(image, 0, 0, base.width, base.height);
     image.close?.();

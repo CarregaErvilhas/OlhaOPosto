@@ -55,6 +55,8 @@ const S = {
     searchNotice: 'Com o mapa, se nenhum posto nem local corresponder, o texto é enviado ao Nominatim (OpenStreetMap) para procurar o sítio.',
     allResults: 'Ver todos na pesquisa', openSearch: 'Abrir a pesquisa', outsideMap: 'Essas coordenadas ficam fora do mapa, que só mostra Portugal.',
     placeShown: 'Nenhum posto nem local encontrado; mostramos o sítio: {name}', nothing: 'Nenhum posto, local nem sítio encontrado.',
+    noStationFound: 'Nenhum posto ou local encontrado. Submete a pesquisa para procurar também o sítio no OpenStreetMap.',
+    waitingMap: 'A pesquisa espera que carregues o mapa.',
     placeFailed: 'Nenhum posto nem local encontrado, e não foi possível procurar o sítio.',
   },
   en: {
@@ -92,6 +94,8 @@ const S = {
     searchNotice: 'With the map, if no station or location matches, the text is sent to Nominatim (OpenStreetMap) to find the place.',
     allResults: 'See all in the search', openSearch: 'Open the search', outsideMap: 'Those coordinates are outside the map, which only shows Portugal.',
     placeShown: 'No station or location found; showing the place: {name}', nothing: 'No station, location or place found.',
+    noStationFound: 'No station or location found. Submit the search to also look up the place on OpenStreetMap.',
+    waitingMap: 'The search is waiting for you to load the map.',
     placeFailed: 'No station or location found, and the place could not be looked up.',
   },
 } as const;

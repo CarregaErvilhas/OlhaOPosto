@@ -522,7 +522,7 @@ async function search(input, { allowPlace = true } = {}) {
     console.error(error);
     return leave(q);
   }
-  if (!allowPlace) return note(t.nothing);
+  if (!allowPlace) return note(t.noStationFound);
   try {
     const place = await findPlace(q, { lang: cfg.lang, current: () => turn === asked });
     if (place === undefined || turn !== asked) return;
@@ -743,7 +743,8 @@ function searchOnMap() {
     form.elements.q.value = initial;
     queued = initial;
     queuedAllowPlace = false;
-    outcome({ kind: 'note', q: initial, text: t.searching, busy: true });
+    const saveData = Boolean(navigator.connection?.saveData);
+    outcome({ kind: 'note', q: initial, text: saveData ? t.waitingMap : t.searching, busy: !saveData });
   }
   form.addEventListener('submit', (e) => {
     if (mapState !== 'loading' && mapState !== 'ready') return;

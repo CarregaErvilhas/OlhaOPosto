@@ -293,20 +293,22 @@ test('a failed R2 delete is tried again, then left for the cron', async () => {
   assert.ok(down.lostAt(SOCKET1));
 });
 
-test('the second try spares a target that has a new main photo by then', async () => {
+test('the targets are reserved before the first R2 delete starts', async () => {
   const w = await world();
   const bucket = w.env.PICTURES as unknown as { delete(ks: string[]): Promise<void> };
   const real = bucket.delete;
-  let calls = 0;
+  const leases: unknown[] = [];
   bucket.delete = async (ks) => {
-    if (++calls > 1) return real(ks);
-    // While R2 fails, an approval claims the socket and writes its files.
-    w.db.sql.exec(`UPDATE selections SET lost_at = NULL, chosen_at = 'y' WHERE target = '${SOCKET1}'`);
-    throw new Error('R2 down');
+    // The target whose copies these are is still reserved.
+    const target = ks[0].replace(/(\.thumb|\.full)?\.jpg$/, '');
+    leases.push(`${target}:${w.db.sql.prepare('SELECT credit_pending AS c FROM selections WHERE target = ?').get(target)!.c}`);
+    return real(ks);
   };
   // A plate leaves both the socket and the station.
   const r = await movePhoto(w.env, MOD, PHOTO, { category: 'chapa' }, w.fetcher, NOW);
   assert.ok('ok' in r);
   assert.equal(r.storageError, undefined);
-  assert.deepEqual([...w.r2].sort(), w.keys(SOCKET1).sort());
+  assert.deepEqual([...leases].sort(), [`${S}:1`, `${SOCKET1}:1`].sort());
+  assert.deepEqual([...w.r2], []);
+  assert.equal(w.db.sql.prepare('SELECT COUNT(*) AS n FROM selections WHERE credit_pending = 1').get()!.n, 0);
 });

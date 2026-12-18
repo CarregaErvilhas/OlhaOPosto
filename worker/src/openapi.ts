@@ -302,7 +302,7 @@ export function openApiSpec() {
               lost: { type: 'array', items: str, description: 'Targets whose main photo this was and no longer is.' },
               published: { type: 'array', items: str, description: 'Targets it is now the main photo of.' },
               tagsPending: { type: 'boolean', description: 'Panoramax did not take the new tags yet; they are retried.' },
-              storageError: { type: 'boolean', description: 'The old static copies could not be deleted yet; they keep showing this photo until a retry deletes them or a new main photo replaces them. While the retry is pending the targets in `lost` cannot get a new main photo.' },
+              storageError: { type: 'boolean', description: 'The old static copies could not be deleted yet; they keep showing this photo until the cron deletes them. Until then the targets in `lost` cannot get a new main photo.' },
               mainError: { type: 'boolean', description: 'Becoming the main photo of the new target failed; choose it by hand.' },
             } }, 'Moved.'),
             400: err('`bad_body`, `bad_category`, `bad_target`, `bad_part` or `other_place`.'),

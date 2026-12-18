@@ -293,6 +293,27 @@ export async function retireLive(
   return !left;
 }
 
+// Cleans up the targets a moved photo just lost (src/move.ts), which the move
+// marked lost under the cleanup lease in the same write: two tries, then
+// syncCopies retries. Only the rows lost at `lostAt`. True when none of them
+// is left to clean.
+export async function retireLost(
+  env: PublishEnv, photoId: string, targets: string[], lostAt: string, fetcher: Fetch, now: Date,
+): Promise<boolean> {
+  const d = db(env);
+  const list = targets.map(() => '?').join(', ');
+  const leased = () => d.prepare(
+    `SELECT target, photo_id, chosen_at FROM selections
+      WHERE target IN (${list}) AND photo_id = ? AND lost_at = ? AND credit_pending = 1`,
+  ).bind(...targets, photoId, lostAt).all<Retired>();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { results } = await leased();
+    if (!results.length) return true;
+    for (const row of results) await finishRetire(env, d, env.PICTURES as PicturesBucket | undefined, row, fetcher, now);
+  }
+  return !(await leased()).results.length;
+}
+
 // Rewrites the XMP of the copies whose credit changed, and purges them.
 async function syncCopies(env: PublishEnv, fetcher: Fetch): Promise<number> {
   const d = db(env);
@@ -370,10 +391,13 @@ async function syncCopies(env: PublishEnv, fetcher: Fetch): Promise<number> {
   const clear = done.filter((r) => r.status !== 'published' || purged || !purgeable);
   if (clear.length) {
     // Only if the credit is still the one written: a later change marks again.
+    // And only the live choice that was read: on a lost row the mark is the
+    // cleanup lease, which finishRetire gives back.
     await d.batch(clear.map((r) => d.prepare(
       `UPDATE selections SET credit_pending = 0
-       WHERE target = ? AND photo_id = ? AND (SELECT credit FROM photos WHERE id = ?) IS ?`,
-    ).bind(r.target, r.photo_id, r.photo_id, r.credit)));
+       WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL
+         AND (SELECT credit FROM photos WHERE id = ?) IS ?`,
+    ).bind(r.target, r.photo_id, r.chosen_at, r.photo_id, r.credit)));
   }
   return results.length;
 }

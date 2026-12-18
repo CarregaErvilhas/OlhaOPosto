@@ -11,7 +11,8 @@
 //    `selections` row and is left to a moderator, as always (src/mains.ts).
 // 2. The OlhaOPosto|site tag on Panoramax still says the old id: swapped for
 //    the NAP id, then photos.site_tag_old is cleared (like the credit tags in
-//    src/credit.ts).
+//    src/credit.ts). A photo whose socket the new station does not have is now
+//    a photo of the station in general (src/merge.ts): the socket's tag goes too.
 //
 // Small batches: the cron shares the 50 external requests of the Free plan
 // with the takedowns and the credits.
@@ -19,7 +20,7 @@ import { PANORAMAX_URL } from './photos.ts';
 import { publishMain, type PublishEnv } from './publish.ts';
 import { failed } from './tasks.ts';
 import { PUBLIC_SQL } from './types.ts';
-import { SITE_TAG } from './galleries.ts';
+import { EVSE_TAG, SITE_TAG } from './galleries.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 interface Stmt {
@@ -77,12 +78,18 @@ export async function syncSiteTags(env: PublishEnv, fetcher: Fetch = fetch): Pro
   ).run();
   if (!env.PANORAMAX_TOKEN) return 0;
   const { results } = await d.prepare(
-    `SELECT id, panoramax_id, station_id, site_tag_old FROM photos
+    `SELECT id, panoramax_id, station_id, site_tag_old, evse_compact FROM photos
       WHERE site_tag_old IS NOT NULL AND panoramax_id IS NOT NULL AND status IN ('pending', 'published', 'hidden')
       ORDER BY created_at LIMIT ?`,
-  ).bind(SITE_TAG_BATCH).all<{ id: string; panoramax_id: string; station_id: string; site_tag_old: string }>();
+  ).bind(SITE_TAG_BATCH).all<{ id: string; panoramax_id: string; station_id: string; site_tag_old: string; evse_compact: string | null }>();
   const base = env.PANORAMAX_URL ?? PANORAMAX_URL;
   for (const p of results) {
+    // Which socket it had is no longer in the row, so every code of the old
+    // station goes (its sockets stay in D1): deleting a tag that is not there
+    // does nothing.
+    const { results: sockets } = p.evse_compact ? { results: [] } : await d.prepare(
+      'SELECT DISTINCT evse_id FROM evses WHERE station_id = ? AND evse_id IS NOT NULL',
+    ).bind(p.site_tag_old).all<{ evse_id: string }>();
     const r = await fetcher(`${base}/api/pictures/${encodeURIComponent(p.panoramax_id)}`, {
       method: 'PATCH',
       headers: { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto', 'content-type': 'application/json' },
@@ -91,6 +98,7 @@ export async function syncSiteTags(env: PublishEnv, fetcher: Fetch = fetch): Pro
           { action: 'delete', key: SITE_TAG, value: p.site_tag_old },
           { action: 'delete', key: SITE_TAG, value: p.station_id },
           { action: 'add', key: SITE_TAG, value: p.station_id },
+          ...sockets.map((e) => ({ action: 'delete', key: EVSE_TAG, value: e.evse_id })),
         ],
       }),
     }).catch((err) => { console.warn(`afterMerges: site tag of ${p.id}:`, String(err)); return null; });

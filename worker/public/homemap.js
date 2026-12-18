@@ -6,7 +6,7 @@
 import {
   FULL_Z, LIMITS, LISTED, NEAR_ZOOM, circlePaint, evseStations, exactStation, fill, findLocations, fitBox, foundAllText, goBack, isLocationSite, knownTiles, layerFilter,
   locationIdOf, locationSummary, nearest, openSite, pins, placeBox, placed, plural, readContrast, readFilter, readQuery, readSites, ringRadius,
-  searchSites, shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary, withinView,
+  searchSites, searchUrl, shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary, withinView,
 } from './mapsites.js';
 import { findPlace } from './nominatim.js';
 
@@ -48,6 +48,8 @@ let sites = new Map();
 let trail = [];
 /** A search typed while the map was still loading. */
 let queued = null;
+/** Whether the queued search came from user submission (allowed to ask Nominatim). */
+let queuedAllowPlace = true;
 /** Coordinates from «Perto de mim» waiting for the map to finish loading. */
 let pendingNear = null;
 /** Increments on each map navigation intent so stale geolocation results are ignored. */
@@ -258,8 +260,10 @@ function draw({ maplibregl, bm, url }, list) {
       centre();
     }
     const q = queued;
+    const allowPlace = queuedAllowPlace;
     queued = null;
-    if (q !== null) search(q);
+    queuedAllowPlace = true;
+    if (q !== null) search(q, { allowPlace });
   };
   // A map that never gets this far (or fails here) ends in load()'s catch,
   // which removes it and offers to try again.
@@ -446,7 +450,7 @@ function listStations(q, rows, places = []) {
 /** The home page search on the map: coordinates, then a location's code,
  * our stations and the locations on the map, a socket's code, and only then a
  * place of that name (Nominatim). */
-async function search(input) {
+async function search(input, { allowPlace = true } = {}) {
   pendingNear = null;
   navGen++;
   const read = readQuery(input);
@@ -526,6 +530,7 @@ async function search(input) {
     console.error(error);
     return leave(q);
   }
+  if (!allowPlace) return note(t.noStationFound);
   try {
     const place = await findPlace(q, { lang: cfg.lang, current: () => turn === asked });
     if (place === undefined || turn !== asked) return;
@@ -746,6 +751,14 @@ function start() {
 // form goes to the search page as it always does.
 function searchOnMap() {
   const form = searchForm();
+  const initial = new URLSearchParams(location.search).get('q')?.trim() ?? '';
+  if (initial) {
+    form.elements.q.value = initial;
+    queued = initial;
+    queuedAllowPlace = false;
+    const saveData = Boolean(navigator.connection?.saveData);
+    outcome({ kind: 'note', q: initial, text: saveData ? t.waitingMap : t.searching, busy: !saveData });
+  }
   form.addEventListener('submit', (e) => {
     if (mapState !== 'loading' && mapState !== 'ready') return;
     e.preventDefault();
@@ -753,9 +766,20 @@ function searchOnMap() {
     navGen++;
     pendingNear = null;
     const q = form.elements.q.value.trim();
+    history.replaceState(null, '', searchUrl(location.href, q));
+    if (!q) {
+      queued = null;
+      queuedAllowPlace = true;
+      asked++;
+      trail = [];
+      render();
+      drawRing();
+      return;
+    }
     if (mapState === 'ready') return search(q);
     outcome({ kind: 'note', q, text: t.searching, busy: true });
     queued = q;
+    queuedAllowPlace = true;
     showMap();
   });
 }

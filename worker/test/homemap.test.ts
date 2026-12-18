@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import {
   FULL_Z, SQUARE, SQUARE_BUFFER, byPhoto, circlePaint, evseStations, exactStation, fitBox, foundText, goBack, placed, isLocationSite, knownTiles,
   layerFilter, locationSummary, nearest, openSite, pins, placeBox, plural, readContrast, readFilter, readQuery, readSites,
-  ringRadius, shownPhoto, siteFeatures, squareImage, squareLayout, stationSummary, withinView,
+  ringRadius, searchUrl, shownPhoto, siteFeatures, squareImage, squareLayout, stationSummary, withinView,
 } from '../public/mapsites.js';
 import { findPlace, readPlace } from '../public/nominatim.js';
 import { MAPTILES, NOMINATIM, mapConfig } from '../src/homemap.ts';
@@ -268,4 +268,10 @@ test('Nominatim: only text, in Portugal, a second apart, and never for a search 
   assert.equal(await replaced, undefined);
   assert.equal(asked.length, 2);
   assert.equal(readPlace(undefined), null);
+});
+
+test('searchUrl: sets or clears ?q= while preserving path and hash', () => {
+  assert.equal(searchUrl('https://olhaoposto.ocarroeletrico.com/', ' BRG-00181 '), '/?q=BRG-00181');
+  assert.equal(searchUrl('https://olhaoposto.ocarroeletrico.com/en/?q=old#mapa', 'EDP-PRT-00001'), '/en/?q=EDP-PRT-00001#mapa');
+  assert.equal(searchUrl('https://olhaoposto.ocarroeletrico.com/?q=BRG-00181', '   '), '/');
 });

@@ -6,7 +6,7 @@
 import {
   FULL_Z, LIMITS, LISTED, NEAR_ZOOM, circlePaint, evseStations, exactStation, fill, findLocations, fitBox, foundAllText, goBack, isLocationSite, knownTiles, layerFilter,
   locationIdOf, locationSummary, nearest, openSite, pins, placeBox, placed, plural, readContrast, readFilter, readQuery, readSites, ringRadius,
-  searchSites, shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary, withinView,
+  searchSites, searchUrl, shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary, withinView,
 } from './mapsites.js';
 import { findPlace } from './nominatim.js';
 
@@ -725,7 +725,7 @@ applyContrast();
 // map. With data saver on, only when asked.
 function start() {
   if (mapState !== 'idle') return;
-  if (navigator.connection?.saveData) state(t.saveData, t.show);
+  if (navigator.connection?.saveData && queued === null) state(t.saveData, t.show);
   else load();
 }
 
@@ -733,6 +733,12 @@ function start() {
 // form goes to the search page as it always does.
 function searchOnMap() {
   const form = searchForm();
+  const initial = new URLSearchParams(location.search).get('q')?.trim() ?? '';
+  if (initial) {
+    form.elements.q.value = initial;
+    queued = initial;
+    outcome({ kind: 'note', q: initial, text: t.searching, busy: true });
+  }
   form.addEventListener('submit', (e) => {
     if (mapState !== 'loading' && mapState !== 'ready') return;
     e.preventDefault();
@@ -740,6 +746,8 @@ function searchOnMap() {
     navGen++;
     pendingNear = null;
     const q = form.elements.q.value.trim();
+    history.replaceState(null, '', searchUrl(location.href, q));
+    if (!q) return;
     if (mapState === 'ready') return search(q);
     outcome({ kind: 'note', q, text: t.searching, busy: true });
     queued = q;

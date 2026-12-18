@@ -48,6 +48,8 @@ let sites = new Map();
 let trail = [];
 /** A search typed while the map was still loading. */
 let queued = null;
+/** Whether the queued search came from user submission (allowed to ask Nominatim). */
+let queuedAllowPlace = true;
 /** Coordinates from «Perto de mim» waiting for the map to finish loading. */
 let pendingNear = null;
 /** Increments on each map navigation intent so stale geolocation results are ignored. */
@@ -258,8 +260,10 @@ function draw({ maplibregl, bm, url }, list) {
       centre();
     }
     const q = queued;
+    const allowPlace = queuedAllowPlace;
     queued = null;
-    if (q !== null) search(q);
+    queuedAllowPlace = true;
+    if (q !== null) search(q, { allowPlace });
   };
   // A map that never gets this far (or fails here) ends in load()'s catch,
   // which removes it and offers to try again.
@@ -438,7 +442,7 @@ function listStations(q, rows, places = []) {
 /** The home page search on the map: coordinates, then a location's code,
  * our stations and the locations on the map, a socket's code, and only then a
  * place of that name (Nominatim). */
-async function search(input) {
+async function search(input, { allowPlace = true } = {}) {
   pendingNear = null;
   navGen++;
   const read = readQuery(input);
@@ -518,6 +522,7 @@ async function search(input) {
     console.error(error);
     return leave(q);
   }
+  if (!allowPlace) return note(t.nothing);
   try {
     const place = await findPlace(q, { lang: cfg.lang, current: () => turn === asked });
     if (place === undefined || turn !== asked) return;
@@ -725,7 +730,7 @@ applyContrast();
 // map. With data saver on, only when asked.
 function start() {
   if (mapState !== 'idle') return;
-  if (navigator.connection?.saveData && queued === null) state(t.saveData, t.show);
+  if (navigator.connection?.saveData) state(t.saveData, t.show);
   else load();
 }
 
@@ -737,6 +742,7 @@ function searchOnMap() {
   if (initial) {
     form.elements.q.value = initial;
     queued = initial;
+    queuedAllowPlace = false;
     outcome({ kind: 'note', q: initial, text: t.searching, busy: true });
   }
   form.addEventListener('submit', (e) => {
@@ -747,10 +753,19 @@ function searchOnMap() {
     pendingNear = null;
     const q = form.elements.q.value.trim();
     history.replaceState(null, '', searchUrl(location.href, q));
-    if (!q) return;
+    if (!q) {
+      queued = null;
+      queuedAllowPlace = true;
+      asked++;
+      trail = [];
+      render();
+      drawRing();
+      return;
+    }
     if (mapState === 'ready') return search(q);
     outcome({ kind: 'note', q, text: t.searching, busy: true });
     queued = q;
+    queuedAllowPlace = true;
     showMap();
   });
 }

@@ -445,11 +445,11 @@ export function searchSites(sites, raw, limit = LISTED) {
   return hits.slice(0, limit).map((h) => h.row);
 }
 
-/** Returns the path, query and hash with `q` set (or removed when blank). */
+/** Returns the path, query and hash with `q` set, or removed when blank or coordinates. */
 export function searchUrl(/** @type {string} */ href, /** @type {string} */ q) {
   const url = new URL(href);
   const clean = q.trim();
-  if (clean) url.searchParams.set('q', clean);
+  if (clean && readQuery(clean).kind !== 'coords') url.searchParams.set('q', clean);
   else url.searchParams.delete('q');
   return `${url.pathname}${url.search}${url.hash}`;
 }

@@ -270,8 +270,9 @@ test('Nominatim: only text, in Portugal, a second apart, and never for a search 
   assert.equal(readPlace(undefined), null);
 });
 
-test('searchUrl: sets or clears ?q= while preserving path and hash', () => {
+test('searchUrl: sets or clears ?q= while preserving path and hash, and omits recognized coordinates', () => {
   assert.equal(searchUrl('https://olhaoposto.ocarroeletrico.com/', ' BRG-00181 '), '/?q=BRG-00181');
   assert.equal(searchUrl('https://olhaoposto.ocarroeletrico.com/en/?q=old#mapa', 'EDP-PRT-00001'), '/en/?q=EDP-PRT-00001#mapa');
   assert.equal(searchUrl('https://olhaoposto.ocarroeletrico.com/?q=BRG-00181', '   '), '/');
+  assert.equal(searchUrl('https://olhaoposto.ocarroeletrico.com/?q=BRG-00181', '38.7223, -9.1393'), '/');
 });

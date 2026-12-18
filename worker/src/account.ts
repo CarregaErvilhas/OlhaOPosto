@@ -64,7 +64,7 @@ const T = {
       credit: 'Nome guardado. As fotos já publicadas atualizam-se nas horas seguintes.',
     } as Record<string, string>,
     errors: {
-      credit_length: `O nome tem de ter de ${MIN_LEN} a ${MAX_LEN} caracteres.`,
+      credit_length: `O nome tem de ter entre ${MIN_LEN} e ${MAX_LEN} caracteres.`,
       credit_chars: 'O nome só pode ter letras, números, espaços e pontuação simples (. , \' ( ) ! ? & + _ -).',
       credit_url: 'O nome não pode ser um link nem um endereço.',
       credit_reserved: 'Esse nome está reservado. Escolhe outro.',

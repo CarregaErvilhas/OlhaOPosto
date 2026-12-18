@@ -18,7 +18,7 @@ fix that, both owned by this module:
 Both depend on geovisio and web-viewer internals. `check()` names every
 assumption; `apply()` changes nothing unless all of them hold. The tests in
 tests/ run on every PR, including Dependabot's, and fail with the broken
-assumption and what to do (Docs/infra.md, «Mapa: fotos de uma só foto»).
+assumption and what to do (Docs/infra.md, «Mapa: fotos num só ponto»).
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ VIEWER_PACKAGE = "@panoramax/web-viewer"
 HERE = Path(__file__).resolve().parent
 TEMPLATES = HERE / "templates"
 VIEWER_PACKAGE_JSON = HERE / "viewer" / "package.json"
-DOC = "Docs/infra.md, section «Mapa: fotos de uma só foto»"
+DOC = "Docs/infra.md, section «Mapa: fotos num só ponto»"
 
 
 class DriftError(RuntimeError):

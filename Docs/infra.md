@@ -79,9 +79,9 @@ O *Lightweight* inclui 100 GB/mês de tráfego de saída. Como as imagens do Pan
 
 **Build.** Não há nada a compilar. O build só entrega a pasta `panoramax/` (fica em `/var/www/panoramax`) e passa o `requirements.txt` para o *prepare* do runtime.
 
-**Prepare (fica em cache).** Cria um venv em `/opt/venv`, instala o `geovisio` do PyPI e cria o utilizador `pano`, sem sudo, sem shell e sem casa. Só volta a correr quando o `requirements.txt` ou os `prepareCommands` mudam.
+**Prepare (fica em cache).** Cria um venv em `/opt/venv`, instala o `geovisio` do PyPI e cria o utilizador `pano`, sem sudo, sem shell e sem pasta pessoal. Só volta a correr quando o `requirements.txt` ou os `prepareCommands` mudam.
 
-- **venv:** o pip do sistema no Ubuntu 24.04 recusa instalar fora de um venv (PEP 668). Fica em `/opt/venv` e não na casa do `zerops`: o Ubuntu cria as casas com `0750`, e o `pano` não conseguiria chegar ao venv.
+- **venv:** o pip do sistema no Ubuntu 24.04 recusa instalar fora de um venv (PEP 668). Fica em `/opt/venv` e não na pasta pessoal do `zerops`: o Ubuntu cria as pastas pessoais com `0750`, e o `pano` não conseguiria chegar ao venv.
 - **Lock:** o `requirements.txt` é gerado do `requirements.in` com o `uv` (`uv pip compile`, comando no topo do ficheiro), para Linux x86_64 e Python 3.14, com hashes de todas as dependências. O pip instala com `--require-hashes`: um pacote trocado no PyPI faz falhar o prepare. Gerar no Mac sem `--python-platform` dá markers e pacotes errados.
 
 **Init (cada vez que um container arranca, antes dos processos):**
@@ -102,7 +102,7 @@ Se o `bootstrap_db.py` ou o `db upgrade` falhar antes de fazer commit, o *readin
 
 **Cron (`crontab`, de hora a hora, num só container, como `pano`):** `panoramax_backend db refresh` atualiza a grelha agregada (`pictures_grid`), que é o que o mapa mostra nos zooms 0 a 6. O Panoramax não a atualiza sozinho. O `crontab` não aceita `user:`, por isso o comando passa para o `pano` com `sudo --preserve-env`, já sem a variável do superuser e com `HOME=/tmp`. Do zoom 7 para cima as fotos aparecem como pontos, por uma alteração nossa (secção seguinte).
 
-### Mapa: fotos de uma só foto
+### Mapa: fotos num só ponto
 
 **O problema.** O Panoramax foi feito para sequências de rua: do zoom 7 ao 14 desenha cada sequência como uma linha, e as fotos como pontos só a partir do 15 (o visualizador deixa-as com raio 0 até ~16,5). Cada sequência do olh'o'posto é a galeria de um posto ou de um local, com as fotos todas no mesmo ponto (`arquitetura.md`, *Galerias no Panoramax*), por isso não tem linha. Sem alteração, o mapa não mostrava nada entre o zoom 7 e o ~16,5.
 
@@ -110,7 +110,7 @@ Se o `bootstrap_db.py` ou o `db upgrade` falhar antes de fazer commit, o *readin
 
 - **Tiles:** o `ZOOM_PICTURES` do geovisio passa de 15 para 7, e os tiles levam a camada `pictures` a partir do zoom 7. Os filtros de visibilidade são os do geovisio: as fotos à espera de moderação continuam de fora.
 - **`style.json`:** o mesmo `ZOOM_PICTURES` dá o `maxzoom` da fonte dos tiles, que volta a ser 15. Com 7, o MapLibre esticava os tiles do zoom 7 até à rua e os pontos ficavam até ~76 m ao lado.
-- **`/viewer`:** é o nosso `panoramax/templates/viewer.html`, uma cópia do do geovisio (`viewer.upstream.html`) com as nossas mudanças. O visualizador fica fixo na versão do `panoramax/viewer/package.json`, em vez do `@~4` que mudava sozinho no CDN, e é carregado do bundle da v5 (`build/cjs/index.js`; o `build/index.js` da v4 é agora a página de demonstração e o `build/index.css` já não existe). O metacatalogo vem desligado, para o mapa mostrar só a nossa API. Um *script* põe a opacidade e o raio da camada das fotos visíveis a partir do zoom 7. Outro faz o botão «Report» abrir o formulário de remoção do olh'o'posto, porque a regra WAF bloqueia o `POST /api/reports` do visualizador (`Docs/cloudflare.md`, *Pedidos de remoção*). Um terceiro junta, ao lado do iD e do JOSM, botões para o posto da foto no olh'o'posto e no postos.ocarroeletrico.com: lê a etiqueta `OlhaOPosto|site` e pergunta à API do olh'o'posto o código NAP, e o do postos só aparece em postos ativos no NAP (a mesma regra da página do posto). Fotos sem a etiqueta ficam sem os botões. Um quarto esconde as tabs «Camera» e «Quality» e os blocos com o mesmo nome no resumo: o Worker tira o EXIF antes do envio, por isso a câmara aparece toda com «?» e a nota de qualidade dava E a todas as fotos (sem precisão do GPS nem distância focal, o visualizador conta o que falta como a pior nota). As tabs ficam escondidas, não removidas, porque o visualizador abre as Tags pelo índice (4). O `/viewer` vai com `max-age=0`, para um deploy chegar logo aos browsers.
+- **`/viewer`:** é o nosso `panoramax/templates/viewer.html`, uma cópia do do geovisio (`viewer.upstream.html`) com as nossas mudanças. O visualizador fica fixo na versão do `panoramax/viewer/package.json`, em vez do `@~4` que mudava sozinho no CDN, e é carregado do bundle da v5 (`build/cjs/index.js`; o `build/index.js` da v4 é agora a página de demonstração e o `build/index.css` já não existe). O metacatalogo vem desligado, para o mapa mostrar só a nossa API. Um *script* põe a opacidade e o raio da camada das fotos visíveis a partir do zoom 7. Outro faz o botão «Report» abrir o formulário de remoção do olh'o'posto, porque a regra WAF bloqueia o `POST /api/reports` do visualizador (`Docs/cloudflare.md`, *Pedidos de remoção*). Um terceiro junta, ao lado do iD e do JOSM, botões para o posto da foto no olh'o'posto e no postos.ocarroeletrico.com: lê a etiqueta `OlhaOPosto|site` e pergunta à API do olh'o'posto o código NAP, e o do postos só aparece em postos ativos no NAP (a mesma regra da página do posto). Fotos sem a etiqueta ficam sem os botões. Um quarto esconde os separadores «Camera» e «Quality» e os blocos com o mesmo nome no resumo: o Worker tira o EXIF antes do envio, por isso a câmara aparece toda com «?» e a nota de qualidade dava E a todas as fotos (sem precisão do GPS nem distância focal, o visualizador conta o que falta como a pior nota). Os separadores ficam escondidos, não removidos, porque o visualizador abre as Tags pelo índice (4). O `/viewer` vai com `max-age=0`, para um deploy chegar logo aos browsers.
 
 O `apply()` confirma primeiro tudo aquilo de que depende e só depois muda o que for preciso, tudo de uma vez. Se alguma coisa não bater em produção, o `pano` arranca na mesma, com o Panoramax sem alterações, e o registo da `api` diz `map_override not applied` e o porquê.
 
@@ -394,7 +394,7 @@ cd /var/www
 
 - **`db`:** backups automáticos do Zerops (5 GB incluídos no *Lightweight*). Sem a BD, as imagens no R2 ficam sem metadados e sem ligação aos postos.
 - **R2 `panoramax`:** a Cloudflare não faz backups do R2. A federação não serve de cópia das imagens: o *harvester* só recolhe os metadados STAC e aponta os URLs das imagens para `panoramax.ocarroeletrico.com`. Fica por resolver: ver *Questões em aberto*.
-- O D1 do olh'o'posto guarda o `panoramax_id` de cada foto. Com isso e o bucket, dá para reconstruir a ligação foto → posto.
+- A D1 do olh'o'posto guarda o `panoramax_id` de cada foto. Com isso e o bucket, dá para reconstruir a ligação foto → posto.
 
 ---
 

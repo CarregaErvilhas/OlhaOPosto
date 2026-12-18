@@ -394,10 +394,13 @@ async function syncCopies(env: PublishEnv, fetcher: Fetch): Promise<number> {
   const clear = done.filter((r) => r.status !== 'published' || purged || !purgeable);
   if (clear.length) {
     // Only if the credit is still the one written: a later change marks again.
+    // And only the live choice that was read: on a lost row the mark is the
+    // cleanup lease, which finishRetire gives back.
     await d.batch(clear.map((r) => d.prepare(
       `UPDATE selections SET credit_pending = 0
-       WHERE target = ? AND photo_id = ? AND (SELECT credit FROM photos WHERE id = ?) IS ?`,
-    ).bind(r.target, r.photo_id, r.photo_id, r.credit)));
+       WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL
+         AND (SELECT credit FROM photos WHERE id = ?) IS ?`,
+    ).bind(r.target, r.photo_id, r.chosen_at, r.photo_id, r.credit)));
   }
   return results.length;
 }

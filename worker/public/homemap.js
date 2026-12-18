@@ -334,6 +334,14 @@ function siteView({ id }) {
   fillPanel(top(), { kicker, title, code, body }, asked);
 }
 
+// What a station is, when it is not one to charge at.
+const stateOf = (s) => ({ construction: t.underConstruction, unconfirmed: t.unconfirmed })[s.lifecycle] ?? null;
+
+// A lead (CNF-…) is Alexandre Moleiro's work: its name and link go beside it
+// (Docs/licenca.md), also where the station's API answer is not at hand.
+const leadCredit = (id) => (id.startsWith('CNF-') && cfg.leads
+  ? h('p', { class: 'hint' }, h('a', { href: cfg.leads.url, target: '_blank', rel: 'noopener' }, fill(t.notesFrom, cfg.leads))) : null);
+
 const searchPage = (q) => `${cfg.paths.search}?q=${encodeURIComponent(q)}`;
 const searchLink = (q, text) => h('div', { class: 'panel-links' }, h('a', { href: searchPage(q) }, text));
 
@@ -353,10 +361,10 @@ function searchView({ q, text, rows, places = [] }) {
     const meta = [r.operator?.name, r.municipality].filter(Boolean).join(' · ');
     const button = h('button', { type: 'button', class: 'map-result', 'data-id': r.id, onClick: () => showSite(r.id, { center: true }) },
       h('strong', { lang: r.name ? ptLang : null }, r.name ?? t.unnamedStation),
-      r.lifecycle === 'construction' ? h('span', { class: 'panel-kicker' }, t.underConstruction) : null,
+      stateOf(r) ? h('span', { class: 'panel-kicker' }, stateOf(r)) : null,
       meta ? h('span', { class: 'panel-kicker', lang: ptLang }, meta) : null,
       h('span', { class: 'mono' }, r.id));
-    return h('li', {}, button);
+    return h('li', {}, button, leadCredit(r.id));
   };
   panel.replaceChildren(...[
     head(null, title, null),
@@ -552,8 +560,10 @@ async function fillPanel(view, parts, turn) {
       if (turn !== asked) return;
       const site = sites.get(id);
       const name = site[5] ?? (location ? t.unnamedLocation : t.unnamedStation);
-      parts.kicker.textContent = location ? [t.hub, plural(t.stations, site[3])].join(' · ') : t.station;
+      parts.kicker.textContent = location ? [t.hub, plural(t.stations, site[3])].join(' · ') : stateOf({ lifecycle: site[6] }) ?? t.station;
       const items = [];
+      if (site[6] === 'unconfirmed') items.push(h('p', { class: 'notice' }, t.unconfirmedNotice));
+      if (leadCredit(id)) items.push(leadCredit(id));
       if (site[4] && cfg.pictures) {
         const staticBase = `${cfg.pictures}/${encodeURIComponent(id)}`;
         const img = h('img', { src: `${staticBase}.jpg`, alt: fill(t.mainAlt, { name }), width: '1024', height: '768' });
@@ -584,7 +594,7 @@ async function fillPanel(view, parts, turn) {
       centre();
     }
     const level = data.level === 'hub' ? t.hub : t.area;
-    const stationKind = data.lifecycle === 'construction' ? t.underConstruction : t.station;
+    const stationKind = stateOf(data) ?? t.station;
     parts.kicker.textContent = (location ? [level, data.municipality] : [stationKind, data.operator?.name, data.municipality]).filter(Boolean).join(' · ');
     if (data.name) {
       parts.title.textContent = data.name;
@@ -620,9 +630,12 @@ function stationParts(s) {
   const counts = [n.photos ? plural(t.photos, n.photos) : '', sockets].filter(Boolean).join(' · ');
   return [
     s.address ? h('p', { class: 'panel-kicker', lang: ptLang }, s.address) : null,
+    s.lifecycle === 'unconfirmed' ? h('p', { class: 'notice' }, t.unconfirmedNotice) : null,
+    ...(s.notes ?? []).map((n) => h('p', { lang: ptLang }, n)),
+    s.sourceCredit
+      ? h('p', { class: 'hint' }, h('a', { href: s.sourceCredit.url, target: '_blank', rel: 'noopener' }, fill(t.notesFrom, s.sourceCredit))) : null,
     s.photo ? figure(s.photo, s.name ?? s.id)
-      // A station only OpenStreetMap has gets no main photo.
-      : empty(n.photos ? t.noMain : t.noPhotos, n.photos || s.lifecycle ? '' : t.firstMain),
+      : empty(n.photos ? t.noMain : t.noPhotos, n.photos ? '' : t.firstMain),
     counts ? h('p', {}, counts) : null,
     cta(upload('posto', s.id), n.photos ? t.sendMore : t.sendFirst),
     h('div', { class: 'panel-links' },

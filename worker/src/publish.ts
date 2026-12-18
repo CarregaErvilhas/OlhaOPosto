@@ -26,7 +26,7 @@ import { mainTargets } from './categories.ts';
 import type { PhotoEnv } from './photos.ts';
 import { fullBytes } from './galleries.ts';
 import { PICTURES, SITE, photoPath } from './pages.ts';
-import { STATION_ID } from './types.ts';
+import { PUBLIC_SQL, STATION_ID } from './types.ts';
 import { awardRefresh, type PointsDb } from './points.ts';
 import { forgetPhoto } from './placecache.ts';
 import { warn } from './tasks.ts';
@@ -128,10 +128,20 @@ interface Claim {
   } | null;
 }
 
+// The commit of a main photo's copies holds only while its photo is still
+// published: a hide (src/takedown.ts) that ran before the claim existed
+// cleared nothing of ours, and the copies just written must not stay public.
+const PUBLISHED_SQL = `EXISTS (SELECT 1 FROM photos ph WHERE ph.id = selections.photo_id AND ph.status = 'published')`;
+
 // A claim never published after this long was abandoned: the Worker stopped
 // between the claim and the copies (a waitUntil cut short). Copies take
 // seconds, so a live publish never gets this old.
 export const CLAIM_TTL_MS = 5 * 60_000;
+
+// An abandoned claim of a photo since hidden or removed is reconcile's
+// (src/takedown.ts), not a successor's: its copies, or the purge they still
+// owe, are found through this row, and taking it over would lose them.
+const RECLAIMABLE_SQL = `(lost_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM photos ph WHERE ph.id = selections.photo_id AND ph.status IN ('hidden', 'removed')))`;
 
 // Claims one target with no live main photo: a new row, else (compare-and-set,
 // so two callers cannot both win) a lost row or an abandoned claim. A lost row
@@ -153,14 +163,16 @@ async function claimTarget(
   const prior = await db(env).prepare(
     `SELECT photo_id, chosen_by, chosen_at, lost_at, published_at, credit_pending FROM selections
       WHERE target = ? AND published_at IS NULL
-        AND ((lost_at IS NOT NULL AND credit_pending = 0) OR (lost_at IS NULL AND chosen_at < ?))`,
+        AND ((lost_at IS NOT NULL AND credit_pending = 0) OR (lost_at IS NULL AND chosen_at < ?))
+        AND ${RECLAIMABLE_SQL}`,
   ).bind(target, abandoned).first<NonNullable<Claim['prior']>>();
   if (prior) {
     // credit_pending is rechecked here, not only in the SELECT: a credit
     // change (or its cleanup) may have reserved the row in between.
     const u = await db(env).prepare(
       `UPDATE selections SET photo_id = ?, chosen_by = ?, chosen_at = ?, published_at = NULL, lost_at = NULL, credit_pending = 0
-        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS ? AND published_at IS NULL AND credit_pending = 0`,
+        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS ? AND published_at IS NULL AND credit_pending = 0
+          AND ${RECLAIMABLE_SQL}`,
     ).bind(photoId, userId, now, target, prior.photo_id, prior.chosen_at, prior.lost_at).run();
     return u.meta.changes === 1 ? { target, chosenAt: now, prior } : null;
   }
@@ -309,10 +321,10 @@ async function publishMainNow(
 ): Promise<string[]> {
   if (!env.PICTURES || !env.STAGING) return [];
   const p = await db(env).prepare(
-    // A station under construction gets no main photo and no static link
-    // until it merges into its NAP station (Docs/arquitetura.md, *Postos em construção*).
+    // Any station with a public page, whatever its source.
     `SELECT p.id, p.station_id, p.evse_compact, p.location_id, p.part, p.credit, p.panoramax_id, l.status AS location_status
-       FROM photos p JOIN stations s ON s.id = p.station_id AND s.source = 'nap'
+       FROM photos p JOIN stations s ON s.id = p.station_id
+        AND s.status IN ${PUBLIC_SQL}
        LEFT JOIN locations l ON l.id = p.location_id
       WHERE p.id = ? AND p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'`,
   ).bind(photoId).first<Approved>();
@@ -355,15 +367,34 @@ async function publishMainNow(
         keys.push(key);
         written.push(key);
       }
+      // Only while the photo is still published (PUBLISHED_SQL): a hide that
+      // ran entirely between the read above and the claim found no row of
+      // ours to clear, so this commit is the last place to notice it.
       const committed = await db(env).prepare(
         `UPDATE selections SET published_at = ?
-          WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL AND published_at IS NULL`,
+          WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL AND published_at IS NULL
+            AND ${PUBLISHED_SQL}`,
       ).bind(nowIso, c.target, p.id, c.chosenAt).run();
-      if (committed.meta.changes === 1) {
+      if (committed.meta.changes > 0) {
         done.push(c.target);
       } else if (await ownsGeneration(env, c.target, p.id, c.chosenAt)) {
-        // A takedown marked it lost after our writes: take the objects out.
-        await pictures.delete(keys).catch(() => {});
+        // A takedown marked it lost after our writes, or hid the photo before
+        // our claim existed: take the objects out either way.
+        const deleted = await pictures.delete(keys).then(() => true, (err) => { warn(`publish: delete written copies of ${p.id}`)(err); return false; });
+        // A failed delete keeps the claim: the row still names the hidden
+        // photo with lost_at NULL, so reconcile (src/takedown.ts) clears it.
+        if (deleted) {
+          // After the delete, lost row or not: a request during our writes
+          // may have cached the copies.
+          const urls = pictureUrls(c.target);
+          const cacheError = await purge(env, urls, fetcher).catch((err) => String(err));
+          const purged = cacheError === null
+            || await queuePurge(env, urls, now).then(() => true, (err) => { warn(`publish: queue the purge for ${p.id}`)(err); return false; });
+          // Hidden before the claim: no takedown will clear this row, so the
+          // claim goes back. Not while the purge is neither done nor queued:
+          // the row is then the only record of it, and reconcile retries.
+          if (purged && await ownsClaim(env, c, p.id)) await releaseClaim(env, c, p.id, { publishedIntact: false });
+        }
       } else {
         // A successor, or a newer generation of this photo, owns the row.
         const owner = await ownerOf(env, c.target).catch(() => null);
@@ -430,10 +461,10 @@ export async function chooseMain(
   const none: Chosen = { targets: [], cachePending: false };
   if (!env.PICTURES || !env.STAGING || !STATION_ID.test(target)) return none;
   const p = await db(env).prepare(
-    // A station under construction gets no main photo and no static link
-    // until it merges into its NAP station (Docs/arquitetura.md, *Postos em construção*).
+    // Any station with a public page, whatever its source.
     `SELECT p.id, p.station_id, p.evse_compact, p.location_id, p.part, p.credit, p.panoramax_id, l.status AS location_status
-       FROM photos p JOIN stations s ON s.id = p.station_id AND s.source = 'nap'
+       FROM photos p JOIN stations s ON s.id = p.station_id
+        AND s.status IN ${PUBLIC_SQL}
        LEFT JOIN locations l ON l.id = p.location_id
       WHERE p.id = ? AND p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'`,
   ).bind(photoId).first<Approved>();
@@ -488,13 +519,27 @@ export async function chooseMain(
     const nowIso = now.toISOString();
     const committed = await db(env).prepare(
       `UPDATE selections SET published_at = ?, credit_pending = 0
-        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL AND published_at IS NULL`,
+        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NULL AND published_at IS NULL
+          AND ${PUBLISHED_SQL}`,
     ).bind(nowIso, target, photoId, reserved.chosenAt).run();
-    if (committed.meta.changes !== 1) {
-      // Lost the row to a takedown or a successor: drop our copies only while
-      // it still holds our generation; otherwise they may be theirs.
+    if (!(committed.meta.changes > 0)) {
+      // Lost the row to a takedown or a successor, or the photo was hidden
+      // before the claim (PUBLISHED_SQL): drop our copies only while the row
+      // still holds our generation; otherwise they may be theirs.
       if (await ownsGeneration(env, target, photoId, reserved.chosenAt)) {
-        await pictures.delete(written).catch(() => {});
+        const deleted = await pictures.delete(written).then(() => true, (err) => { warn(`publish: delete written copies of ${photoId}`)(err); return false; });
+        // A failed delete keeps the claim: a hidden photo's row with lost_at
+        // NULL is what reconcile (src/takedown.ts) clears.
+        if (!deleted) return { ...none, stale: true };
+        // Our copies may have reached the edge before the commit failed:
+        // purged once they are gone, so nothing can cache them again.
+        const urls = pictureUrls(target);
+        const cacheError = await purge(env, urls, fetcher).catch((err) => String(err));
+        const purged = cacheError === null
+          || await queuePurge(env, urls, now).then(() => true, (err) => { warn(`publish: queue the purge for ${photoId}`)(err); return false; });
+        // Neither purged nor queued: keep the claim, the row is what reconcile
+        // retries from.
+        if (!purged) return { ...none, stale: true };
       }
       await releaseClaim(env, reserved, photoId, { publishedIntact: false });
       return { ...none, stale: true };

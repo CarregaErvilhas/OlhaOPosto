@@ -374,3 +374,22 @@ test('syncCredits: a second cleaner cannot delete a retirement the first owns', 
   assert.equal(deletes, 1);
   assert.equal(row<{ c: number }>(db, `SELECT credit_pending AS c FROM selections WHERE target = 'S1'`).c, 0);
 });
+
+test('syncCredits: a credit pass that ends late keeps the cleanup lease of a photo moved meanwhile', async () => {
+  const db = setup();
+  const w = world(db);
+  await changeCredit(db, 'ana', 'Ana Carrega', NOW);
+  const pending = () => row<{ c: number }>(db, `SELECT credit_pending AS c FROM selections WHERE target = 'S1'`).c;
+  assert.equal(pending(), 1);
+  // While the pass waits for the purge, the photo leaves the target and its
+  // cleanup is reserved (retireLost).
+  await syncCredits(w.env, async (url: string, init?: RequestInit) => {
+    if (url.includes('/purge_cache')) db.sql.exec(`UPDATE selections SET lost_at = 'y', published_at = NULL WHERE target = 'S1'`);
+    return w.fetcher(url, init);
+  });
+  assert.equal(pending(), 1);
+  // The next run finishes the cleanup.
+  await syncCredits(w.env, w.fetcher);
+  assert.equal(pending(), 0);
+  assert.ok(!w.r2.has('S1.jpg'));
+});

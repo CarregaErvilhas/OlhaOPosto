@@ -29,7 +29,7 @@ O que já funciona está em `Docs/arquitetura.md` (o estado das fases no início
 ## Princípios (não negociar sem falar com o responsável do projeto)
 
 - URL estável, conteúdo trocável: o link nunca muda, só a foto a que aponta.
-- Dados oficiais (NAP/MOBI.E) como base; OSM como complemento.
+- Um posto ou local é igual venha de onde vier a informação (NAP, OSM ou adicionado por uma pessoa): tudo o que se pode ver e fazer é o mesmo. A fonte só diz de onde vêm os dados, quem atualiza a linha no import e, quando o mesmo posto está em duas, que fica o id do NAP (`Docs/arquitetura.md`, *Um posto é um posto*; `worker/test/equalstations.test.ts` falha se o código distinguir postos pela fonte noutro sítio).
 - Privacidade por defeito: desfocar caras e matrículas e remover EXIF antes de publicar.
 - Licença aberta obrigatória (CC BY-SA 4.0, com autorização ODbL).
 - Postos que desaparecem do NAP passam a `missing_from_nap`, nunca são apagados.

@@ -352,7 +352,8 @@ function dissolvedNotice(lang: Lang, f: FoundLocation): string {
 
 // Names, addresses and operators come from OSM and the NAP: nap() escapes them
 // and marks them pt-PT on the English page.
-export function locationPage(lang: Lang, f: FoundLocation): string {
+// `comments` is the section already rendered (src/comments.ts).
+export function locationPage(lang: Lang, f: FoundLocation, comments = ''): string {
   const t = L[lang];
   const l = f.location;
   const name = title(l, t);
@@ -503,7 +504,7 @@ ${l.status === 'dissolved' ? dissolvedNotice(lang, f) : ''}<div class="columns">
       <a target="_blank" rel="noopener" href="/api/v1/locations/${encodeURIComponent(l.id)}">${t.dataJson}</a>
     </section>
   </div>
-</div>
+</div>${comments ? `\n${comments}` : ''}
 ${lightboxMarkup(lang)}`;
   return layout({
     lang,

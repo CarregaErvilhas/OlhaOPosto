@@ -10,6 +10,7 @@ import { categoryOf, columnsFor, mainTargets } from '../src/categories.ts';
 import worker from '../src/index.ts';
 import { SITE_TAG } from '../src/construction.ts';
 import { movePhoto, syncMoveTags, EVSE_TAG, KIND_TAG } from '../src/move.ts';
+import { syncCredits } from '../src/credit.ts';
 import type { PublishEnv } from '../src/publish.ts';
 import { d1 } from './d1.ts';
 
@@ -259,4 +260,55 @@ test('a stale move that loses to another one, same moderator and instant, never 
   assert.deepEqual(plate, { error: 'stale', status: 409 });
   // The station keeps the photo as main: the plate move's batch changed nothing.
   assert.ok(w.live().includes(S));
+});
+
+test('a failed R2 delete is tried again, then left for the cron', async () => {
+  const w = await world();
+  const bucket = w.env.PICTURES as unknown as { delete(ks: string[]): Promise<void> };
+  const real = bucket.delete;
+  const pending = (x: typeof w) => x.db.sql.prepare('SELECT target FROM selections WHERE credit_pending = 1').all().map((r) => r.target);
+  let calls = 0;
+  bucket.delete = async (ks) => { if (++calls < 2) throw new Error('R2 down'); return real(ks); };
+  const r = await movePhoto(w.env, MOD, PHOTO, { category: 'posto' }, w.fetcher, NOW);
+  assert.ok('ok' in r);
+  assert.equal(r.storageError, undefined);
+  assert.deepEqual([...w.r2].sort(), w.keys(S).sort());
+  assert.ok(w.purged.some((u) => u.endsWith(`/${SOCKET1}.jpg`)));
+  assert.deepEqual(pending(w), []);
+
+  const down = await world();
+  const b = down.env.PICTURES as unknown as { delete(ks: string[]): Promise<void> };
+  const ok = b.delete;
+  b.delete = async () => { throw new Error('R2 down'); };
+  const e = await movePhoto(down.env, MOD, PHOTO, { category: 'posto' }, down.fetcher, NOW);
+  assert.ok('ok' in e);
+  assert.equal(e.storageError, true);
+  assert.deepEqual(pending(down), [SOCKET1]);
+  assert.ok(!down.purged.some((u) => u.includes(SOCKET1)));
+  b.delete = ok;
+  await syncCredits(down.env, down.fetcher);
+  assert.deepEqual([...down.r2].sort(), down.keys(S).sort());
+  assert.ok(down.purged.some((u) => u.endsWith(`/${SOCKET1}.jpg`)));
+  assert.deepEqual(pending(down), []);
+  assert.ok(down.lostAt(SOCKET1));
+});
+
+test('the targets are reserved before the first R2 delete starts', async () => {
+  const w = await world();
+  const bucket = w.env.PICTURES as unknown as { delete(ks: string[]): Promise<void> };
+  const real = bucket.delete;
+  const leases: unknown[] = [];
+  bucket.delete = async (ks) => {
+    // The target whose copies these are is still reserved.
+    const target = ks[0].replace(/(\.thumb|\.full)?\.jpg$/, '');
+    leases.push(`${target}:${w.db.sql.prepare('SELECT credit_pending AS c FROM selections WHERE target = ?').get(target)!.c}`);
+    return real(ks);
+  };
+  // A plate leaves both the socket and the station.
+  const r = await movePhoto(w.env, MOD, PHOTO, { category: 'chapa' }, w.fetcher, NOW);
+  assert.ok('ok' in r);
+  assert.equal(r.storageError, undefined);
+  assert.deepEqual([...leases].sort(), [`${S}:1`, `${SOCKET1}:1`].sort());
+  assert.deepEqual([...w.r2], []);
+  assert.equal(w.db.sql.prepare('SELECT COUNT(*) AS n FROM selections WHERE credit_pending = 1').get()!.n, 0);
 });

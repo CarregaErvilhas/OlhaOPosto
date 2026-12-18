@@ -319,7 +319,7 @@ zcli push -P <project-id> --service-id <id-do-pano> --setup pano
 ### Atualizar o Panoramax
 
 1. Ler o [changelog](https://gitlab.com/panoramax/server/api/-/blob/develop/CHANGELOG.md) entre as versões, à procura de migrações e variáveis novas ou retiradas (o `config_app.py` recusa arrancar com algumas antigas).
-2. Mudar `geovisio==` no `requirements.in`. O Dependabot abre o PR (ecossistema `pip`, pasta `/panoramax`). O job `panoramax` do PR testa as nossas alterações ao mapa e ao autor (secção 3, «Mapa: fotos de uma só foto» e «Autor das fotos no Panoramax») e o que as galerias esperam do Panoramax (`tests/test_galleries.py`; `arquitetura.md`, *Galerias no Panoramax*). Depois de mudar o `requirements.in`, regenerar o lock (`requirements.txt`, secção 3) e fazer commit dos dois.
+2. Mudar `geovisio==` no `requirements.in`. O Dependabot abre o PR (ecossistema `pip`, pasta `/panoramax`). O job `panoramax` do PR testa as nossas alterações ao mapa e ao autor (secção 3, «Mapa: fotos num só ponto» e «Autor das fotos no Panoramax») e o que as galerias esperam do Panoramax (`tests/test_galleries.py`; `arquitetura.md`, *Galerias no Panoramax*). Depois de mudar o `requirements.in`, regenerar o lock (`requirements.txt`, secção 3) e fazer commit dos dois.
 3. Se a versão nova trouxer migrações: fazer um backup da `db` antes, e fazer o deploy com `deploy.temporaryShutdown: true` (alguns segundos sem serviço em vez de um container antigo a falar com um schema novo). O rolling deploy não reverte uma migração com commit (secção 3); voltar atrás é restaurar o backup.
 
 ### Galerias: mudar as fotos antigas

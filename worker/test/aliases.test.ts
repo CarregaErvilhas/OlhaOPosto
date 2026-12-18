@@ -18,11 +18,11 @@ function env(actorRole: string | null, oldStatus = 'missing_from_nap', newStatus
           return {
             async first() {
               if (sql.includes('FROM users u') || sql.includes('FROM users WHERE') || sql.includes('users WHERE id')) {
-                // currentUser lookup not used; aliases uses currentUser from auth. We bypass by mocking? 
+                // No user rows: nobody is signed in.
                 return null;
               }
               if (sql.includes('FROM stations WHERE id = ?') && sql.includes('status')) {
-                // first call old, second new depending on args
+                // The status depends on which id is bound.
                 const id = args[0];
                 if (id === 'OLD') return oldStatus ? { status: oldStatus } : null;
                 if (id === 'NEW') return newStatus ? { status: newStatus } : null;
@@ -48,8 +48,6 @@ function env(actorRole: string | null, oldStatus = 'missing_from_nap', newStatus
   return { env: { DB: db } as unknown as AuthEnv, writes };
 }
 
-// currentUser in auth reads users table; our fake doesn't. Instead test rekey's moderator gate by injecting user? 
-// rekey calls currentUser which will throw/fail. This test only checks bad body path? 
 test('aliasPath returns paths', () => {
   assert.equal(aliasPath('pt'), '/admin/postos-fora-do-nap');
   assert.equal(aliasPath('en'), '/en/admin/stations-missing');

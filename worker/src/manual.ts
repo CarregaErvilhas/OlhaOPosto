@@ -296,7 +296,7 @@ ${reasons('pt')}
 <p>Um moderador só muda entre contribuidor e de confiança, e nunca mexe em moderadores nem administradores. Um administrador dá qualquer papel. Ninguém muda o próprio papel. Cada mudança fica registada em «Mudado por».</p>
 
 <h2 id="sino">Como funciona o sino</h2>
-<p>O sino no topo das páginas conta o que chegou desde a última vez que o limpaste, em seis listas: fotos à espera na fila, comentários à espera ou denunciados, contas novas, pedidos de remoção abertos, alvos que ficaram sem principal e postos fora do NAP com fotos. «Locais que mudaram» não entra.</p>
+<p>O sino no topo das páginas conta o que chegou desde a última vez que o limpaste, em sete listas: fotos à espera na fila, comentários à espera ou denunciados, contas novas, pedidos de remoção abertos, alvos que ficaram sem principal, postos fora do NAP com fotos e postos adicionados à mão por rever. «Locais que mudaram» não entra.</p>
 <ol>
 <li>Carrega no sino: vais para a conta, que mostra quantas novidades há ao lado de cada lista.</li>
 <li>Trata o que for preciso.</li>
@@ -537,7 +537,7 @@ ${reasons('en')}
 <p>A moderator only switches between contributor and trusted, and never touches moderators or admins. An admin gives any role. Nobody changes their own role. Each change is recorded under “Changed by”.</p>
 
 <h2 id="bell">How the bell works</h2>
-<p>The bell at the top of the pages counts what came in since you last cleared it, in six lists: photos waiting in the queue, comments waiting or reported, new accounts, open removal requests, targets left without a main photo and stations missing from the NAP with photos. “Changed locations” is not counted.</p>
+<p>The bell at the top of the pages counts what came in since you last cleared it, in seven lists: photos waiting in the queue, comments waiting or reported, new accounts, open removal requests, targets left without a main photo, stations missing from the NAP with photos and manually added stations awaiting review. “Changed locations” is not counted.</p>
 <ol>
 <li>Press the bell: it takes you to your account page, which shows the news next to each list.</li>
 <li>Handle what needs handling.</li>

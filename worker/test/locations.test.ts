@@ -218,14 +218,26 @@ test('a station area redrawn in OSM: a moderator confirms it, the old id answers
   assert.equal((await post('a', { old: 'EST-w200', new: 'EST-w300' })).status, 403);
   assert.equal((await post('m', { old: 'EST-w200', new: 'EST-w300' }, 'https://evil.test')).status, 403);
   assert.match((await post('m', { old: 'EST-w200', new: 'HUB-w100' })).headers.get('location') ?? '', /alias=stale/);
+  // Dissolved between the check and the write: refused, and nothing moves.
+  const prepare = db.prepare;
+  db.prepare = ((q: string) => {
+    if (q.startsWith('INSERT INTO location_aliases')) db.sql.exec(`UPDATE locations SET status = 'dissolved' WHERE id = 'EST-w300'`);
+    return prepare(q);
+  }) as typeof prepare;
+  assert.match((await post('m', { old: 'EST-w200', new: 'EST-w300' })).headers.get('location') ?? '', /alias=stale/);
+  db.prepare = prepare;
+  assert.equal(db.sql.prepare(`SELECT location_id FROM photos WHERE id = ?`).get(PHOTO)!.location_id, 'EST-w200');
+  db.sql.exec(`UPDATE locations SET status = 'active' WHERE id = 'EST-w300'`);
   // The new area sits in a hub: the hub's JSON carries its areas' photos.
   db.sql.exec(`UPDATE locations SET hub_id = 'HUB-w100' WHERE id = 'EST-w300'`);
   const ok = await post('m', { old: 'EST-w200', new: 'EST-w300' });
   assert.match(ok.headers.get('location') ?? '', /alias=ok#redesenhados/);
-  // Both locations' cached JSON, the hub's and the export go, in one request; the
-  // refusals before purged nothing (src/placecache.ts).
+  // Both locations' and the hub's cached memos go in one request; the refusals
+  // before purged nothing (src/placecache.ts). /api/v1/photos.json is served
+  // from R2 and refreshed by the hourly cron.
   const memo = (k: string) => `${SITE}/__memo/${encodeURIComponent(k)}`;
-  assert.deepEqual(purges, [[`${SITE}/api/v1/photos.json`, memo('location/EST-w200'), memo('location/EST-w300'), memo('location/HUB-w100')]]);
+  assert.deepEqual(purges, [[memo('location/EST-w200'), memo('location/EST-w300'), memo('location/HUB-w100'),
+    ...['EST-w200', 'EST-w300'].flatMap((id) => [3, 20, 50].map((n) => memo(`comments/local/${id}/${n}`)))]]);
   assert.deepEqual(candidates(), []);
   const ph = db.sql.prepare(`SELECT location_id, part FROM photos WHERE id = ?`).get(PHOTO) as Record<string, string>;
   assert.deepEqual({ ...ph }, { location_id: 'EST-w300', part: 'entrance' });
@@ -390,14 +402,14 @@ test('a photo of a station area purges its station, its area and the hub (src/pl
   const urls = placeUrls(await placesOfPhoto(env, '00000000-0000-4000-8000-000000000006'));
   const memo = (k: string) => `${SITE}/__memo/${encodeURIComponent(k)}`;
   assert.deepEqual(urls.sort(), [
-    `${SITE}/api/v1/photos.json`, memo('location/EST-w200'), memo('location/HUB-w100'), memo('station/EDP-LSB-00001'),
+    memo('credit/00000000-0000-4000-8000-000000000006'), memo('location/EST-w200'), memo('location/HUB-w100'), memo('station/EDP-LSB-00001'),
   ].sort());
-  assert.deepEqual(placeUrls(await placesOfPhoto(env, 'nope')), [`${SITE}/api/v1/photos.json`]);
-  // Without the export, for a change that moves no photo.
+  assert.deepEqual(placeUrls(await placesOfPhoto(env, 'nope')), []);
+  // Deduplicates repeated ids.
   assert.deepEqual(placeMemoUrls({ stations: ['A', null, 'A'], locations: ['L'] }), [memo('station/A'), memo('location/L')]);
 });
 
-test('forgetPhoto purges the places, the export and /api/v1/main-photos in one request', async () => {
+test('forgetPhoto purges the places, credit page, home recent and /api/v1/main-photos in one request', async () => {
   const db = world();
   importInto(db);
   db.sql.exec(`INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('ana', 2, 'Ana', 'contributor', 'x', 'x');
@@ -415,9 +427,11 @@ test('forgetPhoto purges the places, the export and /api/v1/main-photos in one r
   assert.deepEqual(purges[0], photoUrls(await placesOfPhoto(env, '00000000-0000-4000-8000-000000000007')));
   assert.ok(purges[0].includes(memo('main-photos')));
   assert.ok(purges[0].includes(memo('station/CPW-LSB-00005')));
-  // An approval leaves the sitemap to its daily copy: each new one reads tens
-  // of thousands of rows (src/placecache.ts).
+  // An approval leaves /api/v1/photos.json and /sitemap.xml to their R2 cron
+  // copies: only takedowns purge them immediately (src/exports.ts).
   assert.ok(!purges[0].includes(`${SITE}/sitemap.xml`));
+  assert.ok(!purges[0].includes(`${SITE}/api/v1/photos.json`));
+  assert.ok(purges[0].includes(memo('credit/00000000-0000-4000-8000-000000000007')));
 });
 
 test('the location page sends to the upload page with that exact location', async () => {

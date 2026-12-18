@@ -21,9 +21,16 @@ const LINKS = {
 export const TERMS: Record<Lang, { title: string; description: string; body: string }> = {
   pt: {
     title: `Condições de utilização · ${BRAND}`,
-    description: `O que aceitas ao enviar fotos ou propor postos no ${BRAND}: licença, privacidade, moderação e uso da API.`,
+    description: `Regras do ${BRAND}: envio de fotos (CC BY-SA 4.0), privacidade, moderação, API e MCP.`,
     body: `<h1>Condições de utilização</h1>
-<p>Para ver o site e usar a API de leitura não precisas de conta nem de aceitar nada. Estas condições aplicam-se a quem inicia sessão e envia fotos, propõe postos, usa um <i>token</i> de API ou liga um agente pelo MCP. Ao enviar a primeira foto, aceitas estas condições e guardamos a data em que o fizeste.</p>
+<p>Para ver o site e usar a API de leitura não precisas de conta. Estas condições aplicam-se a todo o uso do ${BRAND}: site, API, servidor MCP, links estáticos e Panoramax. Quem inicia sessão para enviar fotos, comentar, avaliar, usar um <i>token</i> de API ou ligar um agente pelo MCP aceita também as regras de contribuição abaixo; ao enviar a primeira foto, guardamos a data em que aceitaste.</p>
+
+<h2>Usar o site, a API e as fotos</h2>
+<ul>
+<li><strong>Fotos.</strong> Cada foto está sob <a href="${LINKS.ccbysa.pt}" target="_blank" rel="noopener">CC BY-SA 4.0</a>, salvo se a página dela disser outra licença: podes reutilizá-la se indicares o autor e a licença, e se partilhares os derivados sob a mesma licença.</li>
+<li><strong>Sem sobrecarregar.</strong> Respeita a cache. Para teres todas as fotos, lê a exportação <code>/api/v1/photos.json</code> uma vez por dia em vez de percorreres a API ou as páginas.</li>
+<li><strong>Limites.</strong> Não os contornes nem tentes aceder, sem autorização, ao que não é público. Podemos limitar ou bloquear, sem aviso, quem sobrecarregue o serviço.</li>
+</ul>
 
 <h2>As tuas fotos</h2>
 <ul>
@@ -58,10 +65,17 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 <h2 id="comentarios">Comentários</h2>
 <ul>
 <li>Comentar precisa de conta. O nome que aparece é o teu pseudónimo ou o nome do OpenStreetMap. O que escreves é teu, e és tu o responsável pelo que escreves.</li>
-<li>Escreve sobre o posto: acesso, horário, estado das tomadas, onde estacionar. Não são permitidos insultos, ameaças, publicidade, dados pessoais de terceiros (nomes, matrículas, contactos) nem acusações sem fundamento a pessoas ou empresas.</li>
-<li>O primeiro comentário de cada conta é visto por um moderador antes de aparecer. Cada conta pode fazer até 10 comentários por dia.</li>
+<li>Escreve sobre o posto, a tomada ou o local: acesso, horário, estado das tomadas, onde estacionar. Não são permitidos insultos, ameaças, publicidade, dados pessoais de terceiros (nomes, matrículas, contactos) nem acusações sem fundamento a pessoas ou empresas.</li>
+<li>Enquanto uma conta não tiver um comentário publicado, um moderador vê o que ela escreve antes de aparecer (exceto numa conta de confiança). Cada conta pode fazer até 10 comentários por dia.</li>
 <li>Um comentário denunciado por três contas fica escondido até um moderador decidir. Os moderadores podem esconder qualquer comentário e mudar ou retirar o papel de uma conta que não cumpra estas regras.</li>
 <li>Apagas os teus em «Os meus comentários», na conta. Se um comentário fala de ti ou da tua empresa e queres que saia, usa «Denunciar» ou escreve para ${mail}.</li>
+</ul>
+
+<h2 id="avaliacoes">Avaliações e relatos</h2>
+<ul>
+<li>Avaliar um posto ou enviar um relato de carregamento precisa de conta OpenStreetMap.</li>
+<li>Envia apenas relatos de experiências reais no posto. Cada conta mantém uma classificação de 1 a 5 estrelas por posto (atualizável) e pode enviar até 15 relatos por dia, com intervalo mínimo de 12 horas no mesmo posto.</li>
+<li>Podes apagar as tuas classificações e relatos em «As minhas avaliações», na conta.</li>
 </ul>
 
 <h2>Pontos e ranking</h2>
@@ -77,17 +91,24 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 </ul>
 
 <h2>Sem garantias</h2>
-<p>O ${BRAND} é um projeto comunitário e gratuito. Os dados dos postos vêm do NAP Portugal (MOBI.E) e do OpenStreetMap e podem estar errados ou desatualizados. O serviço pode parar, mudar ou perder dados sem aviso. Na medida em que a lei o permite, não respondemos por danos causados pelo uso do site, da API ou das fotos.</p>
+<p>O ${BRAND} é um projeto comunitário e gratuito. Os dados dos postos vêm do NAP Portugal (MOBI.E) e do OpenStreetMap e podem estar errados ou desatualizados. O serviço pode parar, mudar ou perder dados sem aviso. Na medida em que a lei o permite, não respondemos por danos causados pelo uso do site, da API ou das fotos. Isto não retira os direitos imperativos que a lei portuguesa reconhece aos consumidores.</p>
 
 <h2>Alterações e contacto</h2>
-<p>Quando estas condições mudarem, a versão nova fica nesta página e aplica-se aos envios seguintes. As versões anteriores estão no <a href="${LINKS.history}" target="_blank" rel="noopener">histórico do código</a>. Dúvidas: ${mail}. A lei aplicável é a portuguesa.</p>
+<p>Quando estas condições mudarem, a versão nova fica nesta página e aplica-se aos usos e envios seguintes. As versões anteriores estão no <a href="${LINKS.history}" target="_blank" rel="noopener">histórico do código</a>. Dúvidas: ${mail}. A lei aplicável é a portuguesa, sem prejuízo dos direitos imperativos do consumidor.</p>
 <p><a href="${uploadPath('pt')}">Enviar fotos</a> · <a href="${privacyPath('pt')}">Privacidade</a> · <a href="${homePath('pt')}">Início</a></p>`,
   },
   en: {
     title: `Terms of use · ${BRAND}`,
-    description: `What you agree to when you upload photos on ${BRAND}: licence, privacy, moderation and API use.`,
+    description: `Rules for ${BRAND}: photo uploads (CC BY-SA 4.0), privacy, moderation, API and MCP.`,
     body: `<h1>Terms of use</h1>
-<p>You need no account and agree to nothing to browse the site or use the read-only API. These terms apply to people who sign in and upload photos, use an API token or connect an agent through MCP. When you send your first photo, you accept these terms and we keep the date you did.</p>
+<p>You need no account to browse the site or use the read-only API. These terms apply to all use of ${BRAND}: site, API, MCP server, static links and Panoramax. Anyone who signs in to upload photos, comment, rate, use an API token or connect an agent through MCP also accepts the contributor rules below; when you send your first photo, we record the date you accepted.</p>
+
+<h2>Using the site, the API and the photos</h2>
+<ul>
+<li><strong>Photos.</strong> Each photo is under <a href="${LINKS.ccbysa.en}" target="_blank" rel="noopener">CC BY-SA 4.0</a>, unless its page names another licence: you can reuse it if you credit the author and the licence, and share derivatives under the same licence.</li>
+<li><strong>No overloading.</strong> Respect the cache. To get every photo, read the export <code>/api/v1/photos.json</code> once a day instead of walking the API or the pages.</li>
+<li><strong>Limits.</strong> Don’t get around them or try to reach, without permission, anything that isn’t public. We may limit or block, without notice, anyone who overloads the service.</li>
+</ul>
 
 <h2>Your photos</h2>
 <ul>
@@ -122,10 +143,17 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 <h2 id="comentarios">Comments</h2>
 <ul>
 <li>Commenting needs an account. The name shown is your pseudonym or your OpenStreetMap name. What you write is yours, and you are responsible for it.</li>
-<li>Write about the station: access, opening hours, state of the sockets, where to park. No insults, threats, advertising, other people’s personal data (names, number plates, contacts) or unfounded accusations against people or companies.</li>
-<li>Each account’s first comment is seen by a moderator before it shows. Each account can make up to 10 comments a day.</li>
+<li>Write about the station, the socket or the location: access, opening hours, state of the sockets, where to park. No insults, threats, advertising, other people’s personal data (names, number plates, contacts) or unfounded accusations against people or companies.</li>
+<li>Until an account has a published comment, a moderator sees what it writes before it shows (except on a trusted account). Each account can make up to 10 comments a day.</li>
 <li>A comment reported by three accounts is hidden until a moderator decides. Moderators can hide any comment and change or withdraw the role of an account that breaks these rules.</li>
 <li>You delete your own in “My comments”, on your account. If a comment is about you or your company and you want it gone, use “Report” or write to ${mail}.</li>
+</ul>
+
+<h2 id="avaliacoes">Ratings and reports</h2>
+<ul>
+<li>Rating a station or submitting a charging report needs an OpenStreetMap account.</li>
+<li>Submit only reports from real visits to the station. Each account keeps one 1 to 5 star rating per station (updatable) and may submit up to 15 session reports per day, with a 12-hour cooldown per station.</li>
+<li>You can delete your own ratings and reports in “My ratings”, on your account.</li>
 </ul>
 
 <h2>Points and ranking</h2>
@@ -141,10 +169,10 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 </ul>
 
 <h2>No warranty</h2>
-<p>${BRAND} is a free community project. Station data comes from NAP Portugal (MOBI.E) and OpenStreetMap and may be wrong or out of date. The service may stop, change or lose data without notice. As far as the law allows, we are not liable for damage caused by using the site, the API or the photos.</p>
+<p>${BRAND} is a free community project. Station data comes from NAP Portugal (MOBI.E) and OpenStreetMap and may be wrong or out of date. The service may stop, change or lose data without notice. As far as the law allows, we are not liable for damage caused by using the site, the API or the photos. This does not take away mandatory consumer rights granted under Portuguese law.</p>
 
 <h2>Changes and contact</h2>
-<p>When these terms change, the new version is on this page and applies to later uploads. Earlier versions are in the <a href="${LINKS.history}" target="_blank" rel="noopener">code history</a>. Questions: ${mail}. Portuguese law applies.</p>
+<p>When these terms change, the new version is on this page and applies to later use and uploads. Earlier versions are in the <a href="${LINKS.history}" target="_blank" rel="noopener">code history</a>. Questions: ${mail}. Portuguese law applies, without prejudice to mandatory consumer rights.</p>
 <p><a href="${uploadPath('en')}">Upload photos</a> · <a href="${privacyPath('en')}">Privacy</a> · <a href="${homePath('en')}">Home</a></p>`,
   },
 };

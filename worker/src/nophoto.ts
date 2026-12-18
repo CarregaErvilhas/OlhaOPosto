@@ -1,9 +1,9 @@
 // Stations without a photo: a page to pick one to photograph, searched by text
 // and filtered by town or operator. The same list is GET /api/v1/stations?has_photo=false. A
 // station counts as without a photo while its static link answers 404.
-import { filterStations, searchStations, withoutPhotoFacets, type Env, type Facet, type NoPhotoFacets } from './data.ts';
-import { BRAND, esc, layout, nap, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
-import { ftsQuery, MAX_MUNICIPALITY, MAX_QUERY, type SearchRow, type StationFilters } from './types.ts';
+import { filterStations, noCase, searchStations, withoutPhotoFacets, type Env, type Facet, type NoPhotoFacets } from './data.ts';
+import { BRAND, esc, layout, nap, stateLabel, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
+import { ftsQuery, MAX_MUNICIPALITY, MAX_OPERATOR, MAX_QUERY, type SearchRow, type StationFilters } from './types.ts';
 import { memo } from './memo.ts';
 import { FACETS_KEY, type SitesEnv } from './sites.ts';
 
@@ -36,7 +36,7 @@ const T = {
     next: 'Mais postos',
     api: 'Em JSON, pela API:',
     unknownOperator: 'Operador desconhecido',
-    outNap: 'Fora do NAP',
+    noCode: 'sem código',
   },
   en: {
     title: 'Stations without a photo',
@@ -56,7 +56,7 @@ const T = {
     next: 'More stations',
     api: 'As JSON, through the API:',
     unknownOperator: 'Unknown operator',
-    outNap: 'Not in the NAP',
+    noCode: 'no code',
   },
 } as const;
 
@@ -72,11 +72,19 @@ export interface NoPhotoView {
   operatorText: string;
 }
 
+// In a link, an operator goes as `codigo:<id>`, or `nome:<name>` with no id: one
+// operator's name may be another one's id. Older links have the id plain.
+const BY_NAME = 'nome:';
+const BY_CODE = 'codigo:';
+// Room for the marks around a name («nome:…», «… (sem código)»).
+const MAX_OPERATOR_TEXT = MAX_OPERATOR + 20;
+
 const query = (lang: Lang, f: StationFilters, after?: string, text = '') => {
   const q = new URLSearchParams();
   if (text) q.set(PARAM[lang].q, text);
   if (f.municipality) q.set(PARAM[lang].town, f.municipality);
-  if (f.opc) q.set(PARAM[lang].operator, f.opc);
+  const operator = f.opc ? BY_CODE + f.opc : f.operator && BY_NAME + f.operator;
+  if (operator) q.set(PARAM[lang].operator, operator);
   if (after) q.set(PARAM[lang].after, after);
   const s = q.toString();
   return withoutPhotoPath(lang) + (s ? `?${s}` : '');
@@ -94,14 +102,14 @@ function item(lang: Lang, r: SearchRow): string {
   const line = [r.name, place].filter(Boolean).join(' · ');
   return `<li class="result">
     <a class="result-link" href="${stationPath(lang, r.id)}"><span class="mono">${esc(r.id)}</span>${line ? `<span class="result-name">${nap(lang, line)}</span>` : ''}</a>
-    <div class="meta">${r.operator ? nap(lang, r.operator) : t.unknownOperator}${r.status === 'missing_from_nap' ? ` · ${t.outNap}` : ''} · <a class="result-send" href="${uploadPath(lang)}?posto=${encodeURIComponent(r.id)}">${t.send}</a></div>
+    <div class="meta">${r.operator ? nap(lang, r.operator) : t.unknownOperator}${stateLabel(lang, r) ? ` · ${stateLabel(lang, r)}` : ''} · <a class="result-send" href="${uploadPath(lang)}?posto=${encodeURIComponent(r.id)}">${t.send}</a></div>
   </li>`;
 }
 
 export function noPhotoPage(lang: Lang, v: NoPhotoView): string {
   const t = T[lang];
   const p = PARAM[lang];
-  const filtered = v.filters.opc !== undefined || v.filters.municipality !== undefined || v.q !== '' || v.operatorText !== '';
+  const filtered = v.filters.opc !== undefined || v.filters.operator !== undefined || v.filters.municipality !== undefined || v.q !== '' || v.operatorText !== '';
   const box = (id: string, name: string, value: string, list: string, extra = '') =>
     `<input id="${id}" name="${name}" type="search" value="${esc(value)}" autocomplete="off" spellcheck="false"${list ? ` list="${id}-list" placeholder="${t.any}"` : ''}${extra}>`;
   const form = `<form class="search filters" action="${withoutPhotoPath(lang)}" method="get">
@@ -112,7 +120,7 @@ export function noPhotoPage(lang: Lang, v: NoPhotoView): string {
   ${box('f-town', p.town, v.filters.municipality ?? '', 'list', ` maxlength="${MAX_MUNICIPALITY}"`)}
   <datalist id="f-town-list">${options(lang, v.municipalities)}</datalist></p>
   <p><label for="f-op">${t.operator}</label>
-  ${box('f-op', p.operator, v.operatorText, 'list', ' maxlength="80"')}
+  ${box('f-op', p.operator, v.operatorText, 'list', ` maxlength="${MAX_OPERATOR_TEXT}"`)}
   <datalist id="f-op-list">${options(lang, v.operators)}</datalist></p>
   <p><button type="submit" class="button">${t.filter}</button>${filtered ? ` <a href="${withoutPhotoPath(lang)}">${t.clear}</a>` : ''}</p>
 </form>`;
@@ -120,7 +128,7 @@ export function noPhotoPage(lang: Lang, v: NoPhotoView): string {
     ? `<ul class="results" role="list">\n  ${v.rows.map((r) => item(lang, r)).join('\n  ')}\n</ul>`
     : `<p>${t.empty}</p>`;
   const more = v.next ? `<p><a class="button secondary" href="${esc(query(lang, v.filters, v.next, v.q))}">${t.next}</a></p>` : '';
-  const api = `/api/v1/stations?has_photo=false${v.q ? `&amp;q=${encodeURIComponent(v.q)}` : ''}${v.filters.opc ? `&amp;opc=${encodeURIComponent(v.filters.opc)}` : ''}${v.filters.municipality ? `&amp;municipality=${encodeURIComponent(v.filters.municipality)}` : ''}`;
+  const api = `/api/v1/stations?has_photo=false${v.q ? `&amp;q=${encodeURIComponent(v.q)}` : ''}${v.filters.opc ? `&amp;opc=${encodeURIComponent(v.filters.opc)}` : ''}${v.filters.operator ? `&amp;operator=${encodeURIComponent(v.filters.operator)}` : ''}${v.filters.municipality ? `&amp;municipality=${encodeURIComponent(v.filters.municipality)}` : ''}`;
   return layout({
     lang,
     title: `${t.title} · ${BRAND}`,
@@ -147,7 +155,10 @@ ${more}
 const fold = (x: string) => x.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 export function facetOf(facets: Facet[], typed: string): Facet | undefined {
   const t = fold(typed);
-  const exact = facets.find((f) => fold(f.value) === t) ?? facets.find((f) => fold(f.label) === t);
+  const exact = facets.find((f) => f.label === typed)
+    ?? facets.find((f) => !f.name && fold(f.value) === t)
+    ?? facets.find((f) => noCase(f.label) === noCase(typed))
+    ?? facets.find((f) => fold(f.label) === t);
   if (exact) return exact;
   const some = facets.filter((f) => fold(f.label).includes(t) || fold(f.value).includes(t));
   return some.length === 1 ? some[0] : undefined;
@@ -177,22 +188,33 @@ export async function noPhotoData(env: SitesEnv, lang: Lang, url: URL): Promise<
   const p = PARAM[lang];
   const q = (url.searchParams.get(p.q) ?? '').trim().slice(0, MAX_QUERY);
   const town = (url.searchParams.get(p.town) ?? '').trim().slice(0, MAX_MUNICIPALITY);
-  const typedOp = (url.searchParams.get(p.operator) ?? '').trim().slice(0, 80);
+  const typedOp = (url.searchParams.get(p.operator) ?? '').trim().slice(0, MAX_OPERATOR_TEXT);
   const after = (url.searchParams.get(p.after) ?? '').slice(0, 64);
   // Shared across every URL of the page in this data centre (src/memo.ts);
   // in production the value comes from R2 without reading D1 at all.
   const facets = await memo(url.origin, 'nophoto-facets', FACETS_TTL, () => loadFacets(env));
-  // Two codes under one name (it happens): the code tells them apart.
+  // Two codes under one name, or a name that is another one's code (it
+  // happens): the code, or having none, tells them apart.
   const seen = new Map<string, number>();
   for (const f of facets.operators) seen.set(f.label, (seen.get(f.label) ?? 0) + 1);
-  facets.operators = facets.operators.map((f) => (seen.get(f.label)! > 1 ? { ...f, label: `${f.label} (${f.value})` } : f));
+  const codes = new Set(facets.operators.filter((f) => !f.name).map((f) => fold(f.value)));
+  // A name that starts like a link's mark (`codigo:…`) is offered as the link
+  // writes it, or picking it would be read as that code.
+  const marked = (f: Facet) => f.label.startsWith(BY_NAME) || f.label.startsWith(BY_CODE);
+  facets.operators = facets.operators.map((f) => (marked(f) ? { ...f, label: (f.name ? BY_NAME : BY_CODE) + f.value }
+    : seen.get(f.label)! > 1 || (f.name && codes.has(fold(f.label))) ? { ...f, label: `${f.label} (${f.name ? T[lang].noCode : f.value})` } : f));
   const filters: StationFilters = { hasPhoto: false };
   if (town) filters.municipality = facetOf(facets.municipalities, town)?.value ?? town;
-  const op = typedOp ? facetOf(facets.operators, typedOp) : undefined;
-  if (op) filters.opc = op.value;
-  else if (/^[A-Za-z0-9_-]{1,40}$/.test(typedOp)) filters.opc = typedOp;
+  const named = typedOp.startsWith(BY_NAME) ? typedOp.slice(BY_NAME.length) : null;
+  const code = typedOp.startsWith(BY_CODE) ? typedOp.slice(BY_CODE.length) : null;
+  const op = named !== null ? facets.operators.find((f) => f.name && noCase(f.value) === noCase(named))
+    : code !== null ? facets.operators.find((f) => !f.name && noCase(f.value) === noCase(code))
+    : typedOp ? facetOf(facets.operators, typedOp) : undefined;
+  if (op?.name) { filters.operator = op.value; filters.noOpc = true; }
+  else if (op) filters.opc = op.value;
+  else if (/^[A-Za-z0-9_-]{1,40}$/.test(code ?? typedOp)) filters.opc = code ?? typedOp;
   // A name that is no operator with stations left to photograph: nothing matches.
-  const nothing = typedOp !== '' && filters.opc === undefined;
+  const nothing = typedOp !== '' && filters.opc === undefined && filters.operator === undefined;
   const page = nothing
     ? { rows: [], next: null }
     : ftsQuery(q)

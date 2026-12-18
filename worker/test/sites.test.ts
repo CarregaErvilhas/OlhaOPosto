@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import worker from '../src/index.ts';
-import { FACETS_KEY, FINGERPRINT_SQL, FORCED_HOUR, SITES_CRON, SITES_KEY, buildSites, refreshSites, type Site } from '../src/sites.ts';
+import { FACETS_KEY, FINGERPRINT_SQL, FORCED_HOUR, MANUAL_CHANGED_SQL, SITES_CRON, SITES_KEY, buildSites, readHomeStats, refreshSites, type Site } from '../src/sites.ts';
+import { photosExportPrefix, sitemapPrefix } from '../src/exports.ts';
 import { LOCATION_ID } from '../src/locations.ts';
 import { STATION_ID } from '../src/types.ts';
 import { d1 } from './d1.ts';
@@ -65,6 +66,7 @@ test('one site per location and per station in none; construction included and m
   const { body } = await buildSites({ DB: world() } as never, NOW);
   assert.deepEqual(JSON.parse(body), {
     generatedAt: '2000-01-02T03:04:05.000Z',
+    photos: 0,
     sites: [
       // An unnamed location takes the first name of its stations.
       ['EDP-PRT-00001', 41.12346, -8.61235, 1, 0, 'Porto'],
@@ -263,17 +265,20 @@ test('GET /api/v1/sites: the Cache API answers without R2 or D1, whatever the qu
   assert.equal((await get({}, { 'if-none-match': first.headers.get('etag')! })).status, 304);
 });
 
-test('the hourly cron writes the file and runs nothing else', async () => {
+test('the hourly cron writes the map, facets and export snapshots to R2', async () => {
   const db = counted(world());
   const r2 = bucket();
+  const staging = bucket();
   const run: Promise<unknown>[] = [];
-  await worker.scheduled({ cron: SITES_CRON, scheduledTime: NOW.getTime() } as never, { DB: db.DB, PICTURES: r2 } as never,
+  await worker.scheduled({ cron: SITES_CRON, scheduledTime: NOW.getTime() } as never, { DB: db.DB, PICTURES: r2, STAGING: staging } as never,
     { waitUntil: (p: Promise<unknown>) => { run.push(p); } } as never);
   await Promise.all(run);
-  assert.equal(db.queries(), 3);
   assert.equal(r2.puts(), 2);
+  assert.equal(staging.puts(), 2);
   assert.equal((JSON.parse(r2.objects.get(SITES_KEY)!.body) as { sites: Site[] }).sites.length, 7);
-  assert.equal((JSON.parse(r2.objects.get(FACETS_KEY)!.body) as { total: number }).total, 7);
+  assert.equal((JSON.parse(r2.objects.get(FACETS_KEY)!.body) as { total: number }).total, 11);
+  assert.ok([...staging.objects.keys()].some((k) => k.startsWith(photosExportPrefix('1', '1'))));
+  assert.ok([...staging.objects.keys()].some((k) => k.startsWith(sitemapPrefix('1', '1'))));
 });
 
 const hour = (h: number) => new Date(Date.UTC(2000, 0, 2, h, 17));
@@ -335,6 +340,24 @@ test('a new feed and a hidden photo shown again build too', async () => {
   assert.equal(await refreshSites(env, quiet), true);
 });
 
+test('a manual station added or rejected builds the map file too', async () => {
+  const { db, env } = await builtWorld();
+  assert.equal(await refreshSites(env, quiet), false);
+  // What the add and reject actions write: the station and the marker, in one
+  // transaction. The marker is a counter, so a late commit still changes it.
+  db.sql.exec(`BEGIN;
+    INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at)
+      VALUES ('MAN-AAAAAAAAAA', 'Novo', 38.7, -9.1, 'manual', 'active', 'u-0', '2026-12-12T01:00:00Z', '2026-12-12T01:00:00Z');
+    ${MANUAL_CHANGED_SQL};
+    COMMIT;`);
+  assert.equal(await refreshSites(env, quiet), true);
+  db.sql.exec(`BEGIN;
+    UPDATE stations SET status = 'rejected', updated_at = '2026-12-11T00:00:00Z' WHERE id = 'MAN-AAAAAAAAAA';
+    ${MANUAL_CHANGED_SQL};
+    COMMIT;`);
+  assert.equal(await refreshSites(env, quiet), true);
+});
+
 test('the forced hour builds with nothing changed, and so does a file without a fingerprint or from an older version', async () => {
   const { r2, env } = await builtWorld();
   assert.equal(await refreshSites(env, hour(FORCED_HOUR)), true);
@@ -359,9 +382,11 @@ test('the file a request builds on first deploy carries its fingerprint', async 
 test('the check searches an index for every part, it never scans a table', () => {
   const plan = world().sql.prepare(`EXPLAIN QUERY PLAN ${FINGERPRINT_SQL}`).all() as { detail: string }[];
   const reads = plan.map((p) => p.detail).filter((d) => /^(SCAN|SEARCH) /.test(d) && d !== 'SCAN CONSTANT ROW');
-  assert.equal(reads.length, 6, reads.join('\n'));
+  assert.equal(reads.length, 8, reads.join('\n'));
   assert.ok(reads.every((d) => d.startsWith('SEARCH ')), reads.join('\n'));
   assert.ok(reads.some((d) => d.includes('selections_published')), reads.join('\n'));
+  // Four markers in import_state: feed, applied run, manual changes and published_photos.
+  assert.equal(reads.filter((d) => d.includes('import_state')).length, 4, reads.join('\n'));
 });
 
 test('wrangler.json has both crons, and the key can never be a photo link', () => {
@@ -369,4 +394,21 @@ test('wrangler.json has both crons, and the key can never be a photo link', () =
   assert.deepEqual(config.triggers.crons, ['0 */6 * * *', SITES_CRON]);
   assert.ok(SITES_KEY.includes('/'));
   assert.equal(STATION_ID.test(SITES_KEY.split('.')[0]), false);
+});
+
+test('readHomeStats reads photo and site coverage from R2 customMetadata via HEAD without GET or D1', async () => {
+  const db = world();
+  main(db, 'EDP-PRT-00001', 'EDP-PRT-00001');
+  main(db, 'HUB-w100', 'EDP-LSB-00001');
+  const r2 = bucket();
+  await get({ DB: db, PICTURES: r2 });
+  // Ensure readHomeStats only uses head(), never get().
+  const headOnly = { head: (k: string) => r2.head(k), get: () => { throw new Error('unexpected R2 get'); } };
+  const stats = await readHomeStats({ PICTURES: headOnly } as never);
+  assert.deepEqual(stats, { photos: 2, sitesWithPhoto: 2, totalSites: 7 });
+  // Pre-rollout object without stats metadata returns null cleanly.
+  r2.objects.get(SITES_KEY)!.customMetadata = { fingerprint: 'old' };
+  assert.equal(await readHomeStats({ PICTURES: headOnly } as never), null);
+  assert.equal(await readHomeStats({ PICTURES: bucket() } as never), null);
+  assert.equal(await readHomeStats({} as never), null);
 });

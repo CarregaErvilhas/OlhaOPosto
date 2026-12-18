@@ -1,8 +1,10 @@
 // The map of the home page (Docs/arquitetura.md, *API e site*): the markup and
 // the strings public/homemap.js reads from the page, so the script holds no
 // translations and the page works without it (search and recent photos).
+import { LEADS } from './types.ts';
 import { locationPath } from './locations.ts';
-import { PICTURES, esc, photoPath, searchPath, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
+import { NUMBER_LOCALE, PICTURES, esc, photoPath, searchPath, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
+import type { HomeStats } from './sites.ts';
 
 // Our own basemap on R2, the one the postos site uses: current.json names the
 // dated .pmtiles file; the glyphs and sprites live next to it.
@@ -38,7 +40,7 @@ const S = {
     panelLight: 'Modo leve: a base de dados volta às 00:00 UTC. Os detalhes completos e o envio de fotos estão pausados até lá.',
     panelDown: 'Modo leve: a base de dados está temporariamente indisponível. Os detalhes completos e o envio de fotos voltam logo que ela responder.',
     staticPhoto: 'Abrir foto principal',
-    station: 'Posto', underConstruction: 'Em construção (OSM)', hub: 'Hub', area: 'Estação de carregamento', unnamedStation: 'Posto sem nome', unnamedLocation: 'Local sem nome',
+    station: 'Posto', underConstruction: 'Em construção', unconfirmed: 'Por confirmar', unconfirmedNotice: 'Pode não haver aqui nenhum posto. Não contes com ele para carregar.', notesFrom: 'Fonte: {name}, de {author}', hub: 'Hub', area: 'Estação de carregamento', unnamedStation: 'Posto sem nome', unnamedLocation: 'Local sem nome',
     noPhotos: 'Ainda sem fotos', noMain: 'Ainda sem foto principal', firstMain: 'A primeira passa a foto principal do posto',
     missingParts: 'Faltam:', parts: { overview: 'vista geral', entrance: 'entrada', signs: 'sinalética' },
     mainAlt: 'Foto principal de {name}', creditPage: 'Foto e crédito',
@@ -56,6 +58,8 @@ const S = {
     allResults: 'Ver todos na pesquisa', openSearch: 'Abrir a pesquisa', outsideMap: 'Essas coordenadas ficam fora do mapa, que só mostra Portugal.',
     placeShown: 'Nenhum posto nem local encontrado; mostramos o sítio: {name}', nothing: 'Nenhum posto, local nem sítio encontrado.',
     placeFailed: 'Nenhum posto nem local encontrado, e não foi possível procurar o sítio.',
+    statsPhotos: ['{n} foto publicada', '{n} fotos publicadas'],
+    statsSites: '{k} de {n} pontos no mapa com foto ({p}%)',
   },
   en: {
     title: 'Photo map',
@@ -75,7 +79,7 @@ const S = {
     panelLight: 'Light mode: the database returns at 00:00 UTC. Full details and photo uploads are paused until then.',
     panelDown: 'Light mode: the database is temporarily unavailable. Full details and photo uploads return as soon as it responds.',
     staticPhoto: 'Open main photo',
-    station: 'Station', underConstruction: 'Under construction (OSM)', hub: 'Hub', area: 'Charging area', unnamedStation: 'Unnamed station', unnamedLocation: 'Unnamed location',
+    station: 'Station', underConstruction: 'Under construction', unconfirmed: 'To confirm', unconfirmedNotice: 'There may be no charger here. Do not count on it to charge.', notesFrom: 'Source: {name}, by {author}', hub: 'Hub', area: 'Charging area', unnamedStation: 'Unnamed station', unnamedLocation: 'Unnamed location',
     noPhotos: 'No photos yet', noMain: 'No main photo yet', firstMain: 'The first one becomes the station’s main photo',
     missingParts: 'Missing:', parts: { overview: 'overview', entrance: 'entrance', signs: 'signs' },
     mainAlt: 'Main photo of {name}', creditPage: 'Photo and credit',
@@ -93,6 +97,8 @@ const S = {
     allResults: 'See all in the search', openSearch: 'Open the search', outsideMap: 'Those coordinates are outside the map, which only shows Portugal.',
     placeShown: 'No station or location found; showing the place: {name}', nothing: 'No station, location or place found.',
     placeFailed: 'No station or location found, and the place could not be looked up.',
+    statsPhotos: ['{n} published photo', '{n} published photos'],
+    statsSites: '{k} of {n} map sites with a photo ({p}%)',
   },
 } as const;
 
@@ -104,19 +110,39 @@ export const mapConfig = (lang: Lang) => ({
   tiles: MAPTILES,
   pictures: PICTURES,
   paths: { station: stationPath(lang, ''), location: locationPath(lang, ''), photo: photoPath(lang, ''), upload: uploadPath(lang), search: searchPath(lang) },
+  // Credited beside a lead's data wherever the map shows it (Docs/licenca.md).
+  leads: LEADS,
   t: S[lang],
 });
 
 const CONTRAST_ICON = '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>';
 const NEAR_ICON = '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7"/></svg>';
 
+function formatStats(lang: Lang, stats: HomeStats | null | undefined): string {
+  if (!stats || stats.totalSites <= 0) return '';
+  const t = S[lang];
+  const locale = NUMBER_LOCALE[lang];
+  const coveredCount = Math.min(Math.max(0, stats.sitesWithPhoto), stats.totalSites);
+  const pct = Math.round((coveredCount / stats.totalSites) * 100).toLocaleString(locale);
+  const covered = coveredCount.toLocaleString(locale);
+  const total = stats.totalSites.toLocaleString(locale);
+  const sitesPart = t.statsSites.replace('{k}', covered).replace('{n}', total).replace('{p}', pct);
+  if (stats.photos === null || stats.photos <= 0) {
+    return `<p class="map-stats"><span>${sitesPart}</span></p>`;
+  }
+  const photos = stats.photos.toLocaleString(locale);
+  const photosPart = (stats.photos === 1 ? t.statsPhotos[0] : t.statsPhotos[1]).replace('{n}', photos);
+  return `<p class="map-stats"><span>${photosPart}</span><span class="map-stats-sep" aria-hidden="true"> · </span><span>${sitesPart}</span></p>`;
+}
+
 // `recent` is the list of the latest photos (recentList, src/pages.ts): it sits
 // beside the map until a site is chosen, and is all there is without a script.
-export function homeMap(lang: Lang, recent: string): string {
+export function homeMap(lang: Lang, recent: string, stats?: HomeStats | null): string {
   const t = S[lang];
   const filter = (id: 'all' | 'photo' | 'missing') =>
     `<button type="button" data-filter="${id}" aria-pressed="${id === 'all'}">${t[id]}</button>`;
   const swatch = ['station photo', 'station', 'location photo', 'location'];
+  const statsHtml = formatStats(lang, stats);
   return `<section id="mapa" class="home-map" aria-labelledby="mapa-h">
 <div class="map-head">
   <div>
@@ -142,7 +168,7 @@ export function homeMap(lang: Lang, recent: string): string {
     <div class="map-peek" hidden></div>
     <ul class="map-legend" role="list" aria-label="${t.legend}">
 ${t.legendItems.map((label, i) => `      <li><span class="pin ${swatch[i]}" aria-hidden="true">${i > 1 ? '5' : ''}</span>${label}</li>`).join('\n')}
-    </ul>
+    </ul>${statsHtml ? `\n    ${statsHtml}` : ''}
     <p class="hint" id="map-note">${t.note} <a href="${withoutPhotoPath(lang)}">${t.noteLink}</a>.</p>
   </div>
   <aside class="map-side" aria-label="${t.side}">

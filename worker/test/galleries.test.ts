@@ -387,6 +387,35 @@ test('an approval whose photo moves while it uploads does not publish there, and
   assert.equal(w.row().status, 'published');
 });
 
+test('an approval whose station is rejected while it uploads does not publish there, and takes its picture out', async () => {
+  const w = world();
+  w.db.sql.exec(`UPDATE photos SET status = 'pending', panoramax_set = NULL, panoramax_id = NULL`);
+  w.pano.pictures.delete('pic-old');
+  const send = w.pano.fetch;
+  let rejected = false;
+  const rejecting = async (url: string, init?: RequestInit) => {
+    if (!rejected && url.endsWith('/complete')) {
+      rejected = true;
+      // The other moderator's rejection lands between the read and the write.
+      w.db.sql.exec(`UPDATE stations SET status = 'rejected' WHERE id = 'EZC-AMD-00051'`);
+    }
+    return send(url, init);
+  };
+  assert.equal(await approvePhoto(w.env as never, rejecting, P, 'mod', NOW), 'stale');
+  const row = w.row();
+  assert.equal(row.status, 'pending');
+  assert.equal(w.pano.pictures.size, 0);
+});
+
+test('an approval on a station already rejected never contacts Panoramax', async () => {
+  const w = world();
+  w.db.sql.exec(`UPDATE photos SET status = 'pending', panoramax_set = NULL, panoramax_id = NULL;
+    UPDATE stations SET status = 'rejected'`);
+  w.pano.calls.length = 0;
+  assert.equal(await approvePhoto(w.env as never, w.pano.fetch, P, 'mod', NOW), 'stale');
+  assert.deepEqual(callList(w.pano), []);
+});
+
 test('syncMoveTags: a move tagged on a picture relocation replaced meanwhile stays pending', async () => {
   const w = world();
   w.db.sql.exec(`INSERT INTO photo_moves (photo_id, from_category, from_station, to_category, to_station, moved_by, moved_at)
@@ -442,4 +471,24 @@ test('relocatePhotos: a report filed after the first read keeps the picture wher
   w.pano.calls.length = 0;
   assert.equal(await relocatePhotos(w.env, fetcher, NOW), 0);
   assert.ok(!callList(w.pano).some((c) => c.startsWith('DELETE')));
+});
+
+test('relocatePhotos: bumps export_gen atomically and purges affected page memos', async () => {
+  const w = world();
+  await movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, w.pano.fetch, NOW);
+  const genBefore = Number((w.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'export_gen'`).get() as { value: string }).value);
+  const purged: string[] = [];
+  const fetcher = (async (url: string, init?: RequestInit) => {
+    if (String(url).includes('/purge_cache')) {
+      purged.push(...(JSON.parse(String(init!.body)).files as string[]));
+      return new Response('{}');
+    }
+    return w.pano.fetch(url, init);
+  }) as typeof w.pano.fetch;
+  const env = { ...w.env, CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 't' };
+  assert.equal(await relocatePhotos(env, fetcher, NOW), 1);
+  const genAfter = Number((w.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'export_gen'`).get() as { value: string }).value);
+  assert.equal(genAfter, genBefore + 1);
+  assert.ok(purged.some((u) => u.endsWith(`/__memo/credit%2F${P}`)), purged.join(', '));
+  assert.ok(purged.some((u) => u.endsWith('/__memo/station%2FEZC-AMD-00052')), purged.join(', '));
 });

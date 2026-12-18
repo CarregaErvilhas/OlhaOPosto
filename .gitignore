@@ -12,3 +12,6 @@ worker/public/vendor/
 # Copied from the brand/ submodule (worker/scripts/brand.ts)
 worker/public/grupo/
 worker/public/install.js
+worker/public/vizinho.js
+worker/public/vizinho.css
+worker/public/group.json

@@ -149,8 +149,10 @@ test('deletePhoto: the author removes their own published main photo end to end'
   assert.deepEqual(r, { ok: true });
   assert.deepEqual(photoRow(w, MAIN), { status: 'removed', refusal_reason: null, refusal_note: null, refused_by: null, approved_by: null });
   // Static copies are gone, the cache purged, Panoramax's upload set deleted
-  // (a photo sent before the galleries: the set is its own).
-  assert.deepEqual(w.deleted.flat().sort(), ['EZC-AMD-00051.full.jpg', 'EZC-AMD-00051.jpg', 'EZC-AMD-00051.thumb.jpg']);
+  // (a photo sent before the galleries).
+  assert.deepEqual(w.deleted.flat().sort(), [
+    'EZC-AMD-00051.full.jpg', 'EZC-AMD-00051.jpg', 'EZC-AMD-00051.thumb.jpg',
+  ]);
   assert.ok(w.calls.some((c) => c.url.includes('purge_cache') && c.method === 'POST'));
   assert.ok(w.calls.some((c) => c.url === 'https://pano.test/api/upload_sets/set-1' && c.method === 'DELETE'));
   assert.deepEqual(w.staged.flat(), [`${MAIN}/main.jpg`, `${MAIN}/thumb.jpg`, `${MAIN}/full.jpg`]);

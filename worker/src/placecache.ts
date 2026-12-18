@@ -13,11 +13,13 @@ import { HOME_RECENT_MEMO, MAIN_PHOTOS_MEMO, memoUrl } from './memo.ts';
 import { SITE } from './pages.ts';
 import { purgeUrls, type PublishEnv } from './publish.ts';
 
-// The same five minutes the browser may keep the JSON (cache-control).
+// Five minutes in this data centre's Cache API (purged on photo changes),
+// while browsers revalidate on each visit (Cache-Control: public, no-cache).
 export const PLACE_TTL = 300;
 
 export const stationMemoKey = (id: string) => `station/${id}`;
 export const locationMemoKey = (id: string) => `location/${id}`;
+export const creditMemoKey = (id: string) => `credit/${id}`;
 
 // The export of every published photo (src/index.ts), kept a day at the edge.
 export const PHOTOS_EXPORT = `${SITE}/api/v1/photos.json`;
@@ -36,11 +38,12 @@ const db = (env: PublishEnv) => env.DB as unknown as { prepare(sql: string): Stm
 export interface Places {
   stations?: (string | null | undefined)[];
   locations?: (string | null | undefined)[];
+  photos?: (string | null | undefined)[];
 }
 
-// The places whose JSON shows this photo: its station, the station's
-// location and station area, the photo's own location, and the hubs of
-// those (a hub's JSON carries its station areas' photos).
+// The places whose JSON/HTML shows this photo: its credit page, its station,
+// the station's location and station area, the photo's own location, and the
+// hubs of those (a hub's JSON carries its station areas' photos).
 export async function placesOfPhoto(env: PublishEnv, photoId: string): Promise<Places> {
   const r = await db(env).prepare(
     `SELECT p.station_id, p.location_id, s.location_id AS s_location, s.area_id AS s_area,
@@ -53,26 +56,35 @@ export async function placesOfPhoto(env: PublishEnv, photoId: string): Promise<P
     p_hub: string | null; area_hub: string | null;
   }>();
   if (!r) return {};
-  return { stations: [r.station_id], locations: [r.location_id, r.s_location, r.s_area, r.p_hub, r.area_hub] };
+  return {
+    photos: [photoId],
+    stations: [r.station_id],
+    locations: [r.location_id, r.s_location, r.s_area, r.p_hub, r.area_hub],
+  };
 }
 
-// The cached JSON of these places, without the export.
+// The cached memos of these places, without the full gallery export.
 export function placeMemoUrls(...all: Places[]): string[] {
   const out = new Set<string>();
   for (const p of all) {
     for (const id of p.stations ?? []) if (id) out.add(memoUrl(SITE, stationMemoKey(id)));
     for (const id of p.locations ?? []) if (id) out.add(memoUrl(SITE, locationMemoKey(id)));
+    for (const id of p.photos ?? []) if (id) out.add(memoUrl(SITE, creditMemoKey(id)));
   }
   return [...out];
 }
 
-// The URLs to purge for these places, the export included.
-export const placeUrls = (...all: Places[]): string[] => [PHOTOS_EXPORT, ...placeMemoUrls(...all)];
+// The cached place memos to purge after an approval, move or alias.
+// /api/v1/photos.json is served from R2 and refreshed hourly by cron
+// (src/exports.ts), so only takedowns purge it immediately (src/takedown.ts).
+export const placeUrls = (...all: Places[]): string[] => placeMemoUrls(...all);
 
-// What forgetPhoto purges: the places, the Worker's copy of /api/v1/main-photos,
+// What forgetPhoto purges: the places (and credit page), /api/v1/main-photos,
 // and the home page's recent stations list, which an approval can change.
 export const photoUrls = (...all: Places[]): string[] => [
-  ...placeUrls(...all), memoUrl(SITE, MAIN_PHOTOS_MEMO), memoUrl(SITE, HOME_RECENT_MEMO),
+  ...placeUrls(...all),
+  memoUrl(SITE, MAIN_PHOTOS_MEMO),
+  memoUrl(SITE, HOME_RECENT_MEMO),
 ];
 
 // Purges the places of a photo (and any `also`), in one request. Never throws.

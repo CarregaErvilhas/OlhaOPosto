@@ -65,9 +65,12 @@ test('rejecting needs a reason from the list; the note is optional and cleaned',
   assert.equal(cleanNote('x'.repeat(500))!.length, 200);
 });
 
-test('the database refuses a reason outside the list', async () => {
+test('enum validation lives in the app while photos stays free of rebuild-forcing CHECKs', async () => {
   const { db } = await setup();
-  assert.throws(() => db.sql.prepare(`UPDATE photos SET refusal_reason = 'nope' WHERE id = ?`).run(P1));
+  // 0039 removed enum CHECKs from photos so new refusal reasons never force a
+  // table rebuild; decide() above still rejects values outside REASONS.
+  db.sql.prepare(`UPDATE photos SET refusal_reason = 'future_reason' WHERE id = ?`).run(P1);
+  assert.equal((db.sql.prepare(`SELECT refusal_reason FROM photos WHERE id = ?`).get(P1) as { refusal_reason: string }).refusal_reason, 'future_reason');
 });
 
 test('the queue page has a required reason select on every photo', () => {

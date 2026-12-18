@@ -37,7 +37,8 @@ export async function getStation(env: Env, id: string): Promise<{ station: Stati
   const [station, points, mains, own] = await env.DB.batch([
     env.DB.prepare(
       `SELECT s.id, s.code, s.opc, s.operator, s.name, s.address, s.municipality, s.region, s.lat, s.lon,
-              s.status, s.osm_ref, s.updated_at, s.source, s.codes, s.lifecycle, s.access, s.location_id,
+              s.status, s.osm_ref, s.updated_at, s.source, s.codes, s.lifecycle, s.access, s.notes, s.location_id,
+              s.reviewed_at,
               (SELECT name FROM locations WHERE id = s.location_id) AS location_name,
               lp.id AS location_photo_id, lp.credit AS location_photo_credit
          FROM stations s
@@ -196,9 +197,9 @@ export async function findEvse(env: Env, raw: string): Promise<EvseMatch[]> {
   return results;
 }
 
-// Every public NAP station with the last time its page could have changed: its own
-// row, any of its sockets, a photo approved or a main photo published. Indexed
-// lookups per station; the Worker caches the result for a day (index.ts).
+// Every public station with the last
+// time its page could have changed: its own row, any of its sockets, a photo
+// approved or a main photo published. Indexed lookups per station; cached a day.
 export async function listStations(env: Env): Promise<{ id: string; lastmod: string }[]> {
   const { results } = await env.DB.prepare(
     `SELECT s.id,
@@ -207,7 +208,7 @@ export async function listStations(env: Env): Promise<{ id: string; lastmod: str
                 coalesce((SELECT max(p.approved_at) FROM photos p WHERE p.station_id = s.id AND p.status = 'published'), ''),
                 coalesce((SELECT max(sel.published_at) FROM selections sel WHERE sel.station_id = s.id), '')) AS lastmod
        FROM stations s
-      WHERE s.status IN ${PUBLIC_SQL} AND s.source = 'nap'
+      WHERE s.status IN ${PUBLIC_SQL} AND s.lifecycle IS NOT 'unconfirmed'
       ORDER BY s.id`,
   ).all<{ id: string; lastmod: string }>();
   return results;
@@ -233,16 +234,17 @@ export function filterSql(f: StationFilters): { sql: string; binds: string[] } {
   const parts: string[] = [];
   const binds: string[] = [];
   if (f.opc) { parts.push('s.opc = ? COLLATE NOCASE'); binds.push(f.opc); }
+  if (f.operator) { parts.push('s.operator = ? COLLATE NOCASE'); binds.push(f.operator); }
+  if (f.noOpc) parts.push('s.opc IS NULL');
   if (f.municipality) { parts.push('s.municipality = ? COLLATE NOCASE'); binds.push(f.municipality); }
   if (f.hasPhoto === true) parts.push(HAS_MAIN);
-  // Without a photo means a static link that would answer 404: a station
-  // under construction has no link to fill yet.
-  if (f.hasPhoto === false) parts.push(`NOT ${HAS_MAIN}`, `s.source = 'nap'`);
+  // Without a photo means a static link that would answer 404.
+  if (f.hasPhoto === false) parts.push(`NOT ${HAS_MAIN}`);
   return { sql: parts.map((p) => ` AND ${p}`).join(''), binds };
 }
 
 const PUBLIC = `s.status IN ${PUBLIC_SQL}`;
-const SEARCH_COLUMNS = 's.id, s.name, s.opc, s.operator, s.address, s.municipality, s.region, s.lat, s.lon, s.status, s.source, s.lifecycle';
+const SEARCH_COLUMNS = 's.id, s.name, s.opc, s.operator, s.address, s.municipality, s.region, s.lat, s.lon, s.status, s.source, s.lifecycle, s.reviewed_at';
 
 // Public stations whose code, name, address, town or operator match every
 // word typed, best match first (FTS5 bm25). Reads the index entries that match
@@ -301,8 +303,12 @@ export async function filterStations(env: Env, filters: StationFilters, limit: n
   return { rows, next: results.length > limit ? rows[rows.length - 1].id : null };
 }
 
-export interface Facet { value: string; label: string; n: number }
+// `name`: the value is the operator's name, for stations with no operator id.
+export interface Facet { value: string; label: string; n: number; name?: true }
 export interface NoPhotoFacets { total: number; municipalities: Facet[]; operators: Facet[] }
+
+// ASCII case only, as the filter's COLLATE NOCASE compares.
+export const noCase = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
 export function buildNoPhotoFacets(
   rows: { municipality: string | null; opc: string | null; operator: string | null; n?: number }[],
@@ -317,6 +323,10 @@ export function buildNoPhotoFacets(
     if (r.opc) {
       const prev = op.get(r.opc);
       op.set(r.opc, { value: r.opc, label: r.operator ?? r.opc, n: (prev?.n ?? 0) + n });
+    } else if (r.operator) {
+      const key = `name:${noCase(r.operator)}`;
+      const prev = op.get(key);
+      op.set(key, { value: prev?.value ?? r.operator, label: prev?.label ?? r.operator, n: (prev?.n ?? 0) + n, name: true });
     }
   }
   const byLabel = (a: Facet, b: Facet) => a.label.localeCompare(b.label, 'pt');
@@ -333,7 +343,7 @@ export function buildNoPhotoFacets(
 export async function withoutPhotoFacets(env: Env): Promise<NoPhotoFacets> {
   const { results } = await env.DB.prepare(
     `SELECT s.municipality, s.opc, s.operator, COUNT(*) AS n
-       FROM stations s WHERE ${PUBLIC} AND s.source = 'nap' AND NOT ${HAS_MAIN}
+       FROM stations s WHERE ${PUBLIC} AND NOT ${HAS_MAIN}
       GROUP BY s.municipality, s.opc, s.operator`,
   ).all<{ municipality: string | null; opc: string | null; operator: string | null; n: number }>();
   return buildNoPhotoFacets(results);

@@ -6,7 +6,7 @@
 import {
   FULL_Z, LIMITS, LISTED, NEAR_ZOOM, circlePaint, evseStations, exactStation, fill, findLocations, fitBox, foundAllText, goBack, isLocationSite, knownTiles, layerFilter,
   locationIdOf, locationSummary, nearest, openSite, pins, placeBox, placed, plural, readContrast, readFilter, readQuery, readSites, ringRadius,
-  searchSites, shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary, withinView,
+  searchSites, searchUrl, shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary, withinView,
 } from './mapsites.js';
 import { findPlace } from './nominatim.js';
 
@@ -48,6 +48,8 @@ let sites = new Map();
 let trail = [];
 /** A search typed while the map was still loading. */
 let queued = null;
+/** Whether the queued search came from user submission (allowed to ask Nominatim). */
+let queuedAllowPlace = true;
 /** Coordinates from «Perto de mim» waiting for the map to finish loading. */
 let pendingNear = null;
 /** Increments on each map navigation intent so stale geolocation results are ignored. */
@@ -258,8 +260,10 @@ function draw({ maplibregl, bm, url }, list) {
       centre();
     }
     const q = queued;
+    const allowPlace = queuedAllowPlace;
     queued = null;
-    if (q !== null) search(q);
+    queuedAllowPlace = true;
+    if (q !== null) search(q, { allowPlace });
   };
   // A map that never gets this far (or fails here) ends in load()'s catch,
   // which removes it and offers to try again.
@@ -330,6 +334,14 @@ function siteView({ id }) {
   fillPanel(top(), { kicker, title, code, body }, asked);
 }
 
+// What a station is, when it is not one to charge at.
+const stateOf = (s) => ({ construction: t.underConstruction, unconfirmed: t.unconfirmed })[s.lifecycle] ?? null;
+
+// A lead (CNF-…) is Alexandre Moleiro's work: its name and link go beside it
+// (Docs/licenca.md), also where the station's API answer is not at hand.
+const leadCredit = (id) => (id.startsWith('CNF-') && cfg.leads
+  ? h('p', { class: 'hint' }, h('a', { href: cfg.leads.url, target: '_blank', rel: 'noopener' }, fill(t.notesFrom, cfg.leads))) : null);
+
 const searchPage = (q) => `${cfg.paths.search}?q=${encodeURIComponent(q)}`;
 const searchLink = (q, text) => h('div', { class: 'panel-links' }, h('a', { href: searchPage(q) }, text));
 
@@ -349,10 +361,10 @@ function searchView({ q, text, rows, places = [] }) {
     const meta = [r.operator?.name, r.municipality].filter(Boolean).join(' · ');
     const button = h('button', { type: 'button', class: 'map-result', 'data-id': r.id, onClick: () => showSite(r.id, { center: true }) },
       h('strong', { lang: r.name ? ptLang : null }, r.name ?? t.unnamedStation),
-      r.lifecycle === 'construction' ? h('span', { class: 'panel-kicker' }, t.underConstruction) : null,
+      stateOf(r) ? h('span', { class: 'panel-kicker' }, stateOf(r)) : null,
       meta ? h('span', { class: 'panel-kicker', lang: ptLang }, meta) : null,
       h('span', { class: 'mono' }, r.id));
-    return h('li', {}, button);
+    return h('li', {}, button, leadCredit(r.id));
   };
   panel.replaceChildren(...[
     head(null, title, null),
@@ -438,7 +450,7 @@ function listStations(q, rows, places = []) {
 /** The home page search on the map: coordinates, then a location's code,
  * our stations and the locations on the map, a socket's code, and only then a
  * place of that name (Nominatim). */
-async function search(input) {
+async function search(input, { allowPlace = true } = {}) {
   pendingNear = null;
   navGen++;
   const read = readQuery(input);
@@ -518,6 +530,7 @@ async function search(input) {
     console.error(error);
     return leave(q);
   }
+  if (!allowPlace) return note(t.noStationFound);
   try {
     const place = await findPlace(q, { lang: cfg.lang, current: () => turn === asked });
     if (place === undefined || turn !== asked) return;
@@ -547,8 +560,10 @@ async function fillPanel(view, parts, turn) {
       if (turn !== asked) return;
       const site = sites.get(id);
       const name = site[5] ?? (location ? t.unnamedLocation : t.unnamedStation);
-      parts.kicker.textContent = location ? [t.hub, plural(t.stations, site[3])].join(' · ') : t.station;
+      parts.kicker.textContent = location ? [t.hub, plural(t.stations, site[3])].join(' · ') : stateOf({ lifecycle: site[6] }) ?? t.station;
       const items = [];
+      if (site[6] === 'unconfirmed') items.push(h('p', { class: 'notice' }, t.unconfirmedNotice));
+      if (leadCredit(id)) items.push(leadCredit(id));
       if (site[4] && cfg.pictures) {
         const staticBase = `${cfg.pictures}/${encodeURIComponent(id)}`;
         const img = h('img', { src: `${staticBase}.jpg`, alt: fill(t.mainAlt, { name }), width: '1024', height: '768' });
@@ -579,7 +594,7 @@ async function fillPanel(view, parts, turn) {
       centre();
     }
     const level = data.level === 'hub' ? t.hub : t.area;
-    const stationKind = data.lifecycle === 'construction' ? t.underConstruction : t.station;
+    const stationKind = stateOf(data) ?? t.station;
     parts.kicker.textContent = (location ? [level, data.municipality] : [stationKind, data.operator?.name, data.municipality]).filter(Boolean).join(' · ');
     if (data.name) {
       parts.title.textContent = data.name;
@@ -615,9 +630,12 @@ function stationParts(s) {
   const counts = [n.photos ? plural(t.photos, n.photos) : '', sockets].filter(Boolean).join(' · ');
   return [
     s.address ? h('p', { class: 'panel-kicker', lang: ptLang }, s.address) : null,
+    s.lifecycle === 'unconfirmed' ? h('p', { class: 'notice' }, t.unconfirmedNotice) : null,
+    ...(s.notes ?? []).map((n) => h('p', { lang: ptLang }, n)),
+    s.sourceCredit
+      ? h('p', { class: 'hint' }, h('a', { href: s.sourceCredit.url, target: '_blank', rel: 'noopener' }, fill(t.notesFrom, s.sourceCredit))) : null,
     s.photo ? figure(s.photo, s.name ?? s.id)
-      // A station only OpenStreetMap has gets no main photo.
-      : empty(n.photos ? t.noMain : t.noPhotos, n.photos || s.lifecycle ? '' : t.firstMain),
+      : empty(n.photos ? t.noMain : t.noPhotos, n.photos ? '' : t.firstMain),
     counts ? h('p', {}, counts) : null,
     cta(upload('posto', s.id), n.photos ? t.sendMore : t.sendFirst),
     h('div', { class: 'panel-links' },
@@ -733,6 +751,14 @@ function start() {
 // form goes to the search page as it always does.
 function searchOnMap() {
   const form = searchForm();
+  const initial = new URLSearchParams(location.search).get('q')?.trim() ?? '';
+  if (initial) {
+    form.elements.q.value = initial;
+    queued = initial;
+    queuedAllowPlace = false;
+    const saveData = Boolean(navigator.connection?.saveData);
+    outcome({ kind: 'note', q: initial, text: saveData ? t.waitingMap : t.searching, busy: !saveData });
+  }
   form.addEventListener('submit', (e) => {
     if (mapState !== 'loading' && mapState !== 'ready') return;
     e.preventDefault();
@@ -740,9 +766,20 @@ function searchOnMap() {
     navGen++;
     pendingNear = null;
     const q = form.elements.q.value.trim();
+    history.replaceState(null, '', searchUrl(location.href, q));
+    if (!q) {
+      queued = null;
+      queuedAllowPlace = true;
+      asked++;
+      trail = [];
+      render();
+      drawRing();
+      return;
+    }
     if (mapState === 'ready') return search(q);
     outcome({ kind: 'note', q, text: t.searching, busy: true });
     queued = q;
+    queuedAllowPlace = true;
     showMap();
   });
 }

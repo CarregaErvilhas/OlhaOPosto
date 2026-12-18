@@ -5,7 +5,10 @@ import { categoryOf } from './categories.ts';
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, photoPath, socketAnchor, stationPath } from './pages.ts';
 import { locationPath } from './locations.ts';
 import { photoLink } from './photolinks.ts';
-import { fromOsm, goneButInService, osmInService, underConstruction, type EvseMatch, type MainPhotoRow, type MainPhotos, type OwnPhoto, type PointRow, type SearchRow, type StationRow } from './types.ts';
+import { LEADS, fromLead, fromManual, goneButInService, manualPending, osmInService, unconfirmed, underConstruction, type EvseMatch, type MainPhotoRow, type MainPhotos, type OwnPhoto, type PointRow, type SearchRow, type StationRow } from './types.ts';
+
+// Where a station's data comes from, in the API's words.
+const SOURCE: Record<string, 'nap' | 'osm' | 'community' | 'lead'> = { nap: 'nap', osm: 'osm', manual: 'community', lead: 'lead' };
 
 // GET /api/v1/stations/{id}
 export function stationBody(found: { station: StationRow; points: PointRow[]; mains: MainPhotos; own?: OwnPhoto[] }) {
@@ -28,14 +31,21 @@ export function stationBody(found: { station: StationRow; points: PointRow[]; ma
     lon: s.lon,
     status: s.status,
     ...lifecycle(s),
+    ...manualState(s),
     osm: s.osm_ref,
     // The hub, else the station area, the station belongs to (GET /api/v1/locations/{id}).
     location: s.location_id ? { id: s.location_id, name: s.location_name ?? null, page: SITE + locationPath('pt', s.location_id) } : null,
     photo: photo(s.id),
-    ...(fromOsm(s) ? { codes: (s.codes ?? '').split(' ').filter(Boolean) } : {}),
-    ...(osmInService(s) && s.access ? { access: s.access } : {}),
-    // Our other published photos, the ones that are not a main photo (a
-    // station under construction has none, so all of its photos): no static
+    // The same keys on every station; null or empty when its source has no such data.
+    source: SOURCE[s.source] ?? 'nap',
+    codes: fromManual(s) ? [] : s.codes ? s.codes.split(' ').filter(Boolean) : s.code ? [s.code] : [],
+    reference: fromManual(s) ? s.codes : null,
+    access: s.access ?? null,
+    // What its source says is to be checked, as written, in Portuguese.
+    notes: s.notes ? s.notes.split('\n') : [],
+    // The map a lead comes from, to credit next to its notes.
+    sourceCredit: fromLead(s) ? { ...LEADS } : null,
+    // Our other published photos, the ones that are not a main photo: no static
     // link, Panoramax's thumbnail and the credit page.
     photos: own.map((p) => ({
       id: p.id, kind: p.kind ?? 'photo', category: categoryOf(p), socket: p.evse_compact ?? null, credit: p.credit, license: 'CC-BY-SA-4.0',
@@ -85,16 +95,24 @@ export const searchBody = (r: SearchRow) => ({
   lon: r.lon,
   status: r.status,
   ...lifecycle(r),
+  ...manualState(r),
 });
 
 // On stations only OSM has: `lifecycle: "construction"` (being built, they do
 // not charge) or `"operating"` (in service, but the NAP does not publish them:
-// no price, no live status). Absent on NAP stations, which get
+// no price, no live status), and on those to confirm `"unconfirmed"` (there may
+// be no charger). Absent on NAP stations, which get
 // `inServiceOnOsm: true` when they left the NAP and OSM still maps them as in service.
 const lifecycle = (s: { source?: string | null; status?: string; lifecycle?: string | null }) =>
-  osmInService(s) ? { lifecycle: 'operating' as const }
+  unconfirmed(s) ? { lifecycle: 'unconfirmed' as const }
+    : osmInService(s) ? { lifecycle: 'operating' as const }
     : underConstruction(s) ? { lifecycle: 'construction' as const }
       : goneButInService(s) ? { inServiceOnOsm: true as const } : {};
+
+// On manually added stations (MAN-…): `manual: "pending"` until a moderator
+// keeps it, then `"reviewed"`.
+const manualState = (s: { source?: string | null; status?: string; reviewed_at?: string | null }) =>
+  fromManual(s) ? { manual: (manualPending(s) ? 'pending' : 'reviewed') as 'pending' | 'reviewed' } : {};
 
 // One entry of GET /api/v1/main-photos
 export function mainPhotoBody(r: MainPhotoRow) {

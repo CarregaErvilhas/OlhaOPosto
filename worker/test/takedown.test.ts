@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { tokenHash } from '../src/auth.ts';
 import worker from '../src/index.ts';
+import { syncCredits } from '../src/credit.ts';
 import { chooseMain } from '../src/publish.ts';
 import { decideTakedown, hideCopies, parseAsked, RECONCILE_BATCH, reconcile, submitTakedown, takedownPage, takedownsHtml, takedownsPage, type PanelItem, type Report, type TakedownEnv } from '../src/takedown.ts';
 import { d1 } from './d1.ts';
@@ -213,15 +214,16 @@ test('takedown: report filed anonymously, our copies hidden at once, with purges
   assert.deepEqual(selections(w), []);
   assert.deepEqual(lost(w), ['EZC-AMD-00051', 'PTEZCEAMD000511']);   // lost, not "never had one"
   const purge = JSON.parse(w.calls.find((c) => c.url.includes('purge_cache'))!.body!).files as string[];
-  assert.equal(purge.length, 14);
+  assert.equal(purge.length, 15);
   // The sitemap lists the photo's credit page: it goes as soon as the photo does.
   assert.ok(purge.includes(`${SITE}/sitemap.xml`));
   assert.ok(purge.includes('https://pictures.ocarroeletrico.com/EZC-AMD-00051.full.jpg'));
   // The Worker's copy of /api/v1/main-photos and home recent stations go too (src/memo.ts).
   assert.ok(purge.includes(`${SITE}/__memo/main-photos`));
   assert.ok(purge.includes(`${SITE}/__memo/home-recent`));
-  // And the station's cached JSON and the gallery export (src/placecache.ts).
+  // And the station's and credit page's cached memos and the gallery export (src/placecache.ts).
   assert.ok(purge.includes(`${SITE}/__memo/${encodeURIComponent('station/EZC-AMD-00051')}`));
+  assert.ok(purge.includes(`${SITE}/__memo/${encodeURIComponent(`credit/${PHOTO}`)}`));
   assert.ok(purge.includes(`${SITE}/api/v1/photos.json`));
   assert.ok(purge.includes(`https://panoramax.ocarroeletrico.com/api/pictures/${PIC}/sd.jpg`));
   // The API stops showing it.
@@ -386,6 +388,73 @@ test('keep: reports closed first, picture public, photo published, empty links r
   // The next cron run leaves it alone.
   await reconcile(w.env, w.fetcher);
   assert.equal(status(w), 'published');
+});
+
+test('keep: a failed republish after a half-failed hide leaves no public files under a lost row', async () => {
+  const w = await world();
+  const pictures = w.env.PICTURES as unknown as { delete(keys: string[]): Promise<void> };
+  const realDelete = pictures.delete.bind(pictures);
+  // The hide cannot delete the public files: the rows stay live, to clear.
+  pictures.delete = async () => { throw new Error('R2 down'); };
+  await submitTakedown(ask('EZC-AMD-00051'), w.env, w.fetcher);
+  assert.equal(status(w), 'hidden');
+  assert.equal(w.r2.size, 6);
+  assert.deepEqual(selections(w), ['EZC-AMD-00051', 'PTEZCEAMD000511']);
+  // R2 is back; the republish fails (its staged copy is gone).
+  pictures.delete = realDelete;
+  w.staging.delete(`${PHOTO}/main.jpg`);
+  await viewerReport(w, 'copyright');
+  const [id] = w.reports.keys();
+  const res = await decide(w, id, 'keep');
+  assert.equal(res.headers.get('location'), '/admin/remocoes?ok=keep&erro=publish');
+  assert.equal(status(w), 'published');
+  // Lost rows are skipped by later hides and reconcile: none may keep files.
+  assert.deepEqual(lost(w), ['EZC-AMD-00051', 'PTEZCEAMD000511']);
+  assert.equal(w.r2.size, 0);
+});
+
+test('keep: when the stale files cannot be deleted, the cleanup lease stays and the cron finishes it', async () => {
+  const w = await world();
+  const pictures = w.env.PICTURES as unknown as { delete(keys: string[]): Promise<void> };
+  const realDelete = pictures.delete.bind(pictures);
+  pictures.delete = async () => { throw new Error('R2 down'); };
+  await submitTakedown(ask('EZC-AMD-00051'), w.env, w.fetcher);
+  await viewerReport(w, 'copyright');
+  const [id] = w.reports.keys();
+  const res = await decide(w, id, 'keep');
+  assert.equal(res.headers.get('location'), '/admin/remocoes?ok=keep&erro=publish');
+  assert.equal(w.r2.size, 6);
+  // Held under the lease: no publisher writes these keys, and the credit
+  // cron deletes the files before it lets the targets go.
+  const leased = () => w.db.sql.prepare('SELECT target FROM selections WHERE credit_pending = 1 ORDER BY target').all().map((r) => r.target);
+  assert.deepEqual(leased(), ['EZC-AMD-00051', 'PTEZCEAMD000511']);
+  pictures.delete = realDelete;
+  await syncCredits(w.env, w.fetcher);
+  assert.equal(w.r2.size, 0);
+  assert.deepEqual(leased(), []);
+  assert.deepEqual(lost(w), ['EZC-AMD-00051', 'PTEZCEAMD000511']);
+});
+
+test('keep: a target chosen again for another photo keeps its files', async () => {
+  const w = await world();
+  const pictures = w.env.PICTURES as unknown as { delete(keys: string[]): Promise<void> };
+  const realDelete = pictures.delete.bind(pictures);
+  pictures.delete = async () => { throw new Error('R2 down'); };
+  await submitTakedown(ask('EZC-AMD-00051'), w.env, w.fetcher);
+  pictures.delete = realDelete;
+  // A moderator chose another photo for the station meanwhile; it is live.
+  w.db.sql.exec(`
+    INSERT INTO photos (id, station_id, credit, status, created_at, panoramax_id)
+      VALUES ('other', 'EZC-AMD-00051', 'Bea', 'published', 'x', 'pic-other');
+    UPDATE selections SET photo_id = 'other', chosen_at = 'y', published_at = 'y' WHERE target = 'EZC-AMD-00051';
+  `);
+  await viewerReport(w, 'copyright');
+  const [id] = w.reports.keys();
+  await decide(w, id, 'keep');
+  assert.ok(w.r2.has('EZC-AMD-00051.jpg'));
+  const row = w.db.sql.prepare(`SELECT photo_id, published_at, lost_at FROM selections WHERE target = 'EZC-AMD-00051'`).get() as
+    { photo_id: string; published_at: string | null; lost_at: string | null };
+  assert.deepEqual({ ...row }, { photo_id: 'other', published_at: 'y', lost_at: null });
 });
 
 test('the admin panel is for moderators only', async () => {

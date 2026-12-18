@@ -29,13 +29,15 @@
 // else is still a refusal (wrong_station). A photo moved to «Local» stays on its
 // station and takes that station's location (its hub or its station area).
 import { canModerate } from './moderation.ts';
+import { retireLost } from './credit.ts';
 import { categoryOf, columnsFor, isMovable, isPart, mainTargets, type Category, type Movable, type Part } from './categories.ts';
 import { EVSE_TAG, KIND_TAG, LOCATION_TAG } from './galleries.ts';
 import { SITE_TAG } from './construction.ts';
 import { PANORAMAX_URL } from './photos.ts';
-import { pictureUrls, publishMain, purgeUrls, queuePurge, type PublishEnv } from './publish.ts';
+import { publishMain, purgeUrls, type PublishEnv } from './publish.ts';
 import { PHOTO_ID } from './photopage.ts';
 import { placeUrls } from './placecache.ts';
+import { RELOCATE_PENDING_SQL } from './relocate.ts';
 import type { SessionUser } from './auth.ts';
 import { warn } from './tasks.ts';
 
@@ -51,7 +53,6 @@ interface Db {
   batch(stmts: Stmt[]): Promise<unknown>;
 }
 const db = (env: PublishEnv) => env.DB as unknown as Db;
-interface Buckets { delete(keys: string[]): Promise<void> }
 
 const MOVABLE_STATUS = ['pending', 'published', 'hidden'];
 export { EVSE_TAG, KIND_TAG };
@@ -67,8 +68,8 @@ export type MoveResult =
     lost: string[]; published: string[];
     // Panoramax did not take the new tags yet: the cron repeats them.
     tagsPending: boolean;
-    // R2 did not delete the old copies: they keep serving this photo until
-    // a moderator chooses the next main photo.
+    // R2 did not delete the old copies yet: they keep serving this photo
+    // until the cron deletes them (src/credit.ts).
     storageError?: boolean;
     // Becoming the main photo of the new target failed: choose it by hand.
     mainError?: boolean;
@@ -177,7 +178,6 @@ export async function movePhoto(
       WHERE sel.photo_id = ? AND sel.lost_at IS NULL AND (l.status IS NULL OR l.status <> 'dissolved')`,
   ).bind(id).all<{ target: string }>();
   const lost = live.map((r) => r.target).filter((t) => !keep.includes(t));
-  const urls = lost.flatMap(pictureUrls);
   const nowIso = now.toISOString();
   // The guard is checked in the same write, not by the caller: both lookups
   // are primary keys.
@@ -212,9 +212,14 @@ export async function movePhoto(
       // INSERT's, so the selections go only with this move, never with a
       // concurrent one that has the same photo, moderator and timestamp.
       ...(lost.length ? [db(env).prepare(
-        `UPDATE selections SET lost_at = ?, published_at = NULL
+        // credit_pending = 1 is the cleanup lease (src/credit.ts): no new
+        // main photo takes the target until its old copies are gone.
+        `UPDATE selections SET lost_at = ?, published_at = NULL, credit_pending = 1, cleanup_at = NULL, cleanup_by = NULL
           WHERE photo_id = ? AND lost_at IS NULL AND target IN (${lost.map(() => '?').join(', ')}) AND changes() = 1`,
       ).bind(nowIso, id, ...lost)] : []),
+      ...(photo.station_id !== to.station_id || photo.location_id !== to.location_id
+        ? [db(env).prepare(RELOCATE_PENDING_SQL)]
+        : []),
     ]);
     moved = (res as { meta?: { changes?: number } }[])[0]?.meta?.changes ?? 0;
   } catch {
@@ -231,22 +236,14 @@ export async function movePhoto(
       && (cur.kind ?? 'photo') === to.kind && cur.location_id === to.location_id && cur.part === to.part;
     return fail(same ? 'unchanged' : 'stale', 409);
   }
-  // Then the copies. If R2 fails, the target is already in «Sem foto
-  // principal» while its old copies still show this (real) photo, until a
-  // moderator chooses the next main photo, which writes over the same keys.
-  // One try only: by now the target may have a new main photo on the same
-  // keys, and a later retry would delete it.
-  let storageError = false;
-  if (lost.length && env.PICTURES) {
-    const keys = urls.map((u) => decodeURIComponent(u.slice(u.lastIndexOf('/') + 1)));
-    try {
-      await (env.PICTURES as Buckets).delete(keys);
-    } catch {
-      storageError = true;
-    }
-  }
-  // The edge keeps a 200 for 30 days: a purge that fails goes to the queue.
-  if (urls.length && !storageError && !(await purgeUrls(env, urls, fetcher))) await queuePurge(env, urls, now).catch(warn(`move: queue the purge for ${id}`));
+  // Then the copies, under the lease taken above: deleted and purged (or the
+  // purge queued), tried twice, and what still fails the cron repeats. Until
+  // then the target is in «Sem foto principal» while its old copies still show
+  // this (real) photo.
+  const storageError = lost.length > 0 && !(await retireLost(env, id, lost, nowIso, fetcher, now).catch((e) => {
+    warn(`move: clean up the copies of ${id}`)(e);
+    return false;
+  }));
 
   // 3. A new main photo where the new target has none.
   let mainError = false;
@@ -257,7 +254,7 @@ export async function movePhoto(
   // A published photo: the cached JSON of the places it left goes too
   // (src/placecache.ts); publishMain above did its new places.
   if (photo.status === 'published') {
-    const left = { stations: [photo.station_id], locations: [photo.location_id, photo.st_location, photo.st_area] };
+    const left = { photos: [id], stations: [photo.station_id], locations: [photo.location_id, photo.st_location, photo.st_area] };
     await purgeUrls(env, placeUrls(left), fetcher).catch(() => false);
   }
 

@@ -7,6 +7,7 @@
 // pages.ts never imports this file (its footer uses helpPath from there), so
 // there is no import cycle.
 import { CATEGORY, PART_NAME } from './categories.ts';
+import { COMMENTS_PER_DAY, COMMENT_MAX, myCommentsPath } from './comments.ts';
 import { MAX_LEN, MIN_LEN } from './credit.ts';
 import { BRAND, PICTURES, accountPath, helpPath, layout, privacyPath, rankingPath, searchPath, termsPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
 import { DAILY_LIMIT, DAILY_LIMIT_OTHERS } from './photos.ts';
@@ -36,6 +37,7 @@ const PT_TOC: [string, string][] = [
   ['consentimentos', 'O que confirmas ao enviar'],
   ['depois', 'Depois de enviar'],
   ['links', 'Fotos principais e links estáticos'],
+  ['comentar', 'Comentar um posto, uma tomada ou um local'],
   ['conta', 'A tua conta: envios, pontos e nome'],
   ['tokens', 'Tokens de API e MCP'],
   ['errada', 'Uma foto na categoria errada'],
@@ -51,6 +53,7 @@ const EN_TOC: [string, string][] = [
   ['consents', 'What you confirm when sending'],
   ['next', 'After you send'],
   ['links', 'Main photos and static links'],
+  ['comment', 'Commenting on a station, socket or location'],
   ['account', 'Your account: uploads, points and name'],
   ['tokens', 'API tokens and MCP'],
   ['wrong', 'A photo in the wrong category'],
@@ -83,6 +86,7 @@ ${toc(PT_TOC)}
 <li><strong>Mapa:</strong> na página de envio, «Escolher no mapa» abre o mapa do OpenStreetMap. Aproxima, carrega em «Ir para a minha localização» ou escreve uma morada, localidade ou coordenadas GPS em «Ir para um local», e toca no posto. O mapa só abre se carregares no botão.</li>
 <li><strong>Pela página do posto:</strong> «Envia a primeira», «Enviar outra foto» e «Enviar foto desta tomada» (numa tomada) abrem o envio com o posto já escolhido. Na página de um local, «Enviar uma foto do local» e «Enviar uma foto desta zona» (em cada zona de um hub) abrem-no com o local e a categoria já escolhidos.</li>
 </ul>
+<p>Não encontras o posto? Nem no NAP nem no OpenStreetMap: carrega em «Não encontra o posto? Adicionar posto em falta» (na pesquisa ou na página de envio). Procura a morada, põe o pino no mapa, escreve o nome e, se tiveres, uma referência. O posto só é criado quando enviares a primeira foto (sem foto, é descartado); um moderador revê-o depois.</p>
 <p>Não sabes o que fotografar? A lista dos <a href="${withoutPhotoPath('pt')}">postos que ainda não têm foto</a> filtra por concelho e operador.</p>
 
 <h2 id="enviar">Enviar uma foto</h2>
@@ -137,6 +141,15 @@ ${reasons('pt')}
 <li>Sem foto principal, o link responde 404.</li>
 <li>As outras fotos aparecem na página do posto, em «Outras fotos», e as chapas em «Chapas».</li>
 </ul>
+
+<h2 id="comentar">Comentar um posto, uma tomada ou um local</h2>
+<p>No fim da página de cada posto e de cada local há uma caixa «Comentários», para o que é útil saber: o acesso, o horário, o estado das tomadas, onde estacionar. Precisas de iniciar sessão.</p>
+<ul>
+<li><strong>Posto:</strong> qualquer um com página: do NAP, só do OpenStreetMap (em construção ou ao serviço), adicionado manualmente ou por confirmar. Num posto «Por confirmar» pode não haver nada: diz o que viste, mesmo que seja isso.</li>
+<li><strong>Tomada:</strong> na página do posto, carrega em «Comentar esta tomada» ou escolhe-a em «É sobre uma tomada?». O comentário fica no posto e diz de que tomada fala.</li>
+<li><strong>Local:</strong> na página do local, para o que vale para o sítio todo. Um local que deixou de existir mostra os comentários que tem, mas não aceita novos.</li>
+</ul>
+<p>Até ${COMMENT_MAX} caracteres e ${COMMENTS_PER_DAY} comentários por dia. Enquanto não tiveres um comentário publicado, o que escreves espera por um moderador; com um publicado, ou numa conta de confiança, aparece logo. Vês o estado de todos, e apagas os teus, em <a href="${myCommentsPath('pt')}">«Os meus comentários»</a>. «Denunciar» avisa os moderadores de um comentário que não cumpre as <a href="${termsPath('pt')}#comentarios">condições</a>.</p>
 
 <h2 id="conta">A tua conta: envios, pontos e nome</h2>
 <p>Na <a href="${accountPath('pt')}">conta</a>:</p>
@@ -198,6 +211,7 @@ ${toc(EN_TOC).replace('aria-label="Índice"', 'aria-label="Contents"')}
 <li><strong>Map:</strong> on the upload page, “Choose on the map” opens the OpenStreetMap map. Zoom in, press “Go to my location” or type an address, town or GPS coordinates in “Go to a place”, and tap the station. The map only opens if you press the button.</li>
 <li><strong>From the station page:</strong> “Send the first one”, “Send another photo” and “Send a photo of this socket” (on a socket) open the upload page with the station already chosen. On a location page, “Send a photo of the location” and “Send a photo of this zone” (on each zone of a hub) open it with the location and the category already chosen.</li>
 </ul>
+<p>Cannot find the station? Neither in the NAP nor in OpenStreetMap: press “Station not listed? Add a missing station” (in the search or on the upload page). Search an address, put the pin on the map, write the name and, if you have one, a reference. The station is only created when you send its first photo (without a photo, it is discarded); a moderator reviews it later.</p>
 <p>Not sure what to photograph? The list of <a href="${withoutPhotoPath('en')}">stations that still have no photo</a> filters by municipality and operator.</p>
 
 <h2 id="send">Sending a photo</h2>
@@ -252,6 +266,15 @@ ${reasons('en')}
 <li>Without a main photo, the link answers 404.</li>
 <li>The other photos show on the station page under “More photos”, and rating plates under “Rating plates”.</li>
 </ul>
+
+<h2 id="comment">Commenting on a station, socket or location</h2>
+<p>At the end of each station’s and each location’s page there is a “Comments” box, for what is useful to know: access, opening hours, the state of the sockets, where to park. You need to sign in.</p>
+<ul>
+<li><strong>Station:</strong> any with a page: from the NAP, only on OpenStreetMap (under construction or in service), added manually or to confirm. At a station “To confirm” there may be nothing: say what you saw, even if that is it.</li>
+<li><strong>Socket:</strong> on the station page, press “Comment on this socket” or choose it under “Is it about a socket?”. The comment stays on the station and says which socket it is about.</li>
+<li><strong>Location:</strong> on the location page, for what applies to the whole place. A location that no longer exists shows the comments it has but takes no new ones.</li>
+</ul>
+<p>Up to ${COMMENT_MAX} characters and ${COMMENTS_PER_DAY} comments a day. Until you have a published comment, what you write waits for a moderator; with one published, or on a trusted account, it shows at once. You see the state of them all, and delete your own, in <a href="${myCommentsPath('en')}">“My comments”</a>. “Report” tells the moderators about a comment that breaks the <a href="${termsPath('en')}#comentarios">terms</a>.</p>
 
 <h2 id="account">Your account: uploads, points and name</h2>
 <p>On your <a href="${accountPath('en')}">account</a> page:</p>

@@ -112,7 +112,7 @@ const T = {
       long: 'O nome ou a referência é demasiado longo.',
       coords: 'Marca o posto no mapa.',
       outside: 'Esse ponto fica fora do mapa de Portugal.',
-      limit: 'Já adicionaste postos demais hoje. Tenta outra vez amanhã.',
+      limit: 'Já adicionaste demasiados postos hoje. Tenta outra vez amanhã.',
       rate: 'Demasiados pedidos: tenta outra vez daqui a um minuto.',
       bad: 'Pedido inválido.',
       failed: 'Não foi possível guardar o posto. Tenta outra vez.',

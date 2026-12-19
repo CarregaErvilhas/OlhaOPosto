@@ -103,7 +103,8 @@ export async function planPhotoTrip(env: SitesEnv, a: TripRequest, fetcher: Fetc
   if (!file) return null;
   const questions = fetcher(CONFIRM_URL, {
     signal: AbortSignal.timeout(8000), cf: { cacheTtl: QUESTIONS_TTL, cacheEverything: true },
-  } as RequestInit).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  } as RequestInit).then((r) => (r.ok ? r.json() : null))
+    .then((body) => (Array.isArray((body as { rows?: unknown } | null)?.rows) ? body : null)).catch(() => null);
   const [sites, confirm] = await Promise.all([file.text(), questions]);
   const start = { lat: a.lat, lon: a.lon };
   const trip = plan(missions(JSON.parse(sites), confirm), {

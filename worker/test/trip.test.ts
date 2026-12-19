@@ -56,8 +56,10 @@ test('plan_photo_trip: the map file and the questions, and no D1', async () => {
   assert.ok(trip.trip_page.startsWith('https://olhaoposto.ocarroeletrico.com/volta#v1=foot;'));
   const again = await planPhotoTrip(env as never, { ...a, skip: ['EDP-PRT-00001'] }, from(() => Response.json({ rows }))) as any;
   assert.deepEqual(again.stops.map((s: any) => s.id), ['EDP-PRT-00002']);
-  const without = await planPhotoTrip(env as never, a, from(() => new Response('', { status: 500 }))) as any;
-  assert.equal(without.questions_unavailable, true);
-  assert.deepEqual(without.stops.map((s: any) => s.id), ['EDP-PRT-00001']);
+  for (const res of [() => new Response('', { status: 500 }), () => Response.json({ rows: {} }), () => Response.json(null)]) {
+    const without = await planPhotoTrip(env as never, a, from(res)) as any;
+    assert.equal(without.questions_unavailable, true);
+    assert.deepEqual(without.stops.map((s: any) => s.id), ['EDP-PRT-00001']);
+  }
   assert.equal(await planPhotoTrip({ PICTURES: { get: async () => null } } as never, a, from(() => Response.json({}))), null);
 });

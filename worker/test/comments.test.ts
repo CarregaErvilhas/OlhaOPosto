@@ -16,6 +16,7 @@ import worker from '../src/index.ts';
 import { confirmRedrawn } from '../src/locationaliases.ts';
 import { rejectManualStation } from '../src/manualqueue.ts';
 import { MERGE_SQL, mergeBinds } from '../src/merge.ts';
+import { myPoints, ranking } from '../src/points.ts';
 import { d1 } from './d1.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
@@ -70,6 +71,9 @@ async function world() {
     { id: string; user_id: string; body: string; status: string }[];
   return { db, env, post, postTo, get, html, targets, report, decide, rows, req };
 }
+
+// confirmar.json with one open question, about `id`.
+const asks = (id: string) => async () => Response.json({ rows: [{ oop: id, lat: 38.5, lon: -9.25, raw: ['Aceita cartão?'], tasks: ['card'] }] });
 
 const where = (r: Response) => r.headers.get('location') ?? '';
 
@@ -505,4 +509,37 @@ test('every limit of the comments API reads a copy a purge reaches', async (t) =
   for (const n of [1, 3, 10, 50]) assert.equal(await read(n), Math.min(n, 12), String(n));
   const purged = commentUrls(station(S));
   assert.ok([...kept.keys()].every((u) => purged.includes(u)), [...kept.keys()].join('\n'));
+});
+
+test('answering an open question earns a point, once, while the comment is published', async () => {
+  const w = await world();
+  const send = (who: string, posto: string, from: () => Promise<Response>, now = NOW) =>
+    submitComment(w.req('/comentarios', { posto, texto: 'Aceita, sim.' }, who), w.env, now, from);
+  const total = async (who: string) => (await myPoints(w.db as never, who, NOW)).total;
+  // No question there, or no file: the comment goes in, without points.
+  assert.match(where(await send('tru', S, asks('OSM-w1'))), /comentario=ok/);
+  for (const from of [async () => { throw new Error('down'); }, async () => new Response('', { status: 500 }), async () => Response.json({ rows: {} })]) {
+    assert.match(where(await send('tru', S, from)), /comentario=ok/);
+  }
+  assert.equal(await total('tru'), 0);
+  await send('tru', S, asks(S));
+  await send('tru', S, asks(S)); // the same station again
+  assert.equal(await total('tru'), 1);
+  await send('tru', 'OSM-w1', asks('OSM-w1'));
+  assert.equal(await total('tru'), 2);
+  await send('tru', S, asks(S), new Date(NOW.getTime() + 31 * 86_400_000));
+  assert.equal(await total('tru'), 3);
+  // A first comment waits for a moderator, and so do its points.
+  await send('ana', S, asks(S));
+  assert.equal(await total('ana'), 0);
+  const { id } = w.rows().find((r) => r.user_id === 'ana')!;
+  await w.decide('mod', id, 'published');
+  assert.equal(await total('ana'), 1);
+  assert.deepEqual((await ranking(w.db as never, 'all', NOW)).map((r) => [r.name, r.points, r.photos]), [['TRU', 3, 0], ['ANA', 1, 0]]);
+  await w.decide('mod', id, 'hidden');
+  assert.equal(await total('ana'), 0);
+  // The award leaves with the comment.
+  w.db.sql.exec('PRAGMA foreign_keys = ON');
+  w.db.sql.prepare('DELETE FROM comments WHERE id = ?').run(id);
+  assert.equal(w.db.sql.prepare("SELECT COUNT(*) AS n FROM points WHERE user_id = 'ana'").get()!.n, 0);
 });

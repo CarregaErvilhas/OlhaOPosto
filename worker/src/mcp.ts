@@ -477,7 +477,7 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
 
   server.registerTool('get_ranking', {
     title: 'Contributor ranking',
-    description: 'Top contributors by points (only published photos count): this month (UTC) or all time.',
+    description: 'Top contributors by points (only published photos and answers count): this month (UTC) or all time.',
     inputSchema: z.object({ period: z.enum(['month', 'all']).optional().describe('month (default) or all.') }),
     annotations: read,
   }, async ({ period }) => {

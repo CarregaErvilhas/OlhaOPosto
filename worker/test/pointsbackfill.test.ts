@@ -1,7 +1,8 @@
 // Migration 0042 gives the points awardApproval would have given, once.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
 import { awardApproval } from '../src/points.ts';
@@ -56,7 +57,8 @@ test('the backfill matches awardApproval, and running it again adds nothing', as
   }
   for (const p of missed) late.add(p);
   const had = late.rows().length;
-  late.db.sql.exec(SQL);
+  // 0042 ran while an approved photo was worth 1; 0046 raised them all to 2.
+  late.db.sql.exec(SQL.replace("('approved', 1)", "('approved', 2)"));
   assert.deepEqual(late.rows(), live.rows());
   assert.equal(late.rows().length - had, 9);
   late.db.sql.exec(SQL);
@@ -78,4 +80,26 @@ test('the backfill scans neither photos nor points', () => {
   const { db } = setup();
   const plan = db.sql.prepare(`EXPLAIN QUERY PLAN ${SQL}`).all().map((r) => String(r.detail));
   assert.deepEqual(plan.filter((d) => /^SCAN (photos|ph|pt|points)\b/.test(d)), [], plan.join('\n'));
+});
+
+test('0046: approved photos already given go from 1 to 2, the rest stays', () => {
+  const dir = join(import.meta.dirname, '..', 'migrations');
+  const files = readdirSync(dir).filter((n) => n.endsWith('.sql')).sort();
+  const run = (sql: DatabaseSync, f: string) => sql.exec(readFileSync(join(dir, f), 'utf8'));
+  const sql = new DatabaseSync(':memory:');
+  for (const f of files.filter((n) => n < '0046')) run(sql, f);
+  sql.exec(`
+    INSERT INTO stations (id, code, opc, lat, lon, status, updated_at) VALUES ('S1', 'S1', 'X', 38.7, -9.2, 'active', 'x');
+    INSERT INTO users (id, osm_uid, osm_name, created_at, last_login_at) VALUES ('ana', 1, 'Ana', 'x', 'x');
+    INSERT INTO photos (id, uploader_id, station_id, created_at, status) VALUES ('p', 'ana', 'S1', 'x', 'published');
+    INSERT INTO points (id, user_id, photo_id, points, reason, month, created_at) VALUES
+      (3, 'ana', 'p', 1, 'approved', '2026-12', 'a'), (4, 'ana', 'p', 3, 'first_photo', '2026-12', 'a'), (9, 'ana', 'p', 2, 'refresh', '2026-12', 'b');`);
+  run(sql, '0046_answer_points.sql');
+  assert.deepEqual(sql.prepare('SELECT id, points, reason, comment_id, created_at FROM points ORDER BY id').all().map((r) => ({ ...r })), [
+    { id: 3, points: 2, reason: 'approved', comment_id: null, created_at: 'a' },
+    { id: 4, points: 3, reason: 'first_photo', comment_id: null, created_at: 'a' },
+    { id: 9, points: 2, reason: 'refresh', comment_id: null, created_at: 'b' },
+  ]);
+  assert.deepEqual(sql.prepare('PRAGMA foreign_key_check').all(), []);
+  assert.throws(() => sql.exec(`INSERT INTO points (user_id, points, reason, month, created_at) VALUES ('ana', 1, 'answer', 'x', 'x')`), /CHECK/);
 });

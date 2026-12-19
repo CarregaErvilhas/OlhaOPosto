@@ -49,7 +49,6 @@ O `/llms.txt` já descreve as páginas, a API de leitura e de escrita (com o Ope
 A página e a ferramenta MCP deste site estão em [`arquitetura.md`](arquitetura.md), *Volta (o jogo)*. Falta:
 
 1. **Publicar.** Fundir o motor e a interface no `Brand` e criar uma *tag*; só depois os sites movem o submódulo `brand/` e fundem as páginas (`volta.html` no Postos PT; `/volta` e `/en/trip` aqui) e as ferramentas MCP (aqui e no ohmigo).
-2. **Pontos por resposta.** Responder a uma dúvida dá pontos, menos do que uma foto. Por decidir: hoje uma foto vale no mínimo 1 e os pontos são inteiros. Falta também o servidor saber que o posto tem uma dúvida (o feed do NAP dashboard tem de as trazer para todos), e o `points` só aceita fotos (o `CHECK` de `reason` e os `JOIN photos` do ranking).
 
 ## Crédito
 

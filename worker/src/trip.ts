@@ -28,6 +28,11 @@ const T = {
       'Para enviar a foto, entras com uma conta gratuita do OpenStreetMap. A primeira foto de um posto é a que vale mais pontos, e os pontos dão medalhas e lugar no',
     ],
     ranking: 'ranking',
+    answers: 'Responder a uma dúvida também dá pontos, menos do que uma foto.',
+    chatH: 'Jogar com o teu assistente',
+    chat: 'Preferes jogar a conversar? Junta o ohmigo, grátis para uso pessoal, ao teu assistente de IA (Claude, ChatGPT ou Grok) e pede-lhe uma volta. Ele diz-te a próxima paragem e o que falta lá, uma de cada vez.',
+    chatGo: 'Instalar o ohmigo',
+    ohmigo: 'https://ohmigo.ocarroeletrico.com/#instalar',
     intro: 'Escolhemos postos perto de ti a que falta uma foto ou uma resposta. Vais, vês e contas.',
     noscript: 'Esta página precisa de JavaScript.',
   },
@@ -41,6 +46,11 @@ const T = {
       'To send the photo, sign in with a free OpenStreetMap account. The first photo of a station is worth the most points, and points earn medals and a place in the',
     ],
     ranking: 'ranking',
+    answers: 'Answering a question earns points too, fewer than a photo.',
+    chatH: 'Play with your assistant',
+    chat: 'Rather play by chatting? Add ohmigo, free for personal use, to your AI assistant (Claude, ChatGPT or Grok) and ask it for a trip. It tells you the next stop and what is needed there, one at a time.',
+    chatGo: 'Install ohmigo',
+    ohmigo: 'https://ohmigo.ocarroeletrico.com/en#instalar',
     intro: 'We pick stations near you that need a photo or an answer. You go, look and tell us.',
     noscript: 'This page needs JavaScript.',
   },
@@ -83,7 +93,9 @@ export function tripPage(lang: Lang): string {
 <div id="volta"></div>
 <h2>${t.howH}</h2>
 <p>${t.how[0]}</p>
-<p>${t.how[1]} <a href="${rankingPath(lang)}">${t.ranking}</a>.</p>
+<p>${t.how[1]} <a href="${rankingPath(lang)}">${t.ranking}</a>. ${t.answers}</p>
+<h2>${t.chatH}</h2>
+<p>${t.chat} <a href="${t.ohmigo}">${t.chatGo}</a></p>
 <noscript><p>${t.noscript}</p></noscript>
 </div>`,
   });
@@ -92,8 +104,21 @@ export function tripPage(lang: Lang): string {
 export interface TripRequest {
   lat: number; lon: number; mode: 'foot' | 'car'; minutes?: number; km?: number; max_stops?: number; skip?: string[]; lang?: Lang;
 }
-type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 const QUESTIONS_TTL = 600;
+
+// The open questions, or null when they can't be read.
+const questionsFile = (fetcher: Fetch, timeout: number) => fetcher(CONFIRM_URL, {
+  signal: AbortSignal.timeout(timeout), cf: { cacheTtl: QUESTIONS_TTL, cacheEverything: true },
+} as RequestInit).then((r) => (r.ok ? r.json() : null))
+  .then((body) => (Array.isArray((body as { rows?: unknown } | null)?.rows) ? body : null)).catch(() => null);
+
+// Does one of these ids have an open question? Asked when a comment is sent,
+// so it waits little; without the file nobody earns points for answering.
+export async function hasQuestion(ids: string[], fetcher: Fetch): Promise<boolean> {
+  const confirm = await questionsFile(fetcher, 2000);
+  return missions(null, confirm).some((p) => p.asks.some((a: { id: string }) => ids.includes(a.id)));
+}
 
 // The MCP tool's answer, or null before the map's file exists (src/sites.ts).
 // Without the questions file there is still a trip for photos, and it says so.
@@ -101,11 +126,7 @@ export async function planPhotoTrip(env: SitesEnv, a: TripRequest, fetcher: Fetc
   const bucket = env.PICTURES as { get(key: string): Promise<{ text(): Promise<string> } | null> } | undefined;
   const file = await bucket?.get(SITES_KEY);
   if (!file) return null;
-  const questions = fetcher(CONFIRM_URL, {
-    signal: AbortSignal.timeout(8000), cf: { cacheTtl: QUESTIONS_TTL, cacheEverything: true },
-  } as RequestInit).then((r) => (r.ok ? r.json() : null))
-    .then((body) => (Array.isArray((body as { rows?: unknown } | null)?.rows) ? body : null)).catch(() => null);
-  const [sites, confirm] = await Promise.all([file.text(), questions]);
+  const [sites, confirm] = await Promise.all([file.text(), questionsFile(fetcher, 8000)]);
   const start = { lat: a.lat, lon: a.lon };
   const trip = plan(missions(JSON.parse(sites), confirm), {
     start, mode: a.mode, minutes: a.minutes, km: a.km, stops: a.max_stops ?? LIMITS.stops, skip: a.skip ?? [],

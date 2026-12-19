@@ -30,6 +30,8 @@ import { canModerate } from './moderation.ts';
 import { memo, memoUrl } from './memo.ts';
 import { locationPath } from './locations.ts';
 import { BRAND, SITE, accountPath, esc, layout, socketAnchor, socketOptionLabel, stationPath, termsPath, type Lang } from './pages.ts';
+import { awardAnswer, type PointsDb } from './points.ts';
+import { hasQuestion, type Fetch } from './trip.ts';
 import { PUBLIC_SQL, isPublic, type PointRow } from './types.ts';
 
 interface Stmt {
@@ -363,7 +365,8 @@ const INSERT_SQL = {
 };
 
 // POST /comentarios: `posto` (and `tomada`, one of its sockets) or `local`.
-export async function submitComment(request: Request, env: AuthEnv, now = new Date()): Promise<Response> {
+// With `fetcher`, a comment where there is an open question earns points.
+export async function submitComment(request: Request, env: AuthEnv, now = new Date(), fetcher: Fetch | null = null): Promise<Response> {
   if (!sameOrigin(request)) return noStore('forbidden', 403);
   const form = await formOf(request);
   if (!form) return noStore('bad request', 400);
@@ -402,9 +405,14 @@ export async function submitComment(request: Request, env: AuthEnv, now = new Da
     `SELECT COUNT(*) AS today FROM comments WHERE user_id = ? AND created_at > ?`,
   ).bind(user.id, since).first<{ today: number }>();
   if (Number(mine?.today ?? 0) >= COMMENTS_PER_DAY) return redirect(backTo(lang, target, 'limit'));
+  const id = crypto.randomUUID();
   const done = await db(env).prepare(INSERT_SQL[target.kind])
-    .bind(crypto.randomUUID(), target.id, pointId, user.id, body, user.role !== 'contributor' ? 1 : 0, now.toISOString()).first<{ status: string }>();
+    .bind(id, target.id, pointId, user.id, body, user.role !== 'contributor' ? 1 : 0, now.toISOString()).first<{ status: string }>();
   if (!done) return redirect(backTo(lang, target, refused));
+  // The comment is in: points are a bonus and never fail it.
+  if (fetcher && await hasQuestion([target.id, asked.id], fetcher).catch(() => false)) {
+    await awardAnswer(env.DB as unknown as PointsDb, id, now).catch(() => {});
+  }
   const published = done.status === 'published';
   if (published) await purge(new URL(request.url).origin, target);
   return redirect(backTo(lang, target, published ? 'ok' : 'pendente'));

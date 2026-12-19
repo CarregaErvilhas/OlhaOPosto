@@ -135,5 +135,7 @@ export async function planPhotoTrip(env: SitesEnv, a: TripRequest, fetcher: Fetc
   return {
     ...tripAnswer(trip, { start, mode: a.mode, lang, page: SITE + tripPath(lang) }),
     ...(confirm ? {} : { questions_unavailable: true }),
+    // It stopped at the most stops a trip can have, not at the time or distance.
+    ...(trip.stops.length >= LIMITS.stops ? { stop_limit_reached: true } : {}),
   };
 }

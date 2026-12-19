@@ -61,5 +61,12 @@ test('plan_photo_trip: the map file and the questions, and no D1', async () => {
     assert.equal(without.questions_unavailable, true);
     assert.deepEqual(without.stops.map((s: any) => s.id), ['EDP-PRT-00001']);
   }
+  const many = { sites: Array.from({ length: 30 }, (_, i) => [`EDP-PRT-${10000 + i}`, 41.158 + i / 10000, -8.579, 1, 0, 'Um']) };
+  const full = { PICTURES: { get: async () => ({ text: async () => JSON.stringify(many) }) } };
+  const long = { ...a, mode: 'car' as const, minutes: 480 };
+  const capped = await planPhotoTrip(full as never, long, from(() => Response.json({ rows }))) as any;
+  assert.deepEqual([capped.stops.length, capped.stop_limit_reached], [24, true]);
+  const three = await planPhotoTrip(full as never, { ...long, max_stops: 3 }, from(() => Response.json({ rows }))) as any;
+  assert.deepEqual([three.stops.length, three.stop_limit_reached], [3, undefined]);
   assert.equal(await planPhotoTrip({ PICTURES: { get: async () => null } } as never, a, from(() => Response.json({}))), null);
 });

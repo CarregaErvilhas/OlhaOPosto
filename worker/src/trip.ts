@@ -102,7 +102,7 @@ export function tripPage(lang: Lang): string {
 }
 
 export interface TripRequest {
-  lat: number; lon: number; mode: 'foot' | 'car'; minutes?: number; km?: number; max_stops?: number; skip?: string[]; lang?: Lang;
+  lat: number; lon: number; mode: 'foot' | 'micro' | 'car'; minutes?: number; km?: number; max_stops?: number; skip?: string[]; lang?: Lang;
 }
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 const QUESTIONS_TTL = 600;

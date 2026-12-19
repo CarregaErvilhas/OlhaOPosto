@@ -421,6 +421,7 @@ As ferramentas (`src/mcp.ts`, descrições em inglês) chamam as mesmas funçõe
 | `get_comments` | Os comentários publicados de um posto (também pelo código EVSE de uma tomada) ou de um local, como a API (`commentsBody`) | — |
 | `get_photo_link` | Link estático de um posto ou tomada num tamanho, com a atribuição; ou a página de envio, se ainda não há foto | — |
 | `list_missing_photos` | Postos ativos, ou tomadas com código EVSE, sem foto, por concelho ou operador, para campanhas | — |
+| `plan_photo_trip` | Volta (o jogo): de um ponto de partida, a pé ou de carro, com tempo e/ou quilómetros, devolve as paragens por ordem, o que falta em cada uma e os links para lá chegar e para enviar a foto ou a resposta no site. Não guarda nada | — |
 | `list_main_photos` | Todas as fotos principais (como `/api/v1/main-photos`), às páginas | — |
 | `get_ranking` | O ranking do mês ou de sempre | — |
 | `submit_photo` | Envio dos três tamanhos já limpos (base64 ou URL https), como o `POST /api/v1/photos` | `photos:write` |

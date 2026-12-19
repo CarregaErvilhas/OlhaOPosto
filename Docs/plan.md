@@ -62,7 +62,7 @@ Por fazer, cada parte no seu PR:
 
 1. `Brand`: fundir o motor e a interface e publicar uma *tag*. Só depois os dois sites podem mover o submódulo `brand/` e fundir as páginas (`volta.html` no Postos PT; `/volta` e `/en/trip` aqui).
 2. Pontos por resposta. Por decidir: hoje uma foto vale no mínimo 1 e os pontos são inteiros. Falta também o servidor saber que o posto tem uma dúvida (o feed do NAP dashboard tem de as trazer para todos), e o `points` só aceita fotos (o `CHECK` de `reason` e os `JOIN photos` do ranking).
-3. MCP: uma ferramenta de leitura em cada um, sobre o mesmo motor.
+3. MCP: aqui já existe, `plan_photo_trip`. Falta a mesma ferramenta no ohmigo, sobre o mesmo motor.
 
 ## Crédito
 

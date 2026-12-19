@@ -438,7 +438,7 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
 
   server.registerTool('plan_photo_trip', {
     title: 'Caça aos Postos',
-    description: 'Caça aos Postos, an outdoor game: from a start, on foot or by car, with a time and/or distance, a round trip past stations that need '
+    description: 'Caça aos Postos, an outdoor game: from a start, on foot, by bike or scooter, or motorised, with a time and/or distance, a round trip past stations that need '
       + 'a photo or an answer to a question, in order. Ask where they start, how they go and how long they have; give at least one of '
       + 'minutes and km. Read out one stop at a time: where it is, what it needs, then directions, and once there send_photo or '
       + 'answer_at (both open on the website, where the person signs in; do not collect the photo or the answer here). Nothing is '
@@ -449,7 +449,7 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
     inputSchema: z.object({
       lat: z.number().min(-90).max(90).describe('Where they start: latitude in decimal degrees.'),
       lon: z.number().min(-180).max(180).describe('Longitude in decimal degrees.'),
-      mode: z.enum(['foot', 'car']),
+      mode: z.enum(['foot', 'micro', 'car']).describe('How they go: foot, micro (bike or scooter) or car (motorised).'),
       minutes: z.number().min(LIMITS.minutes[0]).max(LIMITS.minutes[1]).optional().describe('Time for the whole trip, stops and way back included.'),
       km: z.number().min(LIMITS.km[0]).max(LIMITS.km[1]).optional().describe('At most this many kilometres, way back included.'),
       max_stops: z.number().int().min(1).max(LIMITS.stops).optional(),

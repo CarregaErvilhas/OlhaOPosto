@@ -25,6 +25,8 @@ test('the trip page, in both languages, without the database', async () => {
     assert.ok(body.includes(`href="${other}" hreflang=`));
     const head = /<title>([^<]+)<\/title>\n<meta name="description" content="([^"]+)">/.exec(body)!;
     assert.ok(head[1].length <= 60 && head[2].length <= 160 && /geocaching/.test(head[2]), `${head[1].length} ${head[2].length}`);
+    assert.ok(head[1].startsWith(title), head[1]);
+    assert.ok(body.includes(`<meta property="og:title" content="${title} · `), path);
     const data = JSON.parse(/<script type="application\/ld\+json">(.+?)<\/script>/.exec(body)![1]);
     assert.equal(data.applicationCategory, 'GameApplication');
   }

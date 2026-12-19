@@ -79,7 +79,7 @@ export function tripPage(lang: Lang): string {
   const t = T[lang];
   return layout({
     lang,
-    title: `${t.head} · ${BRAND}`,
+    title: `${t.title} · ${BRAND}`,
     description: t.desc,
     path: tripPath(lang),
     alternates: { pt: tripPath('pt'), en: tripPath('en') },

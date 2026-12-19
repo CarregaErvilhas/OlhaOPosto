@@ -13,7 +13,7 @@ O link nunca muda. Muda só a foto para onde aponta.
 - Páginas dos postos e das tomadas, em pt-PT e inglês, com pesquisa por texto e por proximidade.
 - Login com o OpenStreetMap e envio de fotos, com desfocagem de caras no browser.
 - Fila de moderação; a aprovação publica a foto principal no link estático.
-- API `/api/v1` (leitura aberta, escrita com sessão ou *token*) e servidor MCP em `/mcp`.
+- API `/api/v1` (leitura aberta, escrita com sessão ou *token*) e servidor MCP em `/mcp` ([como ligar o Claude, o ChatGPT e outros assistentes](https://olhaoposto.ocarroeletrico.com/ajuda#mcp)).
 - Pontos, ranking, locais (hubs e áreas de carregamento), comentários e pedidos de remoção.
 - Postos por confirmar: sítios onde alguém tem de ir ver se há posto (dúvidas no OSM e pistas do mapa «Caça aos Postos de Carregamento»), com página, fotos e comentários como os outros.
 - Servidor Panoramax próprio em `panoramax.ocarroeletrico.com`, federado na rede Panoramax (`api.panoramax.xyz`).

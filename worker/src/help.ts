@@ -9,7 +9,7 @@
 import { CATEGORY, PART_NAME } from './categories.ts';
 import { COMMENTS_PER_DAY, COMMENT_MAX, myCommentsPath } from './comments.ts';
 import { MAX_LEN, MIN_LEN } from './credit.ts';
-import { BRAND, PICTURES, accountPath, helpPath, layout, privacyPath, rankingPath, searchPath, termsPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
+import { BRAND, PICTURES, SITE, accountPath, helpPath, layout, privacyPath, rankingPath, searchPath, termsPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
 import { DAILY_LIMIT, DAILY_LIMIT_OTHERS } from './photos.ts';
 import { MEDALS, POINTS, SAME_TARGET_DAYS } from './points.ts';
 import { REASONS, REASON_TEXT } from './reasons.ts';
@@ -17,7 +17,14 @@ import { DEADLINE_H } from './takedown.ts';
 import { MAX_ACTIVE, TTL_DAYS } from './tokens.ts';
 import { FAR_M, NEAR_DEFAULT_M } from './types.ts';
 
-const MCP_URL = 'https://olhaoposto.ocarroeletrico.com/mcp';
+const MCP_URL = `${SITE}/mcp`;
+// Connecting an assistant (#mcp): the button names are those in the official
+// docs linked there, in English because that is all they give.
+const CLAUDE_CONNECTORS = 'https://claude.ai/customize/connectors';
+const CLAUDE_DOCS = 'https://claude.com/docs/connectors/custom/remote-mcp';
+const CHATGPT_PLUGINS = 'https://chatgpt.com/plugins';
+const CHATGPT_DOCS = 'https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt';
+const CLAUDE_CODE_ADD = `claude mcp add --transport http --scope user olhaoposto ${MCP_URL}`;
 const OSM_SIGNUP = 'https://www.openstreetmap.org/user/new';
 const medal = (id: string) => MEDALS.find((m) => m.id === id)!.min;
 const cat = (lang: Lang, c: keyof typeof CATEGORY) => `«${CATEGORY[c].name[lang]}»`;
@@ -39,7 +46,8 @@ const PT_TOC: [string, string][] = [
   ['links', 'Fotos principais e links estáticos'],
   ['comentar', 'Comentar um posto, uma tomada ou um local'],
   ['conta', 'A tua conta: envios, pontos e nome'],
-  ['tokens', 'Tokens de API e MCP'],
+  ['mcp', 'Ligar um assistente de IA (MCP)'],
+  ['tokens', 'Tokens de API'],
   ['errada', 'Uma foto na categoria errada'],
   ['remocao', 'Pedir a remoção de uma foto'],
   ['privacidade', 'Privacidade'],
@@ -55,7 +63,8 @@ const EN_TOC: [string, string][] = [
   ['links', 'Main photos and static links'],
   ['comment', 'Commenting on a station, socket or location'],
   ['account', 'Your account: uploads, points and name'],
-  ['tokens', 'API tokens and MCP'],
+  ['mcp', 'Connecting an AI assistant (MCP)'],
+  ['tokens', 'API tokens'],
   ['wrong', 'A photo in the wrong category'],
   ['removal', 'Asking for a photo to be removed'],
   ['privacy', 'Privacy'],
@@ -92,7 +101,7 @@ ${toc(PT_TOC)}
 <h2 id="enviar">Enviar uma foto</h2>
 <p>Tudo o que mexe na foto acontece no teu telemóvel ou computador: o original nunca sai de lá. A página <a href="${uploadPath('pt')}">Enviar fotos</a> tem cinco passos:</p>
 <ol>
-<li><strong>1 · Foto:</strong> «Escolher a foto» ou, num computador, arrasta as fotos para a caixa à volta do botão. JPEG ou HEIC, até 40 MB. Podes escolher várias, de uma vez ou aos poucos: o botão e a caixa juntam as novas à lista, sem repetir a mesma foto, e «Remover» tira uma da lista. Tratas uma de cada vez, e o posto da anterior fica sugerido para a seguinte.</li>
+<li><strong>1 · Foto:</strong> «Escolher a foto» ou, num computador, arrasta as fotos para a caixa à volta do botão. JPEG, PNG ou HEIC, até 40 MB. Podes escolher várias, de uma vez ou aos poucos: o botão e a caixa juntam as novas à lista, sem repetir a mesma foto, e «Remover» tira uma da lista. Tratas uma de cada vez, e o posto da anterior fica sugerido para a seguinte.</li>
 <li><strong>2 · Categoria:</strong> «O que mostra esta foto?». Escolhe um dos cartões (abaixo, <a href="#categorias">as categorias</a>).</li>
 <li><strong>3 · Ligar a:</strong> escolhe o posto. Com ${cat('pt', 'tomada')}, escolhe também a tomada, pelo código EVSE do autocolante. Com ${cat('pt', 'local')}, o passo chama-se «3 · Local» e mostra o local, os operadores e os postos que tem; o posto escolhido só diz junto a qual foi tirada a foto. Escolhe a parte. Uma linha diz o que acontece à foto e o link estático que pode ganhar.</li>
 <li><strong>4 · Privacidade:</strong> as caras são procuradas automaticamente e desfocadas. Confirma cada zona e acrescenta as que faltarem com «Desenhar zona». As <strong>matrículas tens de as marcar tu</strong>: a procura automática só encontra caras. Toca numa zona ou usa a lista abaixo para ligar, desligar ou apagar.</li>
@@ -161,11 +170,61 @@ ${reasons('pt')}
 <li><strong>Nome a mostrar:</strong> o crédito das tuas fotos. Por defeito é o teu nome no OSM; podes escolher um pseudónimo, de ${MIN_LEN} a ${MAX_LEN} caracteres, diferente do de outra pessoa. Podes mudar uma vez por dia; as fotos já publicadas atualizam-se nas horas seguintes.</li>
 </ul>
 
-<h2 id="tokens">Tokens de API e MCP</h2>
+<h2 id="mcp">Ligar um assistente de IA (MCP)</h2>
+<p>Cola este endereço no teu assistente e ele passa a procurar postos e fotos no ${BRAND}:</p>
+<p><code>${MCP_URL}</code></p>
+<p>Abri-lo no browser não mostra nada de útil: é para o assistente, não para ti. MCP é o nome da ligação entre assistentes de IA e outros sites. Os botões abaixo estão em inglês, como na documentação do Claude e do ChatGPT; no teu ecrã podem estar traduzidos.</p>
+
+<h3 id="mcp-claude">Claude</h3>
+<p>Funciona em todos os planos; o gratuito só aceita um conector personalizado. Numa conta Team ou Enterprise, é o dono da organização (<i>Owner</i>) quem o adiciona.</p>
+<ol>
+<li>No site ou na app para computador, abre os <a href="${CLAUDE_CONNECTORS}" rel="noopener">conectores do Claude</a> («Customize», «Connectors»).</li>
+<li>Carrega em «Add» e depois em «Add custom connector».</li>
+<li>Cola o endereço e carrega em «Continue».</li>
+<li>Na forma de entrar, escolhe «Sign in when needed», se aparecer: só te pede a conta quando for precisa. Se não aparecer, escolhe «OAuth» e liga essa opção no menu dos três pontos, em «Other options».</li>
+<li>Carrega em «Add» e, se aparecer, em «Connect».</li>
+<li>Numa conversa, carrega em «+» e confirma que o conector está ligado.</li>
+</ol>
+<p><strong>No telemóvel:</strong> adiciona-o primeiro no computador ou no site. Depois aparece na app para iPhone e Android, com a mesma conta.</p>
+<p>Se os ecrãs tiverem mudado, vê as <a href="${CLAUDE_DOCS}" rel="noopener">instruções do Claude</a>.</p>
+
+<h3 id="mcp-chatgpt">ChatGPT</h3>
+<p>Só se adiciona no site, não na app de telemóvel. Funciona numa conta gratuita. Numa conta de empresa ou de escola (Business, Enterprise ou Edu), pode ter de ser o administrador a adicioná-lo ou a autorizar-te.</p>
+<ol>
+<li>Abre os <a href="${CHATGPT_PLUGINS}" rel="noopener">Plugins do ChatGPT</a>.</li>
+<li>Carrega em «+» e depois em «Add custom MCP server».</li>
+<li>Dá-lhe um nome, por exemplo olhaoposto, e cola o endereço em «Server URL».</li>
+<li>Na autenticação, escolhe «No authentication» para só ler, ou «OAuth» para entrares com a tua conta. Se começares só a ler e depois quiseres entrar, remove o plugin e adiciona-o outra vez com «OAuth».</li>
+<li>Lê o aviso de risco, marca «I understand and want to continue» e carrega em «Create as a plugin».</li>
+<li>Instala o plugin que apareceu. Numa conversa nova, escreve <code>@</code> e escolhe-o.</li>
+</ol>
+<p>Se os ecrãs tiverem mudado, vê as <a href="${CHATGPT_DOCS}" rel="noopener">instruções da OpenAI</a>.</p>
+
+<h3 id="mcp-claude-code">Claude Code</h3>
+<p>No terminal, corre:</p>
+<p><code>${CLAUDE_CODE_ADD}</code></p>
+<p>Para ler, está pronto. Para entrares com a tua conta, corre <code>claude mcp login olhaoposto</code> e segue os passos no browser.</p>
+
+<h3 id="mcp-other">Outros assistentes</h3>
+<p>Serve qualquer um que aceite servidores MCP remotos por <i>Streamable HTTP</i>. Procura «MCP», «Connectors» ou «Tools» nas definições, escolhe o tipo HTTP, se perguntar, e cola o endereço. Para ler, não precisas de autenticação. Para escrever, usa OAuth; se o programa não o tiver, usa um <a href="#tokens">token de API</a> no cabeçalho <code>Authorization: Bearer</code>.</p>
+
+<h3 id="mcp-ask">O que podes pedir</h3>
 <ul>
-<li><strong>Tokens de API:</strong> para enviar fotos a partir de um programa. Na conta, em «Tokens de API», dás um nome, escolhes o que o token pode fazer e a validade (${TTL_DAYS.join(', ')} dias) e carregas em «Criar token». O token aparece uma vez: copia-o logo. Até ${MAX_ACTIVE} ativos; «Revogar» desliga um. Age em teu nome, com o teu papel e os teus limites. Ler a API não precisa de token.</li>
-<li><strong>MCP:</strong> assistentes de IA podem usar o servidor MCP em <code>${MCP_URL}</code>. Procurar postos e ver fotos não pede nada; para enviar, o assistente pede-te para iniciar sessão com o OSM e dizer o que pode fazer. Os agentes autorizados aparecem na conta, em «Agentes ligados (MCP)»; «Desligar» tira-lhes o acesso.</li>
+<li>«Que postos de Sintra ainda não têm foto? Dá-me o link para enviar uma foto de cada um.»</li>
+<li>«Mostra-me a foto do posto ACC-GRD-00044 e diz-me quem a tirou.»</li>
+<li>«O que dizem os comentários e as avaliações do posto ACC-GRD-00044?»</li>
 </ul>
+
+<h3 id="mcp-account">Quando precisas de conta</h3>
+<p>Ler não pede conta nenhuma: postos, fotos, comentários, avaliações e ranking. Para mudar alguma coisa, como retirar uma foto tua, o assistente abre o ${BRAND}: entras com o OpenStreetMap, vês o que ele vai poder fazer e carregas em «Autorizar». Age em teu nome, com o teu papel e os teus limites, e nunca vê a tua palavra-passe.</p>
+<p>Para lhe tirar o acesso, abre a <a href="${accountPath('pt')}#h-agents">conta</a> e, em «Agentes ligados (MCP)», carrega em «Desligar». Ele deixa de agir em teu nome, mas continua a poder ler, como qualquer pessoa. Para o tirar de vez, remove também o conector no assistente.</p>
+
+<h3 id="mcp-photos">Enviar fotos: usa a página, não o chat</h3>
+<p><strong>Anexar uma foto à conversa e pedir ao assistente que a envie não é um caminho fiável.</strong> O ${BRAND} só aceita a foto em três tamanhos JPEG, com caras e matrículas já desfocadas e sem metadados. O anexo do chat não chega cá sozinho: o assistente teria de preparar os três ficheiros e de os passar como texto ou de os pôr num link público.</p>
+<p>Pede-lhe antes o link de envio do posto, que é <code>${SITE}${uploadPath('pt')}?posto=</code> seguido do código (<a href="${uploadPath('pt')}?posto=EZC-AMD-00051">exemplo</a>). Abre-o no telemóvel e escolhe a foto: a página procura as caras, tira os metadados e faz os três tamanhos por ti. As matrículas marcas tu.</p>
+
+<h2 id="tokens">Tokens de API</h2>
+<p>Para enviar fotos a partir de um programa. Na conta, em «Tokens de API», dás um nome, escolhes o que o token pode fazer e a validade (${TTL_DAYS.join(', ')} dias) e carregas em «Criar token». O token aparece uma vez: copia-o logo. Até ${MAX_ACTIVE} ativos; «Revogar» desliga um. Age em teu nome, com o teu papel e os teus limites. Ler a API não precisa de token.</p>
 
 <h2 id="errada">Uma foto na categoria errada</h2>
 <p>Viste uma foto de tomada marcada como posto, ou uma chapa na galeria errada? Abre a página da foto (carrega na foto) e carrega em «Categoria errada?». Escolhe a categoria certa e envia. Não precisas de conta e não guardamos quem enviou. Um moderador vê a marca e corrige a foto.</p>
@@ -217,7 +276,7 @@ ${toc(EN_TOC).replace('aria-label="Índice"', 'aria-label="Contents"')}
 <h2 id="send">Sending a photo</h2>
 <p>Everything that touches the photo happens on your phone or computer: the original never leaves it. The <a href="${uploadPath('en')}">Upload photos</a> page has five steps:</p>
 <ol>
-<li><strong>1 · Photo:</strong> “Choose the photo” or, on a computer, drag the photos onto the box around the button. JPEG or HEIC, up to 40 MB. You can choose several, all at once or a few at a time: the button and the box add the new ones to the list, never the same photo twice, and “Remove” takes one off. You handle one at a time, and the previous photo’s station is suggested for the next.</li>
+<li><strong>1 · Photo:</strong> “Choose the photo” or, on a computer, drag the photos onto the box around the button. JPEG, PNG or HEIC, up to 40 MB. You can choose several, all at once or a few at a time: the button and the box add the new ones to the list, never the same photo twice, and “Remove” takes one off. You handle one at a time, and the previous photo’s station is suggested for the next.</li>
 <li><strong>2 · Category:</strong> “What does this photo show?”. Pick one of the cards (see <a href="#categories">the categories</a>).</li>
 <li><strong>3 · Attach to:</strong> pick the station. With ${cat('en', 'tomada')}, pick the socket too, by the EVSE code on its sticker. With ${cat('en', 'local')}, the step is called “3 · Location” and shows the location, its operators and its stations; the chosen station only says which one the photo was taken next to. Pick the part. A line says what happens to the photo and which static link it can get.</li>
 <li><strong>4 · Privacy:</strong> faces are found and blurred automatically. Check each area and add any missing one with “Draw an area”. <strong>You must mark number plates yourself</strong>: the automatic search only finds faces. Tap an area or use the list below to turn it on, off or delete it.</li>
@@ -286,11 +345,61 @@ ${reasons('en')}
 <li><strong>Display name:</strong> the credit on your photos. By default it is your OSM name; you can choose a pseudonym, ${MIN_LEN} to ${MAX_LEN} characters, different from anyone else’s. You can change it once a day; photos already published update over the next hours.</li>
 </ul>
 
-<h2 id="tokens">API tokens and MCP</h2>
+<h2 id="mcp">Connecting an AI assistant (MCP)</h2>
+<p>Paste this address into your assistant and it can search ${BRAND} for stations and photos:</p>
+<p><code>${MCP_URL}</code></p>
+<p>Opening it in your browser shows nothing useful: it is for the assistant, not for you. MCP is the name of the link between AI assistants and other sites.</p>
+
+<h3 id="mcp-claude">Claude</h3>
+<p>It works on every plan; the free one takes only one custom connector. On a Team or Enterprise account, an Owner of the organisation adds it.</p>
+<ol>
+<li>On the website or the desktop app, open <a href="${CLAUDE_CONNECTORS}" rel="noopener">Claude’s connectors</a> (“Customize”, “Connectors”).</li>
+<li>Press “Add”, then “Add custom connector”.</li>
+<li>Paste the address and press “Continue”.</li>
+<li>For the sign-in, choose “Sign in when needed” if you see it: it only asks for your account when it needs one. If you do not, choose “OAuth” and turn that option on in the three-dot menu, under “Other options”.</li>
+<li>Press “Add” and, if it shows, “Connect”.</li>
+<li>In a chat, press “+” and check that the connector is on.</li>
+</ol>
+<p><strong>On your phone:</strong> add it on a computer or on the website first. It then shows in the iPhone and Android apps, with the same account.</p>
+<p>If the screens have changed, see <a href="${CLAUDE_DOCS}" rel="noopener">Claude’s instructions</a>.</p>
+
+<h3 id="mcp-chatgpt">ChatGPT</h3>
+<p>You can only add it on the website, not in the phone app. It works on a free account. On a work or school account (Business, Enterprise or Edu), an admin may have to add it or give you permission.</p>
+<ol>
+<li>Open <a href="${CHATGPT_PLUGINS}" rel="noopener">ChatGPT’s Plugins</a>.</li>
+<li>Press “+”, then “Add custom MCP server”.</li>
+<li>Give it a name, for example olhaoposto, and paste the address into “Server URL”.</li>
+<li>For authentication, choose “No authentication” to read only, or “OAuth” to sign in with your account. If you start by only reading and want to sign in later, remove the plugin and add it again with “OAuth”.</li>
+<li>Read the risk warning, tick “I understand and want to continue” and press “Create as a plugin”.</li>
+<li>Install the plugin that appears. In a new chat, type <code>@</code> and pick it.</li>
+</ol>
+<p>If the screens have changed, see <a href="${CHATGPT_DOCS}" rel="noopener">OpenAI’s instructions</a>.</p>
+
+<h3 id="mcp-claude-code">Claude Code</h3>
+<p>In the terminal, run:</p>
+<p><code>${CLAUDE_CODE_ADD}</code></p>
+<p>That is all you need to read. To sign in with your account, run <code>claude mcp login olhaoposto</code> and follow the steps in the browser.</p>
+
+<h3 id="mcp-other">Other assistants</h3>
+<p>Any that takes remote MCP servers over Streamable HTTP will do. Look for “MCP”, “Connectors” or “Tools” in the settings, choose the HTTP type if it asks, and paste the address. Reading needs no authentication. To write, use OAuth; if the program does not have it, use an <a href="#tokens">API token</a> in the <code>Authorization: Bearer</code> header.</p>
+
+<h3 id="mcp-ask">What you can ask</h3>
 <ul>
-<li><strong>API tokens:</strong> to send photos from a program. On your account page, under “API tokens”, give it a name, choose what it may do and how long it lasts (${TTL_DAYS.join(', ')} days) and press “Create token”. The token shows once: copy it straight away. Up to ${MAX_ACTIVE} active; “Revoke” switches one off. It acts as you, with your role and limits. Reading the API needs no token.</li>
-<li><strong>MCP:</strong> AI assistants can use the MCP server at <code>${MCP_URL}</code>. Searching stations and viewing photos asks for nothing; to send, the assistant asks you to sign in with OSM and say what it may do. Authorised agents show on your account page under “Connected agents (MCP)”; “Disconnect” takes their access away.</li>
+<li>“Which stations in Sintra still have no photo? Give me the link to send one for each.”</li>
+<li>“Show me the photo of station ACC-GRD-00044 and tell me who took it.”</li>
+<li>“What do the comments and ratings say about station ACC-GRD-00044?”</li>
 </ul>
+
+<h3 id="mcp-account">When you need an account</h3>
+<p>Reading asks for no account: stations, photos, comments, ratings and the ranking. To change something, such as removing a photo of yours, the assistant opens ${BRAND}: you sign in with OpenStreetMap, see what it will be able to do and press “Authorise”. It acts as you, with your role and your limits, and never sees your password.</p>
+<p>To take its access away, open your <a href="${accountPath('en')}#h-agents">account</a> and, under “Connected agents (MCP)”, press “Disconnect”. It stops acting as you but can still read, like anyone else. To be rid of it for good, remove the connector in the assistant too.</p>
+
+<h3 id="mcp-photos">Sending photos: use the page, not the chat</h3>
+<p><strong>Attaching a photo to the chat and asking the assistant to send it is not a reliable route.</strong> ${BRAND} only takes the photo in three JPEG sizes, with faces and number plates already blurred and no metadata. The chat attachment does not reach us by itself: the assistant would have to prepare the three files and pass them as text or put them behind a public link.</p>
+<p>Ask it for the station’s upload link instead, which is <code>${SITE}${uploadPath('en')}?posto=</code> followed by the code (<a href="${uploadPath('en')}?posto=EZC-AMD-00051">example</a>). Open it on your phone and choose the photo: the page looks for faces, removes the metadata and makes the three sizes for you. You mark number plates yourself.</p>
+
+<h2 id="tokens">API tokens</h2>
+<p>To send photos from a program. On your account page, under “API tokens”, give it a name, choose what it may do and how long it lasts (${TTL_DAYS.join(', ')} days) and press “Create token”. The token shows once: copy it straight away. Up to ${MAX_ACTIVE} active; “Revoke” switches one off. It acts as you, with your role and limits. Reading the API needs no token.</p>
 
 <h2 id="wrong">A photo in the wrong category</h2>
 <p>Seen a socket photo marked as a station, or a plate in the wrong gallery? Open the photo’s page (press the photo) and press “Wrong category?”. Pick the right category and send. You need no account and we keep nothing about who sent it. A moderator sees the flag and fixes the photo.</p>

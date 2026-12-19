@@ -286,7 +286,7 @@ O formulário público de remoção (`/report`), não é uma API JSON: campos `a
 
 ## Servidor MCP
 
-As mesmas leituras e escritas, como ferramentas para assistentes de IA, em `https://olhaoposto.ocarroeletrico.com/mcp` (nome `OlhaOPosto`, *Streamable HTTP*). Ler não precisa de login; escrever pede OAuth (o cliente regista-se sozinho e a pessoa autoriza com o login OSM) ou um *token* `oop_` no `Authorization`. Ferramentas, âmbitos e regras em [`arquitetura.md`](arquitetura.md), *Servidor MCP*.
+As mesmas leituras e escritas, como ferramentas para assistentes de IA, em `https://olhaoposto.ocarroeletrico.com/mcp` (nome `OlhaOPosto`, *Streamable HTTP*). Ler não precisa de login; escrever pede OAuth (o cliente regista-se sozinho e a pessoa autoriza com o login OSM) ou um *token* `oop_` no `Authorization`. Ferramentas, âmbitos e regras em [`arquitetura.md`](arquitetura.md), *Servidor MCP*. Os passos para o ligar no Claude, no ChatGPT, no Claude Code e noutros estão na [ajuda](https://olhaoposto.ocarroeletrico.com/ajuda#mcp).
 
 ```bash
 curl -s https://olhaoposto.ocarroeletrico.com/mcp \

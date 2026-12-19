@@ -1359,6 +1359,7 @@ ${searchForm(lang, '', searchNotice(lang))}
 ${homeMap(lang, recentList(lang, recent), stats)}
 <div class="page-msg">
 <p>${t.homeApi} <code>/api/v1/stations?q=</code>, <code>/api/v1/stations/{id}</code> ${t.and} <code>/api/v1/evses/{evse}</code>.</p>
+<noscript><p><a href="${tripPath(lang)}">Caça aos Postos</a> · <a href="${withoutPhotoPath(lang)}">${t.homeNoPhoto}</a></p></noscript>
 </div>`,
   });
 }

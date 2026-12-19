@@ -388,9 +388,9 @@ Sistema multinível de avaliação e relato de problemas em todos os postos com 
 
 ## Pontos e ranking
 
-- **Pontos** (`src/points.ts`), sempre para o autor: +2 por foto aprovada, +3 pela primeira foto de um posto ou tomada, +2 quando a foto passa a principal no lugar de uma com mais de 12 meses. A mesma pessoa no mesmo alvo em 30 dias conta uma vez.
-- **Respostas:** +1 por um comentário num posto com uma dúvida em aberto, sempre menos do que uma foto. Ao receber o comentário, o Worker procura o posto no `confirmar.json` do Postos PT (`hasQuestion` em `src/trip.ts`); se não o conseguir ler, o comentário entra na mesma, sem pontos. Contam enquanto o comentário estiver publicado.
-- **Só fotos publicadas contam:** uma foto ocultada ou retirada (pedido de remoção, batota) deixa de dar pontos sem se apagar nada.
+- **Pontos** (`src/points.ts`), sempre para o autor: +2 por foto aprovada, +3 pela primeira foto de um posto ou tomada, +2 quando a foto passa a principal no lugar de uma com mais de 12 meses. Várias fotos da mesma pessoa no mesmo alvo em 30 dias contam uma vez.
+- **Respostas:** +1 por um comentário num posto com uma dúvida em aberto, sempre menos do que uma foto. Ao receber o comentário, o Worker procura o posto no `confirmar.json` do Postos PT (`hasQuestion` em `src/trip.ts`); se não o conseguir ler, o comentário entra na mesma, sem pontos. Várias respostas da mesma pessoa no mesmo posto em 30 dias contam uma vez, à parte das fotos; uma que um moderador escondeu não conta para isso. O ponto de um primeiro comentário, que espera por um moderador, é do mês em que é aprovado.
+- **Só conta o que está publicado:** uma foto ocultada ou retirada (pedido de remoção, batota), ou uma resposta escondida, deixa de dar pontos sem se apagar nada.
 - **Medalhas**, pelo total de sempre: bronze com 10 pontos, prata com 50, ouro com 200. Sem prémios.
 - **Ranking:** `/ranking` (do mês e de sempre), em tabela, com o nome de crédito, a medalha, as fotos e os pontos; `/api/v1/ranking?period=month|all`. Quem sai do ranking na conta deixa de aparecer, e os pontos continuam a contar para si.
 

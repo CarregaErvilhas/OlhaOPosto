@@ -30,7 +30,7 @@ import { canModerate } from './moderation.ts';
 import { memo, memoUrl } from './memo.ts';
 import { locationPath } from './locations.ts';
 import { BRAND, SITE, accountPath, esc, layout, socketAnchor, socketOptionLabel, stationPath, termsPath, type Lang } from './pages.ts';
-import { awardAnswer, type PointsDb } from './points.ts';
+import { awardAnswer, datePendingAnswer, type PointsDb } from './points.ts';
 import { hasQuestion, type Fetch } from './trip.ts';
 import { PUBLIC_SQL, isPublic, type PointRow } from './types.ts';
 
@@ -461,6 +461,7 @@ export async function reportComment(request: Request, env: AuthEnv, now = new Da
 // Returns where the comment was when it was decided (a merge or a redraw may have
 // moved it since it was read), whose cached copies go; null when nothing changed.
 async function decideOne(env: { DB: unknown }, id: string, to: 'published' | 'hidden', by: string, now: Date): Promise<TargetRow | null> {
+  if (to === 'published') await datePendingAnswer(env.DB as PointsDb, id, now).catch(() => {});
   // Never published on a station without a page: rejecting one hides its
   // comments, and a form open since before must not undo that.
   const done = await db(env).prepare(

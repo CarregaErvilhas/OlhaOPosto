@@ -16,7 +16,7 @@ import worker from '../src/index.ts';
 import { confirmRedrawn } from '../src/locationaliases.ts';
 import { rejectManualStation } from '../src/manualqueue.ts';
 import { MERGE_SQL, mergeBinds } from '../src/merge.ts';
-import { myPoints, ranking } from '../src/points.ts';
+import { datePendingAnswer, myPoints, ranking } from '../src/points.ts';
 import { d1 } from './d1.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
@@ -538,6 +538,21 @@ test('answering an open question earns a point, once, while the comment is publi
   assert.deepEqual((await ranking(w.db as never, 'all', NOW)).map((r) => [r.name, r.points, r.photos]), [['TRU', 3, 0], ['ANA', 1, 0]]);
   await w.decide('mod', id, 'hidden');
   assert.equal(await total('ana'), 0);
+  // A hidden answer does not stand in the way of another one.
+  await send('ana', S, asks(S));
+  const again = w.rows().find((r) => r.user_id === 'ana' && r.id !== id)!;
+  const month = () => w.db.sql.prepare('SELECT month FROM points WHERE comment_id = ?').get(again.id)!.month;
+  assert.equal(month(), NOW.toISOString().slice(0, 7));
+  // Approved in another month: the point is of that month, and stays there.
+  const later = new Date(NOW.getTime() + 40 * 86_400_000);
+  await datePendingAnswer(w.db as never, again.id as string, later);
+  assert.equal(month(), later.toISOString().slice(0, 7));
+  await w.decide('mod', again.id as string, 'published');
+  assert.equal(await total('ana'), 1);
+  const kept = month();
+  await datePendingAnswer(w.db as never, again.id as string, new Date(NOW.getTime() + 80 * 86_400_000));
+  assert.equal(month(), kept);
+  w.db.sql.prepare('DELETE FROM points WHERE comment_id = ?').run(again.id as string);
   // The award leaves with the comment.
   w.db.sql.exec('PRAGMA foreign_keys = ON');
   w.db.sql.prepare('DELETE FROM comments WHERE id = ?').run(id);

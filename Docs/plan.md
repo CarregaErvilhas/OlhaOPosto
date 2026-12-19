@@ -48,7 +48,7 @@ O `/llms.txt` já descreve as páginas, a API de leitura e de escrita (com o Ope
 
 A página e a ferramenta MCP deste site estão em [`arquitetura.md`](arquitetura.md), *Volta (o jogo)*. Falta:
 
-1. **Publicar.** Fundir o motor e a interface no `Brand` e criar uma *tag*; só depois os sites movem o submódulo `brand/` e fundem as páginas (`volta.html` no Postos PT; `/volta` e `/en/trip` aqui) e as ferramentas MCP (aqui e no ohmigo).
+1. **Publicar no resto do grupo.** A página do Postos PT (`volta.html`) e, depois das duas páginas, a ferramenta MCP do ohmigo, que lhes dá links.
 
 ## Crédito
 

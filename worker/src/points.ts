@@ -8,8 +8,9 @@
 //   refresh      +2  a photo that replaces a main photo more than 12 months old;
 //   answer       +1  a comment on a station with an open question (the ones the
 //                    trip game asks, src/trip.ts). Always less than a photo.
-// The same person on the same target within 30 days counts once: a second
-// photo there earns nothing. Points always go to the photo's author, never to
+// The same person on the same target within 30 days counts once, photos and
+// answers apart: a second photo there earns nothing, nor does a second answer,
+// but a photo and an answer earn both. Points always go to the photo's author, never to
 // the moderator who approved it. Points of a photo that is later hidden or
 // removed stop counting (the ranking only adds up published photos), so a
 // takedown or a cheat found later takes them away without deleting rows. An
@@ -123,7 +124,9 @@ export async function awardRefresh(
 
 // Points for a comment on a target with an open question (the caller checked
 // that there is one). The same person on the same target counts once in
-// SAME_TARGET_DAYS. Drives from comments_user: one person's comments.
+// SAME_TARGET_DAYS, unless a moderator hid the other answer: that one counts
+// for nothing. Drives from comments_user: one person's recent comments (an
+// award has the date of its comment).
 export async function awardAnswer(db: PointsDb, commentId: string, now = new Date()): Promise<void> {
   await db.prepare(
     `INSERT INTO points (user_id, comment_id, points, reason, month, created_at)
@@ -131,10 +134,19 @@ export async function awardAnswer(db: PointsDb, commentId: string, now = new Dat
       WHERE c.id = ?1
         AND NOT EXISTS (
           SELECT 1 FROM comments o CROSS JOIN points pt ON pt.comment_id = o.id
-           WHERE o.user_id = c.user_id AND o.status <> 'deleted' AND pt.created_at >= ?5
+           WHERE o.user_id = c.user_id AND o.status NOT IN ('deleted', 'hidden') AND o.created_at >= ?5
              AND o.station_id IS c.station_id AND o.location_id IS c.location_id)`,
   ).bind(commentId, POINTS.answer, now.toISOString().slice(0, 7), now.toISOString(),
     new Date(now.getTime() - SAME_TARGET_DAYS * DAY).toISOString()).run();
+}
+
+// A first comment waits for a moderator: its point belongs to the month it is
+// approved in, like a photo's. Called before the comment changes status.
+export async function datePendingAnswer(db: PointsDb, commentId: string, now = new Date()): Promise<void> {
+  await db.prepare(
+    `UPDATE points SET month = ?2 WHERE comment_id = ?1
+        AND EXISTS (SELECT 1 FROM comments c WHERE c.id = ?1 AND c.status = 'pending')`,
+  ).bind(commentId, now.toISOString().slice(0, 7)).run();
 }
 
 export interface RankingRow {

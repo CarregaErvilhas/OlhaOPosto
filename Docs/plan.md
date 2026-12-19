@@ -44,6 +44,12 @@ Feita, em [`api.md`](api.md) (e em OpenAPI 3.1 em `/api/v1/openapi.json`).
 
 O `/llms.txt` já descreve as páginas, a API de leitura e de escrita (com o OpenAPI), o servidor MCP, os links estáticos e as licenças, e as páginas HTML apontam para ele no cabeçalho `Link`. Falta uma página `.md` para cada parte (o que a [proposta](https://llmstxt.org/) pede para os links).
 
+## Volta (o jogo)
+
+A página e a ferramenta MCP deste site estão em [`arquitetura.md`](arquitetura.md), *Volta (o jogo)*. Falta:
+
+1. **Publicar no resto do grupo.** A página do Postos PT (`volta.html`) e, depois das duas páginas, a ferramenta MCP do ohmigo, que lhes dá links.
+
 ## Crédito
 
 O pseudónimo já se escolhe na conta ([`arquitetura.md`](arquitetura.md), *Crédito*). Falta:

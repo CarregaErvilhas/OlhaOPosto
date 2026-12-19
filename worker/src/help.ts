@@ -9,7 +9,7 @@
 import { CATEGORY, PART_NAME } from './categories.ts';
 import { COMMENTS_PER_DAY, COMMENT_MAX, myCommentsPath } from './comments.ts';
 import { MAX_LEN, MIN_LEN } from './credit.ts';
-import { BRAND, PICTURES, SITE, accountPath, helpPath, layout, privacyPath, rankingPath, searchPath, termsPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
+import { BRAND, PICTURES, SITE, accountPath, helpPath, layout, privacyPath, rankingPath, searchPath, termsPath, tripPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
 import { DAILY_LIMIT, DAILY_LIMIT_OTHERS } from './photos.ts';
 import { MEDALS, POINTS, SAME_TARGET_DAYS } from './points.ts';
 import { REASONS, REASON_TEXT } from './reasons.ts';
@@ -96,7 +96,7 @@ ${toc(PT_TOC)}
 <li><strong>Pela página do posto:</strong> «Envia a primeira», «Enviar outra foto» e «Enviar foto desta tomada» (numa tomada) abrem o envio com o posto já escolhido. Na página de um local, «Enviar uma foto do local» e «Enviar uma foto desta zona» (em cada zona de um hub) abrem-no com o local e a categoria já escolhidos.</li>
 </ul>
 <p>Não encontras o posto? Nem no NAP nem no OpenStreetMap: carrega em «Não encontras o posto? Adicionar posto em falta» (na pesquisa ou na página de envio). Procura a morada, põe o pino no mapa, escreve o nome e, se tiveres, uma referência. O posto só é criado quando enviares a primeira foto (sem foto, é descartado); um moderador revê-o depois.</p>
-<p>Não sabes o que fotografar? A lista dos <a href="${withoutPhotoPath('pt')}">postos que ainda não têm foto</a> filtra por concelho e operador.</p>
+<p>Não sabes o que fotografar? A lista dos <a href="${withoutPhotoPath('pt')}">postos que ainda não têm foto</a> filtra por concelho e operador. Se tens uma hora livre, <a href="${tripPath('pt')}">planeia uma volta</a>: diz de onde sais e quanto tempo tens, e escolhemos as paragens.</p>
 
 <h2 id="enviar">Enviar uma foto</h2>
 <p>Tudo o que mexe na foto acontece no teu telemóvel ou computador: o original nunca sai de lá. A página <a href="${uploadPath('pt')}">Enviar fotos</a> tem cinco passos:</p>
@@ -164,7 +164,7 @@ ${reasons('pt')}
 <p>Na <a href="${accountPath('pt')}">conta</a>:</p>
 <ul>
 <li><strong>Os meus envios:</strong> as tuas fotos e o estado de cada uma: à espera de um moderador, publicada, é a foto principal, recusada (com o motivo), removida, ou oculta à espera da decisão sobre um pedido de remoção.</li>
-<li><strong>Pontos:</strong> +${POINTS.approved} por foto aprovada; +${POINTS.first_photo} pela primeira foto de um posto, tomada ou local; +${POINTS.refresh} quando a tua foto substitui uma principal com mais de 12 meses. Várias fotos tuas do mesmo alvo em ${SAME_TARGET_DAYS} dias contam uma vez. Só contam fotos publicadas.</li>
+<li><strong>Pontos:</strong> +${POINTS.approved} por foto aprovada; +${POINTS.first_photo} pela primeira foto de um posto, tomada ou local; +${POINTS.refresh} quando a tua foto substitui uma principal com mais de 12 meses. +${POINTS.answer} por responder, num comentário, a uma dúvida em aberto sobre um posto. Várias fotos tuas no mesmo alvo em ${SAME_TARGET_DAYS} dias contam uma vez, e várias respostas também. Só conta o que está publicado.</li>
 <li><strong>Medalhas:</strong> bronze com ${medal('bronze')} pontos, prata com ${medal('silver')}, ouro com ${medal('gold')}.</li>
 <li><strong>Ranking:</strong> o <a href="${rankingPath('pt')}">ranking</a> do mês e de sempre. «Sair do ranking» tira-te da lista; os pontos continuam a contar.</li>
 <li><strong>Nome a mostrar:</strong> o crédito das tuas fotos. Por defeito é o teu nome no OSM; podes escolher um pseudónimo, de ${MIN_LEN} a ${MAX_LEN} caracteres, diferente do de outra pessoa. Podes mudar uma vez por dia; as fotos já publicadas atualizam-se nas horas seguintes.</li>
@@ -271,7 +271,7 @@ ${toc(EN_TOC).replace('aria-label="Índice"', 'aria-label="Contents"')}
 <li><strong>From the station page:</strong> “Send the first one”, “Send another photo” and “Send a photo of this socket” (on a socket) open the upload page with the station already chosen. On a location page, “Send a photo of the location” and “Send a photo of this zone” (on each zone of a hub) open it with the location and the category already chosen.</li>
 </ul>
 <p>Cannot find the station? Neither in the NAP nor in OpenStreetMap: press “Station not listed? Add a missing station” (in the search or on the upload page). Search an address, put the pin on the map, write the name and, if you have one, a reference. The station is only created when you send its first photo (without a photo, it is discarded); a moderator reviews it later.</p>
-<p>Not sure what to photograph? The list of <a href="${withoutPhotoPath('en')}">stations that still have no photo</a> filters by municipality and operator.</p>
+<p>Not sure what to photograph? The list of <a href="${withoutPhotoPath('en')}">stations that still have no photo</a> filters by municipality and operator. With an hour to spare, <a href="${tripPath('en')}">plan a trip</a>: say where you start and how long you have, and we pick the stops.</p>
 
 <h2 id="send">Sending a photo</h2>
 <p>Everything that touches the photo happens on your phone or computer: the original never leaves it. The <a href="${uploadPath('en')}">Upload photos</a> page has five steps:</p>
@@ -339,7 +339,7 @@ ${reasons('en')}
 <p>On your <a href="${accountPath('en')}">account</a> page:</p>
 <ul>
 <li><strong>My uploads:</strong> your photos and the state of each: waiting for a moderator, published, the main photo, rejected (with the reason), removed, or hidden while a removal request is decided.</li>
-<li><strong>Points:</strong> +${POINTS.approved} per approved photo; +${POINTS.first_photo} for the first photo of a station, socket or location; +${POINTS.refresh} when your photo replaces a main photo more than 12 months old. Several photos of yours of the same target within ${SAME_TARGET_DAYS} days count once. Only published photos count.</li>
+<li><strong>Points:</strong> +${POINTS.approved} per approved photo; +${POINTS.first_photo} for the first photo of a station, socket or location; +${POINTS.refresh} when your photo replaces a main photo more than 12 months old. +${POINTS.answer} for answering, in a comment, an open question about a station. Several photos of yours on the same target within ${SAME_TARGET_DAYS} days count once, and so do several answers. Only what is published counts.</li>
 <li><strong>Medals:</strong> bronze at ${medal('bronze')} points, silver at ${medal('silver')}, gold at ${medal('gold')}.</li>
 <li><strong>Ranking:</strong> the <a href="${rankingPath('en')}">ranking</a> for the month and for all time. “Leave the ranking” takes you off the list; your points still count.</li>
 <li><strong>Display name:</strong> the credit on your photos. By default it is your OSM name; you can choose a pseudonym, ${MIN_LEN} to ${MAX_LEN} characters, different from anyone else’s. You can change it once a day; photos already published update over the next hours.</li>

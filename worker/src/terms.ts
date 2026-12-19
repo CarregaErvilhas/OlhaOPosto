@@ -79,7 +79,7 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 </ul>
 
 <h2>Pontos e ranking</h2>
-<p>As fotos aprovadas dão pontos e entram no <a href="/ranking">ranking</a>. Os pontos servem só para medalhas no site: não dão prémios nem direitos. Podes sair do ranking na tua <a href="${accountPath('pt')}">conta</a>. Pontos ganhos com batota (fotos repetidas, de outro posto ou de outra pessoa) são retirados.</p>
+<p>As fotos aprovadas e as respostas a dúvidas sobre postos dão pontos e entram no <a href="/ranking">ranking</a>. Os pontos servem só para medalhas no site: não dão prémios nem direitos. Podes sair do ranking na tua <a href="${accountPath('pt')}">conta</a>. Pontos ganhos com batota (fotos repetidas, de outro posto ou de outra pessoa, ou respostas inventadas) são retirados.</p>
 
 <h2><i>Tokens</i> de API e agentes</h2>
 <ul>
@@ -157,7 +157,7 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 </ul>
 
 <h2>Points and ranking</h2>
-<p>Approved photos earn points and enter the <a href="/en/ranking">ranking</a>. Points are only for medals on the site: they carry no prizes or rights. You can leave the ranking from your <a href="${accountPath('en')}">account</a>. Points earned by cheating (repeated photos, photos of another station or by someone else) are taken away.</p>
+<p>Approved photos and answers to questions about stations earn points and enter the <a href="/en/ranking">ranking</a>. Points are only for medals on the site: they carry no prizes or rights. You can leave the ranking from your <a href="${accountPath('en')}">account</a>. Points earned by cheating (repeated photos, photos of another station or by someone else, or made-up answers) are taken away.</p>
 
 <h2>API tokens and agents</h2>
 <ul>

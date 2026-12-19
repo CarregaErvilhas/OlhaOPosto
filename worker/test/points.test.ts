@@ -24,12 +24,12 @@ function setup() {
   return { db, photo, rows };
 }
 
-test('first approved photo of a target: +1 and +3, to the author', async () => {
+test('first approved photo of a target: +2 and +3, to the author', async () => {
   const { db, photo, rows } = setup();
   const p = photo('ana', 'S1', 'PTX1');
   assert.deepEqual(await awardApproval(db, p, NOW), ['approved', 'first_photo']);
   assert.deepEqual(rows(), [
-    { user_id: 'ana', photo_id: p, points: 1, reason: 'approved' },
+    { user_id: 'ana', photo_id: p, points: 2, reason: 'approved' },
     { user_id: 'ana', photo_id: p, points: 3, reason: 'first_photo' },
   ]);
   // Calling it again awards nothing more.
@@ -78,14 +78,14 @@ test('ranking: published photos only, month or all time, opt-out hidden', async 
   db.sql.prepare(`UPDATE photos SET status = 'removed' WHERE id = ?`).run(hidden);
 
   assert.deepEqual(await ranking(db, 'all', NOW), [
-    { name: 'Ana', points: 8, photos: 2, medal: null },
-    { name: 'Rui', points: 4, photos: 1, medal: null },
+    { name: 'Ana', points: 10, photos: 2, medal: 'bronze' },
+    { name: 'Rui', points: 5, photos: 1, medal: null },
   ]);
-  assert.deepEqual(await ranking(db, 'month', NOW), [{ name: 'Ana', points: 8, photos: 2, medal: null }]);
+  assert.deepEqual(await ranking(db, 'month', NOW), [{ name: 'Ana', points: 10, photos: 2, medal: 'bronze' }]);
   await setRankingOptOut(db, 'ana', true);
   assert.deepEqual((await ranking(db, 'all', NOW)).map((r) => r.name), ['Rui']);
   // Still counted on the account page.
-  assert.deepEqual(await myPoints(db, 'ana', NOW), { total: 8, month: 8, photos: 2, medal: null, optOut: true });
+  assert.deepEqual(await myPoints(db, 'ana', NOW), { total: 10, month: 10, photos: 2, medal: 'bronze', optOut: true });
 });
 
 test('medals from the total', () => {

@@ -388,10 +388,22 @@ Sistema multinível de avaliação e relato de problemas em todos os postos com 
 
 ## Pontos e ranking
 
-- **Pontos**, só para fotos aprovadas e sempre para o autor da foto: +1 por foto, +3 pela primeira foto de um posto ou tomada, +2 quando a foto passa a principal no lugar de uma com mais de 12 meses. A mesma pessoa no mesmo alvo em 30 dias conta uma vez.
-- **Só fotos publicadas contam:** uma foto ocultada ou retirada (pedido de remoção, batota) deixa de dar pontos sem se apagar nada.
+- **Pontos** (`src/points.ts`), sempre para o autor: +2 por foto aprovada, +3 pela primeira foto de um posto ou tomada, +2 quando a foto passa a principal no lugar de uma com mais de 12 meses. Várias fotos da mesma pessoa no mesmo alvo em 30 dias contam uma vez.
+- **Respostas:** +1 por um comentário num posto com uma dúvida em aberto, sempre menos do que uma foto. Ao receber o comentário, o Worker procura o posto no `confirmar.json` do Postos PT (`hasQuestion` em `src/trip.ts`); se não o conseguir ler, o comentário entra na mesma, sem pontos. Várias respostas da mesma pessoa no mesmo posto em 30 dias contam uma vez, à parte das fotos; uma que um moderador escondeu não conta para isso. O ponto de um primeiro comentário, que espera por um moderador, é do mês em que é aprovado.
+- **Só conta o que está publicado:** uma foto ocultada ou retirada (pedido de remoção, batota), ou uma resposta escondida, deixa de dar pontos sem se apagar nada.
 - **Medalhas**, pelo total de sempre: bronze com 10 pontos, prata com 50, ouro com 200. Sem prémios.
 - **Ranking:** `/ranking` (do mês e de sempre), em tabela, com o nome de crédito, a medalha, as fotos e os pontos; `/api/v1/ranking?period=month|all`. Quem sai do ranking na conta deixa de aparecer, e os pontos continuam a contar para si.
+
+## Volta (o jogo)
+
+A pessoa diz de onde sai, se vai a pé ou de carro e o tempo ou os quilómetros que tem; recebe uma volta com paragens, o que falta em cada uma (foto, resposta a uma dúvida) e os links para lá chegar e para contribuir. Páginas `/volta` e `/en/trip` (`src/trip.ts`, `public/trip.js`) e ferramenta MCP `plan_photo_trip`.
+
+- **Um só motor**, `volta.js` (sem DOM), com `volta-ui.js` e `volta.css`, no repositório `Brand` (parte `volta` do `check.py`). Cada site serve a sua cópia e põe só a moldura; o MCP importa o `volta.js`.
+- **Sem endpoint novo nem leituras na D1.** O motor junta dois ficheiros públicos: o `GET /api/v1/sites` (onde falta foto) e o `https://postos.ocarroeletrico.com/data/confirmar.json` (as dúvidas). A D1 não chega: só tem `notes` dos postos `unconfirmed`, e as dúvidas sobre postos que já tinham página ficam fora do `toConfirm`. Sem as dúvidas, a volta tem só fotos.
+- **Sem filtro por potência ou tomada**, sem contrarrelógio. O tempo serve para planear.
+- **Distâncias em linha reta com margem**, sempre apresentadas como aproximadas. Na página, o local de partida não vai no link de partilha nem para nós. Recebe-o o Google Maps, se a pessoa abrir a volta toda, e o Nominatim recebe o nome de um local escrito à mão. No MCP, chega nas coordenadas do pedido e não fica guardado.
+- **Fotos e respostas enviam-se pelo site**, também a partir do MCP.
+- **As pistas `CNF-…`** levam sempre o crédito do autor ([`licenca.md`](licenca.md)).
 
 ## Crédito
 
@@ -421,6 +433,7 @@ As ferramentas (`src/mcp.ts`, descrições em inglês) chamam as mesmas funçõe
 | `get_comments` | Os comentários publicados de um posto (também pelo código EVSE de uma tomada) ou de um local, como a API (`commentsBody`) | — |
 | `get_photo_link` | Link estático de um posto ou tomada num tamanho, com a atribuição; ou a página de envio, se ainda não há foto | — |
 | `list_missing_photos` | Postos ativos, ou tomadas com código EVSE, sem foto, por concelho ou operador, para campanhas | — |
+| `plan_photo_trip` | Volta (o jogo): de um ponto de partida, a pé ou de carro, com tempo e/ou quilómetros, devolve as paragens por ordem, o que falta em cada uma e os links para lá chegar e para enviar a foto ou a resposta no site. Não guarda nada | — |
 | `list_main_photos` | Todas as fotos principais (como `/api/v1/main-photos`), às páginas | — |
 | `get_ranking` | O ranking do mês ou de sempre | — |
 | `submit_photo` | Envio dos três tamanhos já limpos (base64 ou URL https), como o `POST /api/v1/photos` | `photos:write` |

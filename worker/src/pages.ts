@@ -60,6 +60,7 @@ export const manualPath = (lang: Lang) => (lang === 'pt' ? '/admin/manual' : '/e
 export const groupPath = (lang: Lang) => (lang === 'pt' ? '/grupo' : '/en/group');
 export const accountPath = (lang: Lang) => (lang === 'pt' ? '/conta' : '/en/account');
 export const uploadPath = (lang: Lang) => (lang === 'pt' ? '/enviar' : '/en/upload');
+export const tripPath = (lang: Lang) => (lang === 'pt' ? '/volta' : '/en/trip');
 export const withoutPhotoPath = (lang: Lang) => (lang === 'pt' ? '/postos/sem-foto' : '/en/stations/without-photo');
 export const rankingPath = (lang: Lang) => (lang === 'pt' ? '/ranking' : '/en/ranking');
 export const socketAnchor =(compact: string) => `#t-${encodeURIComponent(compact)}`;
@@ -614,6 +615,8 @@ interface Layout {
   script?: boolean;
   // A page-specific ES module from public/.
   module?: string;
+  // A page-specific stylesheet from public/, after site.css.
+  css?: string;
   // schema.org JSON-LD, already serialised with < escaped.
   jsonld?: string;
   // The page's photo for link previews (Open Graph): the mascot when absent.
@@ -691,7 +694,7 @@ export function layout(p: Layout): string {
 ${head.join('\n')}
 <link rel="stylesheet" href="/site.css">
 <link rel="stylesheet" href="/vizinho.css">
-<link rel="icon" href="/favicon.ico" sizes="48x48">
+${p.css ? `<link rel="stylesheet" href="${esc(p.css)}">\n` : ''}<link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
@@ -1356,7 +1359,7 @@ ${searchForm(lang, '', searchNotice(lang))}
 ${homeMap(lang, recentList(lang, recent), stats)}
 <div class="page-msg">
 <p>${t.homeApi} <code>/api/v1/stations?q=</code>, <code>/api/v1/stations/{id}</code> ${t.and} <code>/api/v1/evses/{evse}</code>.</p>
-<p><a href="${withoutPhotoPath(lang)}">${t.homeNoPhoto}</a> · <a href="${rankingPath(lang)}">${lang === 'pt' ? 'Ranking de contribuidores' : 'Contributor ranking'}</a></p>
+<p><a href="${tripPath(lang)}">${lang === 'pt' ? 'Planear uma volta' : 'Plan a trip'}</a> · <a href="${withoutPhotoPath(lang)}">${t.homeNoPhoto}</a> · <a href="${rankingPath(lang)}">${lang === 'pt' ? 'Ranking de contribuidores' : 'Contributor ranking'}</a></p>
 </div>`,
   });
 }
@@ -1459,10 +1462,11 @@ const RANKING_T = {
     caption: (p: string) => `${p}: os 50 primeiros`,
     rulesH: 'Como se ganham pontos',
     rules: [
-      `${POINTS.approved} ponto por foto aprovada.`,
+      `${POINTS.approved} pontos por foto aprovada.`,
       `+${POINTS.first_photo} pela primeira foto de um posto ou de uma tomada.`,
       `+${POINTS.refresh} por substituir uma foto principal com mais de 12 meses.`,
-      `Várias fotos tuas do mesmo posto ou tomada em ${SAME_TARGET_DAYS} dias contam uma vez.`,
+      `${POINTS.answer} ponto por responder, num comentário, a uma dúvida em aberto sobre um posto.`,
+      `Várias fotos tuas no mesmo posto ou tomada em ${SAME_TARGET_DAYS} dias contam uma vez, e várias respostas no mesmo posto também.`,
       `Medalhas pelo total de sempre: bronze com ${MEDALS[2].min} pontos, prata com ${MEDALS[1].min}, ouro com ${MEDALS[0].min}. Não há prémios.`,
     ],
     optOut: 'Podes sair do ranking na tua conta; as fotos continuam a contar pontos.',
@@ -1475,10 +1479,11 @@ const RANKING_T = {
     caption: (p: string) => `${p}: top 50`,
     rulesH: 'How points are earned',
     rules: [
-      `${POINTS.approved} point per approved photo.`,
+      `${POINTS.approved} points per approved photo.`,
       `+${POINTS.first_photo} for the first photo of a station or socket.`,
       `+${POINTS.refresh} for replacing a main photo older than 12 months.`,
-      `Several photos of yours of the same station or socket within ${SAME_TARGET_DAYS} days count once.`,
+      `${POINTS.answer} point for answering, in a comment, an open question about a station.`,
+      `Several photos of yours on the same station or socket within ${SAME_TARGET_DAYS} days count once, and so do several answers on the same station.`,
       `Medals from the all-time total: bronze at ${MEDALS[2].min} points, silver at ${MEDALS[1].min}, gold at ${MEDALS[0].min}. There are no prizes.`,
     ],
     optOut: 'You can leave the ranking from your account; your photos still earn points.',

@@ -1,16 +1,21 @@
-// Gamification (Docs/arquitetura.md, *Gamificação*): points for approved
-// photos, medals from the all-time total, and the ranking.
+// Gamification (Docs/arquitetura.md, *Pontos e ranking*): points for approved
+// photos and for answers, medals from the all-time total, and the ranking.
 //
 // The rules:
-//   approved     +1  every approved photo;
+//   approved     +2  every approved photo;
 //   first_photo  +3  the first approved photo of its target (a socket, the
 //                    station in general, or a location: any of its parts);
-//   refresh      +2  a photo that replaces a main photo more than 12 months old.
-// The same person on the same target within 30 days counts once: a second
-// photo there earns nothing. Points always go to the photo's author, never to
+//   refresh      +2  a photo that replaces a main photo more than 12 months old;
+//   answer       +1  a comment on a station with an open question (the ones the
+//                    trip game asks, src/trip.ts). Always less than a photo.
+// The same person on the same target within 30 days counts once, photos and
+// answers apart: a second photo there earns nothing, nor does a second answer,
+// but a photo and an answer earn both. Points always go to the photo's author, never to
 // the moderator who approved it. Points of a photo that is later hidden or
 // removed stop counting (the ranking only adds up published photos), so a
-// takedown or a cheat found later takes them away without deleting rows.
+// takedown or a cheat found later takes them away without deleting rows. An
+// answer is the same: it counts while its comment is published, so one that
+// waits for a moderator starts counting when it is approved.
 
 interface Stmt {
   bind(...values: unknown[]): Stmt;
@@ -22,7 +27,7 @@ export interface PointsDb {
   prepare(sql: string): Stmt;
 }
 
-export const POINTS = { approved: 1, first_photo: 3, refresh: 2 } as const;
+export const POINTS = { approved: 2, first_photo: 3, refresh: 2, answer: 1 } as const;
 export type Reason = keyof typeof POINTS;
 export const SAME_TARGET_DAYS = 30;
 export const REFRESH_AGE_DAYS = 365;
@@ -117,6 +122,33 @@ export async function awardRefresh(
   return true;
 }
 
+// Points for a comment on a target with an open question (the caller checked
+// that there is one). The same person on the same target counts once in
+// SAME_TARGET_DAYS, unless a moderator hid the other answer: that one counts
+// for nothing. Drives from comments_user: one person's recent comments (an
+// award has the date of its comment).
+export async function awardAnswer(db: PointsDb, commentId: string, now = new Date()): Promise<void> {
+  await db.prepare(
+    `INSERT INTO points (user_id, comment_id, points, reason, month, created_at)
+     SELECT c.user_id, c.id, ?2, 'answer', ?3, ?4 FROM comments c
+      WHERE c.id = ?1
+        AND NOT EXISTS (
+          SELECT 1 FROM comments o CROSS JOIN points pt ON pt.comment_id = o.id
+           WHERE o.user_id = c.user_id AND o.status NOT IN ('deleted', 'hidden') AND o.created_at >= ?5
+             AND o.station_id IS c.station_id AND o.location_id IS c.location_id)`,
+  ).bind(commentId, POINTS.answer, now.toISOString().slice(0, 7), now.toISOString(),
+    new Date(now.getTime() - SAME_TARGET_DAYS * DAY).toISOString()).run();
+}
+
+// A first comment waits for a moderator: its point belongs to the month it is
+// approved in, like a photo's. Called before the comment changes status.
+export async function datePendingAnswer(db: PointsDb, commentId: string, now = new Date()): Promise<void> {
+  await db.prepare(
+    `UPDATE points SET month = ?2 WHERE comment_id = ?1
+        AND EXISTS (SELECT 1 FROM comments c WHERE c.id = ?1 AND c.status = 'pending')`,
+  ).bind(commentId, now.toISOString().slice(0, 7)).run();
+}
+
 export interface RankingRow {
   name: string;
   points: number;
@@ -124,7 +156,7 @@ export interface RankingRow {
   medal: Medal | null;
 }
 
-// Top 50, by points of published photos. The medal is always from the
+// Top 50, by points of published photos and answers. The medal is always from the
 // all-time total, also in the monthly ranking.
 export async function ranking(db: PointsDb, period: 'month' | 'all', now = new Date()): Promise<RankingRow[]> {
   const month = now.toISOString().slice(0, 7);
@@ -135,8 +167,9 @@ export async function ranking(db: PointsDb, period: 'month' | 'all', now = new D
             SUM(p.points) AS total
        FROM points p
        JOIN users u ON u.id = p.user_id
-       JOIN photos ph ON ph.id = p.photo_id AND ph.status = 'published'
-      WHERE u.ranking_opt_out = 0
+       LEFT JOIN photos ph ON ph.id = p.photo_id
+       LEFT JOIN comments c ON c.id = p.comment_id
+      WHERE u.ranking_opt_out = 0 AND (ph.status = 'published' OR c.status = 'published')
       GROUP BY u.id
      HAVING score > 0
       ORDER BY score DESC, name ASC
@@ -163,8 +196,10 @@ export async function myPoints(db: PointsDb, userId: string, now = new Date()): 
             COALESCE(SUM(CASE WHEN p.month = ?2 THEN p.points ELSE 0 END), 0) AS month,
             COUNT(DISTINCT CASE WHEN p.reason = 'approved' THEN p.photo_id END) AS photos,
             (SELECT ranking_opt_out FROM users WHERE id = ?1) AS opt_out
-       FROM points p JOIN photos ph ON ph.id = p.photo_id AND ph.status = 'published'
-      WHERE p.user_id = ?1`,
+       FROM points p
+       LEFT JOIN photos ph ON ph.id = p.photo_id
+       LEFT JOIN comments c ON c.id = p.comment_id
+      WHERE p.user_id = ?1 AND (ph.status = 'published' OR c.status = 'published')`,
   ).bind(userId, month).first<{ total: number; month: number; photos: number; opt_out: number | null }>();
   const total = Number(row?.total ?? 0);
   return { total, month: Number(row?.month ?? 0), photos: Number(row?.photos ?? 0), medal: medalFor(total), optOut: row?.opt_out === 1 };

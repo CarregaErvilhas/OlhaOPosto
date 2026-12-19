@@ -75,7 +75,7 @@ export const FEEDBACK_TAGS: readonly TagDef[] = [
   { id: 'session_cutoff', group: 'reliability', scope: 'socket', label: { pt: 'Carregamento parou sem aviso', en: 'Unexpected session cutoff' } },
   { id: 'hardware_damaged', group: 'reliability', scope: 'socket', label: { pt: 'Conector ou ecrã danificado', en: 'Damaged connector or screen' } },
   { id: 'bay_blocked', group: 'reliability', scope: 'station', label: { pt: 'Lugar bloqueado / acesso difícil', en: 'Bay blocked / poor access' } },
-  { id: 'poor_amenities', group: 'amenities', scope: 'station', label: { pt: 'Sem ou más comodidades', en: 'Missing or poor amenities' } },
+  { id: 'poor_amenities', group: 'amenities', scope: 'station', label: { pt: 'Poucas ou más comodidades', en: 'Missing or poor amenities' } },
   { id: 'no_shelter', group: 'amenities', scope: 'station', label: { pt: 'Sem cobertura / abrigo', en: 'No shelter / cover' } },
   { id: 'poor_lighting', group: 'amenities', scope: 'station', label: { pt: 'Má iluminação / segurança à noite', en: 'Poor lighting / night safety' } },
 ];
@@ -286,7 +286,7 @@ const T = {
     socketAny: 'Posto no geral / não especificar',
     tagsToggle: 'Indicar problemas ou detalhes do local (opcional)',
     send: 'Enviar avaliação',
-    rules: (terms: string) => `Precisas de entrar com a conta do OpenStreetMap. Podes atualizar as tuas estrelas quando quiseres; relatos têm intervalo de ${STATION_COOLDOWN_H} h no mesmo posto. Regras nas <a href="${terms}#avaliacoes">condições</a>.`,
+    rules: (terms: string) => `Precisas de entrar com a conta do OpenStreetMap. Podes atualizar as tuas estrelas quando quiseres; só podes enviar um relato por posto a cada ${STATION_COOLDOWN_H} h. Regras nas <a href="${terms}#avaliacoes">condições</a>.`,
     saved: 'Avaliação registada. Obrigado por ajudares a comunidade.',
     errors: {
       empty: 'Escolhe se carregaste bem/com problemas ou atribui uma classificação de 1 a 5 estrelas.',

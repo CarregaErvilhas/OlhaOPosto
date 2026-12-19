@@ -84,7 +84,7 @@ const staging = (env: PhotoEnv) =>
 const T = {
   pt: {
     title: 'Fila de moderação',
-    intro: `Fotos à espera de decisão, da mais antiga para a mais recente. Aprovar põe a foto, pública, na galeria do posto ou do local no Panoramax; recusar apaga-a do armazenamento privado. Fotos a mais de ${FAR_M} m do posto ou sem GPS podem ser de outro posto: confirma antes de aprovar.`,
+    intro: `Fotos à espera de decisão, da mais antiga para a mais recente. Aprovar publica a foto na galeria do posto ou do local no Panoramax; recusar apaga-a do armazenamento privado. Fotos a mais de ${FAR_M} m do posto ou sem GPS podem ser de outro posto: confirma antes de aprovar.`,
     empty: 'Não há fotos à espera.',
     building: 'Posto em construção: numa obra há trabalhadores e carrinhas com o nome da empresa. Vê as caras e os letreiros com atenção antes de aprovar.',
     unconfirmed: 'Posto por confirmar: pode não haver lá nenhum posto. A foto serve se mostrar o posto, a obra ou que já lá não está nada.',
@@ -148,7 +148,7 @@ const T = {
     } as Record<string, string>,
     forbidden: 'Esta página é só para moderadores e administradores.',
     back: 'Voltar à conta',
-    more: (n: number) => `Mostra-se só as ${n} mais antigas.`,
+    more: (n: number) => `Mostram-se só as ${n} mais antigas.`,
     bulk: {
       pick: 'Escolher para aprovar',
       all: `Escolher as primeiras ${BULK_LIMIT}`,
@@ -174,7 +174,7 @@ const T = {
   },
   en: {
     title: 'Moderation queue',
-    intro: `Photos waiting for a decision, oldest first. Approving puts the photo, public, in the gallery of its station or location on Panoramax; rejecting deletes it from the private storage. Photos more than ${FAR_M} m from the station, or without GPS, may be of another station: check before approving.`,
+    intro: `Photos waiting for a decision, oldest first. Approving publishes the photo in the gallery of its station or location on Panoramax; rejecting deletes it from the private storage. Photos more than ${FAR_M} m from the station, or without GPS, may be of another station: check before approving.`,
     empty: 'No photos waiting.',
     building: 'Station under construction: building sites have workers, and vans with the company name. Check faces and lettering carefully before approving.',
     unconfirmed: 'Station to confirm: there may be no charger there. The photo is useful if it shows the station, the works, or that nothing is there any more.',

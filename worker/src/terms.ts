@@ -64,7 +64,7 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 
 <h2 id="comentarios">Comentários</h2>
 <ul>
-<li>Comentar precisa de conta. O nome que aparece é o teu pseudónimo ou o nome do OpenStreetMap. O que escreves é teu, e és tu o responsável pelo que escreves.</li>
+<li>Para comentar precisas de conta. O nome que aparece é o teu pseudónimo ou o nome do OpenStreetMap. O que escreves é teu, e és tu o responsável pelo que escreves.</li>
 <li>Escreve sobre o posto, a tomada ou o local: acesso, horário, estado das tomadas, onde estacionar. Não são permitidos insultos, ameaças, publicidade, dados pessoais de terceiros (nomes, matrículas, contactos) nem acusações sem fundamento a pessoas ou empresas.</li>
 <li>Enquanto uma conta não tiver um comentário publicado, um moderador vê o que ela escreve antes de aparecer (exceto numa conta de confiança). Cada conta pode fazer até 10 comentários por dia.</li>
 <li>Um comentário denunciado por três contas fica escondido até um moderador decidir. Os moderadores podem esconder qualquer comentário e mudar ou retirar o papel de uma conta que não cumpra estas regras.</li>
@@ -73,7 +73,7 @@ export const TERMS: Record<Lang, { title: string; description: string; body: str
 
 <h2 id="avaliacoes">Avaliações e relatos</h2>
 <ul>
-<li>Avaliar um posto ou enviar um relato de carregamento precisa de conta OpenStreetMap.</li>
+<li>Para avaliar um posto ou enviar um relato de carregamento precisas de uma conta OpenStreetMap.</li>
 <li>Envia apenas relatos de experiências reais no posto. Cada conta mantém uma classificação de 1 a 5 estrelas por posto (atualizável) e pode enviar até 15 relatos por dia, com intervalo mínimo de 12 horas no mesmo posto.</li>
 <li>Podes apagar as tuas classificações e relatos em «As minhas avaliações», na conta.</li>
 </ul>

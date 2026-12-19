@@ -82,7 +82,7 @@ const T = {
   },
   en: {
     title: 'Redrawn in OSM?',
-    intro: 'Dissolved locations whose stations all went to one location of the same level: probably the same place, drawn again in OSM. Confirming makes the old id redirect to the new one, moves the «Location» photos (with the same part) and the comments to the new one, and gives the new one the main photo if it has none. The old static link keeps its last photo.',
+    intro: 'Dissolved locations whose stations all went to one location of the same level: probably the same place, drawn again in OSM. Confirming makes the old id redirect to the new one, moves the “Location” photos (with the same part) and the comments to the new one, and gives the new one the main photo if it has none. The old static link keeps its last photo.',
     pair: (o: string, n: string) => `${o} → ${n}`,
     confirm: 'Confirm: same location',
     done: 'Alias created.',

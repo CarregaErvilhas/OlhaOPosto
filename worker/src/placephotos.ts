@@ -143,7 +143,7 @@ const T = {
     notFound: 'There is no active station or location with that code.',
     none: 'No photo in this category.',
     main: (t: string) => `Main photo of ${t}`,
-    mainWarn: 'A main photo that moves to another target takes its static link away, until the next one is chosen in «Without a main photo».',
+    mainWarn: 'A main photo that moves to another target takes its static link away, until the next one is chosen in “Without a main photo”.',
     moveTitle: 'Move the chosen ones',
     to: 'To', station: 'Station', socket: 'Socket', part: 'Part',
     move: 'Move', max: (n: number) => `Up to ${n} photos at a time.`,

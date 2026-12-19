@@ -178,7 +178,7 @@ const T = {
     back: 'Voltar à conta',
     ok: 'Alias criado.',
     merged: 'Posto juntado: o link antigo responde 301 e as fotos, os comentários e as avaliações passaram para o posto novo.',
-    errors: { forbidden: 'Não podes criar aliases.', bad: 'Pedido inválido.', missing: 'Posto novo não encontrado ou não está activo.', stale: 'Já existe um alias para este posto.', chain: 'O posto novo também já tem um alias: usa o código de destino dele.', self: 'O código novo tem de ser diferente.' } as Record<string, string>,
+    errors: { forbidden: 'Não podes criar aliases.', bad: 'Pedido inválido.', missing: 'Posto novo não encontrado ou não está ativo.', stale: 'Já existe um alias para este posto.', chain: 'O posto novo também já tem um alias: usa o código de destino dele.', self: 'O código novo tem de ser diferente.' } as Record<string, string>,
   },
   en: {
     title: 'Stations missing from the NAP',

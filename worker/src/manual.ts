@@ -60,7 +60,7 @@ const EN_TOC: [string, string][] = [
   ['no-main', 'How to choose the main photo of a target without one'],
   ['dissolved', 'How to handle the photos of a dissolved location'],
   ['changed', 'How to see what changed in locations and confirm a redrawn one'],
-  ['wrong', 'How to handle a «Wrong category?»'],
+  ['wrong', 'How to handle a “Wrong category?”'],
   ['construction', 'How to handle stations under construction and stations missing from the NAP'],
   ['manuals', 'How to review a manually added station'],
   ['removals', 'How to decide a removal request'],
@@ -296,7 +296,7 @@ ${reasons('pt')}
 <p>Um moderador só muda entre contribuidor e de confiança, e nunca mexe em moderadores nem administradores. Um administrador dá qualquer papel. Ninguém muda o próprio papel. Cada mudança fica registada em «Mudado por».</p>
 
 <h2 id="sino">Como funciona o sino</h2>
-<p>O sino no topo das páginas conta o que chegou desde a última vez que o limpaste, em seis listas: fotos à espera na fila, comentários à espera ou denunciados, contas novas, pedidos de remoção abertos, alvos que ficaram sem principal e postos fora do NAP com fotos. «Locais que mudaram» não entra.</p>
+<p>O sino no topo das páginas conta o que chegou desde a última vez que o limpaste, em sete listas: fotos à espera na fila, comentários à espera ou denunciados, contas novas, pedidos de remoção abertos, alvos que ficaram sem principal, postos fora do NAP com fotos e postos adicionados à mão por rever. «Locais que mudaram» não entra.</p>
 <ol>
 <li>Carrega no sino: vais para a conta, que mostra quantas novidades há ao lado de cada lista.</li>
 <li>Trata o que for preciso.</li>
@@ -403,7 +403,7 @@ ${reasons('en')}
 
 <h2 id="move">How to move published photos</h2>
 <ol>
-<li>Open “Photos of a location or station”. You also get there from “Published photos here” on each photo in the queue, and from “Open the place to move it” on the «Wrong category?» flags.</li>
+<li>Open “Photos of a location or station”. You also get there from “Published photos here” on each photo in the queue, and from “Open the place to move it” on the “Wrong category?” flags.</li>
 <li>Type the code of a station (EZC-AMD-00051) or of a location (HUB-w…, EST-w…) and press “Open”. A location shows the photos of all its stations.</li>
 <li>The photos show in a column per category, up to ${PLACE_PHOTO_LIMIT}. The ones that are the main photo of a target are marked “Main photo of …”.</li>
 <li>Tick the photos to move, up to ${PLACE_MOVE_MAX} at a time.</li>
@@ -465,7 +465,7 @@ ${reasons('en')}
 </ol>
 <p>What happens: the old code redirects to the new one, the ${cat('en', 'local')} photos move to the new one with the same part, and the new one takes the main photo if it has none. The old static link keeps its last photo. Confirm only when you are sure: there is no undo button.</p>
 
-<h2 id="wrong">How to handle a «Wrong category?»</h2>
+<h2 id="wrong">How to handle a “Wrong category?”</h2>
 <p>Visitors flag published photos in the wrong category, without an account. The flags show at the foot of the queue, under “Wrong category? (visitors)”, oldest first, with the current and the suggested category.</p>
 <ol>
 <li>If the suggestion is right, press “Open the place to move it” and move the photo in “Photos of a location or station” (<a href="#move">above</a>). The flag goes by itself once the photo is in the suggested category.</li>
@@ -537,7 +537,7 @@ ${reasons('en')}
 <p>A moderator only switches between contributor and trusted, and never touches moderators or admins. An admin gives any role. Nobody changes their own role. Each change is recorded under “Changed by”.</p>
 
 <h2 id="bell">How the bell works</h2>
-<p>The bell at the top of the pages counts what came in since you last cleared it, in six lists: photos waiting in the queue, comments waiting or reported, new accounts, open removal requests, targets left without a main photo and stations missing from the NAP with photos. “Changed locations” is not counted.</p>
+<p>The bell at the top of the pages counts what came in since you last cleared it, in seven lists: photos waiting in the queue, comments waiting or reported, new accounts, open removal requests, targets left without a main photo, stations missing from the NAP with photos and manually added stations awaiting review. “Changed locations” is not counted.</p>
 <ol>
 <li>Press the bell: it takes you to your account page, which shows the news next to each list.</li>
 <li>Handle what needs handling.</li>

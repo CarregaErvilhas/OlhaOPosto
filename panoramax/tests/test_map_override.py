@@ -1,7 +1,7 @@
 """Drift tests for map_override.py, server side.
 
 Each failure says which assumption broke and what to do. Background in
-Docs/infra.md, secção «Mapa: fotos de uma só foto».
+Docs/infra.md, secção «Mapa: fotos num só ponto».
 """
 
 import json

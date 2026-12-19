@@ -31,7 +31,7 @@ const T: Record<Lang, {
   },
   en: {
     title: `The group's sites · ${BRAND}`,
-    description: "O Carro Elétrico, ohmigo, Voltaria, the CEME comparator, Postos PT, olh'o'posto, Panoramax and AmpereArchive: what each one does and where the code is.",
+    description: "O Carro Elétrico, ohmigo, Voltaria, EV Tariff Comparison, Postos PT, olh'o'posto, Panoramax and AmpereArchive: what each one does and where the code is.",
     eyebrow: 'The group',
     h1: 'I take the pictures. The rest is up to the neighbours.',
     lead: "What a charger looks like, that's my job. What a charge costs, whether it's free right now or what the law says are questions for other sites, made by the same community. All their code is on GitHub.",

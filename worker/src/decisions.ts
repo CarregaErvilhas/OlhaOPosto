@@ -12,7 +12,7 @@ import { CATEGORY, isCategory } from './categories.ts';
 export const DECISIONS_PAGE_SIZE = 50;
 // Each page reads every row before it, in both branches of the UNION, so the
 // last page costs about 2 × DECISIONS_MAX_PAGE × DECISIONS_PAGE_SIZE rows of
-// the D1 Free daily read quota. Older decisions are in the D1, not here.
+// the D1 Free daily read quota. Older decisions are in D1, not here.
 export const DECISIONS_MAX_PAGE = 40;
 
 interface Stmt {

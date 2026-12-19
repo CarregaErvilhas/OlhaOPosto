@@ -45,7 +45,7 @@ jobs:
         run: npm run vendor
 
       - name: Check the brand files
-        run: python3 ../brand/check.py --against public grupo install vizinho
+        run: python3 ../brand/check.py --against public grupo install vizinho volta
 
       - name: Typecheck
         run: npm run check

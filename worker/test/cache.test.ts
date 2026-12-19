@@ -36,6 +36,8 @@ test('public HTML pages and live place JSON send Cache-Control: public, no-cache
     '/en/stations/without-photo',
     '/ranking',
     '/en/ranking',
+    '/volta',
+    '/en/trip',
     '/ajuda',
     '/en/help',
     '/api/v1/stations/EDP-LSB-00001',

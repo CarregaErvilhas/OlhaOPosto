@@ -2,7 +2,7 @@
 // and filtered by town or operator. The same list is GET /api/v1/stations?has_photo=false. A
 // station counts as without a photo while its static link answers 404.
 import { filterStations, noCase, searchStations, withoutPhotoFacets, type Env, type Facet, type NoPhotoFacets } from './data.ts';
-import { BRAND, esc, layout, nap, stateLabel, stationPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
+import { BRAND, esc, layout, nap, stateLabel, stationPath, tripPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
 import { ftsQuery, MAX_MUNICIPALITY, MAX_OPERATOR, MAX_QUERY, type SearchRow, type StationFilters } from './types.ts';
 import { memo } from './memo.ts';
 import { FACETS_KEY, type SitesEnv } from './sites.ts';
@@ -22,6 +22,7 @@ const T = {
     title: 'Postos sem foto',
     desc: `Postos de carregamento em Portugal que ainda não têm foto no ${BRAND}.`,
     intro: (n: number) => `${n === 1 ? 'Há 1 posto' : `Há ${n} postos`} sem foto. Procura os da tua zona por localidade ou concelho, fotografa um e envia a foto: se for aprovada, passa a ser a foto principal do posto.`,
+    trip: 'Planear uma volta por postos perto de ti',
     introAll: 'Todos os postos têm foto. Obrigado!',
     search: 'Pesquisar',
     searchHint: 'Código, nome, morada ou localidade.',
@@ -42,6 +43,7 @@ const T = {
     title: 'Stations without a photo',
     desc: `Charging stations in Portugal that have no photo on ${BRAND} yet.`,
     intro: (n: number) => `${n === 1 ? '1 station has' : `${n} stations have`} no photo. Look for the ones in your area by town or municipality, photograph one and send the photo: once approved, it becomes the station's main photo.`,
+    trip: 'Plan a trip past stations near you',
     introAll: 'Every station has a photo. Thank you!',
     search: 'Search',
     searchHint: 'Code, name, address or place.',
@@ -140,6 +142,7 @@ export function noPhotoPage(lang: Lang, v: NoPhotoView): string {
     body: `<div class="page-msg">
 <h1>${t.title}</h1>
 <p>${v.total ? t.intro(v.total) : t.introAll}</p>
+<p><a href="${tripPath(lang)}">${t.trip}</a></p>
 ${form}
 ${list}
 ${more}

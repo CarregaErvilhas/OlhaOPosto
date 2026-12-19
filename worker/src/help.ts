@@ -9,7 +9,7 @@
 import { CATEGORY, PART_NAME } from './categories.ts';
 import { COMMENTS_PER_DAY, COMMENT_MAX, myCommentsPath } from './comments.ts';
 import { MAX_LEN, MIN_LEN } from './credit.ts';
-import { BRAND, PICTURES, SITE, accountPath, helpPath, layout, privacyPath, rankingPath, searchPath, termsPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
+import { BRAND, PICTURES, SITE, accountPath, helpPath, layout, privacyPath, rankingPath, searchPath, termsPath, tripPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
 import { DAILY_LIMIT, DAILY_LIMIT_OTHERS } from './photos.ts';
 import { MEDALS, POINTS, SAME_TARGET_DAYS } from './points.ts';
 import { REASONS, REASON_TEXT } from './reasons.ts';
@@ -96,7 +96,7 @@ ${toc(PT_TOC)}
 <li><strong>Pela página do posto:</strong> «Envia a primeira», «Enviar outra foto» e «Enviar foto desta tomada» (numa tomada) abrem o envio com o posto já escolhido. Na página de um local, «Enviar uma foto do local» e «Enviar uma foto desta zona» (em cada zona de um hub) abrem-no com o local e a categoria já escolhidos.</li>
 </ul>
 <p>Não encontras o posto? Nem no NAP nem no OpenStreetMap: carrega em «Não encontras o posto? Adicionar posto em falta» (na pesquisa ou na página de envio). Procura a morada, põe o pino no mapa, escreve o nome e, se tiveres, uma referência. O posto só é criado quando enviares a primeira foto (sem foto, é descartado); um moderador revê-o depois.</p>
-<p>Não sabes o que fotografar? A lista dos <a href="${withoutPhotoPath('pt')}">postos que ainda não têm foto</a> filtra por concelho e operador.</p>
+<p>Não sabes o que fotografar? A lista dos <a href="${withoutPhotoPath('pt')}">postos que ainda não têm foto</a> filtra por concelho e operador. Se tens uma hora livre, <a href="${tripPath('pt')}">planeia uma volta</a>: diz de onde sais e quanto tempo tens, e escolhemos as paragens.</p>
 
 <h2 id="enviar">Enviar uma foto</h2>
 <p>Tudo o que mexe na foto acontece no teu telemóvel ou computador: o original nunca sai de lá. A página <a href="${uploadPath('pt')}">Enviar fotos</a> tem cinco passos:</p>
@@ -271,7 +271,7 @@ ${toc(EN_TOC).replace('aria-label="Índice"', 'aria-label="Contents"')}
 <li><strong>From the station page:</strong> “Send the first one”, “Send another photo” and “Send a photo of this socket” (on a socket) open the upload page with the station already chosen. On a location page, “Send a photo of the location” and “Send a photo of this zone” (on each zone of a hub) open it with the location and the category already chosen.</li>
 </ul>
 <p>Cannot find the station? Neither in the NAP nor in OpenStreetMap: press “Station not listed? Add a missing station” (in the search or on the upload page). Search an address, put the pin on the map, write the name and, if you have one, a reference. The station is only created when you send its first photo (without a photo, it is discarded); a moderator reviews it later.</p>
-<p>Not sure what to photograph? The list of <a href="${withoutPhotoPath('en')}">stations that still have no photo</a> filters by municipality and operator.</p>
+<p>Not sure what to photograph? The list of <a href="${withoutPhotoPath('en')}">stations that still have no photo</a> filters by municipality and operator. With an hour to spare, <a href="${tripPath('en')}">plan a trip</a>: say where you start and how long you have, and we pick the stops.</p>
 
 <h2 id="send">Sending a photo</h2>
 <p>Everything that touches the photo happens on your phone or computer: the original never leaves it. The <a href="${uploadPath('en')}">Upload photos</a> page has five steps:</p>

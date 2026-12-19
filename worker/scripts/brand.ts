@@ -16,7 +16,7 @@ const REPO = join(import.meta.dirname, '..', '..');
 const BRAND = join(REPO, 'brand');
 const PUBLIC = join(REPO, 'worker', 'public');
 
-const FILES = ['install.js', 'vizinho.js', 'vizinho.css', 'group.json'] as const;
+const FILES = ['install.js', 'vizinho.js', 'vizinho.css', 'group.json', 'volta.js', 'volta-ui.js', 'volta.css'] as const;
 
 if (FILES.some((f) => !existsSync(join(BRAND, f)))) {
   console.log('brand: submodule missing or behind pin, updating it');
@@ -30,4 +30,4 @@ for (const f of mascots) copyFileSync(join(BRAND, 'grupo', f), join(PUBLIC, 'gru
 for (const f of FILES) {
   copyFileSync(join(BRAND, f), join(PUBLIC, f));
 }
-console.log(`brand: ${mascots.length} mascots, install.js and vizinho in public/`);
+console.log(`brand: ${mascots.length} mascots, install.js, vizinho and volta in public/`);

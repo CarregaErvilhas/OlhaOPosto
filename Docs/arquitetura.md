@@ -429,6 +429,8 @@ As ferramentas (`src/mcp.ts`, descrições em inglês) chamam as mesmas funçõe
 | `delete_photo` | Retirar uma foto, como o `DELETE /api/v1/photos/{id}` (`deletePhoto`): a própria, ou a de outra pessoa por um moderador, com motivo | `photos:write` |
 | `move_photo` | Mudar a categoria ou o alvo de uma foto, como o `PATCH /api/v1/photos/{id}` (`movePhoto`, *Categorias das fotos*); só moderadores e administradores | `photos:write` |
 
+**Instalação:** os passos para quem usa (Claude, ChatGPT, Claude Code e outros) estão na ajuda, em `/ajuda#mcp` e `/en/help#mcp` (`src/help.ts`), com ligação na conta, em «Agentes ligados (MCP)». Mandam usar a página de envio para as fotos: o `submit_photo` não declara ficheiros, e um conector personalizado do Claude não os recebe, por isso uma foto anexada ao chat não chega cá sem o assistente a preparar e passar em base64 ou por um URL público.
+
 **Quem chama** (`src/oauth.ts`, `src/mcpauth.ts`):
 
 - **Ninguém**: as ferramentas de leitura funcionam, para qualquer assistente mostrar fotos de um posto. Uma chamada a uma ferramenta de escrita recebe o `401` com o `WWW-Authenticate` do OAuth, e o cliente inicia sessão e repete-a.

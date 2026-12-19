@@ -4,7 +4,7 @@
 // pages.ts (accountPage); this file reads D1 for the signed-in parts and
 // handles the one POST they share (ACCOUNT_ACTION).
 import { currentUser, loginEnabled, page, sameOrigin, type AuthEnv } from './auth.ts';
-import { accountPage, accountPath, esc, medalBadge, rankingPath, termsPath, type Lang } from './pages.ts';
+import { accountPage, accountPath, esc, helpPath, medalBadge, rankingPath, termsPath, type Lang } from './pages.ts';
 import {
   MAX_LEN, MIN_LEN, changeCredit, creditState, nextChangeAt, syncCredits, type CreditDb,
 } from './credit.ts';
@@ -54,7 +54,7 @@ const T = {
     shownOnce: 'O teu token novo. Copia-o agora: não volta a aparecer.',
     max: `Podes ter até ${MAX_ACTIVE} tokens ativos.`,
     agentsH: 'Agentes ligados (MCP)',
-    agentsIntro: `Assistentes de IA que autorizaste a usar o servidor MCP (<code>/mcp</code>) em teu nome, com o teu papel e os teus limites. Ler não precisa de autorização; desligar um agente apaga a autorização e os tokens dele.`,
+    agentsIntro: `Assistentes de IA que autorizaste a usar o servidor MCP (<code>/mcp</code>) em teu nome, com o teu papel e os teus limites. Ler não precisa de autorização; desligar um agente apaga a autorização e os tokens dele. <a href="${helpPath('pt')}#mcp">Como ligar um assistente</a>.`,
     agentsNone: 'Nenhum agente ligado.',
     agentSince: 'Ligado em',
     disconnect: 'Desligar',
@@ -112,7 +112,7 @@ const T = {
     shownOnce: 'Your new token. Copy it now: it will not be shown again.',
     max: `You can have up to ${MAX_ACTIVE} active tokens.`,
     agentsH: 'Connected agents (MCP)',
-    agentsIntro: `AI assistants you authorised to use the MCP server (<code>/mcp</code>) on your behalf, with your role and your limits. Reading needs no authorisation; disconnecting an agent deletes its authorisation and its tokens.`,
+    agentsIntro: `AI assistants you authorised to use the MCP server (<code>/mcp</code>) on your behalf, with your role and your limits. Reading needs no authorisation; disconnecting an agent deletes its authorisation and its tokens. <a href="${helpPath('en')}#mcp">How to connect an assistant</a>.`,
     agentsNone: 'No agents connected.',
     agentSince: 'Connected on',
     disconnect: 'Disconnect',

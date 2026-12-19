@@ -22,6 +22,10 @@ test('the trip page, in both languages, without the database', async () => {
     assert.ok(body.includes('<script type="module" src="/trip.js"></script>'));
     assert.ok(body.includes('<link rel="stylesheet" href="/volta.css">'));
     assert.ok(body.includes(`href="${other}" hreflang=`));
+    const head = /<title>([^<]+)<\/title>\n<meta name="description" content="([^"]+)">/.exec(body)!;
+    assert.ok(head[1].length <= 60 && head[2].length <= 160 && /geocaching/.test(head[2]), `${head[1].length} ${head[2].length}`);
+    const data = JSON.parse(/<script type="application\/ld\+json">(.+?)<\/script>/.exec(body)![1]);
+    assert.equal(data.applicationCategory, 'GameApplication');
   }
 });
 

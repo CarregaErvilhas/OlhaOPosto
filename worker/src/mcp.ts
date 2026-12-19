@@ -437,8 +437,8 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
   });
 
   server.registerTool('plan_photo_trip', {
-    title: 'Plan a photo trip',
-    description: 'An outdoor game: from a start, on foot or by car, with a time and/or distance, a round trip past stations that need '
+    title: 'Caça aos Postos',
+    description: 'Caça aos Postos, an outdoor game: from a start, on foot or by car, with a time and/or distance, a round trip past stations that need '
       + 'a photo or an answer to a question, in order. Ask where they start, how they go and how long they have; give at least one of '
       + 'minutes and km. Read out one stop at a time: where it is, what it needs, then directions, and once there send_photo or '
       + 'answer_at (both open on the website, where the person signs in; do not collect the photo or the answer here). Nothing is '

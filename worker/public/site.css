@@ -1061,6 +1061,12 @@ ul.uploads > .queue-item { list-style: none; }
 @media (forced-colors: active) {
   .map-filter button[aria-pressed="true"], .map-contrast[aria-pressed="true"] { border: 3px solid Highlight; }
 }
+.map-game { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--accent); border-radius: 12px; }
+.map-game-icon { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; color: var(--accent-strong); background: var(--accent-soft); }
+.map-game p { flex: 1 1 13rem; display: grid; gap: 1px; margin: 0; }
+.map-game strong { font-family: var(--display); font-size: 1.0625rem; }
+.map-game .hint { margin: 0; }
+.map-game .button { flex: none; }
 .map-box {
   position: relative; height: clamp(19rem, 52dvh, 36rem); overflow: hidden;
   background: var(--empty); border: 1px solid var(--line-strong); border-radius: 12px;

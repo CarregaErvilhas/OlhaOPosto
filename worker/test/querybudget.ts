@@ -55,13 +55,13 @@ export const ALLOWED_SCANS: readonly AllowedScan[] = [
     id: 'sites-stations',
     file: 'sites.ts',
     reason: 'Hourly cron gated by 5-row fingerprint; served from R2 _internal/map/sites.json',
-    match: /^SELECT s\.id, s\.name, s\.lat, s\.lon, s\.location_id, s\.municipality, s\.opc, s\.operator, EXISTS \(SELECT 1 FROM selections sel JOIN photos ph ON ph\.id = sel\.photo_id WHERE sel\.target = s\.id/,
+    match: /^SELECT s\.id, s\.name, s\.lat, s\.lon, s\.location_id, s\.municipality, s\.opc, s\.operator, s\.osm_ref, EXISTS \(SELECT 1 FROM selections sel JOIN photos ph ON ph\.id = sel\.photo_id WHERE sel\.target = s\.id/,
   },
   {
     id: 'sites-locations',
     file: 'sites.ts',
     reason: 'Hourly cron gated by 5-row fingerprint; served from R2 _internal/map/sites.json',
-    match: /^SELECT l\.id, l\.hub_id, l\.name, l\.lat, l\.lon, EXISTS \(SELECT 1 FROM selections sel JOIN photos ph ON ph\.id = sel\.photo_id WHERE sel\.target = l\.id/,
+    match: /^SELECT l\.id, l\.hub_id, l\.level, l\.name, l\.osm_element, l\.lat, l\.lon, EXISTS \(SELECT 1 FROM selections sel JOIN photos ph ON ph\.id = sel\.photo_id WHERE sel\.target = l\.id/,
   },
   {
     id: 'sitemap-stations',

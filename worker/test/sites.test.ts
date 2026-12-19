@@ -86,6 +86,29 @@ test('one site per location and per station in none; construction included and m
   assert.ok(body.includes('"sites":[["EDP-PRT-00001",41.12346,'));
 });
 
+test('a station in no location takes the name of the location on the same OSM element', async () => {
+  const db = world();
+  db.sql.exec(`
+    INSERT INTO locations (id, level, name, hub_id, osm_element, lat, lon, status, updated_at) VALUES
+      ('HUB-w500', 'hub', 'Centro Comercial Y', NULL, 'way/500', 40.5, -8.6, 'active', 'x'),
+      ('EST-w500', 'estacao', 'Piso 0', 'HUB-w500', 'way/500', 40.5001, -8.6001, 'active', 'x'),
+      ('EST-r502', 'estacao', 'Sem elemento', NULL, NULL, 40.52, -8.62, 'active', 'x');
+    INSERT INTO stations (id, name, osm_ref, lat, lon, status, source, lifecycle, location_id, updated_at) VALUES
+      ('OSM-w500', NULL, 'way/500', 40.5002, -8.6002, 'active', 'osm', 'operating', NULL, 'x'),
+      ('OSM-w501', 'Proprio', 'way/500', 40.5003, -8.6003, 'active', 'osm', 'operating', NULL, 'x'),
+      ('OSM-r502', NULL, 'relation/502', 40.5201, -8.6201, 'active', 'osm', 'operating', NULL, 'x'),
+      ('OSM-w503', '', 'way/503', 40.51, -8.61, 'active', 'osm', 'operating', NULL, 'x');
+  `);
+  const all = await sites(db);
+  // The station area wins over the hub on the same element; a station's own
+  // name always wins; the id stands in for a missing osm_element; and there is
+  // no name to borrow.
+  assert.equal(all.get('OSM-w500')![5], 'Piso 0');
+  assert.equal(all.get('OSM-w501')![5], 'Proprio');
+  assert.equal(all.get('OSM-r502')![5], 'Sem elemento');
+  assert.equal(all.get('OSM-w503')![5], null);
+});
+
 test('the id says the kind: a location id is never a station of this map', async () => {
   const ids = [...(await sites(world())).keys()];
   assert.deepEqual(ids.filter((id) => LOCATION_ID.test(id)), ['EST-w300', 'HUB-w100']);

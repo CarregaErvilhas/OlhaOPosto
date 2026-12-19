@@ -14,7 +14,7 @@ const ctx = { waitUntil() {} } as never;
 const get = (path: string) => worker.fetch(new Request(`https://olhaoposto.ocarroeletrico.com${path}`), {} as never, ctx);
 
 test('the trip page, in both languages, without the database', async () => {
-  for (const [path, title, other] of [['/volta', 'Planear uma volta', '/en/trip'], ['/en/trip', 'Plan a trip', '/volta']]) {
+  for (const [path, title, other] of [['/volta', 'Caça aos Postos', '/en/trip'], ['/en/trip', 'Caça aos Postos', '/volta']]) {
     const res = await get(path);
     assert.equal(res.status, 200, path);
     const body = await res.text();

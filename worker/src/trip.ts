@@ -1,4 +1,4 @@
-// «Planear uma volta»: from a start, a way of travelling and a time, a round
+// «Caça aos Postos»: from a start, a way of travelling and a time, a round
 // trip past the places that need a photo or an answer. The engine and the form
 // are the group's (volta.js, volta-ui.js and volta.css, from brand/), the same
 // as on Postos PT; this is the frame. It all runs in the browser, over
@@ -19,7 +19,7 @@ export const tripCsp = (base: string) => base.replace("connect-src 'self'", `con
 
 const T = {
   pt: {
-    title: 'Planear uma volta',
+    title: 'Caça aos Postos',
     head: 'Caça às fotos: um jogo ao ar livre',
     desc: 'Para quem gosta de geocaching e de passear: escolhe o tempo que tens e vai fotografar os postos de carregamento que ainda ninguém fotografou.',
     howH: 'Como se joga',
@@ -37,7 +37,7 @@ const T = {
     noscript: 'Esta página precisa de JavaScript.',
   },
   en: {
-    title: 'Plan a trip',
+    title: 'Caça aos Postos',
     head: 'Photo hunt: an outdoor game',
     desc: 'For people who like geocaching and a good walk: pick how long you have and go and photograph the charging stations nobody has photographed yet.',
     howH: 'How to play',
@@ -70,8 +70,8 @@ const jsonld = (lang: Lang) => JSON.stringify({
   isAccessibleForFree: true,
   offers: { '@type': 'Offer', price: '0', priceCurrency: 'EUR' },
   keywords: lang === 'pt'
-    ? 'jogo ao ar livre, geocaching, caça ao tesouro, peddy-paper, passeio a pé, fotografia, carros elétricos'
-    : 'outdoor game, geocaching, scavenger hunt, treasure hunt, photo walk, electric cars',
+    ? 'jogo ao ar livre, geocaching, caça ao tesouro, peddy-paper, passeio a pé, fotografia, carros elétricos, #caçaaospostos'
+    : 'outdoor game, geocaching, scavenger hunt, treasure hunt, photo walk, electric cars, #caçaaospostos',
   publisher: { '@type': 'Organization', name: 'O Carro Elétrico', url: 'https://ocarroeletrico.com' },
 }).replace(/</g, '\\u003c');
 

@@ -46,23 +46,10 @@ O `/llms.txt` já descreve as páginas, a API de leitura e de escrita (com o Ope
 
 ## Volta (o jogo)
 
-A pessoa diz de onde sai, se vai a pé ou de carro e o tempo ou os quilómetros que tem; recebe uma volta com paragens, o que falta em cada uma (foto, resposta a uma dúvida) e os links para lá chegar e para contribuir. Corre no olh'o'posto e no Postos PT, e depois nos dois MCP (ohmigo e este).
+A página e a ferramenta MCP deste site estão em [`arquitetura.md`](arquitetura.md), *Volta (o jogo)*. Falta:
 
-Decidido:
-
-- **Um só motor**, `volta.js` (sem DOM) e `volta-ui.js`/`volta.css`, no repositório `Brand` (parte `volta` do `check.py`). Cada site serve a sua cópia e põe só a moldura. Os MCP importam o `volta.js`.
-- **Sem endpoint novo nem leituras na D1.** O motor junta dois ficheiros públicos: o `GET /api/v1/sites` (onde falta foto) e o `https://postos.ocarroeletrico.com/data/confirmar.json` (as dúvidas). A D1 não chega: só tem `notes` dos postos `unconfirmed`, e as dúvidas sobre postos que já tinham página ficam fora do `toConfirm`.
-- **Sem filtro por potência ou tomada**, sem contrarrelógio. O tempo serve para planear.
-- **Distâncias em linha reta com margem**, sempre apresentadas como aproximadas. O local de partida não sai do browser, nem vai no link de partilha.
-- **Fotos e comentários enviam-se pelo site**, também a partir dos MCP. Cada MCP planeia a volta sozinho: um plano gratuito do Claude só aceita um conector.
-- **As pistas `CNF-…`** levam sempre o crédito do Alexandre Moleiro ([`licenca.md`](licenca.md)).
-- **Responder a uma dúvida dá pontos, menos do que uma foto.**
-
-Por fazer, cada parte no seu PR:
-
-1. `Brand`: fundir o motor e a interface e publicar uma *tag*. Só depois os dois sites podem mover o submódulo `brand/` e fundir as páginas (`volta.html` no Postos PT; `/volta` e `/en/trip` aqui).
-2. Pontos por resposta. Por decidir: hoje uma foto vale no mínimo 1 e os pontos são inteiros. Falta também o servidor saber que o posto tem uma dúvida (o feed do NAP dashboard tem de as trazer para todos), e o `points` só aceita fotos (o `CHECK` de `reason` e os `JOIN photos` do ranking).
-3. MCP: aqui já existe, `plan_photo_trip`. Falta a mesma ferramenta no ohmigo, sobre o mesmo motor.
+1. **Publicar.** Fundir o motor e a interface no `Brand` e criar uma *tag*; só depois os sites movem o submódulo `brand/` e fundem as páginas (`volta.html` no Postos PT; `/volta` e `/en/trip` aqui) e as ferramentas MCP (aqui e no ohmigo).
+2. **Pontos por resposta.** Responder a uma dúvida dá pontos, menos do que uma foto. Por decidir: hoje uma foto vale no mínimo 1 e os pontos são inteiros. Falta também o servidor saber que o posto tem uma dúvida (o feed do NAP dashboard tem de as trazer para todos), e o `points` só aceita fotos (o `CHECK` de `reason` e os `JOIN photos` do ranking).
 
 ## Crédito
 

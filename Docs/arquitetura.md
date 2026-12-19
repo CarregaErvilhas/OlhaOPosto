@@ -393,6 +393,17 @@ Sistema multinível de avaliação e relato de problemas em todos os postos com 
 - **Medalhas**, pelo total de sempre: bronze com 10 pontos, prata com 50, ouro com 200. Sem prémios.
 - **Ranking:** `/ranking` (do mês e de sempre), em tabela, com o nome de crédito, a medalha, as fotos e os pontos; `/api/v1/ranking?period=month|all`. Quem sai do ranking na conta deixa de aparecer, e os pontos continuam a contar para si.
 
+## Volta (o jogo)
+
+A pessoa diz de onde sai, se vai a pé ou de carro e o tempo ou os quilómetros que tem; recebe uma volta com paragens, o que falta em cada uma (foto, resposta a uma dúvida) e os links para lá chegar e para contribuir. Páginas `/volta` e `/en/trip` (`src/trip.ts`, `public/trip.js`) e ferramenta MCP `plan_photo_trip`.
+
+- **Um só motor**, `volta.js` (sem DOM), com `volta-ui.js` e `volta.css`, no repositório `Brand` (parte `volta` do `check.py`). Cada site serve a sua cópia e põe só a moldura; o MCP importa o `volta.js`.
+- **Sem endpoint novo nem leituras na D1.** O motor junta dois ficheiros públicos: o `GET /api/v1/sites` (onde falta foto) e o `https://postos.ocarroeletrico.com/data/confirmar.json` (as dúvidas). A D1 não chega: só tem `notes` dos postos `unconfirmed`, e as dúvidas sobre postos que já tinham página ficam fora do `toConfirm`. Sem as dúvidas, a volta tem só fotos.
+- **Sem filtro por potência ou tomada**, sem contrarrelógio. O tempo serve para planear.
+- **Distâncias em linha reta com margem**, sempre apresentadas como aproximadas. Na página, o local de partida não vai no link de partilha nem para nós; só o recebe o Google Maps, quando a pessoa abre a volta toda.
+- **Fotos e respostas enviam-se pelo site**, também a partir do MCP.
+- **As pistas `CNF-…`** levam sempre o crédito do autor ([`licenca.md`](licenca.md)).
+
 ## Crédito
 
 O crédito de uma foto é o nome de quem a enviou: por defeito o nome no OSM; se a pessoa escolher um **pseudónimo** («nome a mostrar», na conta), esse. Vai em todo o lado: nas páginas dos postos, no ranking, na API (`photos.credit`), na etiqueta `OlhaOPosto|author` do Panoramax (que o nosso servidor mostra como autor da foto, `infra.md`, «Autor das fotos no Panoramax») e no XMP das três cópias em `pictures`. O `uploader_id` fica sempre, para a moderação.

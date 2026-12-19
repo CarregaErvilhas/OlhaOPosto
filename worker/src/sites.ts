@@ -34,11 +34,11 @@ export type SitesEnv = Env & { PICTURES?: unknown };
 // twice the rows. Also carries municipality/opc/operator so the "sem
 // foto" facets are built from the same pass with zero extra D1 reads.
 const STATIONS_SQL = `
-SELECT s.id, s.name, s.lat, s.lon, s.location_id, s.municipality, s.opc, s.operator, ${hasMainOf('s.id')} AS photo, s.lifecycle
+SELECT s.id, s.name, s.lat, s.lon, s.location_id, s.municipality, s.opc, s.operator, s.osm_ref, ${hasMainOf('s.id')} AS photo, s.lifecycle
   FROM stations s
  WHERE s.status IN ${PUBLIC_SQL}`;
 const LOCATIONS_SQL = `
-SELECT l.id, l.hub_id, l.name, l.lat, l.lon, ${hasMainOf('l.id')} AS photo
+SELECT l.id, l.hub_id, l.level, l.name, l.osm_element, l.lat, l.lon, ${hasMainOf('l.id')} AS photo
   FROM locations l
  WHERE l.status = 'active'`;
 
@@ -79,14 +79,14 @@ export const MANUAL_CHANGED_SQL =
      ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
 // Bumped when the query or site format changes so the next hourly cron
 // rebuilds the R2 file without waiting for FORCED_HOUR.
-const SITES_VERSION = 5;
+const SITES_VERSION = 6;
 const fingerprintOf = (row: unknown) => JSON.stringify([SITES_VERSION, ...Object.values(row as object)]);
 
 interface Row { id: string; name: string | null; lat: number; lon: number; photo: number }
 type StationSiteRow = Row & {
-  location_id: string | null; municipality: string | null; opc: string | null; operator: string | null; lifecycle: string | null;
+  location_id: string | null; municipality: string | null; opc: string | null; operator: string | null; osm_ref: string | null; lifecycle: string | null;
 };
-type LocationSiteRow = Row & { hub_id: string | null };
+type LocationSiteRow = Row & { hub_id: string | null; level: string; osm_element: string | null };
 
 // About a metre.
 const round5 = (x: number) => Math.round(x * 1e5) / 1e5;
@@ -108,9 +108,19 @@ export async function buildSites(
   );
   const active = new Map<string, LocationSiteRow>();
   const areaPhoto = new Set<string>();
+  // A station in no location may still be the same OSM element as one: it then
+  // shows that place's name, not its bare id. The station area comes first.
+  const osmNames = new Map<string, string>();
   for (const l of locations.results as LocationSiteRow[]) {
     active.set(l.id, l);
     if (l.hub_id && l.photo) areaPhoto.add(l.hub_id);
+    // The feed may leave osm_element out: the id still says it (EST-w123 is
+    // way/123, HUB-r123 is relation/123).
+    const m = /^(?:HUB|EST)-([wr])(\d+)$/.exec(l.id);
+    const element = l.osm_element ?? (m ? `${m[1] === 'r' ? 'relation' : 'way'}/${m[2]}` : null);
+    if (element && l.name && (l.level === 'estacao' || !osmNames.has(element))) {
+      osmNames.set(element, l.name);
+    }
   }
   const sites = new Map<string, Site>();
   const stationNames = new Map<string, string>();
@@ -126,6 +136,7 @@ export async function buildSites(
     if (!l) {
       if (!s.photo && unconfirmed(s)) maybe++;
       const at = site(s, 1, !!s.photo);
+      if (!s.name && s.osm_ref) at[5] = osmNames.get(s.osm_ref) ?? null;
       // Only on these: the map must say so also without the API (light mode).
       if (unconfirmed(s)) at[6] = 'unconfirmed';
       sites.set(s.id, at);

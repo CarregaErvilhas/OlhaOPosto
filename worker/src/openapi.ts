@@ -513,7 +513,7 @@ export function openApiSpec() {
               type: 'array',
               items: {
                 type: 'array',
-                description: '`[id, lat, lon, stations, photo, name]`. `id`: a location (`HUB-w…`, `EST-w…`) or a station. `lat`, `lon`: 5 decimals. `stations`: public stations at the site. `photo`: 1 when the site has a main photo (a station\'s, the location\'s or one of its station areas\'). `name`: the location\'s, else a station\'s, else `null`. A seventh value, `unconfirmed`, only on places to confirm: there may be no charger there.',
+                description: '`[id, lat, lon, stations, photo, name]`. `id`: a location (`HUB-w…`, `EST-w…`) or a station. `lat`, `lon`: 5 decimals. `stations`: public stations at the site. `photo`: 1 when the site has a main photo (a station\'s, the location\'s or one of its station areas\'). `name`: the location\'s, else a station\'s, else, for a station in no location, the name of the location on the same OSM element, else `null`. A seventh value, `unconfirmed`, only on places to confirm: there may be no charger there.',
                 prefixItems: [str, num, num, { type: 'integer', minimum: 1 }, { enum: [0, 1] }, nstr, { const: 'unconfirmed' }],
                 minItems: 6, maxItems: 7,
               },

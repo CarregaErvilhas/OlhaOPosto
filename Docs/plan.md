@@ -44,6 +44,28 @@ Feita, em [`api.md`](api.md) (e em OpenAPI 3.1 em `/api/v1/openapi.json`).
 
 O `/llms.txt` já descreve as páginas, a API de leitura e de escrita (com o OpenAPI), o servidor MCP, os links estáticos e as licenças, e as páginas HTML apontam para ele no cabeçalho `Link`. Falta uma página `.md` para cada parte (o que a [proposta](https://llmstxt.org/) pede para os links).
 
+## Volta (o jogo)
+
+A pessoa diz de onde sai, se vai a pé ou de carro e o tempo ou os quilómetros que tem; recebe uma volta com paragens, o que falta em cada uma (foto, resposta a uma dúvida) e os links para lá chegar e para contribuir. Corre no olh'o'posto e no Postos PT, e depois nos dois MCP (ohmigo e este).
+
+Decidido:
+
+- **Um só motor**, `volta.js` (sem DOM) e `volta-ui.js`/`volta.css`, no repositório `Brand` (parte `volta` do `check.py`). Cada site serve a sua cópia e põe só a moldura. Os MCP importam o `volta.js`.
+- **Sem endpoint novo nem leituras na D1.** O motor junta dois ficheiros públicos: o `GET /api/v1/sites` (onde falta foto) e o `https://postos.ocarroeletrico.com/data/confirmar.json` (as dúvidas). A D1 não chega: só tem `notes` dos postos `unconfirmed`, e as dúvidas sobre postos que já tinham página ficam fora do `toConfirm`.
+- **Sem filtro por potência ou tomada**, sem contrarrelógio. O tempo serve para planear.
+- **Distâncias em linha reta com margem**, sempre apresentadas como aproximadas. O local de partida não sai do browser, nem vai no link de partilha.
+- **Fotos e comentários enviam-se pelo site**, também a partir dos MCP. Cada MCP planeia a volta sozinho: um plano gratuito do Claude só aceita um conector.
+- **As pistas `CNF-…`** levam sempre o crédito do Alexandre Moleiro ([`licenca.md`](licenca.md)).
+- **Responder a uma dúvida dá pontos, menos do que uma foto.**
+
+Por fazer, cada parte no seu PR:
+
+1. `Brand`: motor, interface, testes. Precisa de uma *tag* nova antes de os sites a poderem usar.
+2. Postos PT: página `volta.html`, com botão na `confirmar.html`.
+3. Este site: página `/volta` e `/en/trip`, com o `postos.ocarroeletrico.com` no `connect-src` só dessa página.
+4. Pontos por resposta. Por decidir: hoje uma foto vale no mínimo 1 e os pontos são inteiros. Falta também o servidor saber que o posto tem uma dúvida (o feed do NAP dashboard tem de as trazer para todos), e o `points` só aceita fotos (o `CHECK` de `reason` e os `JOIN photos` do ranking).
+5. MCP: uma ferramenta de leitura em cada um, sobre o mesmo motor.
+
 ## Crédito
 
 O pseudónimo já se escolhe na conta ([`arquitetura.md`](arquitetura.md), *Crédito*). Falta:

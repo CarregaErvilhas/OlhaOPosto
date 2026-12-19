@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import worker from '../src/index.ts';
-import { QUESTIONS } from '../src/trip.ts';
+import { SITES_KEY } from '../src/sites.ts';
+import { QUESTIONS, planPhotoTrip } from '../src/trip.ts';
 
 const PUBLIC = join(import.meta.dirname, '..', 'public');
 const ctx = { waitUntil() {} } as never;
@@ -40,4 +41,23 @@ test('the files the page loads are in public/, and the questions come from the a
   const engine = readFileSync(join(PUBLIC, 'volta.js'), 'utf8');
   assert.ok(engine.includes(`CONFIRM_URL = '${QUESTIONS}/`));
   for (const f of ['volta-ui.js', 'volta.css', 'nominatim.js']) assert.ok(readFileSync(join(PUBLIC, f)).length > 0, f);
+});
+
+test('plan_photo_trip: the map file and the questions, and no D1', async () => {
+  const sites = { sites: [['EDP-PRT-00001', 41.16, -8.58, 1, 0, 'Um'], ['EDP-PRT-00002', 41.161, -8.58, 1, 1, 'Dois']] };
+  const env = { PICTURES: { get: async (k: string) => (k === SITES_KEY ? { text: async () => JSON.stringify(sites) } : null) } };
+  const rows = [{ oop: 'EDP-PRT-00002', lat: 41.161, lon: -8.58, raw: ['Aceita cartão?'], tasks: ['card'], el: 'node/1' }];
+  const asked: string[] = [];
+  const from = (res: () => Response) => async (url: string) => { asked.push(url); return res(); };
+  const a = { lat: 41.157, lon: -8.579, mode: 'foot' as const, minutes: 60 };
+  const trip = await planPhotoTrip(env as never, a, from(() => Response.json({ rows }))) as any;
+  assert.deepEqual(asked, [`${QUESTIONS}/data/confirmar.json`]);
+  assert.deepEqual(trip.stops.map((s: any) => [s.id, s.needs]).sort(), [['EDP-PRT-00001', ['photo']], ['EDP-PRT-00002', ['answer']]]);
+  assert.ok(trip.trip_page.startsWith('https://olhaoposto.ocarroeletrico.com/volta#v1=foot;'));
+  const again = await planPhotoTrip(env as never, { ...a, skip: ['EDP-PRT-00001'] }, from(() => Response.json({ rows }))) as any;
+  assert.deepEqual(again.stops.map((s: any) => s.id), ['EDP-PRT-00002']);
+  const without = await planPhotoTrip(env as never, a, from(() => new Response('', { status: 500 }))) as any;
+  assert.equal(without.questions_unavailable, true);
+  assert.deepEqual(without.stops.map((s: any) => s.id), ['EDP-PRT-00001']);
+  assert.equal(await planPhotoTrip({ PICTURES: { get: async () => null } } as never, a, from(() => Response.json({}))), null);
 });

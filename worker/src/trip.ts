@@ -3,9 +3,12 @@
 // are the group's (volta.js, volta-ui.js and volta.css, from brand/), the same
 // as on Postos PT; this is the frame. It all runs in the browser, over
 // GET /api/v1/sites and the questions file of Postos PT: no D1, no route here
-// learns where anyone starts.
+// learns where anyone starts. The MCP tool plan_photo_trip runs the same engine
+// here instead, over the same two files, and keeps nothing.
+import { CONFIRM_URL, LIMITS, missions, plan, tripAnswer } from '../../brand/volta.js';
 import { NOMINATIM } from './homemap.ts';
 import { BRAND, SITE, layout, rankingPath, tripPath, type Lang } from './pages.ts';
+import { SITES_KEY, type SitesEnv } from './sites.ts';
 
 // Where data/confirmar.json is (CONFIRM_URL in volta.js).
 export const QUESTIONS = 'https://postos.ocarroeletrico.com';
@@ -84,4 +87,31 @@ export function tripPage(lang: Lang): string {
 <noscript><p>${t.noscript}</p></noscript>
 </div>`,
   });
+}
+
+export interface TripRequest {
+  lat: number; lon: number; mode: 'foot' | 'car'; minutes?: number; km?: number; max_stops?: number; skip?: string[]; lang?: Lang;
+}
+type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+const QUESTIONS_TTL = 600;
+
+// The MCP tool's answer, or null before the map's file exists (src/sites.ts).
+// Without the questions file there is still a trip for photos, and it says so.
+export async function planPhotoTrip(env: SitesEnv, a: TripRequest, fetcher: Fetch): Promise<Record<string, unknown> | null> {
+  const bucket = env.PICTURES as { get(key: string): Promise<{ text(): Promise<string> } | null> } | undefined;
+  const file = await bucket?.get(SITES_KEY);
+  if (!file) return null;
+  const questions = fetcher(CONFIRM_URL, {
+    signal: AbortSignal.timeout(8000), cf: { cacheTtl: QUESTIONS_TTL, cacheEverything: true },
+  } as RequestInit).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const [sites, confirm] = await Promise.all([file.text(), questions]);
+  const start = { lat: a.lat, lon: a.lon };
+  const trip = plan(missions(JSON.parse(sites), confirm), {
+    start, mode: a.mode, minutes: a.minutes, km: a.km, stops: a.max_stops ?? LIMITS.stops, skip: a.skip ?? [],
+  });
+  const lang = a.lang ?? 'pt';
+  return {
+    ...tripAnswer(trip, { start, mode: a.mode, lang, page: SITE + tripPath(lang) }),
+    ...(confirm ? {} : { questions_unavailable: true }),
+  };
 }

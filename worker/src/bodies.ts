@@ -1,17 +1,29 @@
 // The JSON shapes of stations, sockets and search results, shared by the REST
 // API (src/index.ts) and the MCP server (src/mcp.ts), so both say the same
-// thing about a station and its photos (Docs/api.md).
+// thing about a station and its photos (Docs/api.md). One exception: the photos
+// of a station's location come in the REST API only; MCP has get_location.
 import { categoryOf } from './categories.ts';
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, photoPath, socketAnchor, stationPath } from './pages.ts';
-import { locationPath } from './locations.ts';
+import { locationBody, locationPath, type FoundLocation } from './locations.ts';
 import { photoLink } from './photolinks.ts';
 import { LEADS, fromLead, fromManual, goneButInService, manualPending, osmInService, unconfirmed, underConstruction, type EvseMatch, type MainPhotoRow, type MainPhotos, type OwnPhoto, type PointRow, type SearchRow, type StationRow } from './types.ts';
 
 // Where a station's data comes from, in the API's words.
 const SOURCE: Record<string, 'nap' | 'osm' | 'community' | 'lead'> = { nap: 'nap', osm: 'osm', manual: 'community', lead: 'lead' };
 
-// GET /api/v1/stations/{id}
-export function stationBody(found: { station: StationRow; points: PointRow[]; mains: MainPhotos; own?: OwnPhoto[] }) {
+// The photos of a station's location, for the station's own JSON: the same
+// objects GET /api/v1/locations/{id} gives. Never mixed into the station's
+// `photos`: apps that read both endpoints would show each one twice.
+function locationPhotos(at: FoundLocation | null) {
+  if (!at) return { photo: null, photos: [] };
+  const { photo, photos } = locationBody(at);
+  return { photo, photos };
+}
+
+// GET /api/v1/stations/{id}. `at` is the station's location with its photos
+// (null when it has none to read); left out, as in the MCP server, `location`
+// says only which one it is.
+export function stationBody(found: { station: StationRow; points: PointRow[]; mains: MainPhotos; own?: OwnPhoto[] }, at?: FoundLocation | null) {
   const { station: s, points, mains, own = [] } = found;
   const photo = (target: string | null) => {
     const m = target ? mains[target] : undefined;
@@ -34,7 +46,10 @@ export function stationBody(found: { station: StationRow; points: PointRow[]; ma
     ...manualState(s),
     osm: s.osm_ref,
     // The hub, else the station area, the station belongs to (GET /api/v1/locations/{id}).
-    location: s.location_id ? { id: s.location_id, name: s.location_name ?? null, page: SITE + locationPath('pt', s.location_id) } : null,
+    location: s.location_id ? {
+      id: s.location_id, name: s.location_name ?? null, page: SITE + locationPath('pt', s.location_id),
+      ...(at !== undefined ? locationPhotos(at) : {}),
+    } : null,
     photo: photo(s.id),
     // The same keys on every station; null or empty when its source has no such data.
     source: SOURCE[s.source] ?? 'nap',

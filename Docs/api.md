@@ -54,7 +54,7 @@ Posto e suas tomadas.
 curl 'https://olhaoposto.ocarroeletrico.com/api/v1/stations/EZC-AMD-00051'
 ```
 
-Resposta: `{ "id", "code", "name", "operator": { "id", "name" }, "address", "municipality", "region", "lat", "lon", "status", "osm", "source", "codes", "reference", "access", "notes", "sourceCredit", "photo", "photos": [ ... ], "points": [ { "id", "evse", "compact", "connector", "kw", "dc", "status", "photo" } ], "updatedAt" }`.
+Resposta: `{ "id", "code", "name", "operator": { "id", "name" }, "address", "municipality", "region", "lat", "lon", "status", "osm", "location", "source", "codes", "reference", "access", "notes", "sourceCredit", "photo", "photos": [ ... ], "points": [ { "id", "evse", "compact", "connector", "kw", "dc", "status", "photo" } ], "updatedAt" }`.
 
 Todos os postos são iguais e trazem as mesmas chaves. `source` diz só de onde vêm os dados: `nap`, `osm`, `community` (adicionado por uma pessoa, id `MAN-…`) ou `lead` (pista de um mapa da comunidade, id `CNF-…`). `codes` são os códigos MOBI.E, `reference` o que escreveu quem o adicionou e `access` quem o pode usar (`yes`, `customers`); vazios ou `null` quando a fonte não os traz.
 
@@ -63,6 +63,8 @@ Todos os postos são iguais e trazem as mesmas chaves. `source` diz só de onde 
 O Worker guarda a resposta 5 minutos em cada centro de dados (a do local também, abaixo), e limpa-a quando uma foto desse posto é aprovada, movida, trocada como principal, escondida ou retirada; ao browser vai com `Cache-Control: public, no-cache`, para mostrar logo fotos novas sem forçar atualização. Um id antigo responde `301` com CORS, para o browser o seguir a partir de outro site.
 
 `photos` são as outras fotos enviadas pelo olh'o'posto e publicadas, as que não são principais de nada (no máximo 24): `[ { "id", "kind", "socket", "credit", "license", "attribution", "page", "thumb" } ]` (`socket` é o código EVSE compacto da tomada que a foto mostra, ou `null` para o posto em geral; `kind` é `photo`, ou `plate` para a chapa de um carregador, a placa de características, que nunca é a foto principal). Não têm link estático: `thumb` é a miniatura do Panoramax e `page` a página de crédito. Num posto sem mais fotos vem `[]`.
+
+`location` é o local do posto (o hub, senão a estação de carregamento), ou `null`: `{ "id", "name", "page", "photo", "photos" }`. `photo` e `photos` são as fotos do local, iguais às do `GET /locations/{id}`, para um só pedido chegar. Mostram o sítio e não este posto em particular, por isso nunca vêm no `photos` do posto: junta as listas se as quiseres mostrar todas, nenhuma foto se repete.
 
 **Postos em construção.** Um posto que o OpenStreetMap diz estar em obra e o NAP ainda não tem (id `OSM-w…` ou `OSM-n…`, o elemento OSM) traz também `"lifecycle": "construction"`, `"codes": ["ALM-00114", "ALM-00155"]` (os códigos MOBI.E que o OSM traz, pode ser vazio). Não carrega: não o apresentes como sítio para carregar. No resto é um posto como os outros, com foto principal, link estático, comentários e avaliações. Quando o NAP o publica, junta-se ao posto do NAP com tudo o que tem, o id antigo responde `301` e o link estático antigo fica com a última foto. Na pesquisa (`GET /stations?q=` e `?lat=&lon=`) também vêm com `lifecycle`.
 

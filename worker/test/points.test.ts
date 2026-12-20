@@ -66,7 +66,7 @@ test('pending photos and photos with no author earn nothing', async () => {
   assert.deepEqual(await awardApproval(db, 'anon', NOW), []);
 });
 
-test('answers: only published comments earn, dated and counted from when it is published', async () => {
+test('answers: only accepted comments on stations earn, dated and counted from when accepted', async () => {
   const { db, comment, answerRows } = setup();
   const jan1 = new Date('2026-01-01T10:00:00Z');
   const feb10 = new Date('2026-02-10T10:00:00Z');
@@ -106,6 +106,11 @@ test('answers: only published comments earn, dated and counted from when it is p
   // Calling it again does not duplicate.
   await awardAnswer(db, hidden, feb15);
   assert.equal(answerRows().filter((r) => r.comment_id === hidden).length, 1);
+  // A comment on a location never earns answer points.
+  db.sql.exec(`INSERT INTO locations (id, level, name, lat, lon, status, updated_at) VALUES ('L1', 'estacao', 'Local', 38.7, -9.2, 'active', 'x')`);
+  db.sql.exec(`INSERT INTO comments (id, location_id, user_id, body, status, created_at) VALUES ('cloc', 'L1', 'ana', 'x', 'published', 'x')`);
+  await awardAnswer(db, 'cloc', feb15);
+  assert.equal(answerRows().some((r) => r.comment_id === 'cloc'), false);
 });
 
 test('refresh: +2 only when the replaced main photo was over 12 months old', async () => {

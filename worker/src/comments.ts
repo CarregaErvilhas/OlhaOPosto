@@ -25,7 +25,7 @@
 // (comments_station, comments_location), through memo; the moderation list and
 // the bell read only the open ones (partial index comments_open).
 
-import { currentUser, page, sameOrigin, type AuthEnv, type Waiter } from './auth.ts';
+import { currentUser, page, sameOrigin, type AuthEnv } from './auth.ts';
 import { canModerate } from './moderation.ts';
 import { memo, memoUrl } from './memo.ts';
 import { locationPath } from './locations.ts';
@@ -55,6 +55,7 @@ export const COMMENT_SUBMIT = '/comentarios';
 export const COMMENT_REPORT = '/comentarios/denunciar';
 export const COMMENT_DELETE = '/conta/comentarios/apagar';
 export const COMMENT_DECIDE = '/admin/comentarios/decidir';
+export const COMMENT_ACCEPT = '/admin/comentarios/aceitar';
 export const myCommentsPath = (lang: Lang) => (lang === 'pt' ? '/conta/comentarios' : '/en/account/comments');
 export const commentsAdminPath = (lang: Lang) => (lang === 'pt' ? '/admin/comentarios' : '/en/admin/comments');
 const anchor = '#comentarios';
@@ -200,6 +201,16 @@ const T = {
     adminTitle: 'Comentários', adminIntro: 'Primeiros comentários de cada conta, à espera de aprovação, e comentários escondidos por denúncias, o mais antigo primeiro.',
     adminNone: 'Nada à espera.', recentTitle: 'Últimos publicados', recentIntro: 'Para ver o que entrou sem passar pela fila. «Esconder» é definitivo.',
     approve: 'Publicar', keep: 'Manter (apaga as denúncias)', hide: 'Esconder',
+    accept: 'Aceitar resposta', accepted: 'Resposta aceite',
+    answerResult: {
+      ok: 'Resposta aceite.',
+      ja: 'Esta resposta já estava aceite.',
+      sem: 'Não foi aceite: este posto não tem pergunta aberta, ou não foi possível confirmar.',
+      local: 'Só respostas a postos podem ser aceites.',
+      estado: 'O comentário tem de estar publicado para ser aceite.',
+      nao: 'Comentário não encontrado.',
+      erro: 'Não foi possível aceitar a resposta. Tenta outra vez.',
+    } as Record<string, string>,
     firstOf: 'Primeiro comentário da conta', reports: (n: number) => `${n} denúncia${n === 1 ? '' : 's'}`,
     decided: 'Feito.', notDecided: 'O comentário continua escondido: o posto dele já não tem página.', target: { station: 'Posto', location: 'Local' }, noPage: 'já não tem página',
   },
@@ -235,6 +246,16 @@ const T = {
     adminTitle: 'Comments', adminIntro: 'Each account’s first comment, waiting for approval, and comments hidden by reports, oldest first.',
     adminNone: 'Nothing waiting.', recentTitle: 'Latest published', recentIntro: 'To see what came in without going through the queue. “Hide” is final.',
     approve: 'Publish', keep: 'Keep (deletes the reports)', hide: 'Hide',
+    accept: 'Accept answer', accepted: 'Answer accepted',
+    answerResult: {
+      ok: 'Answer accepted.',
+      ja: 'This answer was already accepted.',
+      sem: 'Not accepted: this station has no open question, or it could not be checked.',
+      local: 'Only answers on stations can be accepted.',
+      estado: 'The comment must be published to be accepted.',
+      nao: 'Comment not found.',
+      erro: 'Could not accept the answer. Try again.',
+    } as Record<string, string>,
     firstOf: 'Account’s first comment', reports: (n: number) => `${n} report${n === 1 ? '' : 's'}`,
     decided: 'Done.', notDecided: 'The comment stays hidden: its station no longer has a page.', target: { station: 'Station', location: 'Location' }, noPage: 'no longer has a page',
   },
@@ -364,26 +385,10 @@ const INSERT_SQL = {
      RETURNING status`,
 };
 
-// An answer only earns points once its comment is published. The question
-// check is a bonus and never fails the comment; with `ctx` it runs after the
-// response (ctx.waitUntil), otherwise the caller waits for it.
-async function answerPoints(
-  env: { DB: unknown }, commentId: string, targets: string[], fetcher: Fetch | null, now: Date, ctx?: Waiter,
-): Promise<void> {
-  if (!fetcher || !targets.length) return;
-  const work = (async () => {
-    try {
-      if (await hasQuestion(targets, fetcher)) await awardAnswer(env.DB as unknown as PointsDb, commentId, now);
-    } catch { /* points are a bonus and never fail a comment */ }
-  })();
-  if (ctx) ctx.waitUntil(work);
-  else await work;
-}
-
 // POST /comentarios: `posto` (and `tomada`, one of its sockets) or `local`.
-// With `fetcher`, a published comment where there is an open question earns
-// points; a pending one gets them when a moderator publishes it.
-export async function submitComment(request: Request, env: AuthEnv, now = new Date(), fetcher: Fetch | null = null, ctx?: Waiter): Promise<Response> {
+// A comment never earns answer points here: only a moderator accepting it as
+// an answer does (acceptCommentAnswer).
+export async function submitComment(request: Request, env: AuthEnv, now = new Date()): Promise<Response> {
   if (!sameOrigin(request)) return noStore('forbidden', 403);
   const form = await formOf(request);
   if (!form) return noStore('bad request', 400);
@@ -426,12 +431,8 @@ export async function submitComment(request: Request, env: AuthEnv, now = new Da
   const done = await db(env).prepare(INSERT_SQL[target.kind])
     .bind(id, target.id, pointId, user.id, body, user.role !== 'contributor' ? 1 : 0, now.toISOString()).first<{ status: string }>();
   if (!done) return redirect(backTo(lang, target, refused));
-  // The comment is in: points are a bonus and never fail it.
   const published = done.status === 'published';
-  if (published) {
-    await answerPoints(env, id, [target.id, asked.id], fetcher, now, ctx);
-    await purge(new URL(request.url).origin, target);
-  }
+  if (published) await purge(new URL(request.url).origin, target);
   return redirect(backTo(lang, target, published ? 'ok' : 'pendente'));
 }
 
@@ -479,8 +480,15 @@ export async function reportComment(request: Request, env: AuthEnv, now = new Da
 // moved it since it was read), whose cached copies go; null when nothing changed.
 async function decideOne(
   env: { DB: unknown }, id: string, to: 'published' | 'hidden', by: string, now: Date,
-  fetcher: Fetch | null = null, ctx?: Waiter,
 ): Promise<TargetRow | null> {
+  // A point awarded at submit by the old Worker is not an accepted answer:
+  // remove it when a pending comment is published, so only acceptance awards.
+  if (to === 'published') {
+    await db(env).prepare(
+      `DELETE FROM points WHERE reason = 'answer' AND comment_id = ?
+         AND EXISTS (SELECT 1 FROM comments WHERE id = ? AND status = 'pending')`,
+    ).bind(id, id).run();
+  }
   // Never published on a station without a page: rejecting one hides its
   // comments, and a form open since before must not undo that.
   const done = await db(env).prepare(
@@ -491,10 +499,6 @@ async function decideOne(
   ).bind(to, by, now.toISOString(), id).first<TargetRow>();
   if (to === 'published' && done) {
     await db(env).prepare('DELETE FROM comment_reports WHERE comment_id = ?').bind(id).run();
-    // A first comment published now earns its answer point now (false for one
-    // that was already published and kept after reports: it is idempotent).
-    const targets = [done.station_id, done.location_id].filter((x): x is string => x !== null);
-    await answerPoints(env, id, targets, fetcher, now, ctx);
   }
   return done;
 }
@@ -578,19 +582,20 @@ export async function deleteComment(request: Request, env: AuthEnv): Promise<Res
 interface OpenRow extends ListedTarget {
   id: string; author: string; body: string;
   status: string; created_at: string; reports: number;
+  answer_accepted_at: string | null;
 }
 
 // Only the open ones, by the partial index comments_open.
 export const OPEN_SQL =
   `SELECT c.id, ${TARGET_COLS}, COALESCE(u.pseudonym, u.osm_name) AS author, c.body, c.status, c.created_at,
-          (SELECT COUNT(*) FROM comment_reports r WHERE r.comment_id = c.id) AS reports
+          (SELECT COUNT(*) FROM comment_reports r WHERE r.comment_id = c.id) AS reports, c.answer_accepted_at
      FROM comments c JOIN users u ON u.id = c.user_id
        ${TARGET_JOINS}
     WHERE c.status IN ('pending', 'reported')
     ORDER BY c.created_at
     LIMIT ${ADMIN_ROWS}`;
 export const RECENT_SQL =
-  `SELECT c.id, ${TARGET_COLS}, COALESCE(u.pseudonym, u.osm_name) AS author, c.body, c.status, c.created_at, 0 AS reports
+  `SELECT c.id, ${TARGET_COLS}, COALESCE(u.pseudonym, u.osm_name) AS author, c.body, c.status, c.created_at, 0 AS reports, c.answer_accepted_at
      FROM comments c JOIN users u ON u.id = c.user_id
        ${TARGET_JOINS}
     WHERE c.status = 'published'
@@ -601,11 +606,16 @@ function adminItem(lang: Lang, c: OpenRow): string {
   const t = T[lang];
   const button = (to: string, label: string) =>
     `<form method="post" action="${COMMENT_DECIDE}"><input type="hidden" name="lang" value="${lang}"><input type="hidden" name="comentario" value="${esc(c.id)}"><input type="hidden" name="para" value="${to}"><button type="submit" class="button secondary">${label}</button></form>`;
+  const accept = c.status === 'published' && c.station_id !== null
+    ? c.answer_accepted_at
+      ? `<strong>${t.accepted}</strong>`
+      : `<form method="post" action="${COMMENT_ACCEPT}"><input type="hidden" name="lang" value="${lang}"><input type="hidden" name="comentario" value="${esc(c.id)}"><button type="submit" class="button secondary">${t.accept}</button></form>`
+    : '';
   const what = c.status === 'pending' ? t.firstOf : c.status === 'reported' ? t.reports(Number(c.reports)) : '';
   return `<article class="lost-item comment">
 <p class="comment-meta">${targetLine(lang, c, ' target="_blank" rel="noopener"')} · <span lang="">${esc(c.author)}</span> · <time datetime="${esc(c.created_at)}">${esc(day(lang, c.created_at))}</time>${what ? ` · <strong>${what}</strong>` : ''}</p>
 <p class="comment-body" lang="">${esc(c.body)}</p>
-<div class="actions">${c.status === 'published' ? '' : button('published', c.status === 'pending' ? t.approve : t.keep)}${button('hidden', t.hide)}</div>
+<div class="actions">${c.status === 'published' ? accept : button('published', c.status === 'pending' ? t.approve : t.keep)}${button('hidden', t.hide)}</div>
 </article>`;
 }
 
@@ -618,10 +628,14 @@ export async function commentsAdminHtml(lang: Lang, request: Request, env: AuthE
     db(env).prepare(OPEN_SQL).all<OpenRow>(),
     db(env).prepare(RECENT_SQL).all<OpenRow>(),
   ]);
-  const done = new URL(request.url).searchParams.get('feito');
+  const params = new URL(request.url).searchParams;
+  const done = params.get('feito');
+  const answer = params.get('resposta');
+  const answerMsg = answer && Object.hasOwn(t.answerResult, answer) ? t.answerResult[answer] : null;
   const parts = [
     `<h1>${t.adminTitle}</h1>`,
     done === '0' ? `<p class="notice" role="alert">${t.notDecided}</p>` : done ? `<p class="notice" role="status">${t.decided}</p>` : '',
+    answerMsg ? `<p class="notice" role="${answer === 'ok' || answer === 'ja' ? 'status' : 'alert'}">${esc(answerMsg)}</p>` : '',
     `<p>${t.adminIntro}</p>`,
     open.results.length ? open.results.map((c) => adminItem(lang, c)).join('\n') : `<p class="muted">${t.adminNone}</p>`,
     `<h2>${t.recentTitle}</h2>`, `<p>${t.recentIntro}</p>`,
@@ -634,7 +648,7 @@ export async function commentsAdminHtml(lang: Lang, request: Request, env: AuthE
 }
 
 // POST /admin/comentarios/decidir: publish (or keep), or hide for good.
-export async function decideComment(request: Request, env: AuthEnv, now = new Date(), fetcher: Fetch | null = null, ctx?: Waiter): Promise<Response> {
+export async function decideComment(request: Request, env: AuthEnv, now = new Date()): Promise<Response> {
   if (!sameOrigin(request)) return noStore('forbidden', 403);
   const form = await formOf(request);
   if (!form) return noStore('bad request', 400);
@@ -648,11 +662,62 @@ export async function decideComment(request: Request, env: AuthEnv, now = new Da
   const c = await db(env).prepare('SELECT station_id, location_id FROM comments WHERE id = ?').bind(id.toLowerCase()).first<TargetRow>();
   let applied = true;
   if (c) {
-    const done = await decideOne(env, id.toLowerCase(), to, user.id, now, fetcher, ctx);
+    const done = await decideOne(env, id.toLowerCase(), to, user.id, now);
     applied = done !== null;
     await purge(new URL(request.url).origin, targetOf(done ?? c));
   }
   return redirect(`${commentsAdminPath(lang)}?feito=${applied ? 1 : 0}`);
+}
+
+// The station ids whose questions belong to this station: its current id and
+// the old ids that alias to it (questions may still name the old one).
+async function stationQuestionIds(env: { DB: unknown }, stationId: string): Promise<string[]> {
+  const { results } = await db(env).prepare(
+    `WITH target(id) AS (
+       SELECT COALESCE((SELECT new_id FROM station_aliases WHERE old_id = ?1), ?1)
+     )
+     SELECT id FROM target
+     UNION
+     SELECT old_id FROM station_aliases WHERE new_id = (SELECT id FROM target)`,
+  ).bind(stationId).all<{ id: string }>();
+  return results.map((r) => r.id);
+}
+
+// POST /admin/comentarios/aceitar: a moderator accepts a published comment on
+// a station as the answer to an open question. Only now does it earn its point.
+export async function acceptCommentAnswer(request: Request, env: AuthEnv, now = new Date(), fetcher: Fetch | null = null): Promise<Response> {
+  if (!sameOrigin(request)) return noStore('forbidden', 403);
+  const form = await formOf(request);
+  if (!form) return noStore('bad request', 400);
+  const lang: Lang = form.get('lang') === 'en' ? 'en' : 'pt';
+  const user = await currentUser(request, env).catch(() => null);
+  if (!user) return loginTo(commentsAdminPath(lang));
+  if (!canModerate(user.role)) return noStore('forbidden', 403);
+  const id = String(form.get('comentario') ?? '');
+  if (!UUID.test(id)) return noStore('bad request', 400);
+  const cid = id.toLowerCase();
+  const back = (r: string) => redirect(`${commentsAdminPath(lang)}?resposta=${r}`);
+  const c = await db(env).prepare(
+    'SELECT station_id, location_id, status, answer_accepted_at FROM comments WHERE id = ?',
+  ).bind(cid).first<{ station_id: string | null; location_id: string | null; status: string; answer_accepted_at: string | null }>();
+  if (!c) return back('nao');
+  if (c.station_id === null || c.location_id !== null) return back('local');
+  if (c.status !== 'published') return back('estado');
+  if (c.answer_accepted_at !== null) return back('ja');
+  const ids = await stationQuestionIds(env, c.station_id);
+  if (!fetcher || !(await hasQuestion(ids, fetcher))) return back('sem');
+  try {
+    await awardAnswer(env.DB as unknown as PointsDb, cid, now);
+  } catch (e) {
+    console.error('accept answer:', e instanceof Error ? e.message : e);
+    return back('erro');
+  }
+  const done = await db(env).prepare(
+    `UPDATE comments SET answer_accepted_at = ?1, answer_accepted_by = ?2
+      WHERE id = ?3 AND status = 'published' AND station_id IS NOT NULL AND answer_accepted_at IS NULL
+      RETURNING id`,
+  ).bind(now.toISOString(), user.id, cid).first<{ id: string }>();
+  return back(done ? 'ok' : 'ja');
 }
 
 // From the cron: deleted comments leave once they no longer count for the

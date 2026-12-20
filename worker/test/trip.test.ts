@@ -138,7 +138,7 @@ test('plan_photo_trip: a broken map file keeps the last good list, and retries a
     t.mock.timers.tick(61_000);
   }
   assert.equal(gets, 4);
-  body = { sites: [['EDP-PRT-00003', 41.1605, -8.58, 1, 0, 'Três']] };
+  body = { sites: [['EDP-PRT-00003', 41.161, -8.58, 1, 0, 'Três']] };
   const fresh = await planPhotoTrip(env as never, START, fetcher) as any;
   assert.deepEqual(ids(fresh), ['EDP-PRT-00003']);
   assert.equal(gets, 5);

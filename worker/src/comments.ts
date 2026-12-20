@@ -25,12 +25,12 @@
 // (comments_station, comments_location), through memo; the moderation list and
 // the bell read only the open ones (partial index comments_open).
 
-import { currentUser, page, sameOrigin, type AuthEnv } from './auth.ts';
+import { currentUser, page, sameOrigin, type AuthEnv, type Waiter } from './auth.ts';
 import { canModerate } from './moderation.ts';
 import { memo, memoUrl } from './memo.ts';
 import { locationPath } from './locations.ts';
 import { BRAND, SITE, accountPath, esc, layout, socketAnchor, socketOptionLabel, stationPath, termsPath, type Lang } from './pages.ts';
-import { awardAnswer, datePendingAnswer, type PointsDb } from './points.ts';
+import { awardAnswer, type PointsDb } from './points.ts';
 import { hasQuestion, type Fetch } from './trip.ts';
 import { PUBLIC_SQL, isPublic, type PointRow } from './types.ts';
 
@@ -364,9 +364,26 @@ const INSERT_SQL = {
      RETURNING status`,
 };
 
+// An answer only earns points once its comment is published. The question
+// check is a bonus and never fails the comment; with `ctx` it runs after the
+// response (ctx.waitUntil), otherwise the caller waits for it.
+async function answerPoints(
+  env: { DB: unknown }, commentId: string, targets: string[], fetcher: Fetch | null, now: Date, ctx?: Waiter,
+): Promise<void> {
+  if (!fetcher || !targets.length) return;
+  const work = (async () => {
+    try {
+      if (await hasQuestion(targets, fetcher)) await awardAnswer(env.DB as unknown as PointsDb, commentId, now);
+    } catch { /* points are a bonus and never fail a comment */ }
+  })();
+  if (ctx) ctx.waitUntil(work);
+  else await work;
+}
+
 // POST /comentarios: `posto` (and `tomada`, one of its sockets) or `local`.
-// With `fetcher`, a comment where there is an open question earns points.
-export async function submitComment(request: Request, env: AuthEnv, now = new Date(), fetcher: Fetch | null = null): Promise<Response> {
+// With `fetcher`, a published comment where there is an open question earns
+// points; a pending one gets them when a moderator publishes it.
+export async function submitComment(request: Request, env: AuthEnv, now = new Date(), fetcher: Fetch | null = null, ctx?: Waiter): Promise<Response> {
   if (!sameOrigin(request)) return noStore('forbidden', 403);
   const form = await formOf(request);
   if (!form) return noStore('bad request', 400);
@@ -410,11 +427,11 @@ export async function submitComment(request: Request, env: AuthEnv, now = new Da
     .bind(id, target.id, pointId, user.id, body, user.role !== 'contributor' ? 1 : 0, now.toISOString()).first<{ status: string }>();
   if (!done) return redirect(backTo(lang, target, refused));
   // The comment is in: points are a bonus and never fail it.
-  if (fetcher && await hasQuestion([target.id, asked.id], fetcher).catch(() => false)) {
-    await awardAnswer(env.DB as unknown as PointsDb, id, now).catch(() => {});
-  }
   const published = done.status === 'published';
-  if (published) await purge(new URL(request.url).origin, target);
+  if (published) {
+    await answerPoints(env, id, [target.id, asked.id], fetcher, now, ctx);
+    await purge(new URL(request.url).origin, target);
+  }
   return redirect(backTo(lang, target, published ? 'ok' : 'pendente'));
 }
 
@@ -460,8 +477,10 @@ export async function reportComment(request: Request, env: AuthEnv, now = new Da
 
 // Returns where the comment was when it was decided (a merge or a redraw may have
 // moved it since it was read), whose cached copies go; null when nothing changed.
-async function decideOne(env: { DB: unknown }, id: string, to: 'published' | 'hidden', by: string, now: Date): Promise<TargetRow | null> {
-  if (to === 'published') await datePendingAnswer(env.DB as PointsDb, id, now).catch(() => {});
+async function decideOne(
+  env: { DB: unknown }, id: string, to: 'published' | 'hidden', by: string, now: Date,
+  fetcher: Fetch | null = null, ctx?: Waiter,
+): Promise<TargetRow | null> {
   // Never published on a station without a page: rejecting one hides its
   // comments, and a form open since before must not undo that.
   const done = await db(env).prepare(
@@ -470,7 +489,13 @@ async function decideOne(env: { DB: unknown }, id: string, to: 'published' | 'hi
         OR EXISTS (SELECT 1 FROM stations s WHERE s.id = comments.station_id AND s.status IN ${PUBLIC_SQL}))
       RETURNING station_id, location_id`,
   ).bind(to, by, now.toISOString(), id).first<TargetRow>();
-  if (to === 'published' && done) await db(env).prepare('DELETE FROM comment_reports WHERE comment_id = ?').bind(id).run();
+  if (to === 'published' && done) {
+    await db(env).prepare('DELETE FROM comment_reports WHERE comment_id = ?').bind(id).run();
+    // A first comment published now earns its answer point now (false for one
+    // that was already published and kept after reports: it is idempotent).
+    const targets = [done.station_id, done.location_id].filter((x): x is string => x !== null);
+    await answerPoints(env, id, targets, fetcher, now, ctx);
+  }
   return done;
 }
 
@@ -609,7 +634,7 @@ export async function commentsAdminHtml(lang: Lang, request: Request, env: AuthE
 }
 
 // POST /admin/comentarios/decidir: publish (or keep), or hide for good.
-export async function decideComment(request: Request, env: AuthEnv, now = new Date()): Promise<Response> {
+export async function decideComment(request: Request, env: AuthEnv, now = new Date(), fetcher: Fetch | null = null, ctx?: Waiter): Promise<Response> {
   if (!sameOrigin(request)) return noStore('forbidden', 403);
   const form = await formOf(request);
   if (!form) return noStore('bad request', 400);
@@ -623,7 +648,7 @@ export async function decideComment(request: Request, env: AuthEnv, now = new Da
   const c = await db(env).prepare('SELECT station_id, location_id FROM comments WHERE id = ?').bind(id.toLowerCase()).first<TargetRow>();
   let applied = true;
   if (c) {
-    const done = await decideOne(env, id.toLowerCase(), to, user.id, now);
+    const done = await decideOne(env, id.toLowerCase(), to, user.id, now, fetcher, ctx);
     applied = done !== null;
     await purge(new URL(request.url).origin, targetOf(done ?? c));
   }

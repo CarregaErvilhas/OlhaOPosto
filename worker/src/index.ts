@@ -687,10 +687,10 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (request.method === 'POST' && pathname === FILL_ACTION) return fillMissing(request, env);
     if (request.method === 'POST' && pathname === DISSOLVED_ACTION) return moveDissolved(request, env);
     if (request.method === 'POST' && pathname === REDRAWN_ACTION) return confirmRedrawn(request, env);
-    if (request.method === 'POST' && pathname === COMMENT_SUBMIT) return submitComment(request, env, new Date(), (url, init) => fetch(url, init));
+    if (request.method === 'POST' && pathname === COMMENT_SUBMIT) return submitComment(request, env, new Date(), (url, init) => fetch(url, init), ctx);
     if (request.method === 'POST' && pathname === COMMENT_REPORT) return reportComment(request, env);
     if (request.method === 'POST' && pathname === COMMENT_DELETE) return deleteComment(request, env);
-    if (request.method === 'POST' && pathname === COMMENT_DECIDE) return decideComment(request, env);
+    if (request.method === 'POST' && pathname === COMMENT_DECIDE) return decideComment(request, env, new Date(), (url, init) => fetch(url, init), ctx);
     if (request.method === 'POST' && pathname === FEEDBACK_SUBMIT) return submitFeedback(request, env);
     if (request.method === 'POST' && pathname === FEEDBACK_DELETE) return deleteFeedback(request, env);
     if (request.method === 'POST' && pathname === FLAG_SUBMIT) return submitFlag(request, env);

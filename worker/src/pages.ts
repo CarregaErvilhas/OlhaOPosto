@@ -227,6 +227,7 @@ const T = {
     homeExampleLink: 'posto EZC-AMD-00051',
     homeApi: 'API:',
     homeNoPhoto: 'Postos que ainda não têm foto',
+    homeRanking: 'Ranking de contribuidores',
     homeRecent: 'Últimos postos com fotos novas',
     and: 'e',
     searchLabel: 'Procurar um posto ou local',
@@ -455,6 +456,7 @@ const T = {
     homeExampleLink: 'station EZC-AMD-00051',
     homeApi: 'API:',
     homeNoPhoto: 'Stations that still have no photo',
+    homeRanking: 'Contributor ranking',
     homeRecent: 'Latest stations with new photos',
     and: 'and',
     searchLabel: 'Find a station or location',
@@ -1359,6 +1361,7 @@ ${searchForm(lang, '', searchNotice(lang))}
 ${homeMap(lang, recentList(lang, recent), stats)}
 <div class="page-msg">
 <p>${t.homeApi} <code>/api/v1/stations?q=</code>, <code>/api/v1/stations/{id}</code> ${t.and} <code>/api/v1/evses/{evse}</code>.</p>
+<p><a href="${rankingPath(lang)}">${t.homeRanking}</a></p>
 <noscript><p><a href="${tripPath(lang)}">Caça aos Postos</a> · <a href="${withoutPhotoPath(lang)}">${t.homeNoPhoto}</a></p></noscript>
 </div>`,
   });

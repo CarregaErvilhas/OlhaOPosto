@@ -197,6 +197,20 @@ test('plan_photo_trip: concurrent calls share one load of each file', async () =
   assert.deepEqual(ids(b), ['EDP-PRT-00001', 'EDP-PRT-00002']);
 });
 
+test('hasQuestion: its two-second deadline still holds when it joins a slower refresh', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const gate = Promise.withResolvers<Response>();
+  const fetcher = async () => gate.promise;
+  const trip = planPhotoTrip(sitesEnv(SITES) as never, START, fetcher) as Promise<any>;
+  const asked = hasQuestion(['EDP-PRT-00002'], fetcher);
+  t.mock.timers.tick(2000);
+  assert.equal(await asked, false);
+  gate.resolve(Response.json({ rows: ROWS }));
+  const done = await trip;
+  assert.ok(ids(done).includes('EDP-PRT-00002'));
+  assert.equal(await hasQuestion(['EDP-PRT-00002'], fetcher), true);
+});
+
 test('hasQuestion: uses the cached questions, and false when they fail', async () => {
   let calls = 0;
   const good = async () => { calls++; return Response.json({ rows: ROWS }); };

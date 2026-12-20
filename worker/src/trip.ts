@@ -201,11 +201,22 @@ async function loadSites(env: SitesEnv): Promise<unknown | null> {
   return cachedSites;
 }
 
-async function refreshConfirm(fetcher: Fetch, timeout: number): Promise<void> {
+// Wait for a shared refresh without cancelling it when this caller's deadline
+// expires first.
+async function waitAtMost(p: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([p, new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); })]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+async function refreshConfirm(fetcher: Fetch): Promise<void> {
   const gen = generation;
   let ok = false;
   try {
-    const body = await questionsFile(fetcher, timeout);
+    const body = await questionsFile(fetcher, QUESTIONS_TIMEOUT);
     const ids = readConfirm(body);
     if (!ids) throw new Error('questions: not the file expected');
     if (gen !== generation) return;
@@ -225,10 +236,10 @@ async function loadConfirm(fetcher: Fetch, timeout: number): Promise<unknown | n
   if (Date.now() < confirmUntil) return cachedConfirm;
   if (!confirmPending) {
     let task: Promise<void>;
-    task = refreshConfirm(fetcher, timeout).finally(() => { if (confirmPending === task) confirmPending = null; });
+    task = refreshConfirm(fetcher).finally(() => { if (confirmPending === task) confirmPending = null; });
     confirmPending = task;
   }
-  await confirmPending;
+  await waitAtMost(confirmPending, timeout);
   return cachedConfirm;
 }
 

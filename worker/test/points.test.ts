@@ -115,6 +115,19 @@ test('answers: only accepted comments on stations earn, dated and counted from w
   assert.equal(answerRows().some((r) => r.comment_id === 'cloc'), false);
 });
 
+test('answers: a reported answer still reserves the 30-day window', async () => {
+  const { db, comment, answerRows } = setup();
+  const feb15 = new Date('2026-02-15T10:00:00Z');
+  const first = comment('rui', 'S1', 'published');
+  await awardAnswer(db, first, feb15);
+  db.sql.prepare(`UPDATE comments SET status = 'reported' WHERE id = ?`).run(first);
+  const second = comment('rui', 'S1', 'published');
+  await awardAnswer(db, second, new Date(feb15.getTime() + 10 * DAY));
+  assert.deepEqual(answerRows().map((r) => r.comment_id), [first]);
+  db.sql.prepare(`UPDATE comments SET status = 'published' WHERE id = ?`).run(first);
+  assert.equal(answerRows().length, 1);
+});
+
 test('migration 0048 restores only approved points from before 0046', () => {
   const { db, photo } = setup();
   const old = photo('ana', 'S1');

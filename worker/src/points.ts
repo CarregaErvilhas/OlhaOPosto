@@ -6,17 +6,17 @@
 //   first_photo  +3  the first approved photo of its target (a socket, the
 //                    station in general, or a location: any of its parts);
 //   refresh      +2  a photo that replaces a main photo more than 12 months old;
-//   answer       +1  a comment on a station with an open question (the ones the
-//                    trip game asks, src/trip.ts). Always less than a photo.
+//   answer       +1  a published comment on a station that a moderator accepted
+//                    as the answer to an open question (the ones the trip game
+//                    asks, src/trip.ts). Always less than a photo.
 // The same person on the same target within 30 days counts once, photos and
 // answers apart: a second photo there earns nothing, nor does a second answer,
 // but a photo and an answer earn both. Points always go to the photo's author, never to
 // the moderator who approved it. Points of a photo that is later hidden or
 // removed stop counting (the ranking only adds up published photos), so a
 // takedown or a cheat found later takes them away without deleting rows. An
-// answer is the same: it counts while its comment is published, so one that
-// waits for a moderator is not awarded until it is approved, and its point is
-// dated then.
+// answer is the same: it counts while its comment is published, and is only
+// awarded and dated when a moderator accepts it as an answer.
 
 interface Stmt {
   bind(...values: unknown[]): Stmt;
@@ -123,24 +123,25 @@ export async function awardRefresh(
   return true;
 }
 
-// Points for a published comment on a target with an open question (the
-// caller checked that there is one). The same person on the same target counts
-// once in SAME_TARGET_DAYS, measured on the date of the earlier point (an
-// answer is dated when it is published, like a photo), unless that other
-// answer is no longer published: one hidden by a moderator counts for nothing.
-// Drives from points_user_created: one person's recent answer points, to the
-// comment each one belongs to.
+// Points for a published comment on a station that a moderator accepted as
+// the answer to an open question (the caller checked that there is one).
+// Locations do not earn answer points. The same person on the same station
+// counts once in SAME_TARGET_DAYS, measured on the date of the earlier point
+// (an answer is dated when it is accepted), unless that other answer is no
+// longer published: one hidden by a moderator counts for nothing. Drives from
+// points_user_created: one person's recent answer points, to the comment each
+// one belongs to.
 export async function awardAnswer(db: PointsDb, commentId: string, now = new Date()): Promise<void> {
   await db.prepare(
     `INSERT INTO points (user_id, comment_id, points, reason, month, created_at)
      SELECT c.user_id, c.id, ?2, 'answer', ?3, ?4 FROM comments c
-      WHERE c.id = ?1 AND c.status = 'published'
+      WHERE c.id = ?1 AND c.status = 'published' AND c.station_id IS NOT NULL AND c.location_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM points pt WHERE pt.comment_id = c.id AND pt.reason = 'answer')
         AND NOT EXISTS (
           SELECT 1 FROM points pt JOIN comments o ON o.id = pt.comment_id
            WHERE pt.user_id = c.user_id AND pt.reason = 'answer' AND pt.comment_id <> c.id
              AND pt.created_at >= ?5 AND o.status = 'published'
-             AND o.station_id IS c.station_id AND o.location_id IS c.location_id)`,
+             AND o.station_id IS c.station_id AND o.location_id IS NULL)`,
   ).bind(commentId, POINTS.answer, now.toISOString().slice(0, 7), now.toISOString(),
     new Date(now.getTime() - SAME_TARGET_DAYS * DAY).toISOString()).run();
 }

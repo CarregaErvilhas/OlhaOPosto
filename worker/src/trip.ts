@@ -232,9 +232,9 @@ async function loadConfirm(fetcher: Fetch, timeout: number): Promise<unknown | n
   return cachedConfirm;
 }
 
-// Does one of these ids have an open question? Asked when a comment is sent,
-// so it waits little (2 s on a refresh); without the file nobody earns points
-// for answering.
+// Does one of these ids have an open question? Asked when a moderator accepts
+// an answer, so it waits little (2 s on a refresh); without the file no answer
+// is accepted or earns points.
 export async function hasQuestion(ids: string[], fetcher: Fetch): Promise<boolean> {
   try {
     await loadConfirm(fetcher, QUESTION_ASK_TIMEOUT);

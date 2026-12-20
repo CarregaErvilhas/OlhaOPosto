@@ -10,7 +10,7 @@ import { beforeEach, test } from 'node:test';
 import { tokenHash } from '../src/auth.ts';
 import {
   COMMENTS_PER_DAY, COMMENT_MAX, OPEN_SQL, RECENT_SQL, cleanBody, commentUrls, commentsAdminHtml, commentsBody, commentsSection,
-  decideComment, deleteComment, myCommentsHtml, purgeDeleted, reportComment, submitComment, targetComments, type CommentTarget,
+  acceptCommentAnswer, decideComment, deleteComment, myCommentsHtml, purgeDeleted, reportComment, submitComment, targetComments, type CommentTarget,
 } from '../src/comments.ts';
 import worker from '../src/index.ts';
 import { confirmRedrawn } from '../src/locationaliases.ts';
@@ -69,11 +69,13 @@ async function world() {
   const html = async (path: string, who?: string) => (await get(path, who)).text();
   const targets = () => db.sql.prepare('SELECT station_id, location_id, point_id, status FROM comments ORDER BY created_at, id').all().map((r) => ({ ...r }));
   const report = (who: string, comentario: string) => reportComment(req('/comentarios/denunciar', { comentario }, who), env, NOW);
-  const decide = (who: string, comentario: string, para: string, fetcher?: (url: string, init?: RequestInit) => Promise<Response>, now = NOW) =>
-    decideComment(req('/admin/comentarios/decidir', { comentario, para }, who), env, now, fetcher ?? null);
+  const decide = (who: string, comentario: string, para: string, now = NOW) =>
+    decideComment(req('/admin/comentarios/decidir', { comentario, para }, who), env, now);
+  const accept = (who: string, comentario: string, fetcher?: ((url: string, init?: RequestInit) => Promise<Response>) | null, now = NOW) =>
+    acceptCommentAnswer(req('/admin/comentarios/aceitar', { comentario }, who), env, now, fetcher ?? null);
   const rows = () => db.sql.prepare('SELECT id, user_id, body, status FROM comments ORDER BY created_at, body').all().map((r) => ({ ...r })) as
     { id: string; user_id: string; body: string; status: string }[];
-  return { db, env, post, postTo, get, html, targets, report, decide, rows, req };
+  return { db, env, post, postTo, get, html, targets, report, decide, accept, rows, req };
 }
 
 // confirmar.json with one open question, about `id`.
@@ -515,141 +517,112 @@ test('every limit of the comments API reads a copy a purge reaches', async (t) =
   assert.ok([...kept.keys()].every((u) => purged.includes(u)), [...kept.keys()].join('\n'));
 });
 
-test('answer points: published at submit, once per target in 30 days, with failures harmless', async () => {
+test('answer points: only a moderator accepting a published station comment awards, once, dated then', async () => {
   const w = await world();
-  const send = (who: string, posto: string, from: (url: string, init?: RequestInit) => Promise<Response>, now = NOW) =>
-    submitComment(w.req('/comentarios', { posto, texto: 'Aceita, sim.' }, who), w.env, now, from);
+  const points = () => w.db.sql.prepare(`SELECT comment_id, user_id, month, created_at FROM points WHERE reason = 'answer' ORDER BY id`).all().map((r) => ({ ...r }));
   const total = async (who: string, now = NOW) => (await myPoints(w.db as never, who, now)).total;
-  const points = () => w.db.sql.prepare('SELECT comment_id, month, created_at FROM points ORDER BY id').all().map((r) => ({ ...r }));
-  // No question there, or no file: the comment goes in, without points.
-  assert.match(where(await send('tru', S, asks('OSM-w1'))), /comentario=ok/);
+  const send = (who: string, texto: string, posto = S, now = NOW) =>
+    submitComment(w.req('/comentarios', { posto, texto }, who), w.env, now);
+  // Publishing alone awards nothing; only a moderator can accept it.
+  assert.match(where(await send('tru', 'Aceita, sim.')), /comentario=ok/);
+  const c1 = w.rows().find((r) => r.body === 'Aceita, sim.')!;
+  assert.deepEqual(points(), []);
+  assert.equal((await w.accept('bea', c1.id, asks(S))).status, 403);
+  assert.equal((await acceptCommentAnswer(w.req('/admin/comentarios/aceitar', { comentario: c1.id }, 'mod', 'https://evil.test'), w.env, NOW, asks(S))).status, 403);
+  const adminBefore = await w.html('/admin/comentarios', 'mod');
+  assert.match(adminBefore, /action="\/admin\/comentarios\/aceitar"/);
+  assert.match(adminBefore, /Aceitar resposta/);
+  // No open question, no file, or a broken file: not accepted, no points.
+  assert.match(where(await w.accept('mod', c1.id, asks('OSM-w1'))), /resposta=sem$/);
+  assert.match(where(await w.accept('mod', c1.id, null)), /resposta=sem$/);
   for (const from of [async () => { throw new Error('down'); }, async () => new Response('', { status: 500 }), async () => Response.json({ rows: {} })]) {
     forget();
-    assert.match(where(await send('tru', S, from)), /comentario=ok/);
+    assert.match(where(await w.accept('mod', c1.id, from)), /resposta=sem$/);
   }
-  assert.equal(await total('tru'), 0);
+  assert.deepEqual(points(), []);
+  assert.equal((w.db.sql.prepare('SELECT answer_accepted_at FROM comments WHERE id = ?').get(c1.id) as { answer_accepted_at: string | null }).answer_accepted_at, null);
+  // Accepting marks it, awards +1 dated at acceptance, and is idempotent.
   forget();
-  await send('tru', S, asks(S));
-  await send('tru', S, asks(S)); // the same station again
+  assert.match(where(await w.accept('mod', c1.id, asks(S))), /resposta=ok$/);
+  assert.deepEqual(points(), [{ comment_id: c1.id, user_id: 'tru', month: NOW.toISOString().slice(0, 7), created_at: NOW.toISOString() }]);
   assert.equal(await total('tru'), 1);
+  const accepted = w.db.sql.prepare('SELECT answer_accepted_at, answer_accepted_by FROM comments WHERE id = ?').get(c1.id) as { answer_accepted_at: string; answer_accepted_by: string };
+  assert.equal(accepted.answer_accepted_at, NOW.toISOString());
+  assert.equal(accepted.answer_accepted_by, 'mod');
+  assert.match(where(await w.accept('mod', c1.id, asks(S))), /resposta=ja$/);
+  assert.equal(points().length, 1);
+  const adminAfter = await w.html('/admin/comentarios', 'mod');
+  assert.match(adminAfter, /Resposta aceite/);
+  assert.doesNotMatch(adminAfter, /\/admin\/comentarios\/aceitar/);
+  assert.match(await w.html('/admin/comentarios?resposta=ok', 'mod'), /Resposta aceite\./);
+  // The 30-day window is measured on acceptance dates.
+  await send('tru', 'Segunda resposta');
+  const c2 = w.rows().find((r) => r.body === 'Segunda resposta')!;
+  const tenDays = new Date(NOW.getTime() + 10 * 86_400_000);
+  assert.match(where(await w.accept('mod', c2.id, asks(S), tenDays)), /resposta=ok$/);
+  assert.equal(points().length, 1);
+  await send('tru', 'Terceira resposta');
+  const c3 = w.rows().find((r) => r.body === 'Terceira resposta')!;
+  const thirtyOneDays = new Date(NOW.getTime() + 31 * 86_400_000);
+  assert.match(where(await w.accept('mod', c3.id, asks(S), thirtyOneDays)), /resposta=ok$/);
+  assert.equal(points().length, 2);
+  assert.equal(points()[1].month, thirtyOneDays.toISOString().slice(0, 7));
+  assert.equal(await total('tru', thirtyOneDays), 2);
+  // Locations never earn answer points.
+  assert.match(where(await submitComment(w.req('/comentarios', { local: L, texto: 'Sobre o local' }, 'tru'), w.env, NOW)), /comentario=ok/);
+  const local = w.rows().find((r) => r.body === 'Sobre o local')!;
+  assert.match(where(await w.accept('mod', local.id, asks(S))), /resposta=local$/);
+  assert.equal(points().length, 2);
+  assert.equal((w.db.sql.prepare('SELECT answer_accepted_at FROM comments WHERE id = ?').get(local.id) as { answer_accepted_at: string | null }).answer_accepted_at, null);
+  // Hidden or deleted comments cannot be accepted.
+  await send('tru', 'Escondida', 'OSM-w1');
+  const hidden = w.rows().find((r) => r.body === 'Escondida')!;
+  await w.decide('mod', hidden.id, 'hidden');
+  assert.match(where(await w.accept('mod', hidden.id, asks('OSM-w1'))), /resposta=estado$/);
+  await send('tru', 'Apagada', 'OSM-w1');
+  const deleted = w.rows().find((r) => r.body === 'Apagada')!;
+  w.db.sql.prepare(`UPDATE comments SET status = 'deleted', body = '' WHERE id = ?`).run(deleted.id);
+  assert.match(where(await w.accept('mod', deleted.id, asks('OSM-w1'))), /resposta=estado$/);
+  // Accepting, then hiding, removes the point from the account and ranking.
+  await send('tru', 'Boa resposta', 'OSM-w1');
+  const good = w.rows().find((r) => r.body === 'Boa resposta')!;
   forget();
-  await send('tru', 'OSM-w1', asks('OSM-w1'));
-  assert.equal(await total('tru'), 2);
-  forget();
-  await send('tru', S, asks(S), new Date(NOW.getTime() + 31 * 86_400_000));
+  assert.match(where(await w.accept('mod', good.id, asks('OSM-w1'))), /resposta=ok$/);
   assert.equal(await total('tru'), 3);
-  assert.deepEqual(points().map((p) => p.month), [NOW.toISOString().slice(0, 7), NOW.toISOString().slice(0, 7), new Date(NOW.getTime() + 31 * 86_400_000).toISOString().slice(0, 7)]);
+  await w.decide('mod', good.id, 'hidden');
+  assert.equal(await total('tru'), 2);
+  assert.equal((await ranking(w.db as never, 'all', NOW)).some((r) => r.name === 'TRU' && r.points > 2), false);
+  // Deleting a comment takes its answer point with it.
+  w.db.sql.exec('PRAGMA foreign_keys = ON');
+  w.db.sql.prepare('DELETE FROM comments WHERE id = ?').run(good.id);
+  assert.equal((w.db.sql.prepare(`SELECT COUNT(*) AS n FROM points WHERE comment_id = ?`).get(good.id) as { n: number }).n, 0);
 });
 
-test('answer points: a pending comment earns nothing until approved, and is dated then; two in 30 days count once', async () => {
+test('answer points: pending approval awards nothing; acceptance dates the point and finds aliases', async () => {
   const w = await world();
   const jan1 = new Date('2026-01-01T10:00:00Z');
   const feb10 = new Date('2026-02-10T10:00:00Z');
   const feb15 = new Date('2026-02-15T10:00:00Z');
-  const send = (who: string, now: Date) => submitComment(w.req('/comentarios', { posto: S, texto: 'Aceita, sim.' }, who), w.env, now, asks(S));
-  const points = () => w.db.sql.prepare('SELECT comment_id, month, created_at FROM points ORDER BY id').all().map((r) => ({ ...r }));
-  const total = async (who: string, now: Date) => (await myPoints(w.db as never, who, now)).total;
-  await send('ana', jan1);
-  assert.equal(w.rows().find((r) => r.user_id === 'ana')!.status, 'pending');
+  const points = () => w.db.sql.prepare(`SELECT comment_id, user_id, month, created_at FROM points WHERE reason = 'answer' ORDER BY id`).all().map((r) => ({ ...r }));
+  await submitComment(w.req('/comentarios', { posto: S, texto: 'Primeira' }, 'ana'), w.env, jan1);
+  const first = w.rows().find((r) => r.body === 'Primeira')!;
+  assert.equal(first.status, 'pending');
+  // A legacy point written at submit by the old Worker is removed on publish,
+  // so approving alone still awards nothing.
+  w.db.sql.prepare(`INSERT INTO points (user_id, comment_id, points, reason, month, created_at) VALUES ('ana', ?, 1, 'answer', '2025-12', '2025-12-01T00:00:00Z')`).run(first.id);
+  await w.decide('mod', first.id, 'published', feb10);
+  assert.equal(w.rows().find((r) => r.id === first.id)!.status, 'published');
   assert.deepEqual(points(), []);
-  assert.equal(await total('ana', jan1), 0);
-  // Another comment by the same account on the same station, still pending.
-  await send('ana', feb10);
-  assert.deepEqual(points(), []);
-  const [first, second] = w.rows().filter((r) => r.user_id === 'ana');
-  // Approved on Feb 15: only now the point exists, dated and in the month of
-  // the approval, not of the comment (Jan 1).
-  await w.decide('mod', first.id, 'published', asks(S), feb15);
-  assert.equal(points().length, 1);
-  assert.deepEqual(points()[0], { comment_id: first.id, month: '2026-02', created_at: feb15.toISOString() });
-  assert.equal(await total('ana', feb15), 1);
-  // The other one approved the same day is refused: the earlier point (Feb 15)
-  // is inside the 30-day window, even though its comment is from Feb 10 and
-  // the first comment was created Jan 1.
-  await w.decide('mod', second.id, 'published', asks(S), feb15);
-  assert.equal(points().length, 1);
-  assert.equal(await total('ana', feb15), 1);
-  // In the other order only the second earns; the first is refused then.
-  forget();
-  const w2 = await world();
-  const send2 = (who: string, now: Date) => submitComment(w2.req('/comentarios', { posto: S, texto: 'Aceita, sim.' }, who), w2.env, now, asks(S));
-  await send2('ana', jan1);
-  await send2('ana', feb10);
-  const [a, b] = w2.rows().filter((r) => r.user_id === 'ana');
-  await w2.decide('mod', b.id, 'published', asks(S), feb15);
-  await w2.decide('mod', a.id, 'published', asks(S), feb15);
-  const rows2 = w2.db.sql.prepare('SELECT comment_id FROM points ORDER BY id').all().map((r) => r.comment_id);
-  assert.deepEqual(rows2, [b.id]);
-  assert.equal((await myPoints(w2.db as never, 'ana', feb15)).total, 1);
-});
-
-test('answer points: approval checks the open question then; hidden does not block; deleting cascades', async () => {
-  const w = await world();
-  const send = (who: string, now = NOW) => submitComment(w.req('/comentarios', { posto: S, texto: 'Aceita, sim.' }, who), w.env, now, asks(S));
-  const total = async (who: string, now = NOW) => (await myPoints(w.db as never, who, now)).total;
-  // A first comment waits; approving without an open question gives nothing.
-  await send('ana');
-  const pending = w.rows().find((r) => r.user_id === 'ana')!;
-  assert.equal(await total('ana'), 0);
-  await w.decide('mod', pending.id, 'published', asks('OSM-w1'));
-  assert.equal(w.rows().find((r) => r.id === pending.id)!.status, 'published');
-  assert.equal(w.db.sql.prepare('SELECT COUNT(*) AS n FROM points').get()!.n, 0);
-  // A published answer earns; hiding it does not award again, nor block another.
-  forget();
-  await send('tru');
-  const first = w.rows().find((r) => r.user_id === 'tru')!;
-  assert.equal(w.db.sql.prepare('SELECT COUNT(*) AS n FROM points').get()!.n, 1);
-  await w.decide('mod', first.id, 'hidden');
-  assert.equal(w.db.sql.prepare('SELECT COUNT(*) AS n FROM points').get()!.n, 1);
-  assert.equal(await total('tru'), 0);
-  await send('tru');
-  const second = w.rows().find((r) => r.user_id === 'tru' && r.id !== first.id)!;
-  assert.equal(w.db.sql.prepare('SELECT COUNT(*) AS n FROM points').get()!.n, 2);
-  assert.equal(await total('tru'), 1);
-  // A moderator's report hides without awarding; and the award leaves with the comment.
-  forget();
-  const w2 = await world();
-  await submitComment(w2.req('/comentarios', { posto: S, texto: 'Sem dúvida.' }, 'tru'), w2.env, NOW, asks('OSM-w1'));
-  const c = w2.rows()[0];
-  await w2.report('mod', c.id);
-  assert.equal(w2.rows()[0].status, 'hidden');
-  assert.equal(w2.db.sql.prepare('SELECT COUNT(*) AS n FROM points').get()!.n, 0);
-  w2.db.sql.exec('PRAGMA foreign_keys = ON');
-  forget();
-  await submitComment(w2.req('/comentarios', { posto: S, texto: 'Com dúvida.' }, 'tru'), w2.env, NOW, asks(S));
-  const d = w2.rows().find((r) => r.body === 'Com dúvida.')!;
-  assert.equal(w2.db.sql.prepare('SELECT COUNT(*) AS n FROM points WHERE comment_id = ?').get(d.id)!.n, 1);
-  w2.db.sql.prepare('DELETE FROM comments WHERE id = ?').run(d.id);
-  assert.equal(w2.db.sql.prepare('SELECT COUNT(*) AS n FROM points WHERE comment_id = ?').get(d.id)!.n, 0);
-});
-
-test('answer points: submit with waitUntil returns before the question check, and points never fail the comment', async () => {
-  const w = await world();
-  let release!: (r: Response) => void;
-  const gate = new Promise<Response>((resolve) => { release = resolve; });
-  const scheduled: Promise<unknown>[] = [];
-  const ctx = { waitUntil(p: Promise<unknown>) { scheduled.push(p); } };
-  const res = await submitComment(w.req('/comentarios', { posto: S, texto: 'Aceita, sim.' }, 'tru'), w.env, NOW, () => gate, ctx);
-  assert.match(where(res), /comentario=ok/);
-  assert.equal(scheduled.length, 1);
-  assert.equal(w.db.sql.prepare('SELECT COUNT(*) AS n FROM points').get()!.n, 0);
-  release(Response.json({ rows: [{ oop: S, lat: 38.5, lon: -9.25, raw: ['Aceita cartão?'], tasks: ['card'] }] }));
-  await scheduled[0];
-  assert.equal(w.db.sql.prepare('SELECT COUNT(*) AS n FROM points').get()!.n, 1);
-  // A pending comment schedules nothing at all.
-  forget();
-  const pendingCalls: Promise<unknown>[] = [];
-  const pendingCtx = { waitUntil(p: Promise<unknown>) { pendingCalls.push(p); } };
-  let asked = 0;
-  await submitComment(w.req('/comentarios', { posto: S, texto: 'À espera' }, 'ana'), w.env, NOW, async () => { asked++; return asks(S)(); }, pendingCtx);
-  assert.equal(pendingCalls.length, 0);
-  assert.equal(asked, 0);
-  assert.equal(w.db.sql.prepare(`SELECT COUNT(*) AS n FROM points WHERE comment_id IN (SELECT id FROM comments WHERE user_id = 'ana')`).get()!.n, 0);
-  // A failing question check is swallowed, not an unhandled rejection.
-  forget();
-  const failed: Promise<unknown>[] = [];
-  const failedCtx = { waitUntil(p: Promise<unknown>) { failed.push(p); } };
-  await submitComment(w.req('/comentarios', { posto: S, texto: 'Outro' }, 'tru'), w.env, NOW, async () => { throw new Error('down'); }, failedCtx);
-  await Promise.all(failed);
-  assert.equal(w.db.sql.prepare(`SELECT COUNT(*) AS n FROM points WHERE comment_id IN (SELECT id FROM comments WHERE body = 'Outro')`).get()!.n, 0);
+  assert.equal((await myPoints(w.db as never, 'ana', feb10)).total, 0);
+  // Acceptance after publication dates and counts the point then.
+  assert.match(where(await w.accept('mod', first.id, asks(S), feb15)), /resposta=ok$/);
+  assert.deepEqual(points(), [{ comment_id: first.id, user_id: 'ana', month: '2026-02', created_at: feb15.toISOString() }]);
+  assert.equal((await myPoints(w.db as never, 'ana', feb15)).total, 1);
+  // A question under an old station id still matches after the station aliases
+  // to a new one and the comment lives on the new station.
+  w.db.sql.exec(`INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('${S}', 'NEW-AMD-00001', 'x')`);
+  await submitComment(w.req('/comentarios', { posto: 'NEW-AMD-00001', texto: 'Alias' }, 'tru'), w.env, feb15);
+  const aliasComment = w.rows().find((r) => r.body === 'Alias')!;
+  assert.match(where(await w.accept('mod', aliasComment.id, asks(S), feb15)), /resposta=ok$/);
+  assert.equal(points().filter((p) => p.comment_id === aliasComment.id).length, 1);
 });

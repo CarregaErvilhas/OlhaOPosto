@@ -392,6 +392,52 @@ test('a station says where it is; unknown and malformed ids are 404', async () =
   assert.equal((await get(db, '/locais/not-an-id')).status, 404);
 });
 
+test('a station\'s JSON brings the photos of its location apart from its own', async (t) => {
+  const db = world();
+  importInto(db, feed([], [{ ...area, hub: null }]));
+  const photo = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+  db.sql.exec(`INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('ana', 2, 'Ana', 'contributor', 'x', 'x');
+    INSERT INTO photos (id, station_id, location_id, part, uploader_id, panoramax_set, panoramax_id, credit, status, created_at, approved_at) VALUES
+      ('${photo(1)}', 'EDP-LSB-00001', 'EST-w200', 'overview', 'ana', 's', 'p1', 'Ana', 'published', 'x', '1'),
+      ('${photo(2)}', 'EDP-LSB-00001', 'EST-w200', 'signs', 'ana', 's', 'p2', 'Ana', 'published', 'x', '2'),
+      ('${photo(3)}', 'EDP-LSB-00001', NULL, NULL, 'ana', 's', 'p3', 'Ana', 'published', 'x', '3');
+    INSERT INTO selections (target, station_id, photo_id, chosen_at, published_at) VALUES
+      ('EST-w200', 'EDP-LSB-00001', '${photo(1)}', 'x', 'x');`);
+  // The Cache API is not in Node: a Map stands in for caches.default.
+  const kept = new Map<string, string>();
+  (globalThis as { caches?: unknown }).caches = { default: {
+    async match(r: Request) { const v = kept.get(r.url); return v === undefined ? undefined : new Response(v); },
+    async put(r: Request, res: Response) { kept.set(r.url, await res.text()); },
+  } };
+  t.after(() => { delete (globalThis as { caches?: unknown }).caches; });
+  const body = async (path: string) => await (await get(db, `/api/v1/${path}`)).json() as Record<string, any>;
+  const ids = (list: { id: string }[]) => list.map((p) => p.id);
+
+  // The second station has no photo: its own stay empty, the location's show.
+  const other = await body('stations/EDP-LSB-00002');
+  assert.equal(other.photo, null);
+  assert.deepEqual(other.photos, []);
+  assert.equal(other.location.photo.photoId, photo(1));
+  assert.deepEqual(ids(other.location.photos), [photo(2)]);
+  // The same objects as the location's own JSON.
+  const at = await body('locations/EST-w200');
+  assert.deepEqual([other.location.photo, other.location.photos], [at.photo, at.photos]);
+  // The first one's own photo is not repeated there, nor the other way round.
+  const first = await body('stations/EDP-LSB-00001');
+  assert.deepEqual(ids(first.photos), [photo(3)]);
+  assert.deepEqual(ids(first.location.photos), [photo(2)]);
+
+  // A location photo taken at the first station is hidden: the purge of its
+  // places is enough for the second station, whose own copy is still kept.
+  db.sql.exec(`UPDATE photos SET status = 'hidden' WHERE id = '${photo(2)}'`);
+  for (const url of placeUrls(await placesOfPhoto({ DB: db } as never, photo(2)))) kept.delete(url);
+  assert.ok(kept.has(`${SITE}/__memo/${encodeURIComponent('station/EDP-LSB-00002')}`));
+  assert.deepEqual((await body('stations/EDP-LSB-00002')).location.photos, []);
+
+  // A station outside any location still says null.
+  assert.equal((await body('stations/EDP-PRT-00001')).location, null);
+});
+
 test('a photo of a station area purges its station, its area and the hub (src/placecache.ts)', async () => {
   const db = world();
   importInto(db);

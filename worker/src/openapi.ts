@@ -475,7 +475,15 @@ export function openApiSpec() {
             id: str, code: nstr, name: nstr, operator: ref('Operator'), address: nstr, municipality: nstr, region: nstr,
             lat: num, lon: num, status: str, osm: nstr, photo: nullable(ref('PhotoLink')),
             points: { type: 'array', items: ref('Point') }, updatedAt: str,
-            location: nullable({ type: 'object', properties: { id: str, name: nstr, page: str }, description: 'The hub, else the charging station, the station belongs to: `GET /locations/{id}`.' }),
+            location: nullable({
+              type: 'object',
+              description: 'The hub, else the charging station, the station belongs to: `GET /locations/{id}`. Its photos show the place, not this station in particular, so they are not in the station\'s `photos`.',
+              properties: {
+                id: str, name: nstr, page: str,
+                photo: nullable(ref('LocationPhoto')),
+                photos: { type: 'array', items: ref('LocationOtherPhoto') },
+              },
+            }),
             lifecycle: { enum: ['construction', 'operating', 'unconfirmed'], description: 'Only on stations the NAP does not publish (id OSM-w…, OSM-n… or CNF-…): `construction`, being built, they do not charge; `operating`, in service according to OSM, with no price or live status; `unconfirmed`, to check on site, there may be no charger, never show it as a place to charge. None has sockets. Those from OpenStreetMap merge into their NAP station if it shows up; a `CNF-…` one only when a moderator joins it to a station. The old id then answers 301.' },
             access: { enum: ['yes', 'customers', null], description: 'Who may use it, when the source says so: `customers` is for the customers of the place (a hotel, a shop).' },
             inServiceOnOsm: { const: true, description: 'Only on NAP stations missing from the NAP that OSM still maps as in service.' },

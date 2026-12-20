@@ -201,10 +201,16 @@ const cachedLocation = (env: Env, id: string, origin: string) =>
 // GET /api/v1/stations/{id}. The alias and the station are kept a few
 // minutes in this data centre (src/placecache.ts): the postos site asks for
 // it each time someone opens a station there, and stationHtml shares the memo.
+// The location's photos come from the location's own memo, which every change
+// to one of them already purges: kept in the station's, a new photo would
+// leave the other stations of the location behind.
 async function stationJson(env: Env, id: string, url: URL): Promise<Response> {
   const got = await cachedStation(env, id, url.origin);
   if ('alias' in got && got.alias) return movedJson(`/api/v1/stations/${encodeURIComponent(got.alias)}`);
-  return 'found' in got && got.found ? json(stationBody(got.found), 200, PAGE_CACHE) : notFound();
+  const found = 'found' in got ? got.found : null;
+  if (!found) return notFound();
+  const at = found.station.location_id ? (await cachedLocation(env, found.station.location_id, url.origin)).found : null;
+  return json(stationBody(found, at), 200, PAGE_CACHE);
 }
 
 

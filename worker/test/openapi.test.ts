@@ -100,8 +100,12 @@ test('openapi: every field bodies.ts sends is in its schema', () => {
   const manualStation = {
     ...station, id: 'MAN-AAAAAAAAAA', source: 'manual', codes: 'AMD-00051', lifecycle: null, access: null, reviewed_at: null,
   };
+  const at = {
+    location: { id: 'HUB-w1', level: 'hub', name: 'H', status: 'active' }, hub: null, areas: [], stations: [], successors: [], areaPhotos: {},
+    main: { photo_id: 'f4', credit: 'Ana', panoramax_id: 'p4' }, photos: [{ id: 'f5', part: 'signs', credit: 'Ana', panoramax_id: 'p5' }],
+  };
   const problems = [
-    ...undocumented(stationBody({ station, points: [point], mains: mains as never, own }), schemas.Station, 'Station'),
+    ...undocumented(stationBody({ station, points: [point], mains: mains as never, own }, at as never), schemas.Station, 'Station'),
     ...undocumented(stationBody({ station: manualStation, points: [], mains: {}, own: [] }), schemas.Station, 'Station(manual)'),
     ...undocumented(searchBody({ ...station, lifecycle: 'construction' } as never), schemas.SearchRow, 'SearchRow'),
     ...undocumented(searchBody({ ...manualStation } as never), schemas.SearchRow, 'SearchRow(manual)'),

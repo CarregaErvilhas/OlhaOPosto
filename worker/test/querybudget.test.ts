@@ -639,17 +639,26 @@ test('station, location and credit HTML pages reuse Cache API memo (zero D1 quer
   const { db } = buildAnalyzedDb();
   const traced = tracedDb(db);
 
-  // Station page: first hit reads D1, second hit (and JSON API) reuses memo.
+  // Station page: first hit reads D1, second hit (and feedback) reuses memo.
   traced.ran.length = 0;
   assert.equal((await worker.fetch(new Request(`${SITE}/postos/EDP-LSB-00001`), { DB: traced } as never, {} as never)).status, 200);
   const afterStation = traced.ran.length;
   assert.ok(afterStation > 0);
   assert.equal((await worker.fetch(new Request(`${SITE}/postos/EDP-LSB-00001`), { DB: traced } as never, {} as never)).status, 200);
-  assert.equal((await worker.fetch(new Request(`${SITE}/api/v1/stations/EDP-LSB-00001`), { DB: traced } as never, {} as never)).status, 200);
   assert.equal((await worker.fetch(new Request(`${SITE}/api/v1/stations/EDP-LSB-00001/feedback`), { DB: traced } as never, {} as never)).status, 200);
-  assert.equal(traced.ran.length, afterStation, 'repeat station HTML and JSON hits should reuse memo');
+  assert.equal(traced.ran.length, afterStation, 'repeat station HTML and feedback hits should reuse memo');
+
+  // Station JSON: the station comes from the same memo, its location's photos
+  // from the location's. Only the first hit reads D1, and only the location.
+  traced.ran.length = 0;
+  assert.equal((await worker.fetch(new Request(`${SITE}/api/v1/stations/EDP-LSB-00001`), { DB: traced } as never, {} as never)).status, 200);
+  const afterJson = traced.ran.length;
+  assert.ok(!traced.ran.some((r) => /FROM evses WHERE station_id/.test(r.query)), 'the station JSON should reuse the station memo');
+  assert.equal((await worker.fetch(new Request(`${SITE}/api/v1/stations/EDP-LSB-00001`), { DB: traced } as never, {} as never)).status, 200);
+  assert.equal(traced.ran.length, afterJson, 'repeat station JSON hit should reuse both memos');
 
   // Location page: second hit reuses memo.
+  store.clear();
   traced.ran.length = 0;
   assert.equal((await worker.fetch(new Request(`${SITE}/locais/HUB-w0`), { DB: traced } as never, {} as never)).status, 200);
   const afterLocation = traced.ran.length;

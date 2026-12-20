@@ -109,6 +109,30 @@ test('a station in no location takes the name of the location on the same OSM el
   assert.equal(all.get('OSM-w503')![5], null);
 });
 
+test('siteLabel: replaces vague names (empty, municipality-only, bare code) uniformly across all sources', async () => {
+  const db = world();
+  db.sql.exec(`
+    INSERT INTO stations (id, code, name, address, municipality, operator, lat, lon, source, status, lifecycle, updated_at) VALUES
+      ('DTE-AGD-00024', 'AGD-00024', 'Águeda', 'Rua Joaquim Valente de Almeida', 'Águeda', 'DTE', 40.58, -8.45, 'nap', 'active', NULL, 'x'),
+      ('GLP-ALB-00015', 'ALB-00015', 'Albergaria a Velha', 'R. Cubo 66, Angeja', 'Albergaria-a-Velha', 'Galp Power OPC', 40.67, -8.55, 'nap', 'active', NULL, 'x'),
+      ('HLX-ALB-00003', 'ALB-00003', NULL, 'Avenida 5 de Outubro, 77', 'Albergaria-a-Velha', 'Helexia', 40.71, -8.48, 'nap', 'active', NULL, 'x'),
+      ('OSM-w1453379978', NULL, NULL, NULL, 'Aveiro', 'Evio', 40.58, -8.58, 'osm', 'active', 'operating', 'x'),
+      ('OSM-n13763131247', 'AGD-00036', 'AGD-00036', NULL, 'Águeda', 'DTE', 40.61, -8.47, 'osm', 'active', 'construction', 'x'),
+      ('OSM-n10939567581', NULL, NULL, NULL, 'Óbidos', NULL, 39.36, -9.15, 'osm', 'active', 'operating', 'x'),
+      ('CNF-77901112c0', NULL, NULL, 'Rua Nova', 'Aveiro', NULL, 40.56, -8.56, 'lead', 'active', 'unconfirmed', 'x'),
+      ('MAN-BBBBBBBBBB', NULL, 'Águeda', 'Rua do Mercado', 'Águeda', 'Operador X', 40.57, -8.44, 'manual', 'active', NULL, 'x');
+  `);
+  const all = await sites(db);
+  assert.equal(all.get('DTE-AGD-00024')![5], 'Rua Joaquim Valente de Almeida, Águeda');
+  assert.equal(all.get('GLP-ALB-00015')![5], 'R. Cubo 66, Angeja, Albergaria-a-Velha');
+  assert.equal(all.get('HLX-ALB-00003')![5], 'Avenida 5 de Outubro, 77, Albergaria-a-Velha');
+  assert.equal(all.get('OSM-w1453379978')![5], 'Evio, Aveiro');
+  assert.equal(all.get('OSM-n13763131247')![5], 'DTE, Águeda (AGD-00036)');
+  assert.equal(all.get('OSM-n10939567581')![5], 'Óbidos');
+  assert.equal(all.get('CNF-77901112c0')![5], 'Rua Nova, Aveiro');
+  assert.equal(all.get('MAN-BBBBBBBBBB')![5], 'Rua do Mercado, Águeda');
+});
+
 test('the id says the kind: a location id is never a station of this map', async () => {
   const ids = [...(await sites(world())).keys()];
   assert.deepEqual(ids.filter((id) => LOCATION_ID.test(id)), ['EST-w300', 'HUB-w100']);

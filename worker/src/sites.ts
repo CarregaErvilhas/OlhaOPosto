@@ -34,11 +34,11 @@ export type SitesEnv = Env & { PICTURES?: unknown };
 // twice the rows. Also carries municipality/opc/operator so the "sem
 // foto" facets are built from the same pass with zero extra D1 reads.
 const STATIONS_SQL = `
-SELECT s.id, s.name, s.lat, s.lon, s.location_id, s.municipality, s.opc, s.operator, s.osm_ref, ${hasMainOf('s.id')} AS photo, s.lifecycle
+SELECT s.id, s.name, s.address, s.code, s.lat, s.lon, s.location_id, s.municipality, s.opc, s.operator, s.osm_ref, ${hasMainOf('s.id')} AS photo, s.lifecycle
   FROM stations s
  WHERE s.status IN ${PUBLIC_SQL}`;
 const LOCATIONS_SQL = `
-SELECT l.id, l.hub_id, l.level, l.name, l.osm_element, l.lat, l.lon, ${hasMainOf('l.id')} AS photo
+SELECT l.id, l.hub_id, l.level, l.name, l.address, l.municipality, l.osm_element, l.lat, l.lon, ${hasMainOf('l.id')} AS photo
   FROM locations l
  WHERE l.status = 'active'`;
 
@@ -79,19 +79,58 @@ export const MANUAL_CHANGED_SQL =
      ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
 // Bumped when the query or site format changes so the next hourly cron
 // rebuilds the R2 file without waiting for FORCED_HOUR.
-const SITES_VERSION = 6;
+const SITES_VERSION = 7;
 const fingerprintOf = (row: unknown) => JSON.stringify([SITES_VERSION, ...Object.values(row as object)]);
 
-interface Row { id: string; name: string | null; lat: number; lon: number; photo: number }
+interface Row { id: string; name: string | null; address: string | null; municipality: string | null; lat: number; lon: number; photo: number }
 type StationSiteRow = Row & {
-  location_id: string | null; municipality: string | null; opc: string | null; operator: string | null; osm_ref: string | null; lifecycle: string | null;
+  code: string | null; location_id: string | null; opc: string | null; operator: string | null; osm_ref: string | null; lifecycle: string | null;
 };
 type LocationSiteRow = Row & { hub_id: string | null; level: string; osm_element: string | null };
 
+const CODE_RE = /^(?:MOBI-)?[A-Z]{3}-\d{4,5}$/i;
+const normLabel = (s: string) =>
+  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+// Unified display name for any station or location, whatever its source:
+// 1. Specific name (not empty, not its bare id/code, not just the municipality).
+// 2. Street address (+ municipality when not already inside the address).
+// 3. Operator + municipality (plus MOBI.E code when present).
+// 4. Bare MOBI.E code + municipality.
+// 5. Municipality alone as last resort, or null when nothing is known.
+export function siteLabel(r: {
+  id: string; name?: string | null; address?: string | null;
+  municipality?: string | null; operator?: string | null; code?: string | null;
+}): string | null {
+  const city = r.municipality?.trim() || null;
+  const addr = r.address?.trim() || null;
+  const op = r.operator?.trim() || null;
+  const code = r.code?.trim() || null;
+  const name = r.name?.trim() || null;
+  const nCity = city ? normLabel(city) : '';
+  const nName = name ? normLabel(name) : '';
+  const vague = !name
+    || name === r.id
+    || (code !== null && nName === normLabel(code))
+    || CODE_RE.test(name)
+    || (nCity !== '' && nName === nCity);
+  if (!vague) return name;
+  if (addr && (!nCity || normLabel(addr) !== nCity)) {
+    return city && !normLabel(addr).includes(nCity) ? `${addr}, ${city}` : addr;
+  }
+  const tag = code || (name && CODE_RE.test(name) ? name : null);
+  if (op) {
+    const place = [op, city].filter(Boolean).join(', ');
+    return tag ? `${place} (${tag})` : place;
+  }
+  if (tag) return city ? `${tag}, ${city}` : tag;
+  return city;
+}
+
 // About a metre.
 const round5 = (x: number) => Math.round(x * 1e5) / 1e5;
-const site = (r: Row, stations: number, photo: boolean): Site =>
-  [r.id, round5(r.lat), round5(r.lon), stations, photo ? 1 : 0, r.name || null];
+const site = (r: Row, stations: number, photo: boolean, label: string | null): Site =>
+  [r.id, round5(r.lat), round5(r.lon), stations, photo ? 1 : 0, label];
 
 // One site per active location that is some station's location_id, and one per
 // station in none (or whose location is not active, so it never drops off the
@@ -135,19 +174,20 @@ export async function buildSites(
     const l = s.location_id ? active.get(s.location_id) : undefined;
     if (!l) {
       if (!s.photo && unconfirmed(s)) maybe++;
-      const at = site(s, 1, !!s.photo);
-      if (!s.name && s.osm_ref) at[5] = osmNames.get(s.osm_ref) ?? null;
+      const borrowed = !s.name && s.osm_ref ? osmNames.get(s.osm_ref) ?? null : null;
+      const at = site(s, 1, !!s.photo, siteLabel({ ...s, name: s.name || borrowed }));
       // Only on these: the map must say so also without the API (light mode).
       if (unconfirmed(s)) at[6] = 'unconfirmed';
       sites.set(s.id, at);
       continue;
     }
     let at = sites.get(l.id);
-    if (!at) sites.set(l.id, (at = site(l, 0, !!l.photo || areaPhoto.has(l.id))));
+    if (!at) sites.set(l.id, (at = site(l, 0, !!l.photo || areaPhoto.has(l.id), siteLabel(l))));
     at[3]++;
     if (s.photo) at[4] = 1;
+    const label = siteLabel(s);
     const first = stationNames.get(l.id);
-    if (s.name && (!first || s.name < first)) stationNames.set(l.id, s.name);
+    if (label && (!first || label < first)) stationNames.set(l.id, label);
   }
   for (const [id, name] of stationNames) sites.get(id)![5] ??= name;
   const sorted = [...sites.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));

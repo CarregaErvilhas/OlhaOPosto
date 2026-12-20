@@ -26,6 +26,7 @@ export interface FeedPlanned {
   lifecycle?: string | null;
   codes?: string[] | null;
   name?: string | null;
+  address?: string | null;
   operator?: string | null;
   city?: string | null;
   region?: string | null;   // CONT, MAD, AZO
@@ -42,6 +43,7 @@ export interface ConstructionRow {
   codes: string | null;  // all of them, space separated
   operator: string | null;
   name: string | null;
+  address: string | null;
   municipality: string | null;
   region: string | null;
   lat: number;
@@ -64,6 +66,7 @@ export interface CurrentRow {
   codes: string | null;
   operator: string | null;
   name: string | null;
+  address: string | null;
   municipality: string | null;
   region: string | null;
   lat: number;
@@ -77,7 +80,7 @@ export interface CurrentRow {
 }
 
 export const CONSTRUCTION_FIELDS = [
-  'code', 'codes', 'operator', 'name', 'municipality', 'region', 'lat', 'lon', 'osm_ref', 'lifecycle', 'osm_stalls', 'access', 'notes', 'near_osm',
+  'code', 'codes', 'operator', 'name', 'address', 'municipality', 'region', 'lat', 'lon', 'osm_ref', 'lifecycle', 'osm_stalls', 'access', 'notes', 'near_osm',
 ] as const;
 export const CONSTRUCTION_COLUMNS = ['id', 'source', ...CONSTRUCTION_FIELDS] as const;
 
@@ -123,7 +126,7 @@ export function toConstructionRows(planned: FeedPlanned[]): ConstructionRow[] {
     const access = lifecycle === 'operating' && ACCESS.includes(p.access ?? '') ? (p.access as string) : null;
     out.push({
       id, source: lead ? 'lead' : 'osm', code: codes[0] ?? null, codes: codes.length ? codes.join(' ') : null,
-      operator: str(p.operator), name: str(p.name), municipality: str(p.city), region: str(p.region),
+      operator: str(p.operator), name: str(p.name), address: str(p.address), municipality: str(p.city), region: str(p.region),
       lat: p.lat, lon: p.lon, osm_ref: element, lifecycle, osm_stalls: stalls.length ? stalls.join(' ') : null, access,
       notes: unconfirmed ? notesOf(p.notes) : null,
       near_osm: unconfirmed && p.near && ELEMENT.test(p.near) ? p.near : null,

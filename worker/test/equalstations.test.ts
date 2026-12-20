@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import worker from '../src/index.ts';
+import { buildSites, type Site } from '../src/sites.ts';
 import { d1 } from './d1.ts';
 
 const SRC = join(import.meta.dirname, '..', 'src');
@@ -99,4 +100,27 @@ test('stations of every source are in the lists, the filters, the sitemap and th
   const zeta = await (await get('/postos/sem-foto?operador=Zeta')).text();
   const next = /href="(\/en\/stations\/without-photo\?[^"]+)"/.exec(zeta)![1].replace(/&amp;/g, '&');
   assert.deepEqual(listed(await (await get(next)).text()), ['ABC-1']);
+});
+
+test('guardrail: /api/v1/sites produces the same display label across every station source', async () => {
+  const db = d1();
+  db.sql.exec(`
+    INSERT INTO stations (id, code, name, address, municipality, operator, lat, lon, source, status, lifecycle, reviewed_at, updated_at) VALUES
+      ('NAP-AGD-00001', 'AGD-00001', 'Águeda', 'Rua Central, 10', 'Águeda', 'Operador X', 40.57, -8.44, 'nap', 'active', NULL, NULL, 'x'),
+      ('OSM-w10001', 'AGD-00001', 'Águeda', 'Rua Central, 10', 'Águeda', 'Operador X', 40.57, -8.44, 'osm', 'active', 'operating', NULL, 'x'),
+      ('CNF-0000000001', 'AGD-00001', 'Águeda', 'Rua Central, 10', 'Águeda', 'Operador X', 40.57, -8.44, 'lead', 'active', 'unconfirmed', NULL, 'x'),
+      ('MAN-CCCCCCCCCC', 'AGD-00001', 'Águeda', 'Rua Central, 10', 'Águeda', 'Operador X', 40.57, -8.44, 'manual', 'active', NULL, 'x', 'x'),
+      ('NAP-AVR-00002', NULL, NULL, NULL, 'Aveiro', 'Evio', 40.64, -8.65, 'nap', 'active', NULL, NULL, 'x'),
+      ('OSM-w10002', NULL, NULL, NULL, 'Aveiro', 'Evio', 40.64, -8.65, 'osm', 'active', 'construction', NULL, 'x'),
+      ('CNF-0000000002', NULL, NULL, NULL, 'Aveiro', 'Evio', 40.64, -8.65, 'lead', 'active', 'unconfirmed', NULL, 'x'),
+      ('MAN-DDDDDDDDDD', NULL, NULL, NULL, 'Aveiro', 'Evio', 40.64, -8.65, 'manual', 'active', NULL, 'x', 'x');
+  `);
+  const parsed = JSON.parse((await buildSites({ DB: db } as never)).body) as { sites: Site[] };
+  const label = new Map(parsed.sites.map((s) => [s[0], s[5]]));
+  for (const id of ['NAP-AGD-00001', 'OSM-w10001', 'CNF-0000000001', 'MAN-CCCCCCCCCC']) {
+    assert.equal(label.get(id), 'Rua Central, 10, Águeda', id);
+  }
+  for (const id of ['NAP-AVR-00002', 'OSM-w10002', 'CNF-0000000002', 'MAN-DDDDDDDDDD']) {
+    assert.equal(label.get(id), 'Evio, Aveiro', id);
+  }
 });

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { awardAnswer, awardApproval, awardRefresh, medalFor, myPoints, ranking, setRankingOptOut } from '../src/points.ts';
@@ -111,6 +113,27 @@ test('answers: only accepted comments on stations earn, dated and counted from w
   db.sql.exec(`INSERT INTO comments (id, location_id, user_id, body, status, created_at) VALUES ('cloc', 'L1', 'ana', 'x', 'published', 'x')`);
   await awardAnswer(db, 'cloc', feb15);
   assert.equal(answerRows().some((r) => r.comment_id === 'cloc'), false);
+});
+
+test('migration 0048 restores only approved points from before 0046', () => {
+  const { db, photo } = setup();
+  const old = photo('ana', 'S1');
+  const fresh = photo('ana', 'S1');
+  db.sql.exec(`INSERT INTO points (user_id, photo_id, points, reason, month, created_at) VALUES
+    ('ana', '${old}', 2, 'approved', '2026-12', '2026-12-19T14:14:36Z'),
+    ('ana', '${fresh}', 2, 'approved', '2026-12', '2026-12-19T14:16:00Z'),
+    ('ana', '${fresh}', 3, 'first_photo', '2026-12', '2026-12-19T14:16:00Z')`);
+  const sql = readFileSync(join(import.meta.dirname, '..', 'migrations', '0048_restore_historical_approved_points.sql'), 'utf8');
+  db.sql.exec(sql);
+  const rows = () => db.sql.prepare('SELECT photo_id, points, reason FROM points ORDER BY reason, created_at').all().map((r) => ({ ...r }));
+  const expected = [
+    { photo_id: old, points: 1, reason: 'approved' },
+    { photo_id: fresh, points: 2, reason: 'approved' },
+    { photo_id: fresh, points: 3, reason: 'first_photo' },
+  ];
+  assert.deepEqual(rows(), expected);
+  db.sql.exec(sql);
+  assert.deepEqual(rows(), expected);
 });
 
 test('refresh: +2 only when the replaced main photo was over 12 months old', async () => {

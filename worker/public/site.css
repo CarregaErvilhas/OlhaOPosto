@@ -1365,3 +1365,6 @@ input[type="range"].rating.rating-ready::-moz-range-thumb {
 @media (prefers-reduced-motion: no-preference) {
   .feedback-dlg[open] { transition: opacity .16s ease-out; @starting-style { opacity: 0; } }
 }
+
+/* Keep Brand's .viz-inline (container-type: inline-size) full-width inside flex-column body. */
+.viz-inline { inline-size: 100%; }

@@ -343,6 +343,9 @@ export type OwnPhoto = {
   panoramax_id: string;
   // The socket it shows, or null for the station in general.
   evse_compact?: string | null;
+  // The location it belongs to (`local` photos), and which part it shows.
+  location_id?: string | null;
+  part?: string | null;
   // `plate`: a charger's rating plate, shown in its own gallery.
   kind?: 'photo' | 'plate';
 };

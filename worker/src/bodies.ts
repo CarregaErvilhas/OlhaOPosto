@@ -8,8 +8,10 @@ import { photoLink } from './photolinks.ts';
 import { fromOsm, goneButInService, osmInService, underConstruction, type EvseMatch, type MainPhotoRow, type MainPhotos, type OwnPhoto, type PointRow, type SearchRow, type StationRow } from './types.ts';
 
 // GET /api/v1/stations/{id}
-export function stationBody(found: { station: StationRow; points: PointRow[]; mains: MainPhotos; own?: OwnPhoto[] }) {
-  const { station: s, points, mains, own = [] } = found;
+export function stationBody(found: { station: StationRow; points: PointRow[]; mains: MainPhotos; own?: OwnPhoto[]; locationPhotos?: OwnPhoto[] }) {
+  const { station: s, points, mains, own = [], locationPhotos = [] } = found;
+  const seen = new Set(own.map((p) => p.id));
+  const allPhotos = [...own, ...locationPhotos.filter((p) => !seen.has(p.id))];
   const photo = (target: string | null) => {
     const m = target ? mains[target] : undefined;
     return m && target
@@ -35,10 +37,13 @@ export function stationBody(found: { station: StationRow; points: PointRow[]; ma
     ...(fromOsm(s) ? { codes: (s.codes ?? '').split(' ').filter(Boolean) } : {}),
     ...(osmInService(s) && s.access ? { access: s.access } : {}),
     // Our other published photos, the ones that are not a main photo (a
-    // station under construction has none, so all of its photos): no static
+    // station under construction has none, so all of its photos), followed by
+    // the published photos of the station's location (`local`): no static
     // link, Panoramax's thumbnail and the credit page.
-    photos: own.map((p) => ({
-      id: p.id, kind: p.kind ?? 'photo', category: categoryOf(p), socket: p.evse_compact ?? null, credit: p.credit, license: 'CC-BY-SA-4.0',
+    photos: allPhotos.map((p) => ({
+      id: p.id, kind: p.kind ?? 'photo', category: categoryOf(p), socket: p.evse_compact ?? null,
+      ...(p.location_id ? { location: p.location_id, part: p.part ?? null } : {}),
+      credit: p.credit, license: 'CC-BY-SA-4.0',
       attribution: `© ${p.credit ?? BRAND}, CC BY-SA 4.0, via ${BRAND}`,
       page: SITE + photoPath('pt', p.id),
       thumb: `${PANORAMAX_URL}/api/pictures/${encodeURIComponent(p.panoramax_id)}/thumb.jpg`,

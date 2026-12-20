@@ -403,7 +403,7 @@ export function openApiSpec() {
             access: { enum: ['yes', 'customers'], description: 'Only with lifecycle `operating`: `customers` is for the customers of the place (a hotel, a shop).' },
             inServiceOnOsm: { const: true, description: 'Only on NAP stations missing from the NAP that OSM still maps as in service.' },
             codes: { type: 'array', items: str, description: 'Stations from OSM only: the MOBI.E codes in the OSM tags (on one in service, the code the NAP no longer publishes).' },
-            photos: { type: 'array', description: 'The other published photos, the ones that are not a main photo (for a station under construction, all of them). No static link: the thumbnail is on Panoramax, the page is the photo\'s credit page.', items: { type: 'object', properties: { id: str, kind: { enum: ['photo', 'plate'] }, category: { enum: ['posto', 'tomada', 'chapa'] }, socket: nstr, credit: nstr, license: str, attribution: str, page: str, thumb: str } } },
+            photos: { type: 'array', description: 'The other published photos, the ones that are not a main photo (for a station under construction, all of them), plus the published photos of the station\'s location (`local`). No static link: the thumbnail is on Panoramax, the page is the photo\'s credit page.', items: { type: 'object', properties: { id: str, kind: { enum: ['photo', 'plate'] }, category: { enum: ['local', 'posto', 'tomada', 'chapa'] }, socket: nstr, location: nstr, part: nstr, credit: nstr, license: str, attribution: str, page: str, thumb: str } } },
           },
         },
         Evse: {

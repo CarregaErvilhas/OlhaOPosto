@@ -30,11 +30,11 @@ export const isD1Error = (err: unknown): boolean => {
   return isD1QuotaError(err) || /\bD1_[A-Z_]+\b|SQLITE_(?:BUSY|LOCKED|FULL|IOERR|CANTOPEN|NOMEM)|database.*(unavailable|busy|locked|overloaded)/i.test(msg);
 };
 
-export async function getStation(env: Env, id: string): Promise<{ station: StationRow; points: PointRow[]; mains: MainPhotos; own: OwnPhoto[] } | null> {
+export async function getStation(env: Env, id: string): Promise<{ station: StationRow; points: PointRow[]; mains: MainPhotos; own: OwnPhoto[]; locationPhotos: OwnPhoto[] } | null> {
   if (!STATION_ID.test(id)) return null;
-  // One round trip for both queries: the D1 primary is in the EU jurisdiction
+  // One round trip for all queries: the D1 primary is in the EU jurisdiction
   // (Eastern Europe), so every extra query is another trip from the edge.
-  const [station, points, mains, own] = await env.DB.batch([
+  const [station, points, mains, own, locationPhotos] = await env.DB.batch([
     env.DB.prepare(
       `SELECT s.id, s.code, s.opc, s.operator, s.name, s.address, s.municipality, s.region, s.lat, s.lon,
               s.status, s.osm_ref, s.updated_at, s.source, s.codes, s.lifecycle, s.access, s.location_id,
@@ -69,6 +69,14 @@ export async function getStation(env: Env, id: string): Promise<{ station: Stati
                             WHERE sel.station_id = ? AND sel.published_at IS NOT NULL AND sel.lost_at IS NULL)
         ORDER BY p.approved_at, p.id LIMIT ${OWN_LIMIT}`,
     ).bind(id, id),
+    // Published photos of the station's location (`local`), for the API response.
+    env.DB.prepare(
+      `SELECT p.id, p.credit, p.panoramax_id, p.location_id, p.part, p.kind
+         FROM photos p
+        WHERE p.location_id = (SELECT location_id FROM stations WHERE id = ?)
+          AND p.status = 'published' AND p.origin = 'olhaoposto' AND p.panoramax_id IS NOT NULL
+        ORDER BY p.approved_at DESC, p.id LIMIT ${OWN_LIMIT}`,
+    ).bind(id),
   ]);
   const s = (station.results as StationRow[])[0];
   if (!s || !isPublic(s)) return null;
@@ -76,7 +84,13 @@ export async function getStation(env: Env, id: string): Promise<{ station: Stati
   for (const m of mains.results as { target: string; credit: string | null; panoramax_id: string | null; photo_id: string }[]) {
     byTarget[m.target] = { credit: m.credit, panoramax_id: m.panoramax_id, photo_id: m.photo_id };
   }
-  return { station: s, points: points.results as PointRow[], mains: byTarget, own: own.results as OwnPhoto[] };
+  return {
+    station: s,
+    points: points.results as PointRow[],
+    mains: byTarget,
+    own: own.results as OwnPhoto[],
+    locationPhotos: locationPhotos.results as OwnPhoto[],
+  };
 }
 
 // The public stations whose photos were published last, for the home page.

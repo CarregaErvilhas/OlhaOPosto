@@ -1363,7 +1363,7 @@ ${homeMap(lang, recentList(lang, recent), stats)}
 <div class="page-msg">
 <p>${t.homeApi} <code>/api/v1/stations?q=</code>, <code>/api/v1/stations/{id}</code> ${t.and} <code>/api/v1/evses/{evse}</code>.</p>
 <p><a href="${rankingPath(lang)}">${t.homeRanking}</a></p>
-<noscript><p><a href="${tripPath(lang)}">Caça aos Postos</a> · <a href="${withoutPhotoPath(lang)}">${t.homeNoPhoto}</a></p></noscript>
+<noscript><p><a href="${tripPath(lang)}" target="_blank" rel="noopener">Caça aos Postos</a> · <a href="${withoutPhotoPath(lang)}">${t.homeNoPhoto}</a></p></noscript>
 </div>`,
   });
 }

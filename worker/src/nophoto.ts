@@ -142,7 +142,7 @@ export function noPhotoPage(lang: Lang, v: NoPhotoView): string {
     body: `<div class="page-msg">
 <h1>${t.title}</h1>
 <p>${v.total ? t.intro(v.total) : t.introAll}</p>
-<p><a href="${tripPath(lang)}">${t.trip}</a></p>
+<p><a href="${tripPath(lang)}" target="_blank" rel="noopener">${t.trip}</a></p>
 ${form}
 ${list}
 ${more}

@@ -30,7 +30,7 @@ const current = (r: ConstructionRow, status = 'active'): CurrentRow => ({ ...r, 
 const only = (...l: Lifecycle[]) => new Set(l);
 const hex = (n: number) => `CNF-${n.toString(16).padStart(10, '0')}`;
 
-const D1_COLUMNS = `id, source, status, code, codes, operator, name, municipality, region, lat, lon, osm_ref, lifecycle, osm_stalls, access, notes, near_osm`;
+const D1_COLUMNS = `id, source, status, code, codes, operator, name, address, municipality, region, lat, lon, osm_ref, lifecycle, osm_stalls, access, notes, near_osm`;
 // What scripts/import-stations.ts does with these arrays, on the test D1.
 function importInto(db: ReturnType<typeof d1>, feed: { planned?: FeedPlanned[]; operating?: FeedPlanned[]; toConfirm?: FeedPlanned[] }, at = 'x') {
   const present = only(...(feed.planned ? ['construction' as const] : []), ...(feed.operating ? ['operating' as const] : []),

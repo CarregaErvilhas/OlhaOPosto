@@ -167,7 +167,7 @@ export function homeMap(lang: Lang, recent: string, stats?: HomeStats | null): s
     <div class="map-game">
       <span class="map-game-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg></span>
       <p><strong>${t.game}</strong><span class="hint">${t.gameLead}</span></p>
-      <a class="button" href="${tripPath(lang)}">${t.play}</a>
+      <a class="button" href="${tripPath(lang)}" target="_blank" rel="noopener">${t.play}</a>
     </div>
     <div class="map-box">
       <div class="map-canvas"></div>

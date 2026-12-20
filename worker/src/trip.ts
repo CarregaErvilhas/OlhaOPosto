@@ -105,30 +105,152 @@ export interface TripRequest {
   lat: number; lon: number; mode: 'foot' | 'micro' | 'car'; minutes?: number; km?: number; max_stops?: number; skip?: string[]; lang?: Lang;
 }
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
-const QUESTIONS_TTL = 600;
+const QUESTIONS_TTL = 600; // seconds Cloudflare's edge cache may keep it
+const QUESTIONS_TIMEOUT = 8000;
+const QUESTION_ASK_TIMEOUT = 2000;
+// Both files change a few times a day at most.
+const TTL_MS = 60 * 60_000;
+// After a failed refresh, how long the old file (or none) stands before asking
+// again: a site that is down must not cost every call the whole timeout.
+const RETRY_MS = 60_000;
 
-// The open questions, or null when they can't be read.
+type SitesBucket = { get(key: string): Promise<{ text(): Promise<string> } | null> } | undefined;
+
+let cachedSites: unknown = null; // last good sites file
+let sitesUntil = 0;
+let sitesPending: Promise<void> | null = null;
+let cachedConfirm: unknown = null; // last good questions file
+let askIds = new Set<string>();
+let confirmUntil = 0;
+let confirmPending: Promise<void> | null = null;
+// A forget() while a refresh is in flight must not put its result back.
+let generation = 0;
+
+// For the tests: start again with nothing in memory.
+export const forget = () => {
+  generation++;
+  cachedSites = null; sitesUntil = 0; sitesPending = null;
+  cachedConfirm = null; askIds = new Set(); confirmUntil = 0; confirmPending = null;
+};
+
+// The questions file, with Cloudflare's edge cache in front. Throws on HTTP
+// or JSON errors: the caller keeps the last good one.
 const questionsFile = (fetcher: Fetch, timeout: number) => fetcher(CONFIRM_URL, {
   signal: AbortSignal.timeout(timeout), cf: { cacheTtl: QUESTIONS_TTL, cacheEverything: true },
-} as RequestInit).then((r) => (r.ok ? r.json() : null))
-  .then((body) => (Array.isArray((body as { rows?: unknown } | null)?.rows) ? body : null)).catch(() => null);
+} as RequestInit).then((r) => {
+  if (!r.ok) throw new Error(`questions: HTTP ${r.status}`);
+  return r.json();
+});
+
+// null when a row is not what missions() reads: a broken file, like one that
+// didn't load.
+function build(sites: unknown, confirm: unknown): ReturnType<typeof missions> | null {
+  try { return missions(sites, confirm); } catch (e) { console.error('trip:', e instanceof Error ? e.message : e); return null; }
+}
+
+// The ids of the open questions, or null when the file is not what missions()
+// reads (a broken file, like one that didn't load).
+function readConfirm(body: unknown): Set<string> | null {
+  if (!body || typeof body !== 'object' || !Array.isArray((body as { rows?: unknown }).rows)) return null;
+  try {
+    const ids = new Set<string>();
+    for (const p of missions(null, body)) for (const a of p.asks) if (typeof a.id === 'string') ids.add(a.id);
+    return ids;
+  } catch { return null; }
+}
+
+// The map's file, or null when it is not the list expected: every charger
+// there is, so none is an error; rows that can't be read are left out, and all
+// of them bad is a broken file.
+function readSites(body: unknown): unknown | null {
+  const list = (body as { sites?: unknown } | null)?.sites;
+  if (!Array.isArray(list) || list.length === 0) return null;
+  return build(body, null) ? body : null;
+}
+
+async function refreshSites(env: SitesEnv): Promise<void> {
+  const gen = generation;
+  let ok = false;
+  try {
+    const bucket = env.PICTURES as SitesBucket;
+    const file = await bucket?.get(SITES_KEY);
+    if (!file) throw new Error('sites: no file');
+    const body = JSON.parse(await file.text());
+    const usable = readSites(body);
+    if (!usable) throw new Error('sites: not the list expected');
+    if (gen !== generation) return;
+    cachedSites = usable;
+    ok = true;
+  } catch (e) {
+    if (gen !== generation) return;
+    console.error('trip:', e instanceof Error ? e.message : e);
+  }
+  if (gen === generation) sitesUntil = Date.now() + (ok ? TTL_MS : RETRY_MS);
+}
+
+async function loadSites(env: SitesEnv): Promise<unknown | null> {
+  // sitesUntil also covers a failed refresh: the last good list (or none if
+  // there never was one) stands until the retry is due.
+  if (Date.now() < sitesUntil) return cachedSites;
+  if (!sitesPending) {
+    let task: Promise<void>;
+    task = refreshSites(env).finally(() => { if (sitesPending === task) sitesPending = null; });
+    sitesPending = task;
+  }
+  await sitesPending;
+  return cachedSites;
+}
+
+async function refreshConfirm(fetcher: Fetch, timeout: number): Promise<void> {
+  const gen = generation;
+  let ok = false;
+  try {
+    const body = await questionsFile(fetcher, timeout);
+    const ids = readConfirm(body);
+    if (!ids) throw new Error('questions: not the file expected');
+    if (gen !== generation) return;
+    cachedConfirm = body;
+    askIds = ids;
+    ok = true;
+  } catch (e) {
+    if (gen !== generation) return;
+    console.error('trip:', e instanceof Error ? e.message : e);
+  }
+  if (gen === generation) confirmUntil = Date.now() + (ok ? TTL_MS : RETRY_MS);
+}
+
+async function loadConfirm(fetcher: Fetch, timeout: number): Promise<unknown | null> {
+  // confirmUntil also covers a failed refresh: the last good questions (or
+  // none) stand until the retry is due.
+  if (Date.now() < confirmUntil) return cachedConfirm;
+  if (!confirmPending) {
+    let task: Promise<void>;
+    task = refreshConfirm(fetcher, timeout).finally(() => { if (confirmPending === task) confirmPending = null; });
+    confirmPending = task;
+  }
+  await confirmPending;
+  return cachedConfirm;
+}
 
 // Does one of these ids have an open question? Asked when a comment is sent,
-// so it waits little; without the file nobody earns points for answering.
+// so it waits little (2 s on a refresh); without the file nobody earns points
+// for answering.
 export async function hasQuestion(ids: string[], fetcher: Fetch): Promise<boolean> {
-  const confirm = await questionsFile(fetcher, 2000);
-  return missions(null, confirm).some((p) => p.asks.some((a: { id: string }) => ids.includes(a.id)));
+  try {
+    await loadConfirm(fetcher, QUESTION_ASK_TIMEOUT);
+    return ids.some((id) => askIds.has(id));
+  } catch { return false; }
 }
 
 // The MCP tool's answer, or null before the map's file exists (src/sites.ts).
 // Without the questions file there is still a trip for photos, and it says so.
 export async function planPhotoTrip(env: SitesEnv, a: TripRequest, fetcher: Fetch): Promise<Record<string, unknown> | null> {
-  const bucket = env.PICTURES as { get(key: string): Promise<{ text(): Promise<string> } | null> } | undefined;
-  const file = await bucket?.get(SITES_KEY);
-  if (!file) return null;
-  const [sites, confirm] = await Promise.all([file.text(), questionsFile(fetcher, 8000)]);
+  const [sites, confirm] = await Promise.all([loadSites(env), loadConfirm(fetcher, QUESTIONS_TIMEOUT)]);
+  if (!sites) return null;
+  const places = build(sites, confirm) ?? build(sites, null);
+  if (!places) return null;
   const start = { lat: a.lat, lon: a.lon };
-  const trip = plan(missions(JSON.parse(sites), confirm), {
+  const trip = plan(places, {
     start, mode: a.mode, minutes: a.minutes, km: a.km, stops: a.max_stops ?? LIMITS.stops, skip: a.skip ?? [],
   });
   const lang = a.lang ?? 'pt';

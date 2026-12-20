@@ -453,7 +453,7 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
       minutes: z.number().min(LIMITS.minutes[0]).max(LIMITS.minutes[1]).optional().describe('Time for the whole trip, stops and way back included.'),
       km: z.number().min(LIMITS.km[0]).max(LIMITS.km[1]).optional().describe('At most this many kilometres, way back included.'),
       max_stops: z.number().int().min(1).max(LIMITS.stops).optional(),
-      skip: z.array(z.string().max(40)).max(100).optional().describe('Ids of stops already done or not wanted.'),
+      skip: z.array(z.string().max(64)).max(100).optional().describe('Ids of stops already done or not wanted.'),
       lang: z.enum(['pt', 'en']).optional().describe('Language of the pages linked (default pt).'),
     }),
     annotations: read,

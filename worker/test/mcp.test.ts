@@ -83,6 +83,13 @@ test('lists every tool, read and write, with English descriptions', async () => 
   for (const name of Object.keys(WRITE_TOOLS)) assert.ok(names.includes(name));
 });
 
+test('plan_photo_trip skip ids allow 64 characters, like ohmigo', async () => {
+  const { request } = await connect(world());
+  const tool = (await request('tools/list')).result!.tools!.find((t) => t.name === 'plan_photo_trip') as unknown as
+    { inputSchema: { properties: { skip: { items: { maxLength: number } } } } };
+  assert.equal(tool.inputSchema.properties.skip.items.maxLength, 64);
+});
+
 test('search_stations: words, place, filters, and never a hidden station', async () => {
   const { call } = await connect(world());
   const words = await call('search_stations', { q: 'sintra' });

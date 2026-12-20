@@ -31,6 +31,7 @@ let cachedConfirm: unknown = null; // last good questions file
 let askIds = new Set<string>();
 let confirmUntil = 0;
 let confirmPending: Promise<void> | null = null;
+let cachedPlaces: { sites: unknown; confirm: unknown; places: ReturnType<typeof missions> } | null = null;
 // A forget() while a refresh is in flight must not put its result back.
 let generation = 0;
 
@@ -39,6 +40,7 @@ export const forget = () => {
   generation++;
   cachedSites = null; sitesUntil = 0; sitesPending = null;
   cachedConfirm = null; askIds = new Set(); confirmUntil = 0; confirmPending = null;
+  cachedPlaces = null;
 };
 
 // The questions file, with Cloudflare's edge cache in front. Throws on HTTP
@@ -161,12 +163,19 @@ export async function hasQuestion(ids: string[], fetcher: Fetch): Promise<boolea
   } catch { return false; }
 }
 
+function cachedBuild(sites: unknown, confirm: unknown): ReturnType<typeof missions> | null {
+  if (cachedPlaces && cachedPlaces.sites === sites && cachedPlaces.confirm === confirm) return cachedPlaces.places;
+  const places = build(sites, confirm) ?? (confirm ? build(sites, null) : null);
+  if (places) cachedPlaces = { sites, confirm, places };
+  return places;
+}
+
 // The MCP tool's answer, or null before the map's file exists (src/sites.ts).
 // Without the questions file there is still a trip for photos, and it says so.
 export async function planPhotoTrip(env: SitesEnv, a: TripRequest, fetcher: Fetch): Promise<Record<string, unknown> | null> {
   const [sites, confirm] = await Promise.all([loadSites(env), loadConfirm(fetcher, QUESTIONS_TIMEOUT)]);
   if (!sites) return null;
-  const places = build(sites, confirm) ?? build(sites, null);
+  const places = cachedBuild(sites, confirm);
   if (!places) return null;
   const start = { lat: a.lat, lon: a.lon };
   const trip = plan(places, {

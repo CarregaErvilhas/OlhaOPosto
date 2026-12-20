@@ -396,7 +396,7 @@ Sistema multinível de avaliação e relato de problemas em todos os postos com 
 
 ## Volta (o jogo)
 
-A pessoa diz de onde sai, se vai a pé ou de carro e o tempo ou os quilómetros que tem; recebe uma volta com paragens, o que falta em cada uma (foto, resposta a uma dúvida) e os links para lá chegar e para contribuir. Páginas `/volta` e `/en/trip` (`src/trip.ts`, `public/trip.js`) e ferramenta MCP `plan_photo_trip`.
+A pessoa diz de onde sai, se vai a pé ou de carro e o tempo ou os quilómetros que tem; recebe uma volta com paragens, o que falta em cada uma (foto, resposta a uma dúvida) e os links para lá chegar e para contribuir. As rotas legadas `/volta` e `/en/trip` redirecionam com `301` para o Cabo Solto (`https://cabosolto.ocarroeletrico.com/` e `/en/`), e `src/trip.ts` serve a ferramenta MCP `plan_photo_trip`.
 
 - **Um só motor e site próprio**, no repositório `CaboSolto` (`https://cabosolto.ocarroeletrico.com/`): o olh'o'posto aponta para lá a partir do cartão da página inicial e redireciona `/volta` e `/en/trip` com `301`, e o MCP importa apenas o motor `cabosolto/volta.js` do submódulo `cabosolto/`.
 - **Sem endpoint novo nem leituras na D1.** O motor junta dois ficheiros públicos: o `GET /api/v1/sites` (onde falta foto) e o `https://postos.ocarroeletrico.com/data/confirmar.json` (as dúvidas). A D1 não chega: só tem `notes` dos postos `unconfirmed`, e as dúvidas sobre postos que já tinham página ficam fora do `toConfirm`. Sem as dúvidas, a volta tem só fotos.

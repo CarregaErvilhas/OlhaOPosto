@@ -133,6 +133,23 @@ test('siteLabel: replaces vague names (empty, municipality-only, bare code) unif
   assert.equal(all.get('MAN-BBBBBBBBBB')![5], 'Rua do Mercado, Águeda');
 });
 
+test('siteLabel: whole-word city match, OSM borrow after vague name, and location station inheritance before city fallback', async () => {
+  const db = world();
+  db.sql.exec(`
+    INSERT INTO locations (id, level, name, address, municipality, osm_element, lat, lon, status, updated_at) VALUES
+      ('EST-w600', 'estacao', 'Hotel Sol', NULL, 'Aveiro', 'way/600', 40.6, -8.6, 'active', 'x'),
+      ('EST-w601', 'estacao', NULL, NULL, 'Aveiro', NULL, 40.61, -8.61, 'active', 'x');
+    INSERT INTO stations (id, code, name, address, municipality, operator, osm_ref, location_id, lat, lon, source, status, updated_at) VALUES
+      ('EDP-FAR-00001', 'FAR-00001', NULL, 'Rua do Farol', 'Faro', 'EDP', NULL, NULL, 37.01, -7.93, 'nap', 'active', 'x'),
+      ('OSM-w600', 'AGD-00024', 'AGD-00024', 'Rua X', 'Aveiro', 'DTE', 'way/600', NULL, 40.6, -8.6, 'osm', 'active', 'x'),
+      ('EDP-AVR-00099', 'AVR-00099', 'Hotel Ria', NULL, 'Aveiro', 'EDP', NULL, 'EST-w601', 40.61, -8.61, 'nap', 'active', 'x');
+  `);
+  const all = await sites(db);
+  assert.equal(all.get('EDP-FAR-00001')![5], 'Rua do Farol, Faro');
+  assert.equal(all.get('OSM-w600')![5], 'Hotel Sol');
+  assert.equal(all.get('EST-w601')![5], 'Hotel Ria');
+});
+
 test('the id says the kind: a location id is never a station of this map', async () => {
   const ids = [...(await sites(world())).keys()];
   assert.deepEqual(ids.filter((id) => LOCATION_ID.test(id)), ['EST-w300', 'HUB-w100']);

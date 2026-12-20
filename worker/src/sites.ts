@@ -91,32 +91,38 @@ type LocationSiteRow = Row & { hub_id: string | null; level: string; osm_element
 const CODE_RE = /^(?:MOBI-)?[A-Z]{3}-\d{4,5}$/i;
 const normLabel = (s: string) =>
   s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const hasCityWord = (addr: string, nCity: string) =>
+  nCity !== '' && ` ${normLabel(addr)} `.includes(` ${nCity} `);
+
+function isSpecificName(name: string | null | undefined, id: string, code: string | null, nCity: string): name is string {
+  const trimmed = name?.trim() || null;
+  if (!trimmed) return false;
+  const nName = normLabel(trimmed);
+  return trimmed !== id
+    && (code === null || nName !== normLabel(code))
+    && !CODE_RE.test(trimmed)
+    && (nCity === '' || nName !== nCity);
+}
 
 // Unified display name for any station or location, whatever its source:
 // 1. Specific name (not empty, not its bare id/code, not just the municipality).
 // 2. Street address (+ municipality when not already inside the address).
 // 3. Operator + municipality (plus MOBI.E code when present).
 // 4. Bare MOBI.E code + municipality.
-// 5. Municipality alone as last resort, or null when nothing is known.
+// 5. Municipality alone as last resort (unless cityFallback is false), or null.
 export function siteLabel(r: {
   id: string; name?: string | null; address?: string | null;
   municipality?: string | null; operator?: string | null; code?: string | null;
-}): string | null {
+}, { cityFallback = true } = {}): string | null {
   const city = r.municipality?.trim() || null;
   const addr = r.address?.trim() || null;
   const op = r.operator?.trim() || null;
   const code = r.code?.trim() || null;
   const name = r.name?.trim() || null;
   const nCity = city ? normLabel(city) : '';
-  const nName = name ? normLabel(name) : '';
-  const vague = !name
-    || name === r.id
-    || (code !== null && nName === normLabel(code))
-    || CODE_RE.test(name)
-    || (nCity !== '' && nName === nCity);
-  if (!vague) return name;
+  if (isSpecificName(name, r.id, code, nCity)) return name;
   if (addr && (!nCity || normLabel(addr) !== nCity)) {
-    return city && !normLabel(addr).includes(nCity) ? `${addr}, ${city}` : addr;
+    return city && !hasCityWord(addr, nCity) ? `${addr}, ${city}` : addr;
   }
   const tag = code || (name && CODE_RE.test(name) ? name : null);
   if (op) {
@@ -124,7 +130,7 @@ export function siteLabel(r: {
     return tag ? `${place} (${tag})` : place;
   }
   if (tag) return city ? `${tag}, ${city}` : tag;
-  return city;
+  return cityFallback ? city : null;
 }
 
 // About a metre.
@@ -174,15 +180,21 @@ export async function buildSites(
     const l = s.location_id ? active.get(s.location_id) : undefined;
     if (!l) {
       if (!s.photo && unconfirmed(s)) maybe++;
-      const borrowed = !s.name && s.osm_ref ? osmNames.get(s.osm_ref) ?? null : null;
-      const at = site(s, 1, !!s.photo, siteLabel({ ...s, name: s.name || borrowed }));
+      const nCity = s.municipality?.trim() ? normLabel(s.municipality) : '';
+      const specific = isSpecificName(s.name, s.id, s.code?.trim() || null, nCity);
+      const borrowed = !specific && s.osm_ref ? osmNames.get(s.osm_ref) ?? null : null;
+      const effectiveName = specific ? s.name : (borrowed ?? s.name);
+      const at = site(s, 1, !!s.photo, siteLabel({ ...s, name: effectiveName }));
       // Only on these: the map must say so also without the API (light mode).
       if (unconfirmed(s)) at[6] = 'unconfirmed';
       sites.set(s.id, at);
       continue;
     }
     let at = sites.get(l.id);
-    if (!at) sites.set(l.id, (at = site(l, 0, !!l.photo || areaPhoto.has(l.id), siteLabel(l))));
+    // Defer a location's municipality-only fallback until after member station
+    // labels have been considered, so an unnamed location inherits a station's
+    // name before falling back to just its town.
+    if (!at) sites.set(l.id, (at = site(l, 0, !!l.photo || areaPhoto.has(l.id), siteLabel(l, { cityFallback: false }))));
     at[3]++;
     if (s.photo) at[4] = 1;
     const label = siteLabel(s);
@@ -190,6 +202,12 @@ export async function buildSites(
     if (label && (!first || label < first)) stationNames.set(l.id, label);
   }
   for (const [id, name] of stationNames) sites.get(id)![5] ??= name;
+  for (const [id, at] of sites) {
+    if (at[5] === null) {
+      const loc = active.get(id);
+      if (loc?.municipality?.trim()) at[5] = loc.municipality.trim();
+    }
+  }
   const sorted = [...sites.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
   const photos = Number((mark.results[0] as { photos?: number } | undefined)?.photos ?? 0);
   let sitesWithPhoto = 0;

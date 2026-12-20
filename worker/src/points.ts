@@ -128,7 +128,8 @@ export async function awardRefresh(
 // Locations do not earn answer points. The same person on the same station
 // counts once in SAME_TARGET_DAYS, measured on the date of the earlier point
 // (an answer is dated when it is accepted), unless that other answer is no
-// longer published: one hidden by a moderator counts for nothing. Drives from
+// longer published: one hidden by a moderator counts for nothing, while one
+// temporarily withheld by reports still reserves the window. Drives from
 // points_user_created: one person's recent answer points, to the comment each
 // one belongs to.
 export async function awardAnswer(db: PointsDb, commentId: string, now = new Date()): Promise<void> {
@@ -140,7 +141,7 @@ export async function awardAnswer(db: PointsDb, commentId: string, now = new Dat
         AND NOT EXISTS (
           SELECT 1 FROM points pt JOIN comments o ON o.id = pt.comment_id
            WHERE pt.user_id = c.user_id AND pt.reason = 'answer' AND pt.comment_id <> c.id
-             AND pt.created_at >= ?5 AND o.status = 'published'
+             AND pt.created_at >= ?5 AND o.status IN ('published', 'reported')
              AND o.station_id IS c.station_id AND o.location_id IS NULL)`,
   ).bind(commentId, POINTS.answer, now.toISOString().slice(0, 7), now.toISOString(),
     new Date(now.getTime() - SAME_TARGET_DAYS * DAY).toISOString()).run();

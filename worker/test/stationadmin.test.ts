@@ -295,3 +295,20 @@ test('the purge queue migration queues every live static link once', () => {
     'https://pictures.ocarroeletrico.com/PTEZCEAMD000511.thumb.jpg',
   ]);
 });
+
+test('location photos sharing the station_id are excluded from /admin/posto and rejected by stationAdminAction', async () => {
+  const w = await world();
+  const L = '00000000-0000-0000-0000-00000000000e';
+  w.db.sql.exec(`
+    INSERT INTO locations (id, level, name, osm_element, lat, lon, status, updated_at) VALUES
+      ('EST-w1422478146', 'estacao', 'Repsol', 'way/1422478146', 39.15, -8.91, 'active', 'x');
+    INSERT INTO photos (id, station_id, location_id, part, panoramax_set, panoramax_id, credit, uploader_id, approved_by, status, approved_at, created_at) VALUES
+      ('${L}', 'EZC-AMD-00051', 'EST-w1422478146', 'overview', 's5', 'pic-l', 'Ana', 'ana', 'mod', 'published', '2026-05-01', '2026-05-01');
+  `);
+  const ctx = { waitUntil() {} } as never;
+  const html = await (await worker.fetch(new Request(`${SITE}/admin/posto/EZC-AMD-00051`, { headers: { cookie: cookie('m') } }), w.env as never, ctx)).text();
+  assert.ok(!html.includes(L));
+  const res = await stationAdminAction(post({ action: 'promote', station: 'EZC-AMD-00051', target: 'EZC-AMD-00051', photo: L, lang: 'pt' }), w.env as never, w.fetcher as never, NOW);
+  assert.equal(res.status, 303);
+  assert.match(res.headers.get('location')!, /\?r=photo#t-EZC-AMD-00051$/);
+});

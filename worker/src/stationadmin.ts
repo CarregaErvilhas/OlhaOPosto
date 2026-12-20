@@ -155,7 +155,7 @@ export async function stationPhotos(env: { DB: unknown }, id: string): Promise<S
     D.prepare(`SELECT evse_compact, evse_id, connector, max_kw FROM evses WHERE station_id = ? ORDER BY point_id`).bind(id),
     D.prepare(
       `SELECT id, evse_compact, kind, credit, approved_at, taken_at FROM photos
-        WHERE station_id = ? AND origin = 'olhaoposto' AND status = 'published'
+        WHERE station_id = ? AND origin = 'olhaoposto' AND status = 'published' AND location_id IS NULL
         ORDER BY approved_at, id LIMIT ${PHOTO_LIMIT}`,
     ).bind(id),
     // A location's main photo has this station_id too (the station it was
@@ -355,8 +355,8 @@ export async function stationAdminAction(
   const action = form.get('action');
   if (typeof photo !== 'string' || !UUID.test(photo) || typeof target !== 'string' || !STATION_ID.test(target)) return back('bad');
   const id = photo.toLowerCase();
-  // The photo must be of this station: the form never moves a photo elsewhere.
-  const own = await (env.DB as unknown as D1Database).prepare(`SELECT 1 AS x FROM photos WHERE id = ? AND station_id = ?`).bind(id, station).first<{ x: number }>();
+  // The photo must be of this station (not a location photo): the form never moves a photo elsewhere.
+  const own = await (env.DB as unknown as D1Database).prepare(`SELECT 1 AS x FROM photos WHERE id = ? AND station_id = ? AND location_id IS NULL`).bind(id, station).first<{ x: number }>();
   if (!own) return back('photo');
   if (action === 'promote') {
     try {

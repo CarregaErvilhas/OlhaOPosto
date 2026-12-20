@@ -1365,7 +1365,3 @@ input[type="range"].rating.rating-ready::-moz-range-thumb {
 @media (prefers-reduced-motion: no-preference) {
   .feedback-dlg[open] { transition: opacity .16s ease-out; @starting-style { opacity: 0; } }
 }
-
-
-/* The trip page (volta.css, from brand/) takes our button corners. */
-.volta { --volta-radius: 10px; }

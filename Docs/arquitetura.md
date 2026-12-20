@@ -398,7 +398,7 @@ Sistema multinível de avaliação e relato de problemas em todos os postos com 
 
 A pessoa diz de onde sai, se vai a pé ou de carro e o tempo ou os quilómetros que tem; recebe uma volta com paragens, o que falta em cada uma (foto, resposta a uma dúvida) e os links para lá chegar e para contribuir. Páginas `/volta` e `/en/trip` (`src/trip.ts`, `public/trip.js`) e ferramenta MCP `plan_photo_trip`.
 
-- **Um só motor**, `volta.js` (sem DOM), com `volta-ui.js` e `volta.css`, no repositório `Brand` (parte `volta` do `check.py`). Cada site serve a sua cópia e põe só a moldura; o MCP importa o `volta.js`.
+- **Um só motor e site próprio**, no repositório `CaboSolto` (`https://cabosolto.ocarroeletrico.com/`): o olh'o'posto aponta para lá a partir do cartão da página inicial e redireciona `/volta` e `/en/trip` com `301`, e o MCP importa apenas o motor `cabosolto/volta.js` do submódulo `cabosolto/`.
 - **Sem endpoint novo nem leituras na D1.** O motor junta dois ficheiros públicos: o `GET /api/v1/sites` (onde falta foto) e o `https://postos.ocarroeletrico.com/data/confirmar.json` (as dúvidas). A D1 não chega: só tem `notes` dos postos `unconfirmed`, e as dúvidas sobre postos que já tinham página ficam fora do `toConfirm`. Sem as dúvidas, a volta tem só fotos.
 - **Sem filtro por potência ou tomada**, sem contrarrelógio. O tempo serve para planear.
 - **Distâncias em linha reta com margem**, sempre apresentadas como aproximadas. Na página, o local de partida não vai no link de partilha nem para nós. Recebe-o o Google Maps, se a pessoa abrir a volta toda, e o Nominatim recebe o nome de um local escrito à mão. No MCP, chega nas coordenadas do pedido e não fica guardado.

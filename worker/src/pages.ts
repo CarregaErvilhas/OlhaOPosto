@@ -60,7 +60,8 @@ export const manualPath = (lang: Lang) => (lang === 'pt' ? '/admin/manual' : '/e
 export const groupPath = (lang: Lang) => (lang === 'pt' ? '/grupo' : '/en/group');
 export const accountPath = (lang: Lang) => (lang === 'pt' ? '/conta' : '/en/account');
 export const uploadPath = (lang: Lang) => (lang === 'pt' ? '/enviar' : '/en/upload');
-export const tripPath = (lang: Lang) => (lang === 'pt' ? '/volta' : '/en/trip');
+export const CABOSOLTO = 'https://cabosolto.ocarroeletrico.com';
+export const tripPath = (lang: Lang) => (lang === 'pt' ? `${CABOSOLTO}/` : `${CABOSOLTO}/en/`);
 export const withoutPhotoPath = (lang: Lang) => (lang === 'pt' ? '/postos/sem-foto' : '/en/stations/without-photo');
 export const rankingPath = (lang: Lang) => (lang === 'pt' ? '/ranking' : '/en/ranking');
 export const socketAnchor =(compact: string) => `#t-${encodeURIComponent(compact)}`;

@@ -35,7 +35,7 @@ import { movePhoto } from './move.ts';
 import { ranking, type PointsDb } from './points.ts';
 import { chooseMain, type PublishEnv } from './publish.ts';
 import { canChooseMain, type Scope } from './tokens.ts';
-import { LIMITS } from '../../brand/volta.js';
+import { LIMITS } from '../../cabosolto/volta.js';
 import { planPhotoTrip } from './trip.ts';
 import { type StationFilters, compactCode, ftsQuery, MAX_OPERATOR, MAX_QUERY, NEAR_MAX_M, STATION_ID } from './types.ts';
 

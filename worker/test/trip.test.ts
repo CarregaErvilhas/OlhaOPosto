@@ -1,7 +1,5 @@
-// The trip page (src/trip.ts) and what public/trip.js takes from brand/.
+// Legacy trip redirects (/volta, /en/trip -> Cabo Solto) and MCP plan_photo_trip / hasQuestion.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { beforeEach, test } from 'node:test';
 
 import worker from '../src/index.ts';
@@ -10,41 +8,24 @@ import { QUESTIONS, forget, hasQuestion, planPhotoTrip } from '../src/trip.ts';
 
 beforeEach(() => forget());
 
-const PUBLIC = join(import.meta.dirname, '..', 'public');
 const ctx = { waitUntil() {} } as never;
-// No DB binding: the page must not need one.
+// No DB binding: the redirects must not need one.
 const get = (path: string) => worker.fetch(new Request(`https://olhaoposto.ocarroeletrico.com${path}`), {} as never, ctx);
 
-test('the trip page, in both languages, without the database', async () => {
-  for (const [path, title, other] of [['/volta', 'Caça aos Postos', '/en/trip'], ['/en/trip', 'Caça aos Postos', '/volta']]) {
+test('legacy trip paths redirect 301 to the standalone Cabo Solto site', async () => {
+  for (const [path, target] of [
+    ['/volta', 'https://cabosolto.ocarroeletrico.com/'],
+    ['/en/trip', 'https://cabosolto.ocarroeletrico.com/en/'],
+  ]) {
     const res = await get(path);
-    assert.equal(res.status, 200, path);
-    const body = await res.text();
-    assert.ok(body.includes(`<h1>${title}</h1>`), path);
-    assert.ok(body.includes('<div id="volta"></div>'));
-    assert.ok(body.includes('<script type="module" src="/trip.js"></script>'));
-    assert.ok(body.includes('<link rel="stylesheet" href="/volta.css">'));
-    assert.ok(body.includes(`href="${other}" hreflang=`));
-    const head = /<title>([^<]+)<\/title>\n<meta name="description" content="([^"]+)">/.exec(body)!;
-    assert.ok(head[1].length <= 60 && head[2].length <= 160 && /geocaching/.test(head[2]), `${head[1].length} ${head[2].length}`);
-    assert.ok(head[1].startsWith(title), head[1]);
-    assert.ok(body.includes(`<meta property="og:title" content="${title} · `), path);
-    const data = JSON.parse(/<script type="application\/ld\+json">(.+?)<\/script>/.exec(body)![1]);
-    assert.equal(data.applicationCategory, 'GameApplication');
+    assert.equal(res.status, 301, path);
+    assert.equal(res.headers.get('location'), target, path);
   }
 });
 
-test('only the trip page may ask Postos PT', async () => {
-  const csp = async (path: string) => (await get(path)).headers.get('content-security-policy') ?? '';
-  const connect = /connect-src ([^;]+);/.exec(await csp('/volta'))?.[1].split(' ');
-  assert.deepEqual(connect, ["'self'", QUESTIONS, 'https://nominatim.openstreetmap.org']);
-  assert.ok(!(await csp('/ajuda')).includes(QUESTIONS));
-});
-
-test('the files the page loads are in public/, and the questions come from the allowed host', () => {
-  const engine = readFileSync(join(PUBLIC, 'volta.js'), 'utf8');
-  assert.ok(engine.includes(`CONFIRM_URL = '${QUESTIONS}/`));
-  for (const f of ['volta-ui.js', 'volta.css', 'nominatim.js']) assert.ok(readFileSync(join(PUBLIC, f)).length > 0, f);
+test('site pages do not allow Postos PT in connect-src', async () => {
+  const csp = (await get('/ajuda')).headers.get('content-security-policy') ?? '';
+  assert.ok(!csp.includes(QUESTIONS));
 });
 
 const START = { lat: 41.157, lon: -8.579, mode: 'foot' as const, minutes: 60 };
@@ -68,7 +49,7 @@ test('plan_photo_trip: the map file and the questions, and no D1', async () => {
   const trip = await planPhotoTrip(env as never, START, from(() => Response.json({ rows: ROWS }))) as any;
   assert.deepEqual(asked, [`${QUESTIONS}/data/confirmar.json`]);
   assert.deepEqual(trip.stops.map((s: any) => [s.id, s.needs]).sort(), [['EDP-PRT-00001', ['photo']], ['EDP-PRT-00002', ['answer']]]);
-  assert.ok(trip.trip_page.startsWith('https://olhaoposto.ocarroeletrico.com/volta#v1=foot;'));
+  assert.ok(trip.trip_page.startsWith('https://cabosolto.ocarroeletrico.com/#v1=foot;'));
   const again = await planPhotoTrip(env as never, { ...START, skip: ['EDP-PRT-00001'] }, from(() => Response.json({ rows: ROWS }))) as any;
   assert.deepEqual(again.stops.map((s: any) => s.id), ['EDP-PRT-00002']);
   assert.equal(asked.length, 1); // both files came from memory

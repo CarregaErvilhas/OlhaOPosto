@@ -18,7 +18,7 @@ Stations to confirm (`lifecycle: "unconfirmed"`, ids like `OSM-n4235747160` or `
 - [Search](https://olhaoposto.ocarroeletrico.com/en/search?q=amadora): `/en/search?q=` (or `/pesquisa?q=`). A full station or socket code goes straight to its page.
 - Add a station: `/en/stations/add` (or `/postos/adicionar`) for a station that is neither in the NAP nor in OpenStreetMap. It needs OSM sign-in and a photo right away (the station is only created when its first photo is sent; without a photo it is discarded), and a moderator reviews it afterwards.
 - [Stations without a photo](https://olhaoposto.ocarroeletrico.com/en/stations/without-photo): `/en/stations/without-photo` (or `/postos/sem-foto`), searchable by text (`?q=`) and filterable by municipality and operator; each links to the upload page for that station.
-- [Caça aos Postos](https://olhaoposto.ocarroeletrico.com/en/trip): `/en/trip` (or `/volta`): an outdoor photo hunt in the spirit of geocaching. From a start, a way of travelling and a time, a round trip past stations that need a photo or an answer. It runs in the browser; a link with the stops is `#v1=foot;ID,ID` (or `car`). Hashtag: #caçaaospostos.
+- [Cabo Solto — Caça aos Postos](https://cabosolto.ocarroeletrico.com/en/): an outdoor photo hunt in the spirit of geocaching (`/volta` and `/en/trip` redirect there). From a start, a way of travelling and a time, a round trip past stations that need a photo or an answer. It runs in the browser; a link with the stops is `#v1=foot;ID,ID` (or `car`). Hashtag: #caçaaospostos.
 - Socket lookup: `/en/sockets/{EVSE code}` (or `/tomadas/{EVSE code}`) redirects to the station page, anchored on that socket. The code works with or without the `*` (`PT*EZC*E*AMD*00051*1` or `PTEZCEAMD000511`).
 
 ## API

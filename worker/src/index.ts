@@ -29,14 +29,13 @@ import { ranking, type RankingRow } from './points.ts';
 import { HOME_RECENT_MEMO, HOME_STATS_MEMO, MAIN_PHOTOS_MEMO, memo } from './memo.ts';
 import { PLACE_TTL, creditMemoKey, locationMemoKey, stationMemoKey } from './placecache.ts';
 import {
-  PICTURES, SITE, evseChoicePage, homePage, messages, notFoundPage, rankingPage, rankingPath, searchPage, socketAnchor, stationPage, stationPath, unavailablePage, type Lang,
+  PICTURES, SITE, evseChoicePage, homePage, messages, notFoundPage, rankingPage, rankingPath, searchPage, socketAnchor, stationPage, stationPath, tripPath, unavailablePage, type Lang,
 } from './pages.ts';
 import { privacyPage } from './privacy.ts';
 import { helpPage } from './help.ts';
 import { manualHtml } from './manual.ts';
 import { termsPage } from './terms.ts';
 import { groupPage } from './grupo.ts';
-import { tripCsp, tripPage } from './trip.ts';
 import { evseBody, mainPhotoBody, searchBody, stationBody } from './bodies.ts';
 import { creditPage, getCredit } from './photopage.ts';
 import { FILL_ACTION, PROMOTE_ACTION, fillMissing, lostHtml, promoteMain } from './mains.ts';
@@ -168,13 +167,6 @@ function html(lang: Lang, body: string, status = 200, cache = PAGE_CACHE): Respo
     status,
     headers: { ...HTML_HEADERS, 'content-language': lang === 'pt' ? 'pt-PT' : 'en', 'cache-control': cache },
   });
-}
-
-// The trip game (src/trip.ts): static text, no D1, and its own connect-src.
-function tripHtml(lang: Lang): Response {
-  const res = html(lang, tripPage(lang));
-  res.headers.set('content-security-policy', tripCsp(HTML_HEADERS['content-security-policy']));
-  return res;
 }
 
 const pageNotFound = (lang: Lang, what: string) => html(lang, notFoundPage(lang, what), 404, 'public, max-age=60');
@@ -771,8 +763,8 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (pathname === '/en/privacy') return html('en', privacyPage('en'));
     if (pathname === '/condicoes') return html('pt', termsPage('pt'));
     if (pathname === '/en/terms') return html('en', termsPage('en'));
-    if (pathname === '/volta') return tripHtml('pt');
-    if (pathname === '/en/trip') return tripHtml('en');
+    if (pathname === '/volta') return new Response(null, { status: 301, headers: { location: tripPath('pt') } });
+    if (pathname === '/en/trip') return new Response(null, { status: 301, headers: { location: tripPath('en') } });
     if (pathname === '/grupo') return html('pt', groupPage('pt'));
     if (pathname === '/en/group') return html('en', groupPage('en'));
     if (pathname === '/conta') return accountHtml('pt', request, env, HTML_HEADERS, undefined, await agentGrants(env));

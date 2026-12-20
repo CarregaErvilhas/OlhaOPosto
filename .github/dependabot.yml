@@ -78,17 +78,18 @@ updates:
         update-types:
           - "minor"
           - "patch"
-  # Kit do grupo (submódulo brand/): textos da página do grupo, mascotes e
-  # install.js. O Dependabot propõe a tag vX.Y.Z mais recente.
+  # Submódulos do grupo: brand/ (página do grupo, mascotes, install.js,
+  # vizinho) e cabosolto/ (motor volta.js usado pelo MCP).
+  # O Dependabot propõe a tag vX.Y.Z mais recente de cada um.
   - package-ecosystem: "gitsubmodule"
     directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"
       time: "09:00"
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 2
     labels:
       - "dependencies"
     commit-message:
-      prefix: "deps(brand)"
+      prefix: "deps(submodules)"
       include: "scope"

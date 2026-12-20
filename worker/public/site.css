@@ -744,7 +744,7 @@ table.ranking .num { text-align: right; font-variant-numeric: tabular-nums; }
 .group-bubble { position: absolute; top: 2%; right: 0; max-width: 11rem; margin: 0; padding: 10px 14px; font-weight: 600; font-size: 0.9375rem;
   background: var(--surface); border: 1px solid var(--line); border-radius: 14px 14px 14px 4px; }
 .m-carro { --c: #ff6b4a; } .m-ohmigo { --c: #22c55e; } .m-voltaria { --c: #2f5bd0; } .m-ceme { --c: #db2777; }
-.m-nap { --c: #0284c7; } .m-oop { --c: #f2b33d; } .m-pano { --c: #8f2a85; } .m-ampere { --c: #8b5cf6; }
+.m-nap { --c: #0284c7; } .m-oop { --c: #f2b33d; } .m-pano { --c: #8f2a85; } .m-ampere { --c: #8b5cf6; } .m-cabosolto { --c: #0f5c59; }
 .mates { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 32px; }
 .mate { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 24px; align-items: center; max-width: 860px; }
 .mate:nth-child(even) { grid-template-columns: minmax(0, 1fr) 160px; margin-left: auto; }
@@ -1365,6 +1365,3 @@ input[type="range"].rating.rating-ready::-moz-range-thumb {
 @media (prefers-reduced-motion: no-preference) {
   .feedback-dlg[open] { transition: opacity .16s ease-out; @starting-style { opacity: 0; } }
 }
-
-/* Keep Brand's .viz-inline (container-type: inline-size) full-width inside flex-column body. */
-.viz-inline { inline-size: 100%; }

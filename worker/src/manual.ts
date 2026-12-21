@@ -41,6 +41,7 @@ const PT_TOC: [string, string][] = [
   ['mudados', 'Como se vê o que mudou nos locais e se confirma um redesenhado'],
   ['errada', 'Como se trata um «Categoria errada?»'],
   ['construcao', 'Como se tratam postos em construção e postos fora do NAP'],
+  ['manuais', 'Como se revê um posto adicionado manualmente'],
   ['remocoes', 'Como se decide um pedido de remoção'],
   ['historico', 'Como se vê o histórico de decisões'],
   ['papeis', 'Como se muda o papel de uma conta'],
@@ -59,8 +60,9 @@ const EN_TOC: [string, string][] = [
   ['no-main', 'How to choose the main photo of a target without one'],
   ['dissolved', 'How to handle the photos of a dissolved location'],
   ['changed', 'How to see what changed in locations and confirm a redrawn one'],
-  ['wrong', 'How to handle a «Wrong category?»'],
+  ['wrong', 'How to handle a “Wrong category?”'],
   ['construction', 'How to handle stations under construction and stations missing from the NAP'],
+  ['manuals', 'How to review a manually added station'],
   ['removals', 'How to decide a removal request'],
   ['history', 'How to see the decisions history'],
   ['roles', 'How to change an account’s role'],
@@ -86,6 +88,7 @@ ${toc('Índice', PT_TOC)}
 <li>«Pedidos de remoção» (<a href="/admin/remocoes">/admin/remocoes</a>).</li>
 <li>«Sem foto principal» (<a href="/admin/sem-principal">/admin/sem-principal</a>).</li>
 <li>«Postos fora do NAP» (<a href="/admin/postos-fora-do-nap">/admin/postos-fora-do-nap</a>).</li>
+<li>«Postos adicionados manualmente» (<a href="/admin/postos-manuais">/admin/postos-manuais</a>).</li>
 <li>«Locais que mudaram» (<a href="/admin/locais-mudados">/admin/locais-mudados</a>).</li>
 <li>«Fotos de um local ou posto» (<a href="/admin/fotos">/admin/fotos</a>).</li>
 <li>«Manual de moderação»: esta página.</li>
@@ -108,6 +111,7 @@ ${toc('Índice', PT_TOC)}
 <ul>
 <li>«Sem GPS» ou «A … m do posto: pode ser de outro» (a mais de ${FAR_M} m): confirma pela imagem que é este posto.</li>
 <li>«Posto em construção»: vê as caras, as carrinhas e os letreiros com atenção.</li>
+<li>«Posto adicionado manualmente»: confirma no mapa que o posto existe no sítio indicado antes de aprovar.</li>
 <li>«Fotos publicadas aqui» abre as fotos já publicadas do local ou do posto, para comparar e evitar duplicados.</li>
 </ul></li>
 <li>Confirma que não há caras nem matrículas legíveis. Se houver, recusa com «${REASON_TEXT.pt.privacy}»: não há forma de desfocar aqui.</li>
@@ -201,7 +205,7 @@ ${reasons('pt')}
 <li>Escolhe uma e carrega em «Tornar principal».</li>
 </ol>
 <p>Sem outras fotos, o alvo fica sem principal até chegar e ser aprovada uma nova, que passa a principal sozinha.</p>
-<p>Na mesma página, «Nunca tiveram foto principal» lista os alvos com fotos publicadas nos últimos 7 dias mas sem principal: a cópia para o link estático falhou (nas publicações diretas de antes das galerias, falhava sempre) ou ficou a meio. «Preencher» faz o que a aprovação teria feito, 10 alvos de cada vez: a primeira foto aprovada de cada um passa a principal. Também podes escolher outra à mão, com «Tornar principal».</p>
+<p>Na mesma página, «Nunca tiveram foto principal» lista os alvos com fotos publicadas nos últimos 90 dias mas sem principal: a cópia para o link estático falhou (nas publicações diretas de antes das galerias, falhava sempre) ou ficou a meio. «Preencher» faz o que a aprovação teria feito, 10 alvos de cada vez: a primeira foto aprovada de cada um passa a principal. Também podes escolher outra à mão, com «Tornar principal».</p>
 
 <h2 id="desfeitos">Como se tratam as fotos de um local desfeito</h2>
 <p>Quando o modelo da rede deixa de juntar um local, ele fica «desfeito». As fotos ${cat('pt', 'local')} dele aparecem no fim da fila, em «Fotos de locais desfeitos» (até ${DISSOLVED_LIMIT}), também as que estão por aprovar.</p>
@@ -228,23 +232,38 @@ ${reasons('pt')}
 </ol>
 
 <h2 id="comentarios">Como se moderam os comentários</h2>
-<p>Os comentários dos postos estão em «Comentários» (<a href="/admin/comentarios">/admin/comentarios</a>), com duas listas, e contam no sino.</p>
+<p>Os comentários dos postos, das tomadas e dos locais estão em «Comentários» (<a href="/admin/comentarios">/admin/comentarios</a>), com duas listas, e contam no sino. Cada um diz se é de um «Posto» ou de um «Local», com a ligação para lá, e a tomada quando a pessoa escolheu uma.</p>
 <ol>
-<li>No topo, o que espera por ti, o mais antigo primeiro: o primeiro comentário de cada conta (os seguintes publicam direto) e os escondidos por três denúncias.</li>
+<li>No topo, o que espera por ti, o mais antigo primeiro: os comentários de contas que ainda não têm nenhum publicado (depois de um, publicam direto) e os escondidos por três denúncias.</li>
 <li>O primeiro comentário: «Publicar» se cumpre as <a href="/condicoes#comentarios">condições</a>, senão «Esconder». Depois de um publicado, a conta comenta sem fila.</li>
 <li>Um denunciado: «Manter» publica-o de novo e apaga as denúncias; «Esconder» é definitivo.</li>
 <li>Em baixo, os últimos publicados, para veres o que entrou sem fila. «Esconder» também ali.</li>
 </ol>
-<p>Na página do posto, o teu «Denunciar» esconde o comentário logo, sem esperar por mais denúncias. Ninguém edita o texto de outra pessoa: ou fica, ou sai.</p>
+<p>Na página do posto ou do local, o teu «Denunciar» esconde o comentário logo, sem esperar por mais denúncias. Ninguém edita o texto de outra pessoa: ou fica, ou sai.</p>
+<p>Juntar um posto a outro, ou confirmar um local redesenhado, leva os comentários para o novo. Rejeitar um posto adicionado manualmente esconde os comentários dele.</p>
 
 <h2 id="construcao">Como se tratam postos em construção e postos fora do NAP</h2>
 <ul>
-<li><strong>Fotos de postos em construção:</strong> modera-as como as outras, com o aviso da fila em mente. Não têm foto principal nem link estático até o posto entrar no NAP.</li>
-<li><strong>Fusão automática:</strong> quando o NAP publica o posto, o import junta-o sozinho (mesmo elemento OSM e código), as fotos passam para o posto do NAP e o código antigo redireciona.</li>
+<li><strong>Fotos de postos em construção:</strong> modera-as como as outras, com o aviso da fila em mente. Um posto em construção é um posto como os outros: tem foto principal, link estático, comentários e avaliações.</li>
+<li><strong>Fusão automática:</strong> quando o NAP publica o posto, o import junta-o sozinho (mesmo elemento OSM e código), as fotos, os comentários e as avaliações passam para o posto do NAP e o código antigo redireciona. O link estático antigo continua com a última foto.</li>
 <li><strong>Postos só no OSM:</strong> postos ao serviço que o NAP não publica (um Continente, um hotel). Modera as fotos como as outras; juntam-se ao posto do NAP da mesma maneira.</li>
-<li><strong>Fusão à mão:</strong> abre «Postos fora do NAP». Os postos do OSM que o import não juntou têm a marca «Em construção (OSM)», «Fora da lista de obras do OSM», «Ao serviço, só no OSM» ou «Saiu do OSM» e, quando há, uma «Sugestão». Quando o NAP publica um posto por carregador, a sugestão é só um deles: escolhe o que a foto mostra. Confirma que é o mesmo posto, deixa ou escreve o «Código novo» e carrega em «Juntar ao posto do NAP».</li>
+<li><strong>Postos por confirmar:</strong> sítios onde pode haver um posto, para alguém ver no local. Os do OpenStreetMap (<code>OSM-…</code>) seguem as regras acima. Os do mapa «Caça aos Postos de Carregamento» (<code>CNF-…</code>) nunca se juntam sozinhos: aparecem em «Postos fora do NAP» quando têm fotos ou comentários e um posto a menos de 60 m, ou uma obra ao lado, e quando saem da lista com fotos ou comentários. Estar perto não chega: lê o que falta confirmar na página e só junta se for o mesmo posto. Podes juntá-los a um posto do NAP, do OSM ou adicionado manualmente (já mantido). Uma foto que mostra que não há lá nada também serve.</li>
+<li><strong>Fusão à mão:</strong> abre «Postos fora do NAP». Aparecem também os postos do OSM e os adicionados manualmente (já mantidos) com fotos ou comentários que podem ser um posto do NAP, ou que saíram do OSM, com uma marca que diz de onde vêm e, quando há, uma «Sugestão». Quando o NAP publica um posto por carregador, a sugestão é só um deles: escolhe o que a foto mostra. Confirma que é o mesmo posto, deixa ou escreve o «Código novo» e carrega em «Juntar ao posto do NAP».</li>
 <li><strong>Posto que mudou de código no NAP:</strong> na mesma página, escreve o código do posto novo em «Código novo» e carrega em «Criar alias». O link antigo passa a responder 301 para o posto novo.</li>
 </ul>
+
+<h2 id="manuais">Como se revê um posto adicionado manualmente</h2>
+<p>Quando alguém procura um posto e não o encontra no NAP nem no OSM, pode adicioná-lo ao mapa: procura a morada, põe o pino, escreve o nome (obrigatório) e uma referência (opcional). O posto fica logo disponível como qualquer outro (fotos, foto principal, comentários, avaliações), com um link <code>MAN-…</code>, e espera por uma decisão.</p>
+<ol>
+<li>Abre «Postos adicionados manualmente» na conta. Cada posto mostra o nome, a referência, as coordenadas, quem o adicionou, quantas fotos tem e, quando há, uma «Sugestão» de posto do NAP ou do OSM que pode ser o mesmo.</li>
+<li>Confirma no mapa, pela página do posto (link, coordenadas) ou pelas fotos, se o posto existe mesmo.</li>
+<li>Decide:
+<ul>
+<li>«Manter como manual»: o posto fica como está e sai da fila. Enquanto espera já funciona como qualquer outro.</li>
+<li>«Rejeitar»: o posto desaparece do site e as fotos por aprovar dele são recusadas. Só se não tiver fotos publicadas: remove-as primeiro, na página de moderação do posto.</li>
+<li>«Juntar a outro posto»: escreve o código do posto de destino (o do NAP, ou o do OSM) e carrega em «Juntar». As fotos, os comentários e as avaliações passam para o destino e o <code>MAN-…</code> antigo passa a responder 301.</li>
+</ul></li>
+</ol>
 
 <h2 id="remocoes">Como se decide um pedido de remoção</h2>
 <p>Os pedidos vêm do formulário de remoção e do botão «Report» do visualizador do Panoramax. Os de privacidade, desfocagem, conteúdo impróprio e direitos de autor já ocultaram a foto. Tens ${DEADLINE_H} horas para decidir.</p>
@@ -277,7 +296,7 @@ ${reasons('pt')}
 <p>Um moderador só muda entre contribuidor e de confiança, e nunca mexe em moderadores nem administradores. Um administrador dá qualquer papel. Ninguém muda o próprio papel. Cada mudança fica registada em «Mudado por».</p>
 
 <h2 id="sino">Como funciona o sino</h2>
-<p>O sino no topo das páginas conta o que chegou desde a última vez que o limpaste, em seis listas: fotos à espera na fila, comentários à espera ou denunciados, contas novas, pedidos de remoção abertos, alvos que ficaram sem principal e postos fora do NAP com fotos. «Locais que mudaram» não entra.</p>
+<p>O sino no topo das páginas conta o que chegou desde a última vez que o limpaste, em sete listas: fotos à espera na fila, comentários à espera ou denunciados, contas novas, pedidos de remoção abertos, alvos que ficaram sem principal, postos fora do NAP com fotos e postos adicionados à mão por rever. «Locais que mudaram» não entra.</p>
 <ol>
 <li>Carrega no sino: vais para a conta, que mostra quantas novidades há ao lado de cada lista.</li>
 <li>Trata o que for preciso.</li>
@@ -311,6 +330,7 @@ ${toc('Contents', EN_TOC)}
 <li>“Removal requests” (<a href="/en/admin/takedowns">/en/admin/takedowns</a>).</li>
 <li>“Without a main photo” (<a href="/en/admin/no-main">/en/admin/no-main</a>).</li>
 <li>“Stations missing from the NAP” (<a href="/en/admin/stations-missing">/en/admin/stations-missing</a>).</li>
+<li>“Manually added stations” (<a href="/en/admin/manual-stations">/en/admin/manual-stations</a>).</li>
 <li>“Changed locations” (<a href="/en/admin/changed-locations">/en/admin/changed-locations</a>).</li>
 <li>“Photos of a location or station” (<a href="/en/admin/photos">/en/admin/photos</a>).</li>
 <li>“Moderators’ manual”: this page.</li>
@@ -333,6 +353,7 @@ ${toc('Contents', EN_TOC)}
 <ul>
 <li>“No GPS” or “… m from the station: it may be another one” (more than ${FAR_M} m): check from the picture that it is this station.</li>
 <li>“Station under construction”: look carefully at faces, vans and lettering.</li>
+<li>“Manually added station”: check on the map that the station exists where it says before approving.</li>
 <li>“Published photos here” opens the photos already published of the location or station, to compare and avoid duplicates.</li>
 </ul></li>
 <li>Check there are no readable faces or number plates. If there are, reject with “${REASON_TEXT.en.privacy}”: there is no way to blur here.</li>
@@ -382,7 +403,7 @@ ${reasons('en')}
 
 <h2 id="move">How to move published photos</h2>
 <ol>
-<li>Open “Photos of a location or station”. You also get there from “Published photos here” on each photo in the queue, and from “Open the place to move it” on the «Wrong category?» flags.</li>
+<li>Open “Photos of a location or station”. You also get there from “Published photos here” on each photo in the queue, and from “Open the place to move it” on the “Wrong category?” flags.</li>
 <li>Type the code of a station (EZC-AMD-00051) or of a location (HUB-w…, EST-w…) and press “Open”. A location shows the photos of all its stations.</li>
 <li>The photos show in a column per category, up to ${PLACE_PHOTO_LIMIT}. The ones that are the main photo of a target are marked “Main photo of …”.</li>
 <li>Tick the photos to move, up to ${PLACE_MOVE_MAX} at a time.</li>
@@ -444,7 +465,7 @@ ${reasons('en')}
 </ol>
 <p>What happens: the old code redirects to the new one, the ${cat('en', 'local')} photos move to the new one with the same part, and the new one takes the main photo if it has none. The old static link keeps its last photo. Confirm only when you are sure: there is no undo button.</p>
 
-<h2 id="wrong">How to handle a «Wrong category?»</h2>
+<h2 id="wrong">How to handle a “Wrong category?”</h2>
 <p>Visitors flag published photos in the wrong category, without an account. The flags show at the foot of the queue, under “Wrong category? (visitors)”, oldest first, with the current and the suggested category.</p>
 <ol>
 <li>If the suggestion is right, press “Open the place to move it” and move the photo in “Photos of a location or station” (<a href="#move">above</a>). The flag goes by itself once the photo is in the suggested category.</li>
@@ -452,23 +473,38 @@ ${reasons('en')}
 </ol>
 
 <h2 id="comments">How to moderate comments</h2>
-<p>Station comments are in “Comments” (<a href="/en/admin/comments">/en/admin/comments</a>), with two lists, and count in the bell.</p>
+<p>Comments on stations, sockets and locations are in “Comments” (<a href="/en/admin/comments">/en/admin/comments</a>), with two lists, and count in the bell. Each says whether it is about a “Station” or a “Location”, with the link, and the socket when the person chose one.</p>
 <ol>
-<li>At the top, what waits for you, oldest first: each account’s first comment (the next ones publish directly) and those hidden by three reports.</li>
+<li>At the top, what waits for you, oldest first: the comments of accounts with none published yet (after one, they publish directly) and those hidden by three reports.</li>
 <li>A first comment: “Publish” if it meets the <a href="/en/terms#comentarios">terms</a>, otherwise “Hide”. Once one is published, the account comments without the queue.</li>
 <li>A reported one: “Keep” publishes it again and deletes the reports; “Hide” is final.</li>
 <li>Below, the latest published, to see what came in without the queue. “Hide” works there too.</li>
 </ol>
-<p>On the station page, your own “Report” hides the comment at once, without waiting for more reports. Nobody edits someone else’s text: it stays or it goes.</p>
+<p>On the station or location page, your own “Report” hides the comment at once, without waiting for more reports. Nobody edits someone else’s text: it stays or it goes.</p>
+<p>Merging a station into another, or confirming a redrawn location, takes the comments to the new one. Rejecting a manually added station hides its comments.</p>
 
 <h2 id="construction">How to handle stations under construction and stations missing from the NAP</h2>
 <ul>
-<li><strong>Photos of stations under construction:</strong> moderate them like the others, with the queue’s warning in mind. They have no main photo and no static link until the station is in the NAP.</li>
-<li><strong>Automatic merge:</strong> when the NAP publishes the station, the import merges it on its own (same OSM element and code), the photos move to the NAP station and the old code redirects.</li>
+<li><strong>Photos of stations under construction:</strong> moderate them like the others, with the queue’s warning in mind. A station under construction is a station like any other: it has a main photo, a static link, comments and ratings.</li>
+<li><strong>Automatic merge:</strong> when the NAP publishes the station, the import merges it on its own (same OSM element and code), the photos, comments and ratings move to the NAP station and the old code redirects. The old static link keeps its last photo.</li>
 <li><strong>Stations only on OSM:</strong> stations in service that the NAP does not publish (a Continente, a hotel). Moderate their photos like the others; they merge into the NAP station the same way.</li>
-<li><strong>Merge by hand:</strong> open “Stations missing from the NAP”. Stations from OSM the import did not merge are marked “Under construction (OSM)”, “Off the OSM works list”, “In service, only on OSM” or “Off OSM” and, when there is one, have a “Suggestion”. When the NAP publishes one station per charger, the suggestion is only one of them: pick the one the photo shows. Check it is the same station, keep or type the “New code” and press “Merge into the NAP station”.</li>
+<li><strong>Stations to confirm:</strong> places that may have a charger, for someone to check on site. Those from OpenStreetMap (<code>OSM-…</code>) follow the rules above. Those from the map “Caça aos Postos de Carregamento” (<code>CNF-…</code>) never merge on their own: they show in “Stations missing from the NAP” when they have photos or comments and a station less than 60 m away, or works beside them, and when they leave the list with photos or comments. Being close is not enough: read what is to be confirmed on the page, and merge only if it is the same station. They can merge into a station from the NAP, from OSM or added manually (already kept). A photo showing there is nothing there is useful too.</li>
+<li><strong>Merge by hand:</strong> open “Stations missing from the NAP”. It also lists the stations from OSM and the manually added ones (already kept) with photos or comments that may be a NAP station, or that left OSM, with a mark that says where they come from and, when there is one, a “Suggestion”. When the NAP publishes one station per charger, the suggestion is only one of them: pick the one the photo shows. Check it is the same station, keep or type the “New code” and press “Merge into the NAP station”.</li>
 <li><strong>A station whose code changed in the NAP:</strong> on the same page, type the new station’s code under “New code” and press “Create alias”. The old link then answers 301 to the new station.</li>
 </ul>
+
+<h2 id="manuals">How to review a manually added station</h2>
+<p>When someone looks for a station and finds it neither in the NAP nor in OSM, they can add it to the map: search an address, put the pin, write the name (required) and a reference (optional). The station is usable at once like any other (photos, main photo, comments, ratings), with a <code>MAN-…</code> link, and waits for a decision.</p>
+<ol>
+<li>Open “Manually added stations” on your account. Each station shows its name, reference, coordinates, who added it, how many photos it has and, when there is one, a “Suggestion” of a NAP or OSM station that may be the same.</li>
+<li>Check on the map, from the station page (link, coordinates) or from its photos, that the station really exists.</li>
+<li>Decide:
+<ul>
+<li>“Keep as manual”: it stays as it is and leaves the queue. While it waits it already works like any other.</li>
+<li>“Reject”: it disappears from the site and its pending photos are rejected. Only when it has no published photos: remove those first, from the station’s moderation page.</li>
+<li>“Merge into another station”: type the target station’s code (the NAP one, or the OSM one) and press “Merge”. The photos, comments and ratings move to the target and the old <code>MAN-…</code> answers 301.</li>
+</ul></li>
+</ol>
 
 <h2 id="removals">How to decide a removal request</h2>
 <p>Requests come from the removal form and from the “Report” button in the Panoramax viewer. Those about privacy, blurring, inappropriate content and copyright have already hidden the photo. You have ${DEADLINE_H} hours to decide.</p>
@@ -501,7 +537,7 @@ ${reasons('en')}
 <p>A moderator only switches between contributor and trusted, and never touches moderators or admins. An admin gives any role. Nobody changes their own role. Each change is recorded under “Changed by”.</p>
 
 <h2 id="bell">How the bell works</h2>
-<p>The bell at the top of the pages counts what came in since you last cleared it, in six lists: photos waiting in the queue, comments waiting or reported, new accounts, open removal requests, targets left without a main photo and stations missing from the NAP with photos. “Changed locations” is not counted.</p>
+<p>The bell at the top of the pages counts what came in since you last cleared it, in seven lists: photos waiting in the queue, comments waiting or reported, new accounts, open removal requests, targets left without a main photo, stations missing from the NAP with photos and manually added stations awaiting review. “Changed locations” is not counted.</p>
 <ol>
 <li>Press the bell: it takes you to your account page, which shows the news next to each list.</li>
 <li>Handle what needs handling.</li>

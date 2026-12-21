@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import worker from '../src/index.ts';
-import { FACETS_KEY, FINGERPRINT_SQL, FORCED_HOUR, SITES_CRON, SITES_KEY, buildSites, refreshSites, type Site } from '../src/sites.ts';
+import { FACETS_KEY, FINGERPRINT_SQL, FORCED_HOUR, MANUAL_CHANGED_SQL, SITES_CRON, SITES_KEY, buildSites, readHomeStats, refreshSites, type Site } from '../src/sites.ts';
+import { photosExportPrefix, sitemapPrefix } from '../src/exports.ts';
 import { LOCATION_ID } from '../src/locations.ts';
 import { STATION_ID } from '../src/types.ts';
 import { d1 } from './d1.ts';
@@ -65,6 +66,7 @@ test('one site per location and per station in none; construction included and m
   const { body } = await buildSites({ DB: world() } as never, NOW);
   assert.deepEqual(JSON.parse(body), {
     generatedAt: '2000-01-02T03:04:05.000Z',
+    photos: 0,
     sites: [
       // An unnamed location takes the first name of its stations.
       ['EDP-PRT-00001', 41.12346, -8.61235, 1, 0, 'Porto'],
@@ -82,6 +84,70 @@ test('one site per location and per station in none; construction included and m
   });
   // Compact: no spaces between the values.
   assert.ok(body.includes('"sites":[["EDP-PRT-00001",41.12346,'));
+});
+
+test('a station in no location takes the name of the location on the same OSM element', async () => {
+  const db = world();
+  db.sql.exec(`
+    INSERT INTO locations (id, level, name, hub_id, osm_element, lat, lon, status, updated_at) VALUES
+      ('HUB-w500', 'hub', 'Centro Comercial Y', NULL, 'way/500', 40.5, -8.6, 'active', 'x'),
+      ('EST-w500', 'estacao', 'Piso 0', 'HUB-w500', 'way/500', 40.5001, -8.6001, 'active', 'x'),
+      ('EST-r502', 'estacao', 'Sem elemento', NULL, NULL, 40.52, -8.62, 'active', 'x');
+    INSERT INTO stations (id, name, osm_ref, lat, lon, status, source, lifecycle, location_id, updated_at) VALUES
+      ('OSM-w500', NULL, 'way/500', 40.5002, -8.6002, 'active', 'osm', 'operating', NULL, 'x'),
+      ('OSM-w501', 'Proprio', 'way/500', 40.5003, -8.6003, 'active', 'osm', 'operating', NULL, 'x'),
+      ('OSM-r502', NULL, 'relation/502', 40.5201, -8.6201, 'active', 'osm', 'operating', NULL, 'x'),
+      ('OSM-w503', '', 'way/503', 40.51, -8.61, 'active', 'osm', 'operating', NULL, 'x');
+  `);
+  const all = await sites(db);
+  // The station area wins over the hub on the same element; a station's own
+  // name always wins; the id stands in for a missing osm_element; and there is
+  // no name to borrow.
+  assert.equal(all.get('OSM-w500')![5], 'Piso 0');
+  assert.equal(all.get('OSM-w501')![5], 'Proprio');
+  assert.equal(all.get('OSM-r502')![5], 'Sem elemento');
+  assert.equal(all.get('OSM-w503')![5], null);
+});
+
+test('siteLabel: replaces vague names (empty, municipality-only, bare code) uniformly across all sources', async () => {
+  const db = world();
+  db.sql.exec(`
+    INSERT INTO stations (id, code, name, address, municipality, operator, lat, lon, source, status, lifecycle, updated_at) VALUES
+      ('DTE-AGD-00024', 'AGD-00024', 'Águeda', 'Rua Joaquim Valente de Almeida', 'Águeda', 'DTE', 40.58, -8.45, 'nap', 'active', NULL, 'x'),
+      ('GLP-ALB-00015', 'ALB-00015', 'Albergaria a Velha', 'R. Cubo 66, Angeja', 'Albergaria-a-Velha', 'Galp Power OPC', 40.67, -8.55, 'nap', 'active', NULL, 'x'),
+      ('HLX-ALB-00003', 'ALB-00003', NULL, 'Avenida 5 de Outubro, 77', 'Albergaria-a-Velha', 'Helexia', 40.71, -8.48, 'nap', 'active', NULL, 'x'),
+      ('OSM-w1453379978', NULL, NULL, NULL, 'Aveiro', 'Evio', 40.58, -8.58, 'osm', 'active', 'operating', 'x'),
+      ('OSM-n13763131247', 'AGD-00036', 'AGD-00036', NULL, 'Águeda', 'DTE', 40.61, -8.47, 'osm', 'active', 'construction', 'x'),
+      ('OSM-n10939567581', NULL, NULL, NULL, 'Óbidos', NULL, 39.36, -9.15, 'osm', 'active', 'operating', 'x'),
+      ('CNF-77901112c0', NULL, NULL, 'Rua Nova', 'Aveiro', NULL, 40.56, -8.56, 'lead', 'active', 'unconfirmed', 'x'),
+      ('MAN-BBBBBBBBBB', NULL, 'Águeda', 'Rua do Mercado', 'Águeda', 'Operador X', 40.57, -8.44, 'manual', 'active', NULL, 'x');
+  `);
+  const all = await sites(db);
+  assert.equal(all.get('DTE-AGD-00024')![5], 'Rua Joaquim Valente de Almeida, Águeda');
+  assert.equal(all.get('GLP-ALB-00015')![5], 'R. Cubo 66, Angeja, Albergaria-a-Velha');
+  assert.equal(all.get('HLX-ALB-00003')![5], 'Avenida 5 de Outubro, 77, Albergaria-a-Velha');
+  assert.equal(all.get('OSM-w1453379978')![5], 'Evio, Aveiro');
+  assert.equal(all.get('OSM-n13763131247')![5], 'DTE, Águeda (AGD-00036)');
+  assert.equal(all.get('OSM-n10939567581')![5], 'Óbidos');
+  assert.equal(all.get('CNF-77901112c0')![5], 'Rua Nova, Aveiro');
+  assert.equal(all.get('MAN-BBBBBBBBBB')![5], 'Rua do Mercado, Águeda');
+});
+
+test('siteLabel: whole-word city match, OSM borrow after vague name, and location station inheritance before city fallback', async () => {
+  const db = world();
+  db.sql.exec(`
+    INSERT INTO locations (id, level, name, address, municipality, osm_element, lat, lon, status, updated_at) VALUES
+      ('EST-w600', 'estacao', 'Hotel Sol', NULL, 'Aveiro', 'way/600', 40.6, -8.6, 'active', 'x'),
+      ('EST-w601', 'estacao', NULL, NULL, 'Aveiro', NULL, 40.61, -8.61, 'active', 'x');
+    INSERT INTO stations (id, code, name, address, municipality, operator, osm_ref, location_id, lat, lon, source, status, updated_at) VALUES
+      ('EDP-FAR-00001', 'FAR-00001', NULL, 'Rua do Farol', 'Faro', 'EDP', NULL, NULL, 37.01, -7.93, 'nap', 'active', 'x'),
+      ('OSM-w600', 'AGD-00024', 'AGD-00024', 'Rua X', 'Aveiro', 'DTE', 'way/600', NULL, 40.6, -8.6, 'osm', 'active', 'x'),
+      ('EDP-AVR-00099', 'AVR-00099', 'Hotel Ria', NULL, 'Aveiro', 'EDP', NULL, 'EST-w601', 40.61, -8.61, 'nap', 'active', 'x');
+  `);
+  const all = await sites(db);
+  assert.equal(all.get('EDP-FAR-00001')![5], 'Rua do Farol, Faro');
+  assert.equal(all.get('OSM-w600')![5], 'Hotel Sol');
+  assert.equal(all.get('EST-w601')![5], 'Hotel Ria');
 });
 
 test('the id says the kind: a location id is never a station of this map', async () => {
@@ -263,17 +329,20 @@ test('GET /api/v1/sites: the Cache API answers without R2 or D1, whatever the qu
   assert.equal((await get({}, { 'if-none-match': first.headers.get('etag')! })).status, 304);
 });
 
-test('the hourly cron writes the file and runs nothing else', async () => {
+test('the hourly cron writes the map, facets and export snapshots to R2', async () => {
   const db = counted(world());
   const r2 = bucket();
+  const staging = bucket();
   const run: Promise<unknown>[] = [];
-  await worker.scheduled({ cron: SITES_CRON, scheduledTime: NOW.getTime() } as never, { DB: db.DB, PICTURES: r2 } as never,
+  await worker.scheduled({ cron: SITES_CRON, scheduledTime: NOW.getTime() } as never, { DB: db.DB, PICTURES: r2, STAGING: staging } as never,
     { waitUntil: (p: Promise<unknown>) => { run.push(p); } } as never);
   await Promise.all(run);
-  assert.equal(db.queries(), 3);
   assert.equal(r2.puts(), 2);
+  assert.equal(staging.puts(), 2);
   assert.equal((JSON.parse(r2.objects.get(SITES_KEY)!.body) as { sites: Site[] }).sites.length, 7);
-  assert.equal((JSON.parse(r2.objects.get(FACETS_KEY)!.body) as { total: number }).total, 7);
+  assert.equal((JSON.parse(r2.objects.get(FACETS_KEY)!.body) as { total: number }).total, 11);
+  assert.ok([...staging.objects.keys()].some((k) => k.startsWith(photosExportPrefix('1', '1'))));
+  assert.ok([...staging.objects.keys()].some((k) => k.startsWith(sitemapPrefix('1', '1'))));
 });
 
 const hour = (h: number) => new Date(Date.UTC(2000, 0, 2, h, 17));
@@ -335,6 +404,24 @@ test('a new feed and a hidden photo shown again build too', async () => {
   assert.equal(await refreshSites(env, quiet), true);
 });
 
+test('a manual station added or rejected builds the map file too', async () => {
+  const { db, env } = await builtWorld();
+  assert.equal(await refreshSites(env, quiet), false);
+  // What the add and reject actions write: the station and the marker, in one
+  // transaction. The marker is a counter, so a late commit still changes it.
+  db.sql.exec(`BEGIN;
+    INSERT INTO stations (id, name, lat, lon, source, status, added_by, added_at, updated_at)
+      VALUES ('MAN-AAAAAAAAAA', 'Novo', 38.7, -9.1, 'manual', 'active', 'u-0', '2026-12-12T01:00:00Z', '2026-12-12T01:00:00Z');
+    ${MANUAL_CHANGED_SQL};
+    COMMIT;`);
+  assert.equal(await refreshSites(env, quiet), true);
+  db.sql.exec(`BEGIN;
+    UPDATE stations SET status = 'rejected', updated_at = '2026-12-11T00:00:00Z' WHERE id = 'MAN-AAAAAAAAAA';
+    ${MANUAL_CHANGED_SQL};
+    COMMIT;`);
+  assert.equal(await refreshSites(env, quiet), true);
+});
+
 test('the forced hour builds with nothing changed, and so does a file without a fingerprint or from an older version', async () => {
   const { r2, env } = await builtWorld();
   assert.equal(await refreshSites(env, hour(FORCED_HOUR)), true);
@@ -359,9 +446,11 @@ test('the file a request builds on first deploy carries its fingerprint', async 
 test('the check searches an index for every part, it never scans a table', () => {
   const plan = world().sql.prepare(`EXPLAIN QUERY PLAN ${FINGERPRINT_SQL}`).all() as { detail: string }[];
   const reads = plan.map((p) => p.detail).filter((d) => /^(SCAN|SEARCH) /.test(d) && d !== 'SCAN CONSTANT ROW');
-  assert.equal(reads.length, 6, reads.join('\n'));
+  assert.equal(reads.length, 8, reads.join('\n'));
   assert.ok(reads.every((d) => d.startsWith('SEARCH ')), reads.join('\n'));
   assert.ok(reads.some((d) => d.includes('selections_published')), reads.join('\n'));
+  // Four markers in import_state: feed, applied run, manual changes and published_photos.
+  assert.equal(reads.filter((d) => d.includes('import_state')).length, 4, reads.join('\n'));
 });
 
 test('wrangler.json has both crons, and the key can never be a photo link', () => {
@@ -369,4 +458,21 @@ test('wrangler.json has both crons, and the key can never be a photo link', () =
   assert.deepEqual(config.triggers.crons, ['0 */6 * * *', SITES_CRON]);
   assert.ok(SITES_KEY.includes('/'));
   assert.equal(STATION_ID.test(SITES_KEY.split('.')[0]), false);
+});
+
+test('readHomeStats reads photo and site coverage from R2 customMetadata via HEAD without GET or D1', async () => {
+  const db = world();
+  main(db, 'EDP-PRT-00001', 'EDP-PRT-00001');
+  main(db, 'HUB-w100', 'EDP-LSB-00001');
+  const r2 = bucket();
+  await get({ DB: db, PICTURES: r2 });
+  // Ensure readHomeStats only uses head(), never get().
+  const headOnly = { head: (k: string) => r2.head(k), get: () => { throw new Error('unexpected R2 get'); } };
+  const stats = await readHomeStats({ PICTURES: headOnly } as never);
+  assert.deepEqual(stats, { photos: 2, sitesWithPhoto: 2, totalSites: 7 });
+  // Pre-rollout object without stats metadata returns null cleanly.
+  r2.objects.get(SITES_KEY)!.customMetadata = { fingerprint: 'old' };
+  assert.equal(await readHomeStats({ PICTURES: headOnly } as never), null);
+  assert.equal(await readHomeStats({ PICTURES: bucket() } as never), null);
+  assert.equal(await readHomeStats({} as never), null);
 });

@@ -16,6 +16,7 @@ const ALLOWED_PARTIAL_INDEXES = new Set([
   'comments_open',
   'comments_recent',
   'comments_deleted',
+  'station_checkins_deleted',
   'photo_moves_tags',
   'photos_site_tag_old',
   'photos_author_tag_old',
@@ -23,6 +24,7 @@ const ALLOWED_PARTIAL_INDEXES = new Set([
   'selections_lost',
   'selections_unpublished',
   'stations_alert_candidates',
+  'stations_manual_pending',
   'users_osm_key_null',
   'purge_queue_queued',
 ]);
@@ -53,36 +55,36 @@ export const ALLOWED_SCANS: readonly AllowedScan[] = [
     id: 'sites-stations',
     file: 'sites.ts',
     reason: 'Hourly cron gated by 5-row fingerprint; served from R2 _internal/map/sites.json',
-    match: /^SELECT s\.id, s\.name, s\.lat, s\.lon, s\.location_id, s\.source, s\.municipality, s\.opc, s\.operator, EXISTS \(SELECT 1 FROM selections sel JOIN photos ph ON ph\.id = sel\.photo_id WHERE sel\.target = s\.id/,
+    match: /^SELECT s\.id, s\.name, s\.address, s\.code, s\.lat, s\.lon, s\.location_id, s\.municipality, s\.opc, s\.operator, s\.osm_ref, EXISTS \(SELECT 1 FROM selections sel JOIN photos ph ON ph\.id = sel\.photo_id WHERE sel\.target = s\.id/,
   },
   {
     id: 'sites-locations',
     file: 'sites.ts',
     reason: 'Hourly cron gated by 5-row fingerprint; served from R2 _internal/map/sites.json',
-    match: /^SELECT l\.id, l\.hub_id, l\.name, l\.lat, l\.lon, EXISTS \(SELECT 1 FROM selections sel JOIN photos ph ON ph\.id = sel\.photo_id WHERE sel\.target = l\.id/,
+    match: /^SELECT l\.id, l\.hub_id, l\.level, l\.name, l\.address, l\.municipality, l\.osm_element, l\.lat, l\.lon, EXISTS \(SELECT 1 FROM selections sel JOIN photos ph ON ph\.id = sel\.photo_id WHERE sel\.target = l\.id/,
   },
   {
     id: 'sitemap-stations',
     file: 'data.ts',
-    reason: '/sitemap.xml, cached 24h in Cache API',
+    reason: '/sitemap.xml, precomputed daily in R2 _internal/sitemap.xml and cached 24h',
     match: /^SELECT s\.id, max\(s\.updated_at, coalesce\(\(SELECT max\(e\.updated_at\) FROM evses e/,
   },
   {
     id: 'sitemap-locations',
     file: 'data.ts',
-    reason: '/sitemap.xml, cached 24h in Cache API',
+    reason: '/sitemap.xml, precomputed daily in R2 _internal/sitemap.xml and cached 24h',
     match: /^SELECT id, updated_at AS lastmod FROM locations WHERE status = 'active' ORDER BY id$/,
   },
   {
     id: 'sitemap-photos',
     file: 'photopage.ts',
-    reason: '/sitemap.xml, cached 24h in Cache API',
+    reason: '/sitemap.xml, precomputed daily in R2 _internal/sitemap.xml and cached 24h',
     match: /^SELECT p\.id, p\.station_id, p\.evse_compact, p\.location_id, p\.approved_at, p\.panoramax_id, EXISTS \(SELECT 1 FROM selections sel WHERE sel\.target = coalesce\(p\.location_id, p\.evse_compact, p\.station_id\)/,
   },
   {
     id: 'export-photos',
     file: 'photoapi.ts',
-    reason: '/api/v1/photos.json, cached 24h in Cache API',
+    reason: '/api/v1/photos.json, precomputed in R2 _internal/export/photos.json via fingerprint cron',
     match: /^SELECT p\.id, p\.origin, p\.station_id, p\.evse_compact, p\.kind, p\.location_id, p\.part, p\.uploader_id, p\.panoramax_set, p\.panoramax_id, p\.credit, p\.license, p\.taken_at, p\.approved_at, p\.created_at, p\.status, p\.refusal_reason, p\.refusal_note, EXISTS \(SELECT 1 FROM selections sel WHERE sel\.target = coalesce\(p\.location_id, p\.evse_compact, p\.station_id\).*ORDER BY p\.station_id, p\.evse_compact, p\.approved_at, p\.id$/,
   },
   {
@@ -95,7 +97,7 @@ export const ALLOWED_SCANS: readonly AllowedScan[] = [
     id: 'nophoto-facets-fallback',
     file: 'data.ts',
     reason: 'Fallback when R2 _internal/nophoto/facets.json is absent; cached 10m via memo()',
-    match: /^SELECT s\.municipality, s\.opc, s\.operator, COUNT\(\*\) AS n FROM stations s WHERE s\.status IN \('active', 'missing_from_nap', 'missing_from_osm'\) AND s\.source = 'nap' AND NOT EXISTS/,
+    match: /^SELECT s\.municipality, s\.opc, s\.operator, COUNT\(\*\) AS n FROM stations s WHERE s\.status IN \('active', 'missing_from_nap', 'missing_from_osm', 'missing_from_list'\) AND NOT EXISTS/,
   },
   {
     id: 'ranking',
@@ -110,10 +112,10 @@ export const ALLOWED_SCANS: readonly AllowedScan[] = [
     match: /^WITH found AS \( SELECT p\.id, p\.station_id, p\.evse_compact, p\.kind, p\.location_id, p\.part, p\.credit, p\.taken_at, p\.created_at, p\.panoramax_set, p\.panoramax_id, p\.approved_at FROM photos p JOIN galleries o ON o\.upload_set = p\.panoramax_set/,
   },
   {
-    id: 'cron-merged-mains',
+    id: 'cron-missing-mains',
     file: 'construction.ts',
-    reason: '6-hour cron (4 runs/day) scanning small station_aliases table',
-    match: /^SELECT p\.id, p\.station_id, COALESCE\(p\.approved_by, p\.uploader_id\) AS by FROM station_aliases a JOIN stations o ON o\.id = a\.old_id/,
+    reason: '6-hour cron (4 runs/day) over published photos, about 3 rows read per photo',
+    match: /^SELECT p\.id, p\.station_id, COALESCE\(p\.approved_by, p\.uploader_id\) AS by FROM photos p JOIN stations s ON s\.id = p\.station_id/,
   },
   {
     id: 'admin-users-search',
@@ -266,6 +268,11 @@ export function buildAnalyzedDb(): { db: DatabaseSync; tables: Set<string> } {
     insC.run(`c-${i}`, `EDP-LSB-${String(i % 50).padStart(5, '0')}`, `u-${i % 20}`, 'ok', status, '2026-12-01T00:00:00Z');
   }
 
+  // Comments on sockets and on locations too.
+  db.exec(`UPDATE comments SET point_id = (SELECT MIN(e.point_id) FROM evses e WHERE e.station_id = comments.station_id) WHERE rowid % 4 = 0`);
+  const insCL = db.prepare(`INSERT INTO comments (id, location_id, user_id, body, status, created_at) VALUES (?, ?, ?, 'ok', ?, '2026-12-01T00:00:00Z')`);
+  for (let i = 0; i < 40; i++) insCL.run(`cl-${i}`, i % 3 === 0 ? `HUB-w${i}` : `EST-w${i}`, `u-${i % 20}`, i < 35 ? 'published' : 'pending');
+
   const insCR = db.prepare(
     `INSERT INTO comment_reports (comment_id, user_id, reported_at) VALUES (?, ?, ?)`,
   );
@@ -291,6 +298,20 @@ export function buildAnalyzedDb(): { db: DatabaseSync; tables: Set<string> } {
 
   const insPurge = db.prepare(`INSERT INTO purge_queue (url, queued_at) VALUES (?, ?)`);
   for (let i = 0; i < 5; i++) insPurge.run(`https://pictures.ocarroeletrico.com/T${i}.jpg`, '2026-12-01T00:00:00Z');
+
+  const insRat = db.prepare(`INSERT INTO station_ratings (station_id, user_id, stars, updated_at) VALUES (?, ?, ?, ?)`);
+  for (let i = 0; i < 120; i++) {
+    insRat.run(`EDP-LSB-${String(i % 40).padStart(5, '0')}`, `u-${i % 60}`, 1 + (i % 5), '2026-12-01T00:00:00Z');
+  }
+
+  const insChk = db.prepare(
+    `INSERT INTO station_checkins (id, station_id, point_id, user_id, outcome, tags, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  );
+  for (let i = 0; i < 200; i++) {
+    const sid = `EDP-LSB-${String(i % 50).padStart(5, '0')}`;
+    const ts = new Date(Date.UTC(2026, 10, 1) + i * 3_600_000).toISOString();
+    insChk.run(`chk-${i}`, sid, i % 2 === 0 ? `P${i % 50}` : null, `u-${i % 40}`, i % 3 === 0 ? 'issue' : 'ok', i % 3 === 0 ? '["rfid_failed"]' : '[]', ts);
+  }
 
   db.exec('COMMIT');
   db.exec('ANALYZE');

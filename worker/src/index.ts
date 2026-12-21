@@ -20,15 +20,16 @@ import { submitPhoto, sweepStaging, uploadHtml, type PhotoEnv } from './photos.t
 import { chooseMain, drainPurgeQueue } from './publish.ts';
 import { syncCredits } from './credit.ts';
 import { RETRY_AFTER, allowed, clientIp, type RateEnv } from './ratelimit.ts';
-import { filterStations, findEvse, getStation, isD1Error, isD1QuotaError, listMainPhotos, listActiveLocations, listStations, nearStations, recentPhotoStations, searchStations, type Env } from './data.ts';
-import { deletePhoto, exportPhotos, getPhoto, optionalCaller } from './photoapi.ts';
+import { filterStations, findEvse, getStation, isD1Error, isD1QuotaError, listMainPhotos, nearStations, recentPhotoStations, searchStations, type Env } from './data.ts';
+import { deletePhoto, getPhoto, optionalCaller } from './photoapi.ts';
+import { loadPhotosExportBody, loadSitemapXml, readPhotosToken, readSitemapToken, refreshExports } from './exports.ts';
 import { openApiSpec } from './openapi.ts';
 import { noPhotoData, noPhotoPage } from './nophoto.ts';
 import { ranking, type RankingRow } from './points.ts';
-import { HOME_RECENT_MEMO, MAIN_PHOTOS_MEMO, memo } from './memo.ts';
-import { PLACE_TTL, locationMemoKey, stationMemoKey } from './placecache.ts';
+import { HOME_RECENT_MEMO, HOME_STATS_MEMO, MAIN_PHOTOS_MEMO, memo } from './memo.ts';
+import { PLACE_TTL, creditMemoKey, locationMemoKey, stationMemoKey } from './placecache.ts';
 import {
-  PICTURES, SITE, evseChoicePage, homePage, messages, notFoundPage, rankingPage, rankingPath, searchPage, socketAnchor, stationPage, stationPath, unavailablePage, type Lang,
+  PICTURES, SITE, evseChoicePage, homePage, messages, notFoundPage, rankingPage, rankingPath, searchPage, socketAnchor, stationPage, stationPath, tripPath, unavailablePage, type Lang,
 } from './pages.ts';
 import { privacyPage } from './privacy.ts';
 import { helpPage } from './help.ts';
@@ -36,13 +37,17 @@ import { manualHtml } from './manual.ts';
 import { termsPage } from './terms.ts';
 import { groupPage } from './grupo.ts';
 import { evseBody, mainPhotoBody, searchBody, stationBody } from './bodies.ts';
-import { creditPage, getCredit, listSitemapPhotos } from './photopage.ts';
+import { creditPage, getCredit } from './photopage.ts';
 import { FILL_ACTION, PROMOTE_ACTION, fillMissing, lostHtml, promoteMain } from './mains.ts';
 import { changesHtml } from './locationchanges.ts';
 import {
-  COMMENT_DECIDE, COMMENT_DELETE, COMMENT_REPORT, COMMENT_SUBMIT, STATION_COMMENTS, commentsAdminHtml, commentsBody, commentsSection,
-  decideComment, deleteComment, myCommentsHtml, purgeDeleted, reportComment, stationComments, submitComment,
+  COMMENT_ACCEPT, COMMENT_DECIDE, COMMENT_DELETE, COMMENT_REPORT, COMMENT_SUBMIT, PAGE_COMMENTS, cachedComments, commentsAdminHtml, commentsBody, commentsSection,
+  acceptCommentAnswer, decideComment, deleteComment, myCommentsHtml, purgeDeleted, reportComment, submitComment,
 } from './comments.ts';
+import {
+  FEEDBACK_DELETE, FEEDBACK_SUBMIT, cachedStationFeedback, deleteFeedback, feedbackBody, feedbackChip, feedbackSection,
+  myFeedbackHtml, purgeDeletedCheckins, socketIssueBadge, submitFeedback,
+} from './feedback.ts';
 import { FLAG_CLOSE, FLAG_SUBMIT, closeFlag, flagHtml, submitFlag } from './flags.ts';
 import { PLACE_MAIN_ACTION, PLACE_MOVE_ACTION, PLACE_REMOVE_ACTION, movePlacePhotos, placePhotosHtml, promotePlaceMain, removePlacePhoto } from './placephotos.ts';
 import { REDRAWN_ACTION, confirmRedrawn, getLocationAlias } from './locationaliases.ts';
@@ -51,9 +56,10 @@ import { currentUser } from './auth.ts';
 import { canModerate } from './moderation.ts';
 import { STATION_ADMIN_ACTION, STATION_ADMIN_ROUTE, stationAdminAction, stationAdminHtml } from './stationadmin.ts';
 import { TAKEDOWN_DECIDE, decideTakedown, reconcile, submitTakedown, takedownHtml, takedownsHtml, type TakedownEnv } from './takedown.ts';
-import { sitemapXml } from './sitemap.ts';
-import { SITES_CRON, refreshSites, sitesResponse } from './sites.ts';
+import { SITES_CRON, readHomeStats, refreshSites, sitesResponse, type SitesEnv } from './sites.ts';
 import { runTasks } from './tasks.ts';
+import { ADD_STATION_ACTION, ADD_STATION_PATH, addStationAction, addStationHtml } from './addstation.ts';
+import { MANUAL_KEEP_ACTION, MANUAL_REJECT_ACTION, keepManualStation, manualQueueHtml, rejectManualStation } from './manualqueue.ts';
 import { isMcpPath } from './mcp.ts';
 import type { OAuthEnv } from './oauth.ts';
 
@@ -62,7 +68,7 @@ import type { OAuthEnv } from './oauth.ts';
 const oauth = () => import('./oauth.ts');
 const agentGrants = async (env: OAuthEnv) => (env.OAUTH_KV ? (await oauth()).agentGrants(env) : undefined);
 import {
-  API_MAX_RESULTS, compactCode, ftsQuery, hasFilters, MAX_QUERY, NEAR_MAX_M, osmStationId, parseFilters, parseNear, STATION_ID,
+  API_MAX_RESULTS, compactCode, ftsQuery, hasFilters, isPublic, MAX_QUERY, NEAR_MAX_M, osmStationId, parseFilters, parseNear, STATION_ID,
 } from './types.ts';
 
 // The API is for apps and agents, not for search results.
@@ -107,6 +113,15 @@ const UPLOAD_HEADERS = {
     .replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com"),
 };
 
+// The add-station page has the Leaflet map (OpenStreetMap tiles) and the
+// address search (Nominatim), like the upload page's map, and nothing else.
+const ADD_STATION_HEADERS = {
+  ...HTML_HEADERS,
+  'content-security-policy': HTML_HEADERS['content-security-policy']
+    .replace("img-src 'self'", "img-src 'self' https://tile.openstreetmap.org")
+    .replace("connect-src 'self'", "connect-src 'self' https://nominatim.openstreetmap.org"),
+};
+
 // The removal form loads Turnstile, like the upload page, and nothing else.
 const TURNSTILE_HEADERS = {
   ...HTML_HEADERS,
@@ -138,11 +153,16 @@ function tooMany(pathname: string): Response {
   });
 }
 
+// Public HTML pages and live place JSON: browsers revalidate on each visit so
+// newly approved or changed photos show up without a hard refresh, while the
+// Worker's memo (src/memo.ts, purged by forgetPhoto) absorbs repeat D1 reads.
+const PAGE_CACHE = 'public, no-cache';
+
 function json(body: unknown, status = 200, cache = 'public, max-age=300'): Response {
   return new Response(JSON.stringify(body), { status, headers: { ...JSON_HEADERS, 'cache-control': cache } });
 }
 
-function html(lang: Lang, body: string, status = 200, cache = 'public, max-age=300'): Response {
+function html(lang: Lang, body: string, status = 200, cache = PAGE_CACHE): Response {
   return new Response(body, {
     status,
     headers: { ...HTML_HEADERS, 'content-language': lang === 'pt' ? 'pt-PT' : 'en', 'cache-control': cache },
@@ -165,16 +185,32 @@ function param(raw: string): string | null {
 const movedJson = (location: string) =>
   new Response(null, { status: 301, headers: { location, 'cache-control': 'no-store', 'access-control-allow-origin': '*' } });
 
-// GET /api/v1/stations/{id}. The alias and the station are kept a few
-// minutes in this data centre (src/placecache.ts): the postos site asks for
-// it each time someone opens a station there.
-async function stationJson(env: Env, id: string, url: URL): Promise<Response> {
-  const got = await memo(url.origin, stationMemoKey(id), PLACE_TTL, async () => {
+const cachedStation = (env: Env, id: string, origin: string) =>
+  memo(origin, stationMemoKey(id), PLACE_TTL, async () => {
     const alias = await getStationAlias(env, id);
     return alias ? { alias } : { found: await getStation(env, id) };
   });
+
+const cachedLocation = (env: Env, id: string, origin: string) =>
+  memo(origin, locationMemoKey(id), PLACE_TTL, async () => {
+    const found = await getLocation(env, id);
+    const alias = found?.location.status === 'dissolved' ? await getLocationAlias(env, id) : null;
+    return { found, alias };
+  });
+
+// GET /api/v1/stations/{id}. The alias and the station are kept a few
+// minutes in this data centre (src/placecache.ts): the postos site asks for
+// it each time someone opens a station there, and stationHtml shares the memo.
+// The location's photos come from the location's own memo, which every change
+// to one of them already purges: kept in the station's, a new photo would
+// leave the other stations of the location behind.
+async function stationJson(env: Env, id: string, url: URL): Promise<Response> {
+  const got = await cachedStation(env, id, url.origin);
   if ('alias' in got && got.alias) return movedJson(`/api/v1/stations/${encodeURIComponent(got.alias)}`);
-  return 'found' in got && got.found ? json(stationBody(got.found)) : notFound();
+  const found = 'found' in got ? got.found : null;
+  if (!found) return notFound();
+  const at = found.station.location_id ? (await cachedLocation(env, found.station.location_id, url.origin)).found : null;
+  return json(stationBody(found, at), 200, PAGE_CACHE);
 }
 
 
@@ -186,30 +222,50 @@ async function commentsJson(env: Env, id: string, url: URL): Promise<Response> {
     // CORS on the redirect too: the browser checks it before following.
     return new Response(null, { status: 301, headers: { location: `/api/v1/stations/${encodeURIComponent(alias)}/comments${url.search}`, 'cache-control': 'no-store', 'access-control-allow-origin': '*' } });
   }
-  const s = await env.DB.prepare(`SELECT source FROM stations WHERE id = ?`).bind(id).first<{ source: string }>();
-  if (!s) return notFound();
-  return json(await commentsBody(url.origin, env, id, url.searchParams.get('limit')), 200, 'public, max-age=300');
+  const s = await env.DB.prepare(`SELECT source, status FROM stations WHERE id = ?`).bind(id).first<{ source: string; status: string }>();
+  if (!s || !isPublic(s)) return notFound();
+  return json(await commentsBody(url.origin, env, { kind: 'station', id }, url.searchParams.get('limit')), 200, 'public, max-age=300');
+}
+
+// GET /api/v1/locations/{id}/comments, the same for a location.
+async function locationCommentsJson(env: Env, id: string, url: URL): Promise<Response> {
+  const got = await cachedLocation(env, id, url.origin);
+  if (got.alias) return movedJson(`/api/v1/locations/${encodeURIComponent(got.alias)}/comments${url.search}`);
+  if (!got.found) return notFound();
+  return json(await commentsBody(url.origin, env, { kind: 'location', id }, url.searchParams.get('limit')), 200, 'public, max-age=300');
+}
+
+// GET /api/v1/stations/{id}/feedback: ratings and recent check-ins (src/feedback.ts),
+// for the postos site and other apps. Reuses the station memo for alias and
+// visibility checks so repeat hits and postos detail opens cost zero extra D1 reads.
+async function feedbackJson(env: Env, id: string, url: URL): Promise<Response> {
+  const got = await cachedStation(env, id, url.origin);
+  if ('alias' in got && got.alias) {
+    return new Response(null, { status: 301, headers: { location: `/api/v1/stations/${encodeURIComponent(got.alias)}/feedback`, 'cache-control': 'no-store', 'access-control-allow-origin': '*' } });
+  }
+  const found = 'found' in got ? got.found : null;
+  if (!found || !isPublic(found.station)) return notFound();
+  return json(await feedbackBody(url.origin, env, id), 200, PAGE_CACHE);
 }
 
 // GET /api/v1/locations/{id}, kept like a station (src/placecache.ts).
 async function locationJson(env: Env, id: string, url: URL): Promise<Response> {
-  const got = await memo(url.origin, locationMemoKey(id), PLACE_TTL, async () => {
-    const found = await getLocation(env, id);
-    const alias = found?.location.status === 'dissolved' ? await getLocationAlias(env, id) : null;
-    return { found, alias };
-  });
+  const got = await cachedLocation(env, id, url.origin);
   if (got.alias) return movedJson(`/api/v1/locations/${encodeURIComponent(got.alias)}`);
-  return got.found ? json(locationBody(got.found)) : notFound();
+  return got.found ? json(locationBody(got.found), 200, PAGE_CACHE) : notFound();
 }
 
 function locationHtml(lang: Lang) {
-  return async (env: Env, id: string): Promise<Response> => {
-    const found = await getLocation(env, id);
+  return async (env: Env, id: string, url?: URL): Promise<Response> => {
+    const got = await cachedLocation(env, id, url?.origin ?? SITE);
+    if (got.alias) return new Response(null, { status: 301, headers: { location: locationPath(lang, got.alias), 'cache-control': 'no-store' } });
+    const found = got.found;
     if (!found) return pageNotFound(lang, locationMessages(lang).noLocation(id));
-    // Only a dissolved location can have an alias (a redrawn one).
-    const alias = found.location.status === 'dissolved' ? await getLocationAlias(env, id) : null;
-    if (alias) return new Response(null, { status: 301, headers: { location: locationPath(lang, alias), 'cache-control': 'no-store' } });
-    const res = html(lang, locationPage(lang, found));
+    const target = { kind: 'location', id } as const;
+    const comments = commentsSection(lang, target, await cachedComments(url?.origin ?? SITE, env, target, PAGE_COMMENTS), {
+      msg: url?.searchParams.get('comentario'), closed: found.location.status !== 'active',
+    });
+    const res = html(lang, locationPage(lang, found, comments));
     // Panoramax only on a page that loads from it (thumbnails of the other
     // photos, or the main one in the lightbox), as on the station page.
     if (found.photos.length || found.main?.panoramax_id) {
@@ -259,16 +315,20 @@ async function movePhotoJson(request: Request, env: Env & TakedownEnv, id: strin
   return json({ error: r.error, ...(r.candidates ? { candidates: r.candidates } : {}) }, r.status, 'no-store');
 }
 
-// The whole gallery, once a day: the Cache API holds it, and a removal purges
-// it (src/takedown.ts). Like the sitemap, Workers responses are not kept by
-// the CDN on their own.
+// The whole gallery, served from generation-keyed Cache API -> R2 (src/exports.ts)
+// so PoP misses never scan D1 and an in-flight build can never refill a key
+// invalidated by a concurrent takedown.
 async function photosExportJson(request: Request, env: Env & RateEnv, ctx: ExecutionContext): Promise<Response> {
-  const key = new Request(new URL('/api/v1/photos.json', request.url));
+  const tok = await readPhotosToken(env.DB);
+  const key = new Request(new URL(`/__export/photos/${tok.token}`, request.url));
   const hit = typeof caches === 'undefined' ? undefined : await caches.default.match(key);
   if (hit) return hit;
   if (!(await allowed(env.SEARCH_LIMIT, clientIp(request)))) return tooMany('/api/v1/photos.json');
-  const res = json(await exportPhotos(env), 200, 'public, max-age=86400');
-  if (typeof caches !== 'undefined') ctx.waitUntil(caches.default.put(key, res.clone()));
+  const loaded = await loadPhotosExportBody(env, ctx, tok);
+  const res = new Response(loaded.body, { headers: { ...JSON_HEADERS, 'cache-control': 'public, max-age=86400' } });
+  if (typeof caches !== 'undefined' && loaded.token) {
+    ctx.waitUntil(caches.default.put(new Request(new URL(`/__export/photos/${loaded.token}`, request.url)), res.clone()));
+  }
   return res;
 }
 
@@ -300,9 +360,14 @@ async function mainPhotosJson(env: Env, url: URL): Promise<Response> {
 }
 
 async function homeHtml(lang: Lang, env: Env, url: URL): Promise<Response> {
+  const statsP = memo(url.origin, HOME_STATS_MEMO, PUBLIC_D1_TTL, () => readHomeStats(env as SitesEnv))
+    .catch((err) => { console.error('homeHtml stats failed:', err); return null; });
   try {
-    const recent = await memo(url.origin, HOME_RECENT_MEMO, PUBLIC_D1_TTL, () => recentPhotoStations(env));
-    const res = html(lang, homePage(lang, recent));
+    const [recent, stats] = await Promise.all([
+      memo(url.origin, HOME_RECENT_MEMO, PUBLIC_D1_TTL, () => recentPhotoStations(env)),
+      statsP,
+    ]);
+    const res = html(lang, homePage(lang, recent, false, stats));
     // The basemap and the map's worker only here (src/homemap.ts); the Panoramax
     // host only when there are thumbnails to show.
     const base = recent.length ? CREDIT_HEADERS : HTML_HEADERS;
@@ -312,7 +377,8 @@ async function homeHtml(lang: Lang, env: Env, url: URL): Promise<Response> {
     // D1 unavailable (e.g. daily free-tier limit exceeded): serve the full
     // home page in light mode so the R2-backed interactive map keeps working.
     console.error('homeHtml fallback to light mode:', err);
-    const res = html(lang, homePage(lang, [], isD1QuotaError(err) ? 'quota' : 'down'), 200, 'no-store');
+    const stats = await statsP;
+    const res = html(lang, homePage(lang, [], isD1QuotaError(err) ? 'quota' : 'down', stats), 200, 'no-store');
     res.headers.set('content-security-policy', homeCsp(HTML_HEADERS['content-security-policy']));
     return res;
   }
@@ -320,9 +386,10 @@ async function homeHtml(lang: Lang, env: Env, url: URL): Promise<Response> {
 
 function stationHtml(lang: Lang) {
   return async (env: Env, id: string, url?: URL): Promise<Response> => {
-    const alias = await getStationAlias(env, id);
-    if (alias) return new Response(null, { status: 301, headers: { location: stationPath(lang, alias), 'cache-control': 'no-store' } });
-    const found = await getStation(env, id);
+    const origin = url?.origin ?? SITE;
+    const got = await cachedStation(env, id, origin);
+    if ('alias' in got && got.alias) return new Response(null, { status: 301, headers: { location: stationPath(lang, got.alias), 'cache-control': 'no-store' } });
+    const found = 'found' in got ? got.found : null;
     if (!found) return pageNotFound(lang, messages(lang).noStation(id));
     // Panoramax only on a page that loads from it: a gallery of our other
     // photos, or a main photo in the lightbox.
@@ -332,28 +399,42 @@ function stationHtml(lang: Lang) {
       ...HTML_HEADERS,
       'content-security-policy': found.own.length || Object.values(found.mains).some((m) => m.panoramax_id) ? csp.replace("img-src 'self'", `img-src 'self' ${PANORAMAX_IMAGES}`) : csp,
     };
-    // Comments only on NAP stations (src/comments.ts): one under construction merges away.
-    const comments = found.station.source === 'nap'
-      ? commentsSection(lang, id, await stationComments(env, id, STATION_COMMENTS), url?.searchParams.get('comentario') ?? null)
-      : '';
-    return new Response(stationPage(lang, found.station, found.points, found.mains, found.own, comments), {
+    // Comments and feedback on every station with a page, whatever its source.
+    const target = { kind: 'station', id } as const;
+    const [published, fbSummary] = await Promise.all([
+      cachedComments(origin, env, target, PAGE_COMMENTS), cachedStationFeedback(origin, env, id),
+    ]);
+    const sockets: Record<string, string> = {};
+    for (const [pid, sock] of Object.entries(fbSummary.sockets)) {
+      const badge = socketIssueBadge(lang, sock);
+      if (badge) sockets[pid] = badge;
+    }
+    const feedback = {
+      section: feedbackSection(lang, id, found.points, fbSummary, url?.searchParams.get('avaliacao') ?? null),
+      chip: feedbackChip(lang, fbSummary),
+      sockets,
+    };
+    const comments = commentsSection(lang, target, published, {
+      msg: url?.searchParams.get('comentario'), points: found.points, socket: url?.searchParams.get('tomada'),
+    });
+    return new Response(stationPage(lang, found.station, found.points, found.mains, found.own, comments, feedback), {
       status: 200,
       headers: {
         ...headers,
         'content-language': lang === 'pt' ? 'pt-PT' : 'en',
-        'cache-control': 'public, max-age=300',
+        'cache-control': PAGE_CACHE,
       },
     });
   };
 }
 
 function creditHtml(lang: Lang) {
-  return async (env: Env, id: string): Promise<Response> => {
-    const row = await getCredit(env, id);
+  return async (env: Env, id: string, url?: URL): Promise<Response> => {
+    const row = await memo(url?.origin ?? SITE, creditMemoKey(id), PLACE_TTL, () => getCredit(env, id));
     if (!row) return pageNotFound(lang, messages(lang).noPublishedPhoto(id));
     return new Response(creditPage(lang, row), {
       status: 200,
-      headers: { ...CREDIT_HEADERS, 'content-language': lang === 'pt' ? 'pt-PT' : 'en', 'cache-control': 'public, max-age=300' },
+      headers: { ...CREDIT_HEADERS, 'content-language': lang === 'pt' ? 'pt-PT' : 'en', 'cache-control': PAGE_CACHE },
     });
   };
 }
@@ -392,18 +473,22 @@ async function rankingJson(env: Env, url: URL): Promise<Response> {
   });
 }
 
-// About 9k stations, read once a day per data centre: Workers responses are
-// not kept by the CDN on their own, so the Cache API holds this one.
+// Served from generation-keyed Cache API -> R2 (src/exports.ts, rebuilt daily
+// by cron and advanced immediately on takedown) so crawler hits across PoPs
+// avoid D1 table scans and in-flight builds never refill a stale key.
 async function sitemap(request: Request, env: Env & RateEnv, ctx: ExecutionContext): Promise<Response> {
-  const key = new Request(new URL('/sitemap.xml', request.url));
+  const tok = await readSitemapToken(env.DB);
+  const key = new Request(new URL(`/__export/sitemap/${tok.token}`, request.url));
   const hit = typeof caches === 'undefined' ? undefined : await caches.default.match(key);
   if (hit) return hit;
   if (!(await allowed(env.SEARCH_LIMIT, clientIp(request)))) return tooMany('/sitemap.xml');
-  const [stations, locations, photos] = await Promise.all([listStations(env), listActiveLocations(env), listSitemapPhotos(env)]);
-  const res = new Response(sitemapXml(stations, locations, photos), {
+  const loaded = await loadSitemapXml(env, ctx, tok);
+  const res = new Response(loaded.xml, {
     headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=86400' },
   });
-  if (typeof caches !== 'undefined') ctx.waitUntil(caches.default.put(key, res.clone()));
+  if (typeof caches !== 'undefined' && loaded.token) {
+    ctx.waitUntil(caches.default.put(new Request(new URL(`/__export/sitemap/${loaded.token}`, request.url)), res.clone()));
+  }
   return res;
 }
 
@@ -490,7 +575,9 @@ async function searchHtml(lang: Lang, env: Env, url: URL): Promise<Response> {
 type Handler = (env: Env, value: string, url: URL) => Promise<Response>;
 const ROUTES: [RegExp, Handler, () => Response][] = [
   [/^\/api\/v1\/stations\/([^/]+)\/comments$/, commentsJson, notFound],
+  [/^\/api\/v1\/stations\/([^/]+)\/feedback$/, feedbackJson, notFound],
   [/^\/api\/v1\/stations\/([^/]+)$/, stationJson, notFound],
+  [/^\/api\/v1\/locations\/([^/]+)\/comments$/, locationCommentsJson, notFound],
   [/^\/api\/v1\/locations\/([^/]+)$/, locationJson, notFound],
   [/^\/locais\/([^/]+)$/, locationHtml('pt'), () => pageNotFound('pt', locationMessages('pt').noLocation('?'))],
   [/^\/en\/locations\/([^/]+)$/, locationHtml('en'), () => pageNotFound('en', locationMessages('en').noLocation('?'))],
@@ -527,7 +614,12 @@ const secondsUntilUtcMidnight = (now = new Date()): number => {
 };
 
 function targetFromPath(pathname: string): string | undefined {
-  if (pathname === '/postos/sem-foto' || pathname === '/en/stations/without-photo') return undefined;
+  if (
+    pathname === '/postos/sem-foto'
+    || pathname === '/en/stations/without-photo'
+    || pathname === ADD_STATION_PATH.pt
+    || pathname === ADD_STATION_PATH.en
+  ) return undefined;
   const m = pathname.match(/^\/(?:postos|en\/stations|locais|en\/locations)\/([^/]+)$/);
   if (!m) return undefined;
   const id = param(m[1]);
@@ -584,16 +676,22 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (request.method === 'POST' && pathname === BULK_ACTION) return approveMany(request, env);
     if (request.method === 'POST' && (pathname === ALIAS_ACTION || pathname === '/admin/alias' || pathname === '/admin/rekeys' || pathname === '/admin/aliases')) return rekey(request, env);
     if (request.method === 'POST' && pathname === '/api/v1/photos') return submitPhoto(request, env, ctx);
+    if (request.method === 'POST' && pathname === ADD_STATION_ACTION) return addStationAction(request, env);
+    if (request.method === 'POST' && pathname === MANUAL_KEEP_ACTION) return keepManualStation(request, env);
+    if (request.method === 'POST' && pathname === MANUAL_REJECT_ACTION) return rejectManualStation(request, env);
     if (request.method === 'POST' && pathname === '/report') return submitTakedown(request, env);
     if (request.method === 'POST' && pathname === TAKEDOWN_DECIDE) return decideTakedown(request, env);
     if (request.method === 'POST' && pathname === PROMOTE_ACTION) return promoteMain(request, env);
     if (request.method === 'POST' && pathname === FILL_ACTION) return fillMissing(request, env);
     if (request.method === 'POST' && pathname === DISSOLVED_ACTION) return moveDissolved(request, env);
     if (request.method === 'POST' && pathname === REDRAWN_ACTION) return confirmRedrawn(request, env);
-    if (request.method === 'POST' && pathname === COMMENT_SUBMIT) return submitComment(request, env);
+    if (request.method === 'POST' && pathname === COMMENT_SUBMIT) return submitComment(request, env, new Date());
     if (request.method === 'POST' && pathname === COMMENT_REPORT) return reportComment(request, env);
     if (request.method === 'POST' && pathname === COMMENT_DELETE) return deleteComment(request, env);
-    if (request.method === 'POST' && pathname === COMMENT_DECIDE) return decideComment(request, env);
+    if (request.method === 'POST' && pathname === COMMENT_DECIDE) return decideComment(request, env, new Date());
+    if (request.method === 'POST' && pathname === COMMENT_ACCEPT) return acceptCommentAnswer(request, env, new Date(), (url, init) => fetch(url, init));
+    if (request.method === 'POST' && pathname === FEEDBACK_SUBMIT) return submitFeedback(request, env);
+    if (request.method === 'POST' && pathname === FEEDBACK_DELETE) return deleteFeedback(request, env);
     if (request.method === 'POST' && pathname === FLAG_SUBMIT) return submitFlag(request, env);
     if (request.method === 'POST' && pathname === FLAG_CLOSE) return closeFlag(request, env);
     if (request.method === 'POST' && pathname === PLACE_MOVE_ACTION) return movePlacePhotos(request, env);
@@ -627,7 +725,10 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return json({ error: 'method_not_allowed' }, 405, 'no-store');
     }
-    // Before ROUTES: "sem-foto" would read as a station id.
+    // Before ROUTES: "sem-foto" and "adicionar" would read as station ids.
+    if (pathname === ADD_STATION_PATH.pt || pathname === ADD_STATION_PATH.en) {
+      return addStationHtml(pathname === ADD_STATION_PATH.pt ? 'pt' : 'en', request, env, ADD_STATION_HEADERS);
+    }
     if (pathname === '/postos/sem-foto' || pathname === '/en/stations/without-photo') {
       if (!(await allowed(env.SEARCH_LIMIT, clientIp(request)))) return tooMany(pathname);
       const lang: Lang = pathname === '/postos/sem-foto' ? 'pt' : 'en';
@@ -669,6 +770,8 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (pathname === '/en/privacy') return html('en', privacyPage('en'));
     if (pathname === '/condicoes') return html('pt', termsPage('pt'));
     if (pathname === '/en/terms') return html('en', termsPage('en'));
+    if (pathname === '/volta') return new Response(null, { status: 301, headers: { location: tripPath('pt') } });
+    if (pathname === '/en/trip') return new Response(null, { status: 301, headers: { location: tripPath('en') } });
     if (pathname === '/grupo') return html('pt', groupPage('pt'));
     if (pathname === '/en/group') return html('en', groupPage('en'));
     if (pathname === '/conta') return accountHtml('pt', request, env, HTML_HEADERS, undefined, await agentGrants(env));
@@ -676,6 +779,8 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (pathname === ALERTS_JSON) return alertsJson(request, env);
     if (pathname === '/conta/comentarios') return myCommentsHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/account/comments') return myCommentsHtml('en', request, env, HTML_HEADERS);
+    if (pathname === '/conta/avaliacoes') return myFeedbackHtml('pt', request, env, HTML_HEADERS);
+    if (pathname === '/en/account/feedback') return myFeedbackHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/admin/comentarios') return commentsAdminHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/comments') return commentsAdminHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/conta/envios') return uploadsHtml('pt', request, env, HTML_HEADERS);
@@ -692,6 +797,8 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (pathname === '/en/admin/users') return usersHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/admin/postos-fora-do-nap' || pathname === '/admin/aliases' || pathname === '/admin/rekeys' || pathname === '/admin/rekey') return aliasesHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/stations-missing' || pathname === '/en/admin/aliases' || pathname === '/en/admin/rekeys' || pathname === '/en/admin/rekey') return aliasesHtml('en', request, env, HTML_HEADERS);
+    if (pathname === '/admin/postos-manuais') return manualQueueHtml('pt', request, env, HTML_HEADERS);
+    if (pathname === '/en/admin/manual-stations') return manualQueueHtml('en', request, env, HTML_HEADERS);
     // The removal form loads Turnstile, like the upload page.
     if (pathname === '/categoria-errada') return flagHtml('pt', request, env, TURNSTILE_HEADERS);
     if (pathname === '/en/wrong-category') return flagHtml('en', request, env, TURNSTILE_HEADERS);
@@ -750,7 +857,11 @@ export default {
   // stop the next task; it goes to the logs with the task's name.
   async scheduled(event: ScheduledController, env: Env & TakedownEnv & OAuthEnv, ctx: ExecutionContext): Promise<void> {
     if (event.cron === SITES_CRON) {
-      ctx.waitUntil(runTasks([['refreshSites', () => refreshSites(env, new Date(event.scheduledTime))]]));
+      const at = new Date(event.scheduledTime);
+      ctx.waitUntil(runTasks([
+        ['refreshSites', () => refreshSites(env, at)],
+        ['refreshExports', () => refreshExports(env, at, fetch)],
+      ]));
       return;
     }
     ctx.waitUntil(runTasks([
@@ -761,6 +872,7 @@ export default {
       ['syncMoveTags', () => syncMoveTags(env, fetch)],
       ['drainPurgeQueue', () => drainPurgeQueue(env, fetch)],
       ['purgeDeleted', () => purgeDeleted(env)],
+      ['purgeDeletedCheckins', () => purgeDeletedCheckins(env)],
       ['sweepStaging', () => sweepStaging(env as unknown as PhotoEnv)],
       ['purgeOAuth', async () => { if (env.OAUTH_KV) await (await oauth()).purgeOAuth(env); }],
     ]));

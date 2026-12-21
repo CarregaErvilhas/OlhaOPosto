@@ -242,7 +242,7 @@ test('missingTargets: published photos of the week whose target has no selection
   const missing = await missingTargets(w.env, NOW);
   assert.deepEqual(missing.map((m) => [m.target, m.first]), [['EZC-AMD-00051', GEN], ['PTEZCEAMD000511', SOCK]]);
   // A week later they are out of the window; a lost row is never "missing".
-  assert.deepEqual(await missingTargets(w.env, new Date('2026-12-10T00:00:00Z')), []);
+  assert.deepEqual(await missingTargets(w.env, new Date('2027-06-10T00:00:00Z')), []);
   assert.deepEqual((await missingTargets((await world()).env, NOW)).map((m) => m.target), []);
 });
 
@@ -370,12 +370,12 @@ test('fillMissing: past 15 persistent failures, the next clicks reach the target
   assert.equal(await click('16'), '/admin/sem-principal?principal=fill&pular=15#nunca');
 });
 
-test('an abandoned claim stays listed after its photo leaves the 7-day window', async () => {
+test('an abandoned claim stays listed after its photo leaves the 90-day window', async () => {
   const w = await neverHad();
   w.db.sql.exec(`
-    UPDATE photos SET approved_at = '2026-10-01T10:00:00.000Z' WHERE id = '${SOCK}';
+    UPDATE photos SET approved_at = '2026-06-01T10:00:00.000Z' WHERE id = '${SOCK}';
     UPDATE photos SET status = 'removed' WHERE id = '${GEN}';
-    INSERT INTO selections (target, station_id, photo_id, chosen_at) VALUES ('PTEZCEAMD000511', 'EZC-AMD-00051', '${SOCK}', '2026-10-01T10:00:00.000Z');`);
+    INSERT INTO selections (target, station_id, photo_id, chosen_at) VALUES ('PTEZCEAMD000511', 'EZC-AMD-00051', '${SOCK}', '2026-06-01T10:00:00.000Z');`);
   assert.deepEqual((await missingTargets(w.env, NOW)).map((m) => [m.target, m.first]), [['PTEZCEAMD000511', SOCK]]);
   assert.equal((await fill(w)).headers.get('location'), '/admin/sem-principal?principal=filled-1#nunca');
   assert.equal(row(w, 'PTEZCEAMD000511').published_at, NOW.toISOString());

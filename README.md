@@ -13,15 +13,16 @@ O link nunca muda. Muda só a foto para onde aponta.
 - Páginas dos postos e das tomadas, em pt-PT e inglês, com pesquisa por texto e por proximidade.
 - Login com o OpenStreetMap e envio de fotos, com desfocagem de caras no browser.
 - Fila de moderação; a aprovação publica a foto principal no link estático.
-- API `/api/v1` (leitura aberta, escrita com sessão ou *token*) e servidor MCP em `/mcp`.
+- API `/api/v1` (leitura aberta, escrita com sessão ou *token*) e servidor MCP em `/mcp` ([como ligar o Claude, o ChatGPT e outros assistentes](https://olhaoposto.ocarroeletrico.com/ajuda#mcp)).
 - Pontos, ranking, locais (hubs e áreas de carregamento), comentários e pedidos de remoção.
+- Postos por confirmar: sítios onde alguém tem de ir ver se há posto (dúvidas no OSM e pistas do mapa «Caça aos Postos de Carregamento»), com página, fotos e comentários como os outros.
 - Servidor Panoramax próprio em `panoramax.ocarroeletrico.com`, federado na rede Panoramax (`api.panoramax.xyz`).
 
 O detalhe está em [`Docs/arquitetura.md`](Docs/arquitetura.md); o que falta, em [`Docs/plan.md`](Docs/plan.md).
 
 ## Como funciona
 
-- **Postos oficiais como base.** A lista de postos e tomadas vem de hora a hora dos dados abertos do NAP/MOBI.E. O OSM é um complemento.
+- **Postos oficiais como base.** A lista de postos e tomadas vem de hora a hora dos dados abertos do NAP/MOBI.E. O OSM é um complemento, e a lista inclui os postos por confirmar que o NAP dashboard publica.
 - **Envio com login OSM.** Quem contribui escolhe o posto ou a tomada e envia a foto. No browser, a foto é redimensionada, as caras e matrículas são desfocadas e o EXIF é removido.
 - **Moderação.** As fotos passam por uma fila de revisão antes de serem públicas.
 - **Foto principal.** Quando há várias fotos de um posto ou tomada, escolhe-se a que alimenta o link estático.
@@ -46,10 +47,10 @@ O que já existe está em [`Docs/arquitetura.md`](Docs/arquitetura.md); o que fa
 | [`Docs/plan.md`](Docs/plan.md) | O que falta construir: fases, envio, moderação, login, API, OSM |
 | [`Docs/licenca.md`](Docs/licenca.md) | Licenças do código, das fotos e das fontes |
 | [`Docs/infra.md`](Docs/infra.md) | Infraestrutura do servidor Panoramax: serviços, segredos, R2, DNS, deploy, ensaio |
-| [`Docs/cloudflare.md`](Docs/cloudflare.md) | Recursos Cloudflare do olh'o'posto: buckets R2, cache, CORS, Worker e rotas, login, página de envio, D1 e import |
+| [`Docs/cloudflare.md`](Docs/cloudflare.md) | Recursos Cloudflare do olh'o'posto: buckets R2, cache, CORS, Worker e rotas, login, página de envio, D1 e importação |
 | `zerops.yml`, `zerops-import.yaml` | Configuração dos serviços `pano` (Panoramax) e `db` no Zerops |
 | `brand/` | Submódulo com o que é comum aos sites do grupo: textos da página do grupo, mascotes e `install.js` |
-| `worker/` | Worker do olh'o'posto (TypeScript + D1): páginas, API, login, página de envio, migrações e import dos postos (de hora a hora) |
+| `worker/` | Worker do olh'o'posto (TypeScript + D1): páginas, API, login, página de envio, migrações e importação dos postos (de hora a hora) |
 | `panoramax/` | Versão do Panoramax, ponto de entrada do gunicorn, `map_override.py`, `author_override.py`, `liveness.py`, `templates/viewer.html`, `tests/`, scripts de preparação da BD e da conta de serviço |
 | `Design/` | Mockups das páginas e do fluxo olh'o'posto ↔ Panoramax |
 

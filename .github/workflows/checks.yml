@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: npm
@@ -45,7 +45,7 @@ jobs:
         run: npm run vendor
 
       - name: Check the brand files
-        run: python3 ../brand/check.py --against public grupo install
+        run: python3 ../brand/check.py --against public grupo install vizinho
 
       - name: Typecheck
         run: npm run check
@@ -65,7 +65,7 @@ jobs:
   # (tests/test_galleries.py), against the geovisio in requirements.txt and the web viewer
   # in panoramax/viewer/package.json. A Dependabot bump of either that breaks
   # them fails here, with what broke and what to do (Docs/infra.md, «Mapa:
-  # fotos de uma só foto»).
+  # fotos num só ponto»).
   panoramax:
     runs-on: ubuntu-latest
     timeout-minutes: 15

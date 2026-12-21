@@ -49,7 +49,7 @@ zerops:
         # requirements.txt é o lock com hashes (gerado do requirements.in):
         # nenhuma dependência entra sem hash conhecido.
         - /opt/venv/bin/pip install --no-cache-dir --require-hashes -r /home/zerops/panoramax/requirements.txt
-        # Utilizador sem sudo, sem shell e sem casa para os processos. O
+        # Utilizador sem sudo, sem shell e sem pasta pessoal para os processos. O
         # `zerops` tem sudo.
         - sudo useradd --system --no-create-home --shell /usr/sbin/nologin pano
       # Antes de qualquer processo arrancar (API e worker): extensões e

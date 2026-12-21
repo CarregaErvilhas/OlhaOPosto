@@ -42,6 +42,7 @@ test('home page: thumbnails link to the credit page, text is escaped, Panoramax 
     const res = await get(world(), path);
     const page = await res.text();
     assert.ok(page.includes(`href="${station}"`) && page.includes(`href="${photo}"`));
+    assert.ok(page.includes(`href="${path.startsWith('/en/') ? '/en/ranking' : '/ranking'}"`));
     assert.ok(page.includes('src="https://panoramax.ocarroeletrico.com/api/pictures/pic-a5/thumb.jpg"'));
     assert.ok(page.includes('&lt;i&gt;Ana&lt;/i&gt;') && !page.includes('<b>x</b>'));
     assert.ok(res.headers.get('content-security-policy')?.includes("img-src 'self' https://panoramax.ocarroeletrico.com"));
@@ -50,4 +51,6 @@ test('home page: thumbnails link to the credit page, text is escaped, Panoramax 
   assert.ok(!(await empty.text()).includes('class="recent"'));
   assert.ok(!empty.headers.get('content-security-policy')?.includes('panoramax'));
   assert.ok(!homePage('pt').includes('class="recent"'));
+  assert.ok(homePage('pt').includes('href="/ranking"'));
+  assert.ok(homePage('en').includes('href="/en/ranking"'));
 });

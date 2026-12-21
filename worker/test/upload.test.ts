@@ -162,5 +162,7 @@ test('uploadPage: mobile upload controls, progress bars, near-me GPS button and 
     assert.match(out, /id="send-error"[^>]*role="alert"/);
     assert.match(out, /id="install-bar"[^>]*data-install-defer/);
     assert.match(out, /class="cat-icon cat-posto"[^>]*stroke="currentColor"/);
+    assert.match(out, /accept="[^"]*image\/png[^"]*\.png"/);
+    assert.ok(out.includes('PNG'));
   }
 });

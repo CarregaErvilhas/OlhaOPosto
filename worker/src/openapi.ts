@@ -49,7 +49,7 @@ export function openApiSpec() {
           operationId: 'searchStations',
           summary: 'Search stations',
           description:
-            'By text (`q`), by place (`lat`, `lon`, `radius`), or by the filters alone (`opc`, `municipality`, `has_photo`, paged with `after`). ' +
+            'By text (`q`), by place (`lat`, `lon`, `radius`), or by the filters alone (`opc`, `operator`, `municipality`, `has_photo`, paged with `after`). ' +
             '`q` and coordinates cannot be combined. The filters also narrow a text or place search. `has_photo` is about the station\'s own static link.',
           parameters: [
             { name: 'q', in: 'query', schema: str, description: 'Words or OSM references (`way/…`, `node/…`, `OSM-w…`, OSM id or URL): every word must match, as a prefix, accents ignored.' },
@@ -57,6 +57,7 @@ export function openApiSpec() {
             { name: 'lon', in: 'query', schema: { type: 'number', minimum: -180, maximum: 180 } },
             { name: 'radius', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 5000, default: 500 }, description: 'Metres.' },
             { name: 'opc', in: 'query', schema: str, description: 'Operator id (as in `operator.id`), e.g. `EZC3`.' },
+            { name: 'operator', in: 'query', schema: str, description: 'Exact operator name (as in `operator.name`), case-insensitive: for stations with no operator id.' },
             { name: 'municipality', in: 'query', schema: str, description: 'Exact municipality name (concelho), case-insensitive.' },
             { name: 'has_photo', in: 'query', schema: { type: 'boolean' }, description: '`true`: only stations with a main photo; `false`: only those without.' },
             { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: API_MAX_RESULTS, default: 20 } },
@@ -87,7 +88,7 @@ export function openApiSpec() {
           tags: ['Stations'],
           operationId: 'getStationComments',
           summary: 'The published comments on a station',
-          description: 'Free text from signed-in accounts, newest first, already moderated. Plain text: show it escaped, with its line breaks. Comments are written on the station page (`url`), not through the API.',
+          description: 'Any station with a page: from the NAP, from OpenStreetMap or added by hand. Free text from signed-in accounts, newest first, already moderated. Plain text: show it escaped, with its line breaks. Comments are written on the station page (`url`), not through the API.',
           parameters: [
             idParam('id', 'Station id, e.g. `EZC-AMD-00051`.', 'EZC-AMD-00051'),
             { name: 'limit', in: 'query', required: false, description: 'How many, 1 to 50 (default 20).', schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } },
@@ -99,10 +100,86 @@ export function openApiSpec() {
                 station: str,
                 count: { type: 'integer', description: 'All published comments, also those beyond `limit`.' },
                 url: { type: 'string', description: 'The comments on the station page, where people read them all and write.' },
-                results: { type: 'array', items: { type: 'object', properties: { id: str, author: str, text: str, created_at: str } } },
+                results: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      id: str, author: str, text: str, created_at: str,
+                      socket: nullable({ type: 'object', properties: { id: str, evse: nstr }, description: 'The socket the comment is about (`id` and `evse` as in the station\'s `points`), or null: the station in general.' }),
+                    },
+                  },
+                },
               },
             }, 'The comments.'),
             301: { description: 'The station was renamed: follow `Location`.' },
+            404: err('`not_found`.'),
+          },
+        },
+      },
+      '/stations/{id}/feedback': {
+        get: {
+          tags: ['Stations'],
+          operationId: 'getStationFeedback',
+          summary: 'Community ratings and recent session reports for a station',
+          description: 'Aggregate 1-5 star rating, rolling 90-day charging outcome ratio (`ok` vs `issue`), top reported issue tags, and per-socket breakdown. Ratings and reports are submitted on the station page (`url`) with an OpenStreetMap account, not through the API.',
+          parameters: [
+            idParam('id', 'Station id, e.g. `EZC-AMD-00051`.', 'EZC-AMD-00051'),
+          ],
+          responses: {
+            200: json({
+              type: 'object',
+              properties: {
+                station: str,
+                url: { type: 'string', description: 'The ratings and reports section on the station page.' },
+                window_days: { type: 'integer', description: 'Rolling window in days for check-ins and issue tags (90).' },
+                truncated: { type: 'boolean', description: 'True when more than 200 check-ins exist in the window and the summary reflects the latest 200.' },
+                stars: { type: 'object', properties: { average: nullable(num), count: { type: 'integer' } } },
+                checkins: { type: 'object', properties: { ok: { type: 'integer' }, issue: { type: 'integer' }, total: { type: 'integer' } } },
+                top_tags: {
+                  type: 'array',
+                  items: { type: 'object', properties: { tag: str, group: str, count: { type: 'integer' }, last_seen: str } },
+                },
+                sockets: {
+                  type: 'object',
+                  additionalProperties: {
+                    type: 'object',
+                    properties: {
+                      ok: { type: 'integer' },
+                      issue: { type: 'integer' },
+                      recent_issues_30d: { type: 'integer' },
+                      top_tags: { type: 'array', items: str },
+                    },
+                  },
+                },
+              },
+            }, 'Aggregate feedback.'),
+            301: { description: 'The station was renamed: follow `Location`.' },
+            404: err('`not_found`.'),
+          },
+        },
+      },
+      '/locations/{id}/comments': {
+        get: {
+          tags: ['Stations'],
+          operationId: 'getLocationComments',
+          summary: 'The published comments on a location',
+          description: 'As the comments on a station, for the place as a whole: how to get there, the entrance, where to park. The comments on its stations are not included.',
+          parameters: [
+            idParam('id', 'Location id, e.g. `EST-w1355046979`.', 'EST-w1355046979'),
+            { name: 'limit', in: 'query', required: false, description: 'How many, 1 to 50 (default 20).', schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } },
+          ],
+          responses: {
+            200: json({
+              type: 'object',
+              properties: {
+                location: str,
+                count: { type: 'integer', description: 'All published comments, also those beyond `limit`.' },
+                url: { type: 'string', description: 'The comments on the location page, where people read them all and write.' },
+                results: { type: 'array', items: { type: 'object', properties: { id: str, author: str, text: str, created_at: str } } },
+              },
+            }, 'The comments.'),
+            301: { description: 'The location was redrawn on OpenStreetMap: follow `Location`.' },
             404: err('`not_found`.'),
           },
         },
@@ -149,7 +226,7 @@ export function openApiSpec() {
           operationId: 'listSites',
           summary: 'Every site of the map',
           description:
-            'One point per location (`HUB-…` or `EST-…`, the top level its stations sit in) and one per public station in no location, including stations under construction. Checked hourly and rebuilt when something changed (at least once a day): `generatedAt` is the last build. Cached 5 minutes, with an `ETag` (`If-None-Match` answers 304).',
+            'One point per location (`HUB-…` or `EST-…`, the top level its stations sit in) and one per public station in no location, including stations under construction and those to confirm (there may be no charger there). Checked hourly and rebuilt when something changed (at least once a day): `generatedAt` is the last build. Cached 5 minutes, with an `ETag` (`If-None-Match` answers 304).',
           responses: { 200: json(ref('Sites'), 'Sites, by id.'), 304: { description: 'Unchanged.' }, 503: err('`not_ready`: just after the first deploy, the file is still being built; retry after `Retry-After`.') },
         },
       },
@@ -225,7 +302,7 @@ export function openApiSpec() {
               lost: { type: 'array', items: str, description: 'Targets whose main photo this was and no longer is.' },
               published: { type: 'array', items: str, description: 'Targets it is now the main photo of.' },
               tagsPending: { type: 'boolean', description: 'Panoramax did not take the new tags yet; they are retried.' },
-              storageError: { type: 'boolean', description: 'The old static copies could not be deleted; they keep showing this photo until a moderator chooses the next main photo.' },
+              storageError: { type: 'boolean', description: 'The old static copies could not be deleted yet; they keep showing this photo until the cron deletes them. Until then the targets in `lost` cannot get a new main photo.' },
               mainError: { type: 'boolean', description: 'Becoming the main photo of the new target failed; choose it by hand.' },
             } }, 'Moved.'),
             400: err('`bad_body`, `bad_category`, `bad_target`, `bad_part` or `other_place`.'),
@@ -335,7 +412,7 @@ export function openApiSpec() {
         Operator: { type: 'object', properties: { id: nstr, name: nstr } },
         SearchRow: {
           type: 'object',
-          properties: { id: str, name: nstr, operator: ref('Operator'), address: nstr, municipality: nstr, region: nstr, lat: num, lon: num, status: { enum: ['active', 'missing_from_nap', 'missing_from_osm'] }, lifecycle: { enum: ['construction', 'operating'], description: 'Only on stations from OSM that the NAP does not publish: `construction` (being built, they do not charge) or `operating` (in service according to OSM; no price or live status).' }, inServiceOnOsm: { const: true, description: 'Only on NAP stations missing from the NAP that OSM still maps as in service.' }, distance_m: { type: 'integer', description: 'Only in a place search.' } },
+          properties: { id: str, name: nstr, operator: ref('Operator'), address: nstr, municipality: nstr, region: nstr, lat: num, lon: num, status: { enum: ['active', 'missing_from_nap', 'missing_from_osm', 'missing_from_list'] }, lifecycle: { enum: ['construction', 'operating', 'unconfirmed'], description: 'Only on stations the NAP does not publish: `construction` (being built, they do not charge), `operating` (in service according to OSM; no price or live status) or `unconfirmed` (to check on site: there may be no charger, never show it as a place to charge).' }, inServiceOnOsm: { const: true, description: 'Only on NAP stations missing from the NAP that OSM still maps as in service.' }, manual: { enum: ['pending', 'reviewed'], description: 'Only on stations added manually (`MAN-…`): `pending` while waiting for a moderator, or `reviewed` once kept.' }, distance_m: { type: 'integer', description: 'Only in a place search.' } },
         },
         SearchResponse: {
           type: 'object',
@@ -398,12 +475,25 @@ export function openApiSpec() {
             id: str, code: nstr, name: nstr, operator: ref('Operator'), address: nstr, municipality: nstr, region: nstr,
             lat: num, lon: num, status: str, osm: nstr, photo: nullable(ref('PhotoLink')),
             points: { type: 'array', items: ref('Point') }, updatedAt: str,
-            location: nullable({ type: 'object', properties: { id: str, name: nstr, page: str }, description: 'The hub, else the charging station, the station belongs to: `GET /locations/{id}`.' }),
-            lifecycle: { enum: ['construction', 'operating'], description: 'Only on stations from OpenStreetMap that the NAP does not publish (id OSM-w… or OSM-n…): `construction`, being built, they do not charge; `operating`, in service according to OSM, with no price or live status. Neither has sockets or a static link; they merge into their NAP station if it shows up, and the old id answers 301.' },
-            access: { enum: ['yes', 'customers'], description: 'Only with lifecycle `operating`: `customers` is for the customers of the place (a hotel, a shop).' },
+            location: nullable({
+              type: 'object',
+              description: 'The hub, else the charging station, the station belongs to: `GET /locations/{id}`. Its photos show the place, not this station in particular, so they are not in the station\'s `photos`.',
+              properties: {
+                id: str, name: nstr, page: str,
+                photo: nullable(ref('LocationPhoto')),
+                photos: { type: 'array', items: ref('LocationOtherPhoto') },
+              },
+            }),
+            lifecycle: { enum: ['construction', 'operating', 'unconfirmed'], description: 'Only on stations the NAP does not publish (id OSM-w…, OSM-n… or CNF-…): `construction`, being built, they do not charge; `operating`, in service according to OSM, with no price or live status; `unconfirmed`, to check on site, there may be no charger, never show it as a place to charge. None has sockets. Those from OpenStreetMap merge into their NAP station if it shows up; a `CNF-…` one only when a moderator joins it to a station. The old id then answers 301.' },
+            access: { enum: ['yes', 'customers', null], description: 'Who may use it, when the source says so: `customers` is for the customers of the place (a hotel, a shop).' },
             inServiceOnOsm: { const: true, description: 'Only on NAP stations missing from the NAP that OSM still maps as in service.' },
-            codes: { type: 'array', items: str, description: 'Stations from OSM only: the MOBI.E codes in the OSM tags (on one in service, the code the NAP no longer publishes).' },
-            photos: { type: 'array', description: 'The other published photos, the ones that are not a main photo (for a station under construction, all of them). No static link: the thumbnail is on Panoramax, the page is the photo\'s credit page.', items: { type: 'object', properties: { id: str, kind: { enum: ['photo', 'plate'] }, category: { enum: ['posto', 'tomada', 'chapa'] }, socket: nstr, credit: nstr, license: str, attribution: str, page: str, thumb: str } } },
+            manual: { enum: ['pending', 'reviewed'], description: 'Only on stations added manually (`MAN-…`): `pending` while waiting for a moderator, or `reviewed` once kept.' },
+            reference: { ...nstr, description: 'What the person who added the station wrote as its reference (a MOBI.E code, charger code, operator name, etc.), or null.' },
+            codes: { type: 'array', items: str, description: 'The station\'s MOBI.E codes, when its source has them.' },
+            notes: { type: 'array', items: str, description: 'On a station to confirm, what is to be checked, as written at its source, in Portuguese. Third-party text. Empty on the others.' },
+            sourceCredit: nullable({ type: 'object', properties: { name: str, author: str, url: str }, description: 'The community map a `lead` comes from: credit and link it next to its `notes`. Used here with the author\'s permission; ask them before any other reuse. Null on the others.' }),
+            source: { enum: ['nap', 'osm', 'community', 'lead'], description: 'Where the data comes from: the NAP, OpenStreetMap, a person who added the station, or a community map of places to check (`lead`, ids CNF-…). It changes nothing in what a station can have.' },
+            photos: { type: 'array', description: 'The other published photos, the ones that are not a main photo. No static link: the thumbnail is on Panoramax, the page is the photo\'s credit page.', items: { type: 'object', properties: { id: str, kind: { enum: ['photo', 'plate'] }, category: { enum: ['posto', 'tomada', 'chapa'] }, socket: nstr, credit: nstr, license: str, attribution: str, page: str, thumb: str } } },
           },
         },
         Evse: {
@@ -426,13 +516,14 @@ export function openApiSpec() {
           type: 'object',
           properties: {
             generatedAt: { type: 'string', format: 'date-time' },
+            photos: { type: 'integer', minimum: 0, description: 'Published photos across the site (including charger plates), updated hourly from the O(1) counter.' },
             sites: {
               type: 'array',
               items: {
                 type: 'array',
-                description: '`[id, lat, lon, stations, photo, name]`. `id`: a location (`HUB-w…`, `EST-w…`) or a station. `lat`, `lon`: 5 decimals. `stations`: public stations at the site. `photo`: 1 when the site has a main photo (a station\'s, the location\'s or one of its station areas\'). `name`: the location\'s, else a station\'s, else `null`.',
-                prefixItems: [str, num, num, { type: 'integer', minimum: 1 }, { enum: [0, 1] }, nstr],
-                minItems: 6, maxItems: 6,
+                description: '`[id, lat, lon, stations, photo, name]`. `id`: a location (`HUB-w…`, `EST-w…`) or a station. `lat`, `lon`: 5 decimals. `stations`: public stations at the site. `photo`: 1 when the site has a main photo (a station\'s, the location\'s or one of its station areas\'). `name`: unified display label regardless of source — a specific name (or the location on the same OSM element), else street address (+ municipality), else operator (+ municipality and code), else code (+ municipality), else municipality, else `null`. A seventh value, `unconfirmed`, only on places to confirm: there may be no charger there.',
+                prefixItems: [str, num, num, { type: 'integer', minimum: 1 }, { enum: [0, 1] }, nstr, { const: 'unconfirmed' }],
+                minItems: 6, maxItems: 7,
               },
             },
           },

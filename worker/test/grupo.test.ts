@@ -7,7 +7,7 @@ import { GROUP, groupPage } from '../src/grupo.ts';
 import { homePage } from '../src/pages.ts';
 
 // The order every site of the group uses (brand/group.json).
-const ORDER = ['carro', 'ohmigo', 'voltaria', 'ceme', 'nap', 'oop', 'pano', 'ampere'];
+const ORDER = ['carro', 'ohmigo', 'voltaria', 'ceme', 'nap', 'oop', 'cabosolto', 'pano', 'ampere'];
 
 for (const [lang, path, here] of [['pt', '/grupo', 'Estás aqui'], ['en', '/en/group', 'You are here']] as const) {
   test(`group page (${lang}): every site in order, this one "here", AmpereArchive without a site`, () => {

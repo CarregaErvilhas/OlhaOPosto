@@ -13,7 +13,7 @@ const planned = (id: string, extra: Partial<FeedPlanned> = {}): FeedPlanned => (
   name: 'ALM-00114/155', operator: 'Mota-Engil', city: 'Almada', region: 'CONT', lat: 38.67, lon: -9.16, ...extra,
 });
 const current = (r: ReturnType<typeof toConstructionRows>[number], status = 'active'): CurrentRow =>
-  ({ ...r, source: 'osm', status });
+  ({ ...r, status });
 const napAt = (id: string, element: string | null, code: string | null, status = 'active') =>
   ({ id, status, code, osm_ref: element });
 
@@ -24,7 +24,7 @@ test('osmElement reads the feed id; anything else is not one', () => {
   assert.equal(osmElement('EZC-AMD-00051'), null);
 });
 
-test('only construction and operating are imported; codes are cleaned; odd ids are skipped', () => {
+test('planned ones are not imported; codes are cleaned; odd ids are skipped', () => {
   const rows = toConstructionRows([
     planned('OSM-w1'),
     planned('OSM-w2', { lifecycle: 'planned' }),
@@ -37,8 +37,8 @@ test('only construction and operating are imported; codes are cleaned; odd ids a
   assert.deepEqual(rows.map((r) => r.id), ['OSM-w1', 'OSM-w3', 'OSM-w7']);
   assert.deepEqual(rows[0], {
     id: 'OSM-w1', code: 'ALM-00114', codes: 'ALM-00114 ALM-00155', operator: 'Mota-Engil',
-    name: 'ALM-00114/155', municipality: 'Almada', region: 'CONT', lat: 38.67, lon: -9.16, osm_ref: 'way/1',
-    lifecycle: 'construction', osm_stalls: null, access: null,
+    name: 'ALM-00114/155', address: null, municipality: 'Almada', region: 'CONT', lat: 38.67, lon: -9.16, osm_ref: 'way/1',
+    lifecycle: 'construction', osm_stalls: null, access: null, source: 'osm', notes: null, near_osm: null,
   });
   assert.equal(rows[1].codes, 'ALM-00001');
   assert.equal(rows[2].codes, null);
@@ -116,7 +116,8 @@ test('constructionSql: upsert, missing and merge on the real schema', () => {
   const [a, b] = toConstructionRows([planned('OSM-w1'), planned('OSM-w2')]);
   for (const s of constructionSql({ upsert: [a, b], missing: [], merges: [] }, 't1')) db.sql.exec(s);
   db.sql.exec(`INSERT INTO photos (id, station_id, uploader_id, panoramax_id, status, created_at) VALUES
-    ('p1', 'OSM-w1', 'u', 'pano-1', 'published', 'x'), ('p2', 'OSM-w1', 'u', NULL, 'failed', 'x');`);
+    ('p1', 'OSM-w1', 'u', 'pano-1', 'published', 'x'), ('p2', 'OSM-w1', 'u', NULL, 'failed', 'x');
+    INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('OSM-w2', 'OSM-w1', 'x');`);
   const sql = constructionSql({ upsert: [{ ...b, name: 'Novo' }], missing: [], merges: [{ from: 'OSM-w1', to: 'MOT-ALM-00114' }] }, 't2');
   for (const s of sql) db.sql.exec(s);
   const rows = db.sql.prepare('SELECT id, source, status, name, codes FROM stations ORDER BY id').all();
@@ -130,6 +131,8 @@ test('constructionSql: upsert, missing and merge on the real schema', () => {
     { id: 'p2', station_id: 'MOT-ALM-00114', site_tag_old: null },
   ]);
   assert.equal((db.sql.prepare('SELECT new_id FROM station_aliases WHERE old_id = ?').get('OSM-w1') as { new_id: string }).new_id, 'MOT-ALM-00114');
+  // The alias that pointed at OSM-w1 follows it, still one hop.
+  assert.equal((db.sql.prepare('SELECT new_id FROM station_aliases WHERE old_id = ?').get('OSM-w2') as { new_id: string }).new_id, 'MOT-ALM-00114');
   // A merged station never comes back, and a NAP row is never overwritten.
   for (const s of constructionSql({ upsert: [a, { ...a, id: 'MOT-ALM-00114' }], missing: ['OSM-w2'], merges: [] }, 't3')) db.sql.exec(s);
   assert.deepEqual(db.sql.prepare('SELECT id, source, status FROM stations ORDER BY id').all().map((r) => ({ ...r })), [
@@ -221,9 +224,10 @@ test('constructionSql: lifecycle, charge_points and the NAP flag on the real sch
     { id: 'HRZ-PTL-00007', source: 'nap', status: 'missing_from_nap', lifecycle: 'operating', osm_stalls: null, access: null },
     { id: 'OSM-w1', source: 'osm', status: 'active', lifecycle: 'operating', osm_stalls: 'node/2', access: 'customers' },
   ]);
-  // The CHECKs hold.
-  assert.throws(() => db.sql.exec(`UPDATE stations SET access = 'private' WHERE id = 'OSM-w1'`));
-  assert.throws(() => db.sql.exec(`UPDATE stations SET lifecycle = 'planned' WHERE id = 'OSM-w1'`));
+  // Enum validation lives in TypeScript (0039 removed enum CHECKs on stations
+  // so adding future sources/statuses never forces another table rebuild).
+  assert.deepEqual(toConstructionRows([operating('OSM-w2', { lifecycle: 'planned' })]), []);
+  assert.equal(toConstructionRows([operating('OSM-w2', { access: 'private' })])[0].access, null);
 });
 
 test('several NAP stations on the charge_points: no automatic merge, even when a code singles one out', () => {

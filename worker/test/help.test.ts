@@ -6,6 +6,7 @@ import { test } from 'node:test';
 
 import { tokenHash } from '../src/auth.ts';
 import { HELP } from '../src/help.ts';
+import { MCP_PATH } from '../src/mcp.ts';
 import worker from '../src/index.ts';
 import { accountPage, layout } from '../src/pages.ts';
 import { DAILY_LIMIT } from '../src/photos.ts';
@@ -57,6 +58,18 @@ test('help: the numbers come from the code, and plates are marked by hand', () =
   for (const lang of ['pt', 'en'] as const) {
     const ids = new Set([...HELP[lang].body.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));
     for (const [, id] of HELP[lang].body.matchAll(/href="#([^"]+)"/g)) assert.ok(ids.has(id), `${lang} #${id}`);
+  }
+});
+
+test('help: how to connect an assistant, with the real address and the upload page for photos', () => {
+  for (const [lang, upload, account] of [['pt', '/enviar', '/conta'], ['en', '/en/upload', '/en/account']] as const) {
+    const { body } = HELP[lang];
+    const mcp = body.slice(body.indexOf('<h2 id="mcp">'), body.indexOf('<h2 id="tokens">'));
+    assert.ok(mcp.includes(`<code>${SITE}${MCP_PATH}</code>`), lang);
+    assert.ok(mcp.includes(`claude mcp add --transport http --scope user olhaoposto ${SITE}${MCP_PATH}</code>`), lang);
+    for (const id of ['claude', 'chatgpt', 'claude-code', 'other', 'ask', 'account', 'photos']) assert.ok(mcp.includes(`<h3 id="mcp-${id}">`), `${lang} ${id}`);
+    assert.ok(mcp.includes(`href="${upload}?posto=`), lang);
+    assert.ok(mcp.includes(`href="${account}#h-agents"`), lang);
   }
 });
 

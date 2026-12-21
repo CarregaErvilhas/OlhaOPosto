@@ -9,7 +9,7 @@
 // this data centre's Cache API.
 import { buildNoPhotoFacets, hasMainOf, type Env } from './data.ts';
 import { memoUrl } from './memo.ts';
-import { PUBLIC_SQL } from './types.ts';
+import { PUBLIC_SQL, unconfirmed } from './types.ts';
 
 // The cron of wrangler.json that refreshes the file; any other runs the tasks
 // of scheduled() (src/index.ts).
@@ -24,21 +24,21 @@ export const SITES_KEY = '_internal/map/sites.json';
 export const FACETS_KEY = '_internal/nophoto/facets.json';
 const TTL = 300;
 
-export type Site = [id: string, lat: number, lon: number, stations: number, photo: 0 | 1, name: string | null];
+export type Site = [id: string, lat: number, lon: number, stations: number, photo: 0 | 1, name: string | null, state?: 'unconfirmed'];
 
 export type SitesEnv = Env & { PICTURES?: unknown };
 
 // Every public station (including those under construction, so visitors can
 // find them on the map and upload photos), and every active location, areas
 // included. Two scans grouped here: joining and grouping in SQL read about
-// twice the rows. Also carries source/municipality/opc/operator so the "sem
+// twice the rows. Also carries municipality/opc/operator so the "sem
 // foto" facets are built from the same pass with zero extra D1 reads.
 const STATIONS_SQL = `
-SELECT s.id, s.name, s.lat, s.lon, s.location_id, s.source, s.municipality, s.opc, s.operator, ${hasMainOf('s.id')} AS photo
+SELECT s.id, s.name, s.address, s.code, s.lat, s.lon, s.location_id, s.municipality, s.opc, s.operator, s.osm_ref, ${hasMainOf('s.id')} AS photo, s.lifecycle
   FROM stations s
  WHERE s.status IN ${PUBLIC_SQL}`;
 const LOCATIONS_SQL = `
-SELECT l.id, l.hub_id, l.name, l.lat, l.lon, ${hasMainOf('l.id')} AS photo
+SELECT l.id, l.hub_id, l.level, l.name, l.address, l.municipality, l.osm_element, l.lat, l.lon, ${hasMainOf('l.id')} AS photo
   FROM locations l
  WHERE l.status = 'active'`;
 
@@ -46,10 +46,14 @@ SELECT l.id, l.hub_id, l.name, l.lat, l.lon, ${hasMainOf('l.id')} AS photo
 // (or is one primary key row), so none of them scans a table.
 //   feed      the import's marker, written last: stations, locations and
 //             memberships change with a new feed
+//   applied   stations-only import marker when the location feed was rejected
 //   alias     a merge or a re-key by hand (MERGE_SQL, src/merge.ts)
 //   published a main photo published or replaced
 //   lost      a main photo that left: moved, hidden or removed
 //   hidden    photos hidden now: a hide whose purge failed has no lost_at yet
+//   photos    O(1) published-photo counter maintained in import_state by
+//             triggers (0039): counts all photos with status = 'published'
+//             (including charger plates; all live rows are origin='olhaoposto')
 // Not seen until FORCED_HOUR: an import rerun by hand on the same feed, SQL run
 // by hand, and a published photo removed within one hour while its purge fails
 // (until the 6-hourly retry marks the main as lost, src/takedown.ts).
@@ -59,22 +63,80 @@ SELECT (SELECT value FROM import_state WHERE key = 'generated_at') AS feed,
        (SELECT MAX(rowid) FROM station_aliases) AS alias,
        (SELECT MAX(published_at) FROM selections WHERE published_at IS NOT NULL) AS published,
        (SELECT MAX(lost_at) FROM selections WHERE lost_at IS NOT NULL) AS lost,
-       (SELECT COUNT(*) FROM photos WHERE status = 'hidden') AS hidden`;
+       (SELECT COUNT(*) FROM photos WHERE status = 'hidden') AS hidden,
+       -- A manual station added or rejected (src/addstation.ts,
+       -- src/manualqueue.ts): its map point appears or goes. A counter, not
+       -- updated_at: that is the request's start time, and a delayed request
+       -- could commit below an already-built one and stay unseen.
+       (SELECT value FROM import_state WHERE key = 'manual_changed') AS manual,
+       COALESCE(CAST((SELECT value FROM import_state WHERE key = 'published_photos') AS INTEGER), 0) AS photos`;
+
+// Written in the same transaction right after a manual station insert/reject,
+// so the hourly cron always notices it. Guarded by changes() = 1 so a no-op
+// (rate limit or stale reject) does not force a full-table map rebuild.
+export const MANUAL_CHANGED_SQL =
+  `INSERT INTO import_state (key, value) SELECT 'manual_changed', '1' WHERE changes() = 1
+     ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
 // Bumped when the query or site format changes so the next hourly cron
 // rebuilds the R2 file without waiting for FORCED_HOUR.
-const SITES_VERSION = 2;
+const SITES_VERSION = 7;
 const fingerprintOf = (row: unknown) => JSON.stringify([SITES_VERSION, ...Object.values(row as object)]);
 
-interface Row { id: string; name: string | null; lat: number; lon: number; photo: number }
+interface Row { id: string; name: string | null; address: string | null; municipality: string | null; lat: number; lon: number; photo: number }
 type StationSiteRow = Row & {
-  location_id: string | null; source: string; municipality: string | null; opc: string | null; operator: string | null;
+  code: string | null; location_id: string | null; opc: string | null; operator: string | null; osm_ref: string | null; lifecycle: string | null;
 };
-type LocationSiteRow = Row & { hub_id: string | null };
+type LocationSiteRow = Row & { hub_id: string | null; level: string; osm_element: string | null };
+
+const CODE_RE = /^(?:MOBI-)?[A-Z]{3}-\d{4,5}$/i;
+const normLabel = (s: string) =>
+  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const hasCityWord = (addr: string, nCity: string) =>
+  nCity !== '' && ` ${normLabel(addr)} `.includes(` ${nCity} `);
+
+function isSpecificName(name: string | null | undefined, id: string, code: string | null, nCity: string): name is string {
+  const trimmed = name?.trim() || null;
+  if (!trimmed) return false;
+  const nName = normLabel(trimmed);
+  return trimmed !== id
+    && (code === null || nName !== normLabel(code))
+    && !CODE_RE.test(trimmed)
+    && (nCity === '' || nName !== nCity);
+}
+
+// Unified display name for any station or location, whatever its source:
+// 1. Specific name (not empty, not its bare id/code, not just the municipality).
+// 2. Street address (+ municipality when not already inside the address).
+// 3. Operator + municipality (plus MOBI.E code when present).
+// 4. Bare MOBI.E code + municipality.
+// 5. Municipality alone as last resort (unless cityFallback is false), or null.
+export function siteLabel(r: {
+  id: string; name?: string | null; address?: string | null;
+  municipality?: string | null; operator?: string | null; code?: string | null;
+}, { cityFallback = true } = {}): string | null {
+  const city = r.municipality?.trim() || null;
+  const addr = r.address?.trim() || null;
+  const op = r.operator?.trim() || null;
+  const code = r.code?.trim() || null;
+  const name = r.name?.trim() || null;
+  const nCity = city ? normLabel(city) : '';
+  if (isSpecificName(name, r.id, code, nCity)) return name;
+  if (addr && (!nCity || normLabel(addr) !== nCity)) {
+    return city && !hasCityWord(addr, nCity) ? `${addr}, ${city}` : addr;
+  }
+  const tag = code || (name && CODE_RE.test(name) ? name : null);
+  if (op) {
+    const place = [op, city].filter(Boolean).join(', ');
+    return tag ? `${place} (${tag})` : place;
+  }
+  if (tag) return city ? `${tag}, ${city}` : tag;
+  return cityFallback ? city : null;
+}
 
 // About a metre.
 const round5 = (x: number) => Math.round(x * 1e5) / 1e5;
-const site = (r: Row, stations: number, photo: boolean): Site =>
-  [r.id, round5(r.lat), round5(r.lon), stations, photo ? 1 : 0, r.name || null];
+const site = (r: Row, stations: number, photo: boolean, label: string | null): Site =>
+  [r.id, round5(r.lat), round5(r.lon), stations, photo ? 1 : 0, label];
 
 // One site per active location that is some station's location_id, and one per
 // station in none (or whose location is not active, so it never drops off the
@@ -83,7 +145,7 @@ const site = (r: Row, stations: number, photo: boolean): Site =>
 // names.
 export async function buildSites(
   env: Env, now = new Date(),
-): Promise<{ body: string; facetsBody: string; fingerprint: string }> {
+): Promise<{ body: string; facetsBody: string; fingerprint: string; stats: HomeStats }> {
   // One batch, one snapshot: the fingerprint is of the rows read here, so a
   // change made meanwhile is built by the next run.
   const [mark, stations, locations] = await env.DB.batch(
@@ -91,35 +153,70 @@ export async function buildSites(
   );
   const active = new Map<string, LocationSiteRow>();
   const areaPhoto = new Set<string>();
+  // A station in no location may still be the same OSM element as one: it then
+  // shows that place's name, not its bare id. The station area comes first.
+  const osmNames = new Map<string, string>();
   for (const l of locations.results as LocationSiteRow[]) {
     active.set(l.id, l);
     if (l.hub_id && l.photo) areaPhoto.add(l.hub_id);
+    // The feed may leave osm_element out: the id still says it (EST-w123 is
+    // way/123, HUB-r123 is relation/123).
+    const m = /^(?:HUB|EST)-([wr])(\d+)$/.exec(l.id);
+    const element = l.osm_element ?? (m ? `${m[1] === 'r' ? 'relation' : 'way'}/${m[2]}` : null);
+    if (element && l.name && (l.level === 'estacao' || !osmNames.has(element))) {
+      osmNames.set(element, l.name);
+    }
   }
   const sites = new Map<string, Site>();
   const stationNames = new Map<string, string>();
-  const noPhotoNap: { municipality: string | null; opc: string | null; operator: string | null }[] = [];
+  // Places to confirm are on the map, but do not count as sites to cover until
+  // someone photographs one: there may be nothing there.
+  let maybe = 0;
+  const noPhoto: { municipality: string | null; opc: string | null; operator: string | null }[] = [];
   for (const s of stations.results as StationSiteRow[]) {
-    if (s.source === 'nap' && !s.photo) {
-      noPhotoNap.push({ municipality: s.municipality, opc: s.opc, operator: s.operator });
+    if (!s.photo) {
+      noPhoto.push({ municipality: s.municipality, opc: s.opc, operator: s.operator });
     }
     const l = s.location_id ? active.get(s.location_id) : undefined;
     if (!l) {
-      sites.set(s.id, site(s, 1, !!s.photo));
+      if (!s.photo && unconfirmed(s)) maybe++;
+      const nCity = s.municipality?.trim() ? normLabel(s.municipality) : '';
+      const specific = isSpecificName(s.name, s.id, s.code?.trim() || null, nCity);
+      const borrowed = !specific && s.osm_ref ? osmNames.get(s.osm_ref) ?? null : null;
+      const effectiveName = specific ? s.name : (borrowed ?? s.name);
+      const at = site(s, 1, !!s.photo, siteLabel({ ...s, name: effectiveName }));
+      // Only on these: the map must say so also without the API (light mode).
+      if (unconfirmed(s)) at[6] = 'unconfirmed';
+      sites.set(s.id, at);
       continue;
     }
     let at = sites.get(l.id);
-    if (!at) sites.set(l.id, (at = site(l, 0, !!l.photo || areaPhoto.has(l.id))));
+    // Defer a location's municipality-only fallback until after member station
+    // labels have been considered, so an unnamed location inherits a station's
+    // name before falling back to just its town.
+    if (!at) sites.set(l.id, (at = site(l, 0, !!l.photo || areaPhoto.has(l.id), siteLabel(l, { cityFallback: false }))));
     at[3]++;
     if (s.photo) at[4] = 1;
+    const label = siteLabel(s);
     const first = stationNames.get(l.id);
-    if (s.name && (!first || s.name < first)) stationNames.set(l.id, s.name);
+    if (label && (!first || label < first)) stationNames.set(l.id, label);
   }
   for (const [id, name] of stationNames) sites.get(id)![5] ??= name;
+  for (const [id, at] of sites) {
+    if (at[5] === null) {
+      const loc = active.get(id);
+      if (loc?.municipality?.trim()) at[5] = loc.municipality.trim();
+    }
+  }
   const sorted = [...sites.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  const photos = Number((mark.results[0] as { photos?: number } | undefined)?.photos ?? 0);
+  let sitesWithPhoto = 0;
+  for (const s of sorted) if (s[4] === 1) sitesWithPhoto++;
   return {
-    body: JSON.stringify({ generatedAt: now.toISOString(), sites: sorted }),
-    facetsBody: JSON.stringify(buildNoPhotoFacets(noPhotoNap)),
+    body: JSON.stringify({ generatedAt: now.toISOString(), photos, sites: sorted }),
+    facetsBody: JSON.stringify(buildNoPhotoFacets(noPhoto)),
     fingerprint: fingerprintOf(mark.results[0]),
+    stats: { photos, sitesWithPhoto, totalSites: sorted.length - maybe },
   };
 }
 
@@ -130,10 +227,15 @@ const bucket = (env: SitesEnv) => env.PICTURES as R2Bucket;
 // the map is already stored and is what the visitor asked for. The facets keep
 // the old fingerprint, so the next cron run builds again.
 export async function writeSites(env: SitesEnv, now = new Date(), lenient = false): Promise<{ body: string; etag: string }> {
-  const { body, facetsBody, fingerprint } = await buildSites(env, now);
+  const { body, facetsBody, fingerprint, stats } = await buildSites(env, now);
   const stored = await bucket(env).put(SITES_KEY, body, {
     httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: `public, max-age=${TTL}` },
-    customMetadata: { fingerprint },
+    customMetadata: {
+      fingerprint,
+      photos: String(stats.photos ?? 0),
+      sitesWithPhoto: String(stats.sitesWithPhoto),
+      totalSites: String(stats.totalSites),
+    },
   });
   try {
     await bucket(env).put(FACETS_KEY, facetsBody, {
@@ -202,4 +304,37 @@ export async function sitesResponse(
   const etag = res.headers.get('etag') ?? '';
   if (!matches(request.headers.get('if-none-match'), etag)) return res;
   return new Response(null, { status: 304, headers: { ...headers, 'cache-control': `public, max-age=${TTL}`, etag } });
+}
+
+export interface HomeStats {
+  photos: number | null;
+  sitesWithPhoto: number;
+  totalSites: number;
+}
+
+function parseCount(raw: string | undefined): number | null {
+  if (raw === undefined || !/^\d+$/.test(raw)) return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+/**
+ * Reads homepage photo & site-coverage stats from the R2 sites object's
+ * customMetadata via HEAD (O(1), no JSON download/parse, 0 D1 reads).
+ * Updated hourly by refreshSites (and cached 5 min in HOME_STATS_MEMO), so
+ * figures may lag up to ~1 h + 5 min behind an approval by design.
+ */
+export async function readHomeStats(env: Pick<SitesEnv, 'PICTURES'>): Promise<HomeStats | null> {
+  if (!env.PICTURES) return null;
+  const head = await (env.PICTURES as R2Bucket).head(SITES_KEY);
+  const meta = head?.customMetadata;
+  if (!meta) return null;
+  const sitesWithPhoto = parseCount(meta.sitesWithPhoto);
+  const totalSites = parseCount(meta.totalSites);
+  if (sitesWithPhoto === null || totalSites === null) return null;
+  return {
+    photos: parseCount(meta.photos),
+    sitesWithPhoto,
+    totalSites,
+  };
 }

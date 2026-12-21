@@ -97,9 +97,18 @@ test('openapi: every field bodies.ts sends is in its schema', () => {
   const point = { point_id: 'P1', evse_id: 'PT*EDP*E1', evse_compact: 'PTEDPE1', connector: 'CCS', max_kw: 50, dc: 1, status: 'available' };
   const mains = { 'OSM-w1': { credit: 'Ana', panoramax_id: 'p1', photo_id: 'f1' }, PTEDPE1: { credit: 'Ana', panoramax_id: 'p2', photo_id: 'f2' } };
   const own = [{ id: 'f3', credit: 'Ana', panoramax_id: 'p3', evse_compact: 'PTEDPE1', kind: 'plate' as const }];
+  const manualStation = {
+    ...station, id: 'MAN-AAAAAAAAAA', source: 'manual', codes: 'AMD-00051', lifecycle: null, access: null, reviewed_at: null,
+  };
+  const at = {
+    location: { id: 'HUB-w1', level: 'hub', name: 'H', status: 'active' }, hub: null, areas: [], stations: [], successors: [], areaPhotos: {},
+    main: { photo_id: 'f4', credit: 'Ana', panoramax_id: 'p4' }, photos: [{ id: 'f5', part: 'signs', credit: 'Ana', panoramax_id: 'p5' }],
+  };
   const problems = [
-    ...undocumented(stationBody({ station, points: [point], mains: mains as never, own }), schemas.Station, 'Station'),
+    ...undocumented(stationBody({ station, points: [point], mains: mains as never, own }, at as never), schemas.Station, 'Station'),
+    ...undocumented(stationBody({ station: manualStation, points: [], mains: {}, own: [] }), schemas.Station, 'Station(manual)'),
     ...undocumented(searchBody({ ...station, lifecycle: 'construction' } as never), schemas.SearchRow, 'SearchRow'),
+    ...undocumented(searchBody({ ...manualStation } as never), schemas.SearchRow, 'SearchRow(manual)'),
     ...undocumented(evseBody({
       station_id: 'S', name: 'N', opc: 'O', operator: 'O', point_id: 'P1', evse_id: 'E', evse_compact: 'C', connector: 'CCS',
       max_kw: 50, dc: 1, status: 'available', updated_at: 'x', lat: 1, lon: 2,

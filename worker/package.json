@@ -24,7 +24,7 @@
     "@protomaps/basemaps": "5.7.2",
     "@types/node": "24.19.2",
     "leaflet": "1.9.4",
-    "libheif-js": "1.23.5",
+    "libheif-js": "1.23.7",
     "maplibre-gl": "6.21.0",
     "pmtiles": "4.5.0",
     "typescript": "7.0.2",

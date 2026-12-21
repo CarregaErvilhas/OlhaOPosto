@@ -798,8 +798,10 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (inbox) return new Response(null, { status: 302, headers: { location: inbox, 'cache-control': 'no-store' } });
     const oldStation = pathname.match(/^(\/en)?\/admin\/(?:posto|station)\/([^/]+)$/);
     if (oldStation) {
+      const station = param(oldStation[2]);
+      if (station === null) return new Response('bad request', { status: 400, headers: { 'cache-control': 'no-store' } });
       const q = new URLSearchParams(url.search);
-      q.set('posto', oldStation[2]);
+      q.set('posto', station);
       return new Response(null, { status: 302, headers: { location: `${oldStation[1] ? '/en/admin/photos' : '/admin/fotos'}?${q}`, 'cache-control': 'no-store' } });
     }
     if (pathname.startsWith(STAGING_PREFIX)) return stagingImage(request, env, pathname.slice(STAGING_PREFIX.length));

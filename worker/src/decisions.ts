@@ -118,28 +118,28 @@ export function decisionsPage(lang: Lang, rows: DecisionRow[], pageNo: number, m
 
 // One branch per place a decision is recorded, each by an index on its time.
 // Rows without a moderator (the import's own aliases) stay out.
-const recent = (cols: string, from: string, at: string) =>
-  `SELECT * FROM (SELECT ${cols} FROM ${from} AND ${at} > '' ORDER BY ${at} DESC LIMIT ?1)`;
+const recent = (cols: string, from: string, at: string, tie = 'id') =>
+  `SELECT * FROM (SELECT ${cols} FROM ${from} AND ${at} > '' ORDER BY ${at} DESC, ${tie} ASC LIMIT ?1)`;
 // D1 takes at most 5 terms in one UNION, so they come in two lists.
 const union = (branches: string[]) => branches.join('\n  UNION ALL\n  ');
 export const DECISIONS_SQL = `WITH photo_items AS (
   ${union([
     recent(`id, COALESCE(location_id, station_id) AS place, CASE WHEN refused_by IS NOT NULL THEN 'refused' ELSE 'approved' END AS decision,
       refusal_reason AS reason, refusal_note AS note, approved_at AS decided_at, approved_by AS mod_id`,
-    `photos WHERE approved_by IS NOT NULL AND origin = 'olhaoposto'`, 'approved_at'),
+    `photos WHERE approved_by IS NOT NULL AND origin = 'olhaoposto'`, 'approved_at', 'id'),
     recent(`photo_id, COALESCE(to_location, to_station), 'moved', from_category, to_category, moved_at, moved_by`,
-      'photo_moves WHERE moved_by IS NOT NULL', 'moved_at'),
+      'photo_moves WHERE moved_by IS NOT NULL', 'moved_at', 'photo_id'),
     recent(`id, COALESCE(station_id, location_id), 'comment_' || status, NULL, NULL, decided_at, decided_by`,
-      `comments WHERE decided_by IS NOT NULL AND status IN ('published', 'hidden')`, 'decided_at'),
+      `comments WHERE decided_by IS NOT NULL AND status IN ('published', 'hidden')`, 'decided_at', 'id'),
   ])}
 ), place_items AS (
   ${union([
     recent(`id, id AS place, CASE status WHEN 'rejected' THEN 'station_rejected' ELSE 'station_kept' END AS decision,
       NULL AS reason, NULL AS note, reviewed_at AS decided_at, reviewed_by AS mod_id`,
-      `stations WHERE reviewed_by IS NOT NULL AND status <> 'merged'`, 'reviewed_at'),
-    recent(`old_id, new_id, 'station_merged', NULL, NULL, created_at, created_by`, 'station_aliases WHERE created_by IS NOT NULL', 'created_at'),
-    recent(`old_id, new_id, 'location_merged', NULL, NULL, created_at, created_by`, 'location_aliases WHERE created_by IS NOT NULL', 'created_at'),
-    recent(`subject, place, kind || '_' || decision, detail, NULL, decided_at, decided_by`, 'moderation_log WHERE decided_by IS NOT NULL', 'decided_at'),
+      `stations WHERE reviewed_by IS NOT NULL AND status <> 'merged'`, 'reviewed_at', 'id'),
+    recent(`old_id, new_id, 'station_merged', NULL, NULL, created_at, created_by`, 'station_aliases WHERE created_by IS NOT NULL', 'created_at', 'old_id'),
+    recent(`old_id, new_id, 'location_merged', NULL, NULL, created_at, created_by`, 'location_aliases WHERE created_by IS NOT NULL', 'created_at', 'old_id'),
+    recent(`subject, place, kind || '_' || decision, detail, NULL, decided_at, decided_by`, 'moderation_log WHERE decided_by IS NOT NULL', 'decided_at', 'subject'),
   ])}
 ), items AS (
   SELECT * FROM photo_items UNION ALL

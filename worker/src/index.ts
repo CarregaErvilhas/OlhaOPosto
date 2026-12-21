@@ -797,7 +797,11 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     const inbox = movedToInbox(url);
     if (inbox) return new Response(null, { status: 302, headers: { location: inbox, 'cache-control': 'no-store' } });
     const oldStation = pathname.match(/^(\/en)?\/admin\/(?:posto|station)\/([^/]+)$/);
-    if (oldStation) return new Response(null, { status: 302, headers: { location: `${oldStation[1] ? '/en/admin/photos' : '/admin/fotos'}?posto=${oldStation[2]}`, 'cache-control': 'no-store' } });
+    if (oldStation) {
+      const q = new URLSearchParams(url.search);
+      q.set('posto', oldStation[2]);
+      return new Response(null, { status: 302, headers: { location: `${oldStation[1] ? '/en/admin/photos' : '/admin/fotos'}?${q}`, 'cache-control': 'no-store' } });
+    }
     if (pathname.startsWith(STAGING_PREFIX)) return stagingImage(request, env, pathname.slice(STAGING_PREFIX.length));
     if (pathname === '/admin/utilizadores') return usersHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/users') return usersHtml('en', request, env, HTML_HEADERS);

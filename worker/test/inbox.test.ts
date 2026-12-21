@@ -149,7 +149,7 @@ test('the history has every kind of decision, newest first, and not the import‚Ä
       ('flag', 'p1', 'EZC-AMD-00051', 'right', 'chapa', 'mod', '2026-12-01T06:00:00Z');`);
   await w.post('/admin/comentarios/decidir', { comentario: C(1), para: 'hidden' });
   const html = await (await decisionsHtml('pt', new Request(`${SITE}/admin/decisoes`, { headers: { cookie: '__Host-oop_session=m' } }), w.env, {})).text();
-  const rows = [...html.matchAll(/<tr><td>[^<]*<\/td>\n<td lang="">([^<]*)<\/td>\n<td>([^<]*)<\/td>\n<td>(.*?)<\/td>\n<td>(.*?)<\/td><\/tr>/g)].map((m) => [m[1], m[2], m[3].replace(/<[^>]+>/g, ''), m[4]]);
+  const rows = [...html.matchAll(/<tr><td>[^<]*<\/td>\n<td lang="">([^<]*)<\/td>\n<td>([^<]*)<\/td>\n<td>(?:<a [^>]*>)?([^<]*)(?:<\/a>)?<\/td>\n<td>([^<]*)<\/td><\/tr>/g)].map((m) => [m[1], m[2], m[3], m[4]]);
   assert.deepEqual(rows, [
     ['Mo', 'Coment√°rio escondido', 'Posto NAP', ''],
     ['Mo', 'Categoria confirmada', 'Posto NAP', 'Chapa'],

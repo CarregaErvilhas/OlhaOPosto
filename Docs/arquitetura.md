@@ -358,7 +358,7 @@ Como funciona:
 
 - **Voltar à lista:** os formulários enviam para os mesmos `POST` de sempre, com `?v=` a dizer de que filtro vieram. O Worker troca o redirecionamento da resposta (`inboxReturn`) para o moderador voltar a esse filtro, com a mensagem; `de=` diz de que módulo é o `ok`/`erro`, porque a mesma palavra quer dizer coisas diferentes em cada um.
 - **Páginas antigas:** `/admin/remocoes`, `/admin/sem-principal`, `/admin/postos-manuais`, `/admin/postos-fora-do-nap` e `/admin/posto/{id}` respondem `302` para o filtro ou o sítio certo.
-- **O que não se desfaz** pede um segundo passo (`dangerDrawer`), sem depender de *scripts*.
+- **A maioria das ações irreversíveis** pede um segundo passo (`dangerDrawer`), sem depender de *scripts* (as junções de postos enviam logo).
 - **O Panoramax em silêncio** não é o mesmo que nada à espera: a página avisa, e o filtro das remoções mostra «?».
 - **O que ninguém pode decidir não conta:** um alvo sem principal e sem outra foto fica fechado no fim do filtro «Foto principal».
 - **«Não é o mesmo»** (`POST /admin/nao-e-o-mesmo`): para um posto parecido ou um local redesenhado que não são o mesmo sítio, ou um posto que saiu do NAP e fica como está. Sai da lista até haver outra sugestão. Sem isto a lista nunca chegava a zero.

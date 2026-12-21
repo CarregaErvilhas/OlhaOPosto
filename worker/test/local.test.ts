@@ -339,7 +339,7 @@ test('a removal that Panoramax refused can be repeated on /admin/fotos', async (
 
   assert.match(await post(OVERVIEW, 'quality', fetcher), /removida=ok$/);
   assert.equal(status(OVERVIEW), 'removed');
-  assert.ok(!(await get(failed)).includes(`id="remove-${OVERVIEW}"`));
+  assert.ok(!(await get(failed)).includes(`name="photo" value="${OVERVIEW}"`));
 });
 
 test('the location page carries the hidden moderator link to its photos', async () => {

@@ -359,6 +359,7 @@ export async function hideCopies(env: TakedownEnv, photoId: string, fetcher: Fet
     const r = env.PANORAMAX_TOKEN
       ? await fetcher(`${panoBase(env)}/api/pictures/${encodeURIComponent(photo.panoramax_id)}`, {
         method: 'PATCH', headers: { ...authed(env), ...json }, body: JSON.stringify({ visibility: 'owner-only' }),
+        signal: AbortSignal.timeout(8000),
       }).catch(() => null)
       : null;
     // 404: the picture is already gone on Panoramax, so do not block clearing

@@ -153,11 +153,12 @@ function init(form, M) {
       return;
     }
     const ctx = stripThumb.getContext('2d');
-    const size = Math.min(base.width, base.height);
-    const sx = (base.width - size) / 2;
-    const sy = (base.height - size) / 2;
-    ctx.clearRect(0, 0, stripThumb.width, stripThumb.height);
-    ctx.drawImage(base, sx, sy, size, size, 0, 0, stripThumb.width, stripThumb.height);
+    // The whole photo, not a crop; site.css sizes it, 768 px keeps it sharp on phones.
+    const scale = Math.min(1, 768 / Math.max(base.width, base.height));
+    stripThumb.width = Math.max(1, Math.round(base.width * scale));
+    stripThumb.height = Math.max(1, Math.round(base.height * scale));
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(base, 0, 0, stripThumb.width, stripThumb.height);
     stripName.textContent = queue.length > 1
       ? `${file.name} · ${fill(M.queue, { n: current + 1, all: queue.length })}`
       : file.name;

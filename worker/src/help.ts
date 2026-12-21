@@ -105,7 +105,7 @@ ${toc(PT_TOC)}
 <li><strong>2 · Categoria:</strong> «O que mostra esta foto?». Escolhe um dos cartões (abaixo, <a href="#categorias">as categorias</a>).</li>
 <li><strong>3 · Ligar a:</strong> escolhe o posto. Com ${cat('pt', 'tomada')}, escolhe também a tomada, pelo código EVSE do autocolante. Com ${cat('pt', 'local')}, o passo chama-se «3 · Local» e mostra o local, os operadores e os postos que tem; o posto escolhido só diz junto a qual foi tirada a foto. Escolhe a parte. Uma linha diz o que acontece à foto e o link estático que pode ganhar.</li>
 <li><strong>4 · Privacidade:</strong> as caras são procuradas automaticamente e desfocadas. Confirma cada zona e acrescenta as que faltarem com «Desenhar zona». As <strong>matrículas tens de as marcar tu</strong>: a procura automática só encontra caras. Toca numa zona ou usa a lista abaixo para ligar, desligar ou apagar.</li>
-<li><strong>5 · Enviar:</strong> marca as duas confirmações (<a href="#consentimentos">abaixo</a>), carrega em «Enviar a foto». «Ver os meus envios» mostra o estado de cada foto enviada. «Foto seguinte» passa à próxima; depois da última, «Enviar outra foto» abre o envio outra vez, com o mesmo posto, tomada ou local da última foto enviada, e «Ver a página do posto» abre a página desse posto, para veres como ficou.</li>
+<li><strong>5 · Enviar:</strong> carrega nas duas confirmações (<a href="#consentimentos">abaixo</a>) e em «Enviar a foto». «Ver os meus envios» mostra o estado de cada foto enviada. «Foto seguinte» passa à próxima; depois da última, «Enviar outra foto» abre o envio outra vez, com o mesmo posto, tomada ou local da última foto enviada, e «Ver a página do posto» abre a página desse posto, para veres como ficou.</li>
 </ol>
 <p>Limites: ${contributorLimit} fotos por dia para contribuidores, ${DAILY_LIMIT_OTHERS} para as outras contas. Se enviares muito depressa, a página pede para esperares um minuto.</p>
 
@@ -125,7 +125,7 @@ A entrada e a sinalética ficam na página do local, em «Como encontrar os carr
 </ul>
 
 <h2 id="consentimentos">O que confirmas ao enviar</h2>
-<p>Antes de enviar marcas duas caixas:</p>
+<p>Antes de enviar carregas em dois botões, um por confirmação:</p>
 <ul>
 <li>«Confirmo que não há caras nem matrículas legíveis.»</li>
 <li>«Tirei esta foto, aceito as condições de utilização e publico-a sob CC BY-SA 4.0, com autorização para dados derivados em ODbL.» Quer dizer: qualquer pessoa pode usar a foto, desde que indique o autor e a licença. As regras estão nas <a href="${termsPath('pt')}">condições de utilização</a>.</li>
@@ -280,7 +280,7 @@ ${toc(EN_TOC).replace('aria-label="Índice"', 'aria-label="Contents"')}
 <li><strong>2 · Category:</strong> “What does this photo show?”. Pick one of the cards (see <a href="#categories">the categories</a>).</li>
 <li><strong>3 · Attach to:</strong> pick the station. With ${cat('en', 'tomada')}, pick the socket too, by the EVSE code on its sticker. With ${cat('en', 'local')}, the step is called “3 · Location” and shows the location, its operators and its stations; the chosen station only says which one the photo was taken next to. Pick the part. A line says what happens to the photo and which static link it can get.</li>
 <li><strong>4 · Privacy:</strong> faces are found and blurred automatically. Check each area and add any missing one with “Draw an area”. <strong>You must mark number plates yourself</strong>: the automatic search only finds faces. Tap an area or use the list below to turn it on, off or delete it.</li>
-<li><strong>5 · Send:</strong> tick both confirmations (<a href="#consents">below</a>), press “Send the photo”. “See my uploads” shows the state of each photo sent. “Next photo” moves on; after the last one, “Send another photo” opens the upload page again, with the station, socket or location of the last photo sent.</li>
+<li><strong>5 · Send:</strong> press both confirmations (<a href="#consents">below</a>), press “Send the photo”. “See my uploads” shows the state of each photo sent. “Next photo” moves on; after the last one, “Send another photo” opens the upload page again, with the station, socket or location of the last photo sent.</li>
 </ol>
 <p>Limits: ${contributorLimit} photos a day for contributors, ${DAILY_LIMIT_OTHERS} for other accounts. If you send too fast, the page asks you to wait a minute.</p>
 
@@ -300,7 +300,7 @@ The entrance and the signs go on the location page, under “How to find the cha
 </ul>
 
 <h2 id="consents">What you confirm when sending</h2>
-<p>Before sending you tick two boxes:</p>
+<p>Before sending you press two buttons, one for each confirmation:</p>
 <ul>
 <li>“I confirm there are no readable faces or number plates.”</li>
 <li>“I took this photo, accept the terms of use and publish it under CC BY-SA 4.0, with permission for derived data under ODbL.” That means anyone may use the photo, as long as they credit the author and the licence. The rules are in the <a href="${termsPath('en')}">terms of use</a>.</li>

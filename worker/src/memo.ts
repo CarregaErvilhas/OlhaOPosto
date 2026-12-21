@@ -39,6 +39,12 @@ export async function memo<T>(origin: string | URL, key: string, ttlSeconds: num
   return value;
 }
 
+export async function memoGet<T>(origin: string | URL, key: string): Promise<T | undefined> {
+  if (typeof caches === 'undefined') return undefined;
+  const hit = await caches.default.match(new Request(memoUrl(origin, key))).catch(() => undefined);
+  return hit ? ((await hit.json()) as T) : undefined;
+}
+
 // Write a value computed elsewhere (a page that just read everything), or drop
 // one a decision made stale. Best effort, like memo: it expires on its own.
 export async function memoPut(origin: string | URL, key: string, ttlSeconds: number, value: unknown): Promise<void> {

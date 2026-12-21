@@ -50,7 +50,7 @@ export const REPORTS_TO_HIDE = 3;
 export const PAGE_COMMENTS = 50;   // on the page of a station or location
 export const API_COMMENTS_MAX = 50;
 const API_TTL = 300;
-const ADMIN_ROWS = 50;
+export const ADMIN_ROWS = 50;
 
 export const COMMENT_SUBMIT = '/comentarios';
 export const COMMENT_REPORT = '/comentarios/denunciar';

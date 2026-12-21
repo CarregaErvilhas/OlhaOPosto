@@ -44,7 +44,7 @@ const db = (env: PhotoEnv) => env.DB as unknown as { prepare(sql: string): Stmt 
 export const lostPath = (lang: Lang) => (lang === 'pt' ? '/admin/sem-principal' : '/en/admin/no-main');
 export const PROMOTE_ACTION = '/admin/principal';
 export const FILL_ACTION = '/admin/principal/preencher';
-const LOST_LIMIT = 50;
+export const LOST_LIMIT = 50;
 // Missing targets: only photos approved in the last days (the photos_approved_at
 // index), and a few per bulk request, for the subrequest limit of a Worker.
 const MISSING_DAYS = 90;

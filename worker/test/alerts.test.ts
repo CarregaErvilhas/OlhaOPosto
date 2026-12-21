@@ -42,17 +42,18 @@ test('the total is what waits: old or new, and nothing nobody can decide on', as
   // A photo, two comments, a removal request, S1 without its main photo, the
   // station gone from the NAP with a photo, and the one added by hand. Not the
   // lost target with no other photo, nor the station with nothing on it.
-  assert.equal(await inboxTotal(w.env, SITE, new Date(T0), w.reports), 7);
+  assert.deepEqual(await inboxTotal(w.env, SITE, new Date(T0), w.reports), { total: 7 });
   w.db.sql.exec(`UPDATE photos SET status = 'removed' WHERE id = 'p-new'; UPDATE comments SET status = 'hidden' WHERE id = 'c-rep'`);
-  assert.equal(await inboxTotal(w.env, SITE, new Date(T0), w.reports), 5);
-  // Panoramax silent: the rest still counts.
-  assert.equal(await inboxTotal(w.env, SITE, new Date(T0), async () => new Response('down', { status: 503 })), 4);
+  assert.deepEqual(await inboxTotal(w.env, SITE, new Date(T0), w.reports), { total: 5 });
+  // Panoramax silent: the rest still counts, marked partial.
+  assert.deepEqual(await inboxTotal(w.env, SITE, new Date(T0), async () => new Response('down', { status: 503 })), { total: 4, partial: true });
 });
 
 test('alertsJson: moderators get the total; anyone else 403 and the hint cleared', async () => {
   const w = await fixture();
-  const get = (cookie?: string) => alertsJson(new Request(`${SITE}/conta/alertas.json`, { headers: cookie ? { cookie: `__Host-oop_session=${cookie}` } : {} }), w.env, new Date(T0), w.reports as never);
+  const get = (cookie?: string, fetcher = w.reports) => alertsJson(new Request(`${SITE}/conta/alertas.json`, { headers: cookie ? { cookie: `__Host-oop_session=${cookie}` } : {} }), w.env, new Date(T0), fetcher as never);
   assert.deepEqual(await (await get('m')).json(), { total: 7 });
+  assert.deepEqual(await (await get('m', async () => new Response('down', { status: 503 }))).json(), { total: 6, partial: true });
   for (const who of [undefined, 'a']) {
     const res = await get(who);
     assert.equal(res.status, 403);

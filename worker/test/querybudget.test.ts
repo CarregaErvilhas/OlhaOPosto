@@ -216,7 +216,7 @@ test('hot-path and admin queries use their indexes on a 2,000-station analyzed D
 
   // 3. The bell's total is the whole of «Por tratar»: every list by an index.
   traced.ran.length = 0;
-  assert.ok(await inboxTotal(env, SITE, new Date('2026-12-06T00:00:00Z'), async () => Response.json({ reports: [] })) > 0);
+  assert.ok((await inboxTotal(env, SITE, new Date('2026-12-06T00:00:00Z'), async () => Response.json({ reports: [] }))).total > 0);
   assert.ok(traced.ran.length >= 9);
   assert.ok(!traced.ran.some((r) => r.query.includes('FROM evses')), 'counting reads no sockets');
   for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], `${r.query}\n${r.plan.join('\n')}`);

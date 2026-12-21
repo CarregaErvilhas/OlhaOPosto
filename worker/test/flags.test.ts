@@ -5,6 +5,7 @@ import { test } from 'node:test';
 
 import { tokenHash } from '../src/auth.ts';
 import { FLAGGED_SQL, closeFlag, flagHtml, flaggedPhotos, moveFlagged, submitFlag } from '../src/flags.ts';
+import { movePhoto } from '../src/move.ts';
 import { getInbox } from './inbox.ts';
 import { d1 } from './d1.ts';
 
@@ -91,6 +92,9 @@ test('moderators see the flag in «Por tratar» and close it; a photo moved to i
   // Written down for the history: the category was right.
   assert.deepEqual({ ...w.db.sql.prepare('SELECT kind, subject, place, decision, detail, decided_by FROM moderation_log').get() },
     { kind: 'flag', subject: PHOTO, place: S, decision: 'right', detail: 'chapa', decided_by: 'mod' });
+  // Closing again after it is gone writes no duplicate log row.
+  assert.match((await close('m')).headers.get('location') ?? '', /categoria-errada=ok/);
+  assert.equal((w.db.sql.prepare('SELECT COUNT(*) AS n FROM moderation_log').get() as { n: number }).n, 1);
 });
 
 test('one button moves the photo to the category suggested; a socket or a main photo opens its place instead', async () => {
@@ -118,4 +122,27 @@ test('one button moves the photo to the category suggested; a socket or a main p
   w.db.sql.exec(`UPDATE photo_flags SET suggested = 'tomada'`);
   assert.match((await move('m')).headers.get('location') ?? '', /categoria-errada=erro/);
   assert.match(await page(), /Escolhe a tomada em «Gerir um sítio»/);
+});
+
+test('movePhoto with notMain refuses in the write if the photo became main meanwhile', async () => {
+  const w = await world();
+  const mod = { id: 'mod', osmUid: 1, name: 'Mo', role: 'moderator' as const };
+  w.db.sql.exec(`INSERT INTO selections (target, station_id, photo_id, chosen_at, published_at) VALUES ('${S}', '${S}', '${PHOTO}', 'x', 'x')`);
+  const r1 = await movePhoto(w.env, mod, PHOTO, { category: 'chapa' }, async () => new Response('{}'), NOW, undefined, { notMain: true });
+  assert.deepEqual(r1, { error: 'stale', status: 409 });
+  assert.equal((w.db.sql.prepare('SELECT kind FROM photos WHERE id = ?').get(PHOTO) as { kind: string }).kind, 'photo');
+  // Even if the selection arrives between movePhoto's read and its batch UPDATE.
+  w.db.sql.exec('DELETE FROM selections');
+  const realBatch = w.db.batch.bind(w.db);
+  let raced = false;
+  w.db.batch = (stmts: Parameters<typeof realBatch>[0]) => {
+    if (!raced) {
+      raced = true;
+      w.db.sql.exec(`INSERT INTO selections (target, station_id, photo_id, chosen_at, published_at) VALUES ('${S}', '${S}', '${PHOTO}', 'y', 'y')`);
+    }
+    return realBatch(stmts);
+  };
+  const r2 = await movePhoto(w.env, mod, PHOTO, { category: 'chapa' }, async () => new Response('{}'), NOW, undefined, { notMain: true });
+  assert.deepEqual(r2, { error: 'stale', status: 409 });
+  assert.equal((w.db.sql.prepare('SELECT kind FROM photos WHERE id = ?').get(PHOTO) as { kind: string }).kind, 'photo');
 });

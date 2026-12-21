@@ -24,15 +24,15 @@ const json = (status: number, body: unknown, cookies: string[] = []) => {
   return new Response(body === null ? null : JSON.stringify(body), { status, headers: h });
 };
 
-// GET /conta/alertas.json: { total } for moderators and admins. Anyone else
-// gets 403 and the hint cleared, so their pages stop asking.
+// GET /conta/alertas.json: { total, partial? } for moderators and admins. Anyone
+// else gets 403 and the hint cleared, so their pages stop asking.
 export async function alertsJson(request: Request, env: InboxEnv, now = new Date(), fetcher: typeof fetch = fetch): Promise<Response> {
   if (!parseCookies(request.headers.get('cookie')).get(SESSION_COOKIE)) return json(403, null, [staffCookie(false)]);
   const user = await currentUser(request, env).catch(() => null);
   if (!user || !canModerate(user.role)) return json(403, null, [staffCookie(false)]);
-  const total = await inboxTotal(env, new URL(request.url).origin, now, fetcher).catch((err) => {
+  const res = await inboxTotal(env, new URL(request.url).origin, now, fetcher).catch((err) => {
     console.error('alerts: total failed:', err);
     return null;
   });
-  return total === null ? json(503, null) : json(200, { total });
+  return res === null ? json(503, null) : json(200, res);
 }

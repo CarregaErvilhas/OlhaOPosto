@@ -344,3 +344,34 @@ test('a socket photo that is also its station’s main one: one successor per li
   assert.match(to(await remove(w, { photo: S, reason: 'quality', confirmed: '1', [`heir:${PLACE}`]: B })), /removida=ok$/);
   assert.deepEqual([mainOf(w), mainOf(w, SOCKET)], [B, null]);
 });
+
+test('successor handoff refuses to replace a main photo another moderator just chose', async () => {
+  const w = await world();
+  const C = '00000000-0000-0000-0000-00000000000f';
+  w.db.sql.exec(`INSERT INTO photos (id, station_id, panoramax_set, panoramax_id, credit, uploader_id, approved_by, status, approved_at, created_at)
+    VALUES ('${C}', '${PLACE}', 's5', 'pic-c', 'Ana', 'ana', 'mod', 'published', '2026-05-01', '2026-05-01')`);
+  // Incumbent is A, but another moderator replaces it with C right before chooseMain runs.
+  w.db.sql.exec(`UPDATE selections SET photo_id = '${C}', chosen_at = 'y', published_at = 'y' WHERE target = '${PLACE}'`);
+  const stale = await chooseMain(w.env as never, PLACE, B, 'mod', w.fetcher as never, NOW, { replaces: A });
+  assert.equal(stale.stale, true);
+  assert.deepEqual(stale.targets, []);
+  assert.equal(mainOf(w), C);
+  // With the actual incumbent C, it succeeds.
+  const ok = await chooseMain(w.env as never, PLACE, B, 'mod', w.fetcher as never, NOW, { replaces: C });
+  assert.deepEqual(ok.targets, [PLACE]);
+  assert.equal(mainOf(w), B);
+});
+
+test('when a removal fails after the successor is already published, the redirect says so', async () => {
+  const w = await world();
+  const failPano = async (url: string, init?: RequestInit) => (init?.method === 'DELETE' ? new Response('err', { status: 503 }) : w.fetcher(url));
+  const res = await removePlacePhoto(post('remover', { photo: A, reason: 'duplicate', confirmed: '1', [`heir:${PLACE}`]: B }), w.env as never, failPano as never, NOW);
+  assert.match(to(res), /removida=panoramax&foto=00000000-0000-0000-0000-00000000000a&principal=ok$/);
+  assert.equal(mainOf(w), B);
+  // Same when the successor's cache purge was queued.
+  const w2 = await world();
+  w2.env.CF_CACHE_PURGE_TOKEN = undefined;
+  const failPano2 = async (url: string, init?: RequestInit) => (init?.method === 'DELETE' ? new Response('err', { status: 503 }) : w2.fetcher(url));
+  const res2 = await removePlacePhoto(post('remover', { photo: A, reason: 'duplicate', confirmed: '1', [`heir:${PLACE}`]: B }), w2.env as never, failPano2 as never, NOW);
+  assert.match(to(res2), /removida=panoramax&foto=00000000-0000-0000-0000-00000000000a&principal=cache$/);
+});

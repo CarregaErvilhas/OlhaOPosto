@@ -268,6 +268,8 @@ const T = {
     uploadLink: 'Enviar fotos',
     manual: 'Manual de moderação',
     alertsBell: (n: number) => (n === 1 ? '1 caso por tratar na moderação' : `${n} casos por tratar na moderação`),
+    alertsBellPartial: 'Pelo menos {n} casos por tratar na moderação',
+    alertsBellUnknown: 'Moderação: contagem incompleta, abre para verificar',
     navLabel: 'Navegação principal',
     footerNavLabel: 'Rodapé',
     skipToContent: 'Saltar para o conteúdo principal',
@@ -474,6 +476,8 @@ const T = {
     uploadLink: 'Upload photos',
     manual: 'Moderators’ manual',
     alertsBell: (n: number) => (n === 1 ? '1 item to do in moderation' : `${n} items to do in moderation`),
+    alertsBellPartial: 'At least {n} items to do in moderation',
+    alertsBellUnknown: 'Moderation: incomplete count, open to check',
     navLabel: 'Main navigation',
     footerNavLabel: 'Footer',
     skipToContent: 'Skip to main content',
@@ -678,7 +682,7 @@ ${p.script ? '<script src="/site.js" defer></script>\n' : ''}${p.module ? `<scri
       </nav>
       <span class="nav-sep" aria-hidden="true"></span>
       <div class="header-controls">
-        <a class="alerts-bell" href="${inboxPath(p.lang)}" hidden data-one="${esc(t.alertsBell(1))}" data-many="${esc(t.alertsBell(2).replace('2', '{n}'))}">${ICON_BELL}<span class="alerts-n" aria-hidden="true"></span></a>
+        <a class="alerts-bell" href="${inboxPath(p.lang)}" hidden data-one="${esc(t.alertsBell(1))}" data-many="${esc(t.alertsBell(2).replace('2', '{n}'))}" data-partial="${esc(t.alertsBellPartial)}" data-unknown="${esc(t.alertsBellUnknown)}">${ICON_BELL}<span class="alerts-n" aria-hidden="true"></span></a>
         <button type="button" class="theme-btn" id="theme" hidden data-auto="${esc(t.theme)}: ${esc(t.themeAuto)}" data-light="${esc(t.theme)}: ${esc(t.themeLight)}" data-dark="${esc(t.theme)}: ${esc(t.themeDark)}">${ICON_THEME_AUTO}${ICON_THEME_LIGHT}${ICON_THEME_DARK}</button>
         <div class="lang-switch">${LANGS.map(langLink).join('')}</div>
       </div>

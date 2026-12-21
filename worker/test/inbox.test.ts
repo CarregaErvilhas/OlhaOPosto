@@ -160,3 +160,35 @@ test('the history has every kind of decision, newest first, and not the import�
     ['Mo', 'Posto manual mantido', 'Mantido', ''],
   ]);
 });
+
+test('chained merges flatten routing aliases while history keeps the original destination', async () => {
+  const w = await world();
+  w.db.sql.exec(`
+    INSERT INTO stations (id, name, lat, lon, source, status, updated_at) VALUES
+      ('OLD-A', 'Posto A', 38.7, -9.1, 'nap', 'missing_from_nap', 'x'),
+      ('MID-B', 'Posto B', 38.7, -9.1, 'nap', 'active', 'x'),
+      ('NEW-C', 'Posto C', 38.7, -9.1, 'nap', 'active', 'x');`);
+  // Merge OLD-A → MID-B, then MID-B becomes missing and merges MID-B → NEW-C.
+  assert.equal((await w.post('/admin/alias', { old: 'OLD-A', new: 'MID-B' })).status, 303);
+  w.db.sql.exec(`UPDATE stations SET status = 'missing_from_nap' WHERE id = 'MID-B'`);
+  assert.equal((await w.post('/admin/alias', { old: 'MID-B', new: 'NEW-C' })).status, 303);
+  // Routing flattened OLD-A → NEW-C, but merged_into preserved MID-B.
+  assert.deepEqual(
+    { ...w.db.sql.prepare(`SELECT new_id, merged_into FROM station_aliases WHERE old_id = 'OLD-A'`).get() },
+    { new_id: 'NEW-C', merged_into: 'MID-B' },
+  );
+  const html = await (await decisionsHtml('pt', new Request(`${SITE}/admin/decisoes`, { headers: { cookie: '__Host-oop_session=m' } }), w.env, {})).text();
+  assert.ok(html.includes('OLD-A → MID-B'));
+  assert.ok(html.includes('MID-B → NEW-C'));
+});
+
+test('chips show N+ when a source reaches its display limit', () => {
+  const comments = Array.from({ length: 50 }, (_, i) => ({
+    id: `c-${i}`, station_id: 'EZC-AMD-00051', station_status: 'active', location_id: null, point_id: null, evse_id: null, target_name: 'Posto NAP',
+    author: 'Ana', body: 'hi', status: 'pending', created_at: '2026-12-10T12:00:00Z', reports: 0, answer_accepted_at: null,
+  }));
+  const html = inboxPage('pt', inboxOf({ comments }), { kind: null }, NOW);
+  assert.ok(html.includes('Tudo (50+)'));
+  assert.ok(html.includes('Comentários (50+)'));
+  assert.ok(html.includes('Fotos (0)'));
+});

@@ -137,8 +137,10 @@ export const DECISIONS_SQL = `WITH photo_items AS (
     recent(`id, id AS place, CASE status WHEN 'rejected' THEN 'station_rejected' ELSE 'station_kept' END AS decision,
       NULL AS reason, NULL AS note, reviewed_at AS decided_at, reviewed_by AS mod_id`,
       `stations WHERE reviewed_by IS NOT NULL AND status <> 'merged'`, 'reviewed_at', 'id'),
-    recent(`old_id, new_id, 'station_merged', NULL, NULL, created_at, created_by`, 'station_aliases WHERE created_by IS NOT NULL', 'created_at', 'old_id'),
-    recent(`old_id, new_id, 'location_merged', NULL, NULL, created_at, created_by`, 'location_aliases WHERE created_by IS NOT NULL', 'created_at', 'old_id'),
+    // Where the moderator sent it (migration 0050), not where routing sends it
+    // now; rows from before that migration only have new_id.
+    recent(`old_id, COALESCE(merged_into, new_id), 'station_merged', NULL, NULL, created_at, created_by`, 'station_aliases WHERE created_by IS NOT NULL', 'created_at', 'old_id'),
+    recent(`old_id, COALESCE(merged_into, new_id), 'location_merged', NULL, NULL, created_at, created_by`, 'location_aliases WHERE created_by IS NOT NULL', 'created_at', 'old_id'),
     recent(`subject, place, kind || '_' || decision, detail, NULL, decided_at, decided_by`, 'moderation_log WHERE decided_by IS NOT NULL', 'decided_at', 'subject'),
   ])}
 ), items AS (

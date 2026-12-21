@@ -17,20 +17,20 @@
 import { currentUser, page, sameOrigin, type AuthEnv } from './auth.ts';
 import { missingNotes, missingRows, missingStationsWithPhotos, type MissingStation } from './aliases.ts';
 import { isMovable, type Movable } from './categories.ts';
-import { commentNotes, commentRows, openComments, type OpenRow } from './comments.ts';
-import { dissolvedNotes, dissolvedPhotos, dissolvedRows, type DissolvedPhoto } from './dissolved.ts';
-import { flagNotes, flaggedPhotos, flaggedRows, type Flagged } from './flags.ts';
+import { ADMIN_ROWS, commentNotes, commentRows, openComments, type OpenRow } from './comments.ts';
+import { DISSOLVED_LIMIT, dissolvedNotes, dissolvedPhotos, dissolvedRows, type DissolvedPhoto } from './dissolved.ts';
+import { FLAG_LIMIT_ROWS, flagNotes, flaggedPhotos, flaggedRows, type Flagged } from './flags.ts';
 import { LOCATION_ID } from './locations.ts';
-import { redrawnLocations, redrawnNotes, redrawnRows, type Redrawn } from './locationaliases.ts';
-import { canChoose, lostNotes, lostRows, lostTargets, missingSection, missingTargets, noneSection, type LostTarget } from './mains.ts';
-import { manualNotes, manualRows, manualStations, type ManualStation } from './manualqueue.ts';
-import { memo, memoDrop, memoPut } from './memo.ts';
+import { REDRAWN_LIMIT, redrawnLocations, redrawnNotes, redrawnRows, type Redrawn } from './locationaliases.ts';
+import { LOST_LIMIT, canChoose, lostNotes, lostRows, lostTargets, missingSection, missingTargets, noneSection, type LostTarget } from './mains.ts';
+import { QUEUE_LIMIT, manualNotes, manualRows, manualStations, type ManualStation } from './manualqueue.ts';
+import { memo, memoDrop, memoGet, memoPut } from './memo.ts';
 import { bulkFailures, canModerate, loadQueue, queueNotes, queueRows, queueScript, queueTools, type QueueData } from './moderation.ts';
 import { INBOX_KINDS, inboxPath, modLabels, modNav, type InboxKind, type InboxRow } from './modnav.ts';
 import { notSame, pairKey, writeLog } from './modlog.ts';
 import { BRAND, accountPath, esc, layout, type Lang } from './pages.ts';
 import type { PhotoEnv } from './photos.ts';
-import { openTakedowns, takedownNotes, takedownRows, takedownsUnknown, type PanelItem, type TakedownEnv } from './takedown.ts';
+import { REPORTS_LIMIT, openTakedowns, takedownNotes, takedownRows, takedownsUnknown, type PanelItem, type TakedownEnv } from './takedown.ts';
 import { STATION_ID } from './types.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -44,6 +44,7 @@ export const NOT_SAME_ACTION = '/admin/nao-e-o-mesmo';
 const MISSING_MEMO = 'inbox-missing';
 const TOTAL_MEMO = 'inbox-total';
 const TTL = 300;
+const PARTIAL_TTL = 60;
 
 export interface Inbox {
   queue: QueueData;
@@ -97,10 +98,43 @@ export function inboxCounts(d: Inbox): Record<InboxKind, number> {
     postos: d.missing.length + d.manual.length + d.redrawn.length,
   };
 }
+// True when any source in this kind hit its display limit: the true count may
+// be higher, so chips show "N+" instead of a misleading exact number.
+export function inboxCapped(d: Inbox): Record<InboxKind, boolean> {
+  return {
+    remocoes: d.takedowns !== null && d.takedowns.length >= REPORTS_LIMIT,
+    fotos: d.flagged.length >= FLAG_LIMIT_ROWS || d.dissolved.length >= DISSOLVED_LIMIT,
+    comentarios: d.comments.length >= ADMIN_ROWS,
+    principal: d.lost.length >= LOST_LIMIT,
+    postos: d.manual.length >= QUEUE_LIMIT || d.redrawn.length >= REDRAWN_LIMIT,
+  };
+}
 const sum = (c: Record<InboxKind, number>) => INBOX_KINDS.reduce((n, k) => n + c[k], 0);
 
-export const inboxTotal = (env: InboxEnv, origin: string, now = new Date(), fetcher: Fetch = fetch): Promise<number> =>
-  memo(origin, TOTAL_MEMO, TTL, async () => sum(inboxCounts(await loadInbox(env, origin, null, fetcher, now, false))));
+export interface InboxTotal {
+  total: number;
+  // True when Panoramax did not answer or a list hit its display limit: the
+  // real total may be higher.
+  partial?: boolean;
+}
+
+function totalOf(d: Inbox): InboxTotal {
+  const total = sum(inboxCounts(d));
+  const capped = inboxCapped(d);
+  const partial = d.takedowns === null || INBOX_KINDS.some((k) => capped[k]);
+  return partial ? { total, partial: true } : { total };
+}
+
+export async function inboxTotal(env: InboxEnv, origin: string, now = new Date(), fetcher: Fetch = fetch): Promise<InboxTotal> {
+  const hit = await memoGet<InboxTotal | number>(origin, TOTAL_MEMO);
+  if (hit !== undefined) return typeof hit === 'number' ? { total: hit } : hit;
+  const d = await loadInbox(env, origin, null, fetcher, now, false);
+  const res = totalOf(d);
+  // Shorter memo while Panoramax is silent: shields D1 Free from repeated bell
+  // hits during an outage, and recovers quickly once Panoramax answers again.
+  await memoPut(origin, TOTAL_MEMO, d.takedowns === null ? PARTIAL_TTL : TTL, res);
+  return res;
+}
 
 const T = {
   pt: {
@@ -182,6 +216,7 @@ export function inboxPage(lang: Lang, d: Inbox, v: InboxView, now = new Date()):
   const q = v.q ?? new URLSearchParams();
   const title = modLabels(lang).inbox;
   const counts = inboxCounts(d);
+  const capped = inboxCapped(d);
   const failed = bulkFailures(q.get('falhou'));
   const rows = inboxRows(lang, d, now, failed).filter((r) => !v.kind || r.kind === v.kind);
   const bulk = v.kind === 'fotos';
@@ -194,8 +229,10 @@ export function inboxPage(lang: Lang, d: Inbox, v: InboxView, now = new Date()):
   ].filter(Boolean);
   const chip = (kind: InboxKind | null, label: string, n: string) =>
     `<a class="chip${kind === v.kind ? ' ok' : ''}" href="${inboxPath(lang)}${kind ? `?tipo=${kind}` : ''}"${kind === v.kind ? ' aria-current="page"' : ''}>${label} (${n})</a>`;
-  // With Panoramax silent, no number is a true one.
+  // With Panoramax silent or a list at its limit, the true count may be higher.
   const unknown = d.takedowns === null;
+  const anyMore = unknown || INBOX_KINDS.some((k) => capped[k]);
+  const fmt = (k: InboxKind) => (k === 'remocoes' && unknown ? '?' : `${counts[k]}${capped[k] ? '+' : ''}`);
   const list = [
     bulk ? queueTools(lang, v.category ?? null, d.queue) : '',
     // The first line open: after a decision the next one is ready.
@@ -218,7 +255,7 @@ export function inboxPage(lang: Lang, d: Inbox, v: InboxView, now = new Date()):
       `<h1>${title}</h1>`,
       `<p>${t.intro}</p>`,
       ...notes,
-      `<nav class="chips" aria-label="${t.filter}">${chip(null, t.all, unknown ? `${sum(counts)}+` : String(sum(counts)))}${INBOX_KINDS.map((k) => chip(k, t.kinds[k], k === 'remocoes' && unknown ? '?' : String(counts[k]))).join('')}</nav>`,
+      `<nav class="chips" aria-label="${t.filter}">${chip(null, t.all, `${sum(counts)}${anyMore ? '+' : ''}`)}${INBOX_KINDS.map((k) => chip(k, t.kinds[k], fmt(k))).join('')}</nav>`,
       unknown ? takedownsUnknown(lang) : '',
       waiting ? queueScript(lang) : '',
       list,
@@ -250,7 +287,7 @@ export async function inboxHtml(
   const wanted = url.searchParams.get('categoria');
   const category = kind === 'fotos' && isMovable(wanted) ? wanted : null;
   const d = await loadInbox(env, url.origin, category, fetcher, now);
-  if (d.takedowns) await memoPut(url.origin, TOTAL_MEMO, TTL, sum(inboxCounts(d)));
+  await memoPut(url.origin, TOTAL_MEMO, d.takedowns === null ? PARTIAL_TTL : TTL, totalOf(d));
   // Reads every photo of the last 90 days: only under its own filter.
   const foot = kind === 'principal'
     ? [

@@ -9,10 +9,14 @@
     .then((r) => (r.ok ? r.json() : null))
     .then((a) => {
       const n = a && Number(a.total);
-      if (!n) return;
-      const text = n > 99 ? '99+' : String(n);
+      const partial = Boolean(a && a.partial);
+      if (!n && !partial) return;
+      const text = n > 99 ? '99+' : partial ? (n ? `${n}+` : '?') : String(n);
       bell.querySelector('.alerts-n').textContent = text;
-      bell.setAttribute('aria-label', n === 1 ? bell.dataset.one : bell.dataset.many.replace('{n}', String(n)));
+      const label = partial
+        ? (n ? (bell.dataset.partial || bell.dataset.many).replace('{n}', String(n)) : (bell.dataset.unknown || bell.dataset.many.replace('{n}', text)))
+        : (n === 1 ? bell.dataset.one : bell.dataset.many.replace('{n}', String(n)));
+      bell.setAttribute('aria-label', label);
       bell.hidden = false;
       for (const el of document.querySelectorAll('[data-mod-total]')) {
         el.textContent = text;

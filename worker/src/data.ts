@@ -37,7 +37,7 @@ export async function getStation(env: Env, id: string): Promise<{ station: Stati
   const [station, points, mains, own] = await env.DB.batch([
     env.DB.prepare(
       `SELECT s.id, s.code, s.opc, s.operator, s.name, s.address, s.municipality, s.region, s.lat, s.lon,
-              s.status, s.osm_ref, s.updated_at, s.source, s.codes, s.lifecycle, s.access, s.notes, s.location_id,
+              s.status, s.osm_ref, s.updated_at, s.source, s.codes, s.lifecycle, s.removed_on_osm, s.access, s.notes, s.location_id,
               s.reviewed_at,
               (SELECT name FROM locations WHERE id = s.location_id) AS location_name,
               lp.id AS location_photo_id, lp.credit AS location_photo_credit

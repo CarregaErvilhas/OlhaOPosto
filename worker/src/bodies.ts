@@ -6,7 +6,7 @@ import { categoryOf } from './categories.ts';
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, photoPath, socketAnchor, stationPath } from './pages.ts';
 import { locationBody, locationPath, type FoundLocation } from './locations.ts';
 import { photoLink } from './photolinks.ts';
-import { LEADS, fromLead, fromManual, goneButInService, manualPending, osmInService, unconfirmed, underConstruction, type EvseMatch, type MainPhotoRow, type MainPhotos, type OwnPhoto, type PointRow, type SearchRow, type StationRow } from './types.ts';
+import { LEADS, fromLead, fromManual, goneButInService, manualPending, osmInService, removedOnOsm, unconfirmed, underConstruction, type EvseMatch, type MainPhotoRow, type MainPhotos, type OwnPhoto, type PointRow, type SearchRow, type StationRow } from './types.ts';
 
 // Where a station's data comes from, in the API's words.
 const SOURCE: Record<string, 'nap' | 'osm' | 'community' | 'lead'> = { nap: 'nap', osm: 'osm', manual: 'community', lead: 'lead' };
@@ -43,6 +43,7 @@ export function stationBody(found: { station: StationRow; points: PointRow[]; ma
     lon: s.lon,
     status: s.status,
     ...lifecycle(s),
+    ...(removedOnOsm(s) ? { removedOnOsm: true as const } : {}),
     ...manualState(s),
     osm: s.osm_ref,
     // The hub, else the station area, the station belongs to (GET /api/v1/locations/{id}).

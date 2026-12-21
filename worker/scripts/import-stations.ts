@@ -28,6 +28,7 @@ import {
 import {
   checkDissolved, diffLocations, LOCATION_COLUMNS, locationsSql, toLocationRows, type CurrentLocation, type Membership,
 } from './lib/locations.ts';
+import { checkRemoved, diffRemoved, removedSql, type RemovableRow } from './lib/removed.ts';
 import { d1, type Target } from './lib/wrangler.ts';
 
 const FEED_URL = 'https://proximacentauri.ocarroeletrico.com/chargers.json';
@@ -79,9 +80,9 @@ d1(target, (db) => {
   }
   // One scan of `stations` feeds NAP diff, OSM construction/operating diff and
   // location memberships instead of four separate full-table reads.
-  type StationSnapshot = CurrentStation & CurrentRow & Membership;
+  type StationSnapshot = CurrentStation & CurrentRow & Membership & Pick<RemovableRow, 'removed_on_osm'>;
   const allStations = db.query<StationSnapshot>(
-    `SELECT ${STATION_COLUMNS.join(', ')}, source, status, codes, lifecycle, osm_stalls, access, notes, near_osm, location_id, area_id FROM stations`,
+    `SELECT ${STATION_COLUMNS.join(', ')}, source, status, codes, lifecycle, osm_stalls, access, notes, near_osm, location_id, area_id, removed_on_osm FROM stations`,
   );
   const current = {
     stations: allStations,
@@ -128,6 +129,22 @@ d1(target, (db) => {
   const cRefusal = checkConstructionMissing(cd, osmCurrent, flagged.size);
   if (cRefusal && !values['allow-mass-missing']) throw new Error(cRefusal);
 
+  // Taken away, says OSM: only on the stations this run leaves gone from the
+  // NAP or from OSM, and not in service on OSM.
+  const back = new Set([...rows.stations.map((s) => s.id), ...cd.upsert.map((r) => r.id), ...(cd.napInService ?? []), ...cd.merges.map((m) => m.from)]);
+  const left = new Set([...gone, ...cd.missing]);
+  const cleared = new Set(cd.napCleared ?? []);
+  const removable = allStations.filter((s) => s.source === 'nap' || s.source === 'osm').map((s): RemovableRow => ({
+    ...s,
+    gone: !back.has(s.id) && (left.has(s.id) || s.status === 'missing_from_nap' || s.status === 'missing_from_osm')
+      && !(s.source === 'nap' && s.lifecycle === 'operating' && !cleared.has(s.id)),
+  }));
+  const rd = diffRemoved(feed.removed, removable);
+  console.log(feed.removed === undefined ? 'removed on OSM: no removed array in the feed'
+    : `removed on OSM: ${feed.removed.length} in the feed | stations +${rd.set.length} -${rd.clear.length}`);
+  const rRefusal = checkRemoved(rd, removable);
+  if (rRefusal && !values['allow-mass-missing']) throw new Error(rRefusal);
+
   // Locations (hubs and station areas). After the stations: the memberships
   // are written on the station rows, new ones included.
   let locSql: string[] = [];
@@ -159,7 +176,7 @@ d1(target, (db) => {
   const marker = toSql(d, feed.generatedAt);
   const applied = `INSERT INTO import_state (key, value) VALUES ('stations_applied', ${sqlValue(`${feed.generatedAt} ${new Date().toISOString()}`)}) ` +
     `ON CONFLICT (key) DO UPDATE SET value = excluded.value;`;
-  const changes = [...marker.slice(0, -1), ...constructionSql(cd, feed.generatedAt), ...locSql];
+  const changes = [...marker.slice(0, -1), ...constructionSql(cd, feed.generatedAt), ...removedSql(rd, feed.generatedAt), ...locSql];
   // Locations refused and nothing else changed: the next hourly runs see the
   // same feed again (no marker). Once its stations are applied, skip the
   // remote write, which makes D1 unavailable for a few seconds.

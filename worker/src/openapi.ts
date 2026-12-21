@@ -487,6 +487,7 @@ export function openApiSpec() {
             lifecycle: { enum: ['construction', 'operating', 'unconfirmed'], description: 'Only on stations the NAP does not publish (id OSM-w…, OSM-n… or CNF-…): `construction`, being built, they do not charge; `operating`, in service according to OSM, with no price or live status; `unconfirmed`, to check on site, there may be no charger, never show it as a place to charge. None has sockets. Those from OpenStreetMap merge into their NAP station if it shows up; a `CNF-…` one only when a moderator joins it to a station. The old id then answers 301.' },
             access: { enum: ['yes', 'customers', null], description: 'Who may use it, when the source says so: `customers` is for the customers of the place (a hotel, a shop).' },
             inServiceOnOsm: { const: true, description: 'Only on NAP stations missing from the NAP that OSM still maps as in service.' },
+            removedOnOsm: { const: true, description: 'Only on stations that left the NAP or OpenStreetMap and that OSM says were taken away: there is no charger there any more.' },
             manual: { enum: ['pending', 'reviewed'], description: 'Only on stations added manually (`MAN-…`): `pending` while waiting for a moderator, or `reviewed` once kept.' },
             reference: { ...nstr, description: 'What the person who added the station wrote as its reference (a MOBI.E code, charger code, operator name, etc.), or null.' },
             codes: { type: 'array', items: str, description: 'The station\'s MOBI.E codes, when its source has them.' },

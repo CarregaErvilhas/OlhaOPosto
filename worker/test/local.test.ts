@@ -301,7 +301,7 @@ test('«Remover» on /admin/fotos: a location photo, with a reason, only moderat
   const to = async (r: Promise<Response>) => (await r).headers.get('location');
   assert.equal((await post('a', OVERVIEW, 'quality')).status, 403);
   assert.equal((await post('t', OVERVIEW, 'quality', 'https://evil.test')).status, 403);
-  assert.equal(await to(post('t', OVERVIEW, '')), `/admin/fotos?local=${HUB}&removida=reason`);
+  assert.equal(await to(post('t', OVERVIEW, '')), `/admin/fotos?local=${HUB}&removida=reason&foto=${OVERVIEW}`);
   assert.equal(await to(post('t', STATION_PHOTO, 'quality')), `/admin/fotos?local=${HUB}&removida=photo`);
   assert.equal(photo(OVERVIEW).status, 'published');
   assert.equal(photo(STATION_PHOTO).status, 'published');
@@ -315,6 +315,43 @@ test('«Remover» on /admin/fotos: a location photo, with a reason, only moderat
   assert.ok(!after.includes(OVERVIEW));
   // A repeat finds nothing to remove.
   assert.equal(await to(post('t', OVERVIEW, 'quality')), `/admin/fotos?local=${HUB}&removida=photo`);
+});
+
+test('a removal that Panoramax refused can be repeated on /admin/fotos', async () => {
+  const { db, env, fetcher } = world();
+  const SITE = 'https://olhaoposto.ocarroeletrico.com';
+  db.sql.exec(`INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES ('${await tokenHash('t')}', 'mod', 'x', '2999-01-01');
+    UPDATE photos SET panoramax_id = 'pic-1' WHERE id = '${OVERVIEW}';`);
+  const headers = { origin: SITE, cookie: '__Host-oop_session=t' };
+  const get = async (path: string) => (await placePhotosHtml('pt', new Request(`${SITE}${path}`, { headers }), env as never, {})).text();
+  const post = async (photo: string, reason: string, f: typeof fetcher) => (await removePlacePhoto(new Request(`${SITE}/admin/fotos/remover`, {
+    method: 'POST', headers, body: new URLSearchParams({ lang: 'pt', place: `local:${HUB}`, photo, reason }),
+  }), env, f, NOW)).headers.get('location')!;
+  const status = (id: string) => (db.sql.prepare('SELECT status FROM photos WHERE id = ?').get(id) as { status: string }).status;
+  const down = (async () => new Response('down', { status: 503 })) as unknown as typeof fetcher;
+
+  const failed = await post(OVERVIEW, 'quality', down);
+  assert.equal(failed, `/admin/fotos?local=${HUB}&removida=panoramax&foto=${OVERVIEW}`);
+  assert.equal(status(OVERVIEW), 'hidden');
+  // The page it lands on has the form again, and so does a retry without a reason.
+  for (const path of [failed, await post(OVERVIEW, '', down)]) {
+    const html = await get(path);
+    assert.ok(html.includes(`id="remove-${OVERVIEW}"`) && html.includes(`form="remove-${OVERVIEW}"`));
+    assert.match(html, /falta apagá-la no Panoramax/);
+  }
+  // Also when no published photo is left; never for a pending photo, or a
+  // hidden one that is not of a location.
+  db.sql.exec(`UPDATE photos SET status = 'hidden' WHERE id IN ('${ENTRANCE}', '${STATION_PHOTO}')`);
+  assert.ok((await get(failed)).includes(`id="remove-${OVERVIEW}"`));
+  assert.ok(!(await get(`/admin/fotos?local=${HUB}&foto=${STATION_PHOTO}`)).includes(`id="remove-${STATION_PHOTO}"`));
+  assert.match(await post(STATION_PHOTO, 'quality', fetcher), /removida=photo$/);
+  db.sql.exec(`UPDATE photos SET status = 'pending' WHERE id = '${ENTRANCE}'`);
+  assert.match(await post(ENTRANCE, 'quality', fetcher), /removida=photo$/);
+  assert.equal(status(ENTRANCE), 'pending');
+
+  assert.match(await post(OVERVIEW, 'quality', fetcher), /removida=ok$/);
+  assert.equal(status(OVERVIEW), 'removed');
+  assert.ok(!(await get(failed)).includes(`id="remove-${OVERVIEW}"`));
 });
 
 test('the location page carries the hidden moderator link to its photos', async () => {

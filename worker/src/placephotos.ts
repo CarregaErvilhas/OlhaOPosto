@@ -143,6 +143,7 @@ const T = {
       photo: 'Essa foto já não está publicada, ou não é de um local. Nada mudou.',
       panoramax: 'Não foi possível remover a foto no Panoramax. Tenta outra vez.',
     } as Record<string, string>,
+    retry: 'Esta foto já está oculta, mas falta apagá-la no Panoramax. Repete a remoção:',
     station2: 'Posto da foto', back: 'Voltar à conta', sentBy: 'Foto de',
     forbidden: 'Só moderadores e administradores podem ver esta página.',
   },
@@ -179,6 +180,7 @@ const T = {
       photo: 'That photo is no longer published, or is not of a location. Nothing changed.',
       panoramax: 'Removing the photo on Panoramax failed. Try again.',
     } as Record<string, string>,
+    retry: 'This photo is already hidden, but still has to be deleted on Panoramax. Repeat the removal:',
     station2: 'Photo’s station', back: 'Back to the account', sentBy: 'Photo by',
     forbidden: 'Only moderators and admins can see this page.',
   },
@@ -198,7 +200,7 @@ function lookupForm(lang: Lang, value: string): string {
 }
 
 export function placeBody(
-  lang: Lang, p: Place, q: { movidas?: string | null; falhadas?: string | null; erro?: string | null; principal?: string | null; removida?: string | null },
+  lang: Lang, p: Place, q: { movidas?: string | null; falhadas?: string | null; erro?: string | null; principal?: string | null; removida?: string | null; retry?: string | null },
 ): string {
   const t = T[lang];
   const nameOf = (sid: string) => p.stations.find((s) => s.id === sid)?.name ?? sid;
@@ -214,12 +216,38 @@ export function placeBody(
     && (x.part ?? 'overview') === 'overview' && !(p.mains.get(x.id) ?? []).includes(locationId);
   const here = p.kind === 'local' ? locationPath(lang, p.id) : stationPath(lang, p.id);
 
+  // The cards sit inside the move form and forms cannot nest: each removal has
+  // its own form after it, and its fields point there with `form=`.
+  const removeForms: string[] = [];
+  const removeDrawer = (id: string, open = false) => {
+    const form = `remove-${esc(id)}`;
+    const label = p.mains.has(id) ? t.removeMain : t.remove;
+    removeForms.push(`<form method="post" action="${PLACE_REMOVE_ACTION}" id="${form}">
+<input type="hidden" name="lang" value="${lang}">
+<input type="hidden" name="place" value="${esc(p.kind)}:${esc(p.id)}">
+<input type="hidden" name="photo" value="${esc(id)}">
+</form>`);
+    return `<details class="photo-drawer danger"${open ? ' open' : ''}>
+<summary class="button danger-ghost compact">${label}</summary>
+<div class="drawer-body remove-photo">
+<label for="reason-${esc(id)}">${t.reason}</label>
+<select id="reason-${esc(id)}" name="reason" form="${form}" required>${reasonOptions(lang, t.reasonPick)}</select>
+<label for="note-${esc(id)}">${t.note}</label>
+<input id="note-${esc(id)}" name="note" form="${form}" maxlength="200" autocomplete="off">
+<button type="submit" form="${form}" class="button danger compact">${label}</button>
+</div></details>`;
+  };
+  // A removal Panoramax did not finish: the photo is hidden, so it has no card.
+  const retry = q.retry ? `<p>${t.retry}</p>\n${removeDrawer(q.retry, true)}` : '';
+
   if (!p.photos.length) {
     return [
       `<section class="card place-panel">`,
       `<div class="place-panel-head"><h2><a href="${here}">${esc(t.of(p.name ?? p.id))}</a></h2><span class="chip mono">${esc(p.id)}</span></div>`,
       msg,
+      retry,
       `<div class="place-empty"><p class="muted">${t.emptyPlace}</p></div>`,
+      ...removeForms,
       `</section>`,
     ].filter(Boolean).join('\n');
   }
@@ -230,28 +258,6 @@ export function placeBody(
     ...MOVABLE.map((c) => `<button type="button" class="place-tab" data-place-tab="${c}" aria-pressed="false">${CATEGORY[c].name[lang]} <span class="tab-n">${counts.get(c) ?? 0}</span></button>`),
   ];
   const srHeadings = MOVABLE.map((c) => `<h3>${CATEGORY[c].name[lang]} (${counts.get(c) ?? 0})</h3>`).join('');
-
-  // The cards sit inside the move form and forms cannot nest: each removal has
-  // its own form after it, and its fields point there with `form=`.
-  const removeForms: string[] = [];
-  const removeDrawer = (x: PlacePhoto) => {
-    const form = `remove-${esc(x.id)}`;
-    const label = p.mains.has(x.id) ? t.removeMain : t.remove;
-    removeForms.push(`<form method="post" action="${PLACE_REMOVE_ACTION}" id="${form}">
-<input type="hidden" name="lang" value="${lang}">
-<input type="hidden" name="place" value="${esc(p.kind)}:${esc(p.id)}">
-<input type="hidden" name="photo" value="${esc(x.id)}">
-</form>`);
-    return `<details class="photo-drawer danger">
-<summary class="button danger-ghost compact">${label}</summary>
-<div class="drawer-body remove-photo">
-<label for="reason-${esc(x.id)}">${t.reason}</label>
-<select id="reason-${esc(x.id)}" name="reason" form="${form}" required>${reasonOptions(lang, t.reasonPick)}</select>
-<label for="note-${esc(x.id)}">${t.note}</label>
-<input id="note-${esc(x.id)}" name="note" form="${form}" maxlength="200" autocomplete="off">
-<button type="submit" form="${form}" class="button danger compact">${label}</button>
-</div></details>`;
-  };
 
   const cards = p.photos.map((x) => {
     const c = categoryOf(x);
@@ -269,7 +275,7 @@ export function placeBody(
   <p class="hint">${p.stations.length > 1 ? `<strong>${esc(nameOf(x.station_id))}</strong> · ` : ''}<a href="${img}main.jpg" target="_blank" rel="noopener">${t.sentBy} <span lang="">${esc(x.credit ?? BRAND)}</span></a></p>
   ${main ? `<p class="place-mains">${main}</p>` : ''}
   ${canPromote(x) ? `<p class="place-promote"><button type="submit" class="button secondary compact" formaction="${PLACE_MAIN_ACTION}" formnovalidate name="main" value="${esc(x.id)}">${t.makeMain}</button></p>` : ''}
-  ${x.location_id ? removeDrawer(x) : ''}
+  ${x.location_id ? removeDrawer(x.id) : ''}
 </div>
 </li>`;
   });
@@ -288,6 +294,7 @@ export function placeBody(
     `<section class="card place-panel">`,
     `<div class="place-panel-head"><h2><a href="${here}">${esc(t.of(p.name ?? p.id))}</a></h2><span class="chip mono">${esc(p.id)}</span></div>`,
     msg,
+    retry,
     `<form method="post" action="${PLACE_MOVE_ACTION}" class="place-form">`,
     `<input type="hidden" name="lang" value="${lang}">`,
     `<input type="hidden" name="place" value="${esc(p.kind)}:${esc(p.id)}">`,
@@ -311,6 +318,15 @@ export function placeBody(
   ].filter(Boolean).join('\n');
 }
 
+// The photo a failed removal came back with (?foto=), while it is still a
+// hidden «Local» photo of this place.
+async function retryPhoto(env: { DB: unknown }, place: Place, raw: string | null): Promise<string | null> {
+  if (!raw || !UUID.test(raw)) return null;
+  const x = await db(env).prepare(`SELECT id, station_id FROM photos WHERE id = ? AND status = 'hidden' AND location_id IS NOT NULL`)
+    .bind(raw.toLowerCase()).first<{ id: string; station_id: string }>();
+  return x && place.stations.some((s) => s.id === x.station_id) ? x.id : null;
+}
+
 // GET /admin/fotos?posto=ID | ?local=ID | ?id=ID (the lookup form).
 export async function placePhotosHtml(lang: Lang, request: Request, env: PhotoEnv, headers: Record<string, string>): Promise<Response> {
   const t = T[lang];
@@ -327,6 +343,7 @@ export async function placePhotosHtml(lang: Lang, request: Request, env: PhotoEn
   const raw = (url.searchParams.get('local') ?? url.searchParams.get('posto') ?? url.searchParams.get('id') ?? '').trim();
   const kind = url.searchParams.has('local') || (!url.searchParams.has('posto') && LOCATION_ID.test(raw)) ? 'local' : 'posto';
   const place = raw ? await getPlace(env, kind, raw) : null;
+  const retry = place ? await retryPhoto(env, place, url.searchParams.get('foto')) : null;
   const body = [
     `<h1>${t.title}</h1>`,
     `<p>${t.intro}</p>`,
@@ -334,7 +351,7 @@ export async function placePhotosHtml(lang: Lang, request: Request, env: PhotoEn
     raw && !place ? `<p class="notice" role="alert">${t.notFound}</p>` : '',
     place ? placeBody(lang, place, {
       movidas: url.searchParams.get('movidas'), falhadas: url.searchParams.get('falhadas'), erro: url.searchParams.get('erro'),
-      principal: url.searchParams.get('principal'), removida: url.searchParams.get('removida'),
+      principal: url.searchParams.get('principal'), removida: url.searchParams.get('removida'), retry,
     }) : '',
     `<p><a href="${accountPath(lang)}">${t.back}</a></p>`,
   ].filter(Boolean).join('\n');
@@ -436,10 +453,12 @@ export async function removePlacePhoto(request: Request, env: TakedownEnv, fetch
   if (!okPlace || typeof raw !== 'string' || !UUID.test(raw)) return back('erro=bad');
   const id = raw.toLowerCase();
   const reason = form.get('reason');
-  if (!isReason(reason)) return back('removida=reason');
-  const photo = await db(env).prepare(`SELECT location_id FROM photos WHERE id = ? AND status = 'published'`).bind(id).first<{ location_id: string | null }>();
+  if (!isReason(reason)) return back(`removida=reason&foto=${id}`);
+  // Hidden too: deletePhoto hides the photo before Panoramax deletes it, so a
+  // removal that failed there is repeated on a hidden one.
+  const photo = await db(env).prepare(`SELECT location_id FROM photos WHERE id = ? AND status IN ('published', 'hidden')`).bind(id).first<{ location_id: string | null }>();
   if (!photo?.location_id) return back('removida=photo');
   const r = await deletePhoto(env, user, id, { reason, note: form.get('note') ?? undefined }, fetcher as typeof fetch, now);
   if ('ok' in r) return back('removida=ok');
-  return back(r.error === 'panoramax' ? 'removida=panoramax' : 'removida=photo');
+  return back(r.error === 'panoramax' ? `removida=panoramax&foto=${id}` : 'removida=photo');
 }

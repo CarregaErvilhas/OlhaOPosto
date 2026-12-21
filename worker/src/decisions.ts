@@ -136,7 +136,7 @@ export const DECISIONS_SQL = `WITH photo_items AS (
   ${union([
     recent(`id, id AS place, CASE status WHEN 'rejected' THEN 'station_rejected' ELSE 'station_kept' END AS decision,
       NULL AS reason, NULL AS note, reviewed_at AS decided_at, reviewed_by AS mod_id`,
-      'stations WHERE reviewed_by IS NOT NULL', 'reviewed_at'),
+      `stations WHERE reviewed_by IS NOT NULL AND status <> 'merged'`, 'reviewed_at'),
     recent(`old_id, new_id, 'station_merged', NULL, NULL, created_at, created_by`, 'station_aliases WHERE created_by IS NOT NULL', 'created_at'),
     recent(`old_id, new_id, 'location_merged', NULL, NULL, created_at, created_by`, 'location_aliases WHERE created_by IS NOT NULL', 'created_at'),
     recent(`subject, place, kind || '_' || decision, detail, NULL, decided_at, decided_by`, 'moderation_log WHERE decided_by IS NOT NULL', 'decided_at'),

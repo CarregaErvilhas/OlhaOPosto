@@ -272,7 +272,8 @@ export async function markNotSame(request: Request, env: InboxEnv, now = new Dat
   const user = await currentUser(request, env).catch(() => null);
   if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(inboxPath(lang))}`, 303);
   if (!canModerate(user.role)) return noStore('forbidden', 403);
-  const back = (ok: boolean) => redirect(`${inboxPath(lang)}?visto=${ok ? 1 : 0}`, 303);
+  const v = kindOf(new URL(request.url).searchParams.get('v'));
+  const back = (ok: boolean) => redirect(`${inboxPath(lang)}?${v ? `tipo=${v}&` : ''}visto=${ok ? 1 : 0}`, 303);
   const kind = form.get('kind');
   const subject = form.get('subject');
   const detail = form.get('detail');

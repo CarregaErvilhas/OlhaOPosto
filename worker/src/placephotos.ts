@@ -7,7 +7,8 @@
 // the target has other photos, the moderator says which one takes its place, in
 // the same step (the page asks, src: stepPage); with none, the page says that
 // the static link will answer 404. Choosing goes first (chooseMain, like PUT
-// /api/v1/selections), so a choice that fails changes nothing else.
+// /api/v1/selections), so if the first choice fails nothing else changes; if a
+// later one fails among several targets, the page reports a partial update.
 //
 // Each move goes through movePhoto (src/move.ts), which keeps the same-place
 // rule, and a removal through deletePhoto (DELETE /api/v1/photos/{id}).
@@ -154,6 +155,7 @@ const T = {
       photo: 'Essa foto não pode ser a principal: tem de estar publicada, e não ser uma chapa, uma entrada ou uma sinalética. Nada mudou.',
       busy: 'Outra foto está a ser publicada para este alvo. Nada mudou; espera um pouco e tenta outra vez.',
       publish: 'Não foi possível copiar a foto para o link estático. Nada mudou; tenta outra vez.',
+      partial: 'Algumas fotos principais já mudaram, mas uma das seguintes falhou. A foto não foi movida nem removida; verifica as principais e tenta outra vez.',
     } as Record<string, string>,
     removed: {
       ok: 'Foto removida.', reason: 'Escolhe um motivo para remover. Nada mudou.', photo: 'Essa foto já não está publicada. Nada mudou.',
@@ -191,6 +193,7 @@ const T = {
       photo: 'That photo cannot be the main one: it must be published, and not a plate, an entrance or signs. Nothing changed.',
       busy: 'Another photo is being published for this target. Nothing changed; wait a moment and try again.',
       publish: 'Copying the photo to the static link failed. Nothing changed; try again.',
+      partial: 'Some main photos already changed, but a later one failed. The photo was not moved or removed; check the main photos and try again.',
     } as Record<string, string>,
     removed: {
       ok: 'Photo removed.', reason: 'Choose a reason to remove it. Nothing changed.', photo: 'That photo is no longer published. Nothing changed.',
@@ -313,7 +316,7 @@ ${removeFields(lang, '-retry')}
     const badge = mains.map((m) => `<span class="chip warn">${m === ownTarget(x) ? t.main : esc(t.mainOf(targetName(lang, p, m)))}</span>`).join(' ');
     return `<li class="place-card${mains.length ? ' is-main' : ''}">
 <label class="place-card-media">
-  <input type="checkbox" name="photo" value="${esc(x.id)}">
+  <input type="checkbox" name="photo" value="${esc(x.id)}" aria-label="${esc(`${t.sentBy} ${x.credit ?? BRAND}${what ? ` (${what})` : ''}`)}">
   <img src="${thumb(x.id)}" alt="" loading="lazy" width="240" height="180">
   ${what ? `<span class="place-cat-pill">${esc(what)}</span>` : ''}
 </label>
@@ -496,15 +499,17 @@ async function successors(
     const body = [modNav(r.lang, 'place'), `<h1>${modLabels(r.lang).place}</h1>`, stepPage(r.lang, place, step.action, step.label, step.danger, r.form, lost)].join('\n');
     return page(r.lang, shell(r.lang, placeQuery(place), body), 200, headers);
   }
+  let doneCount = 0;
   for (const l of lost) {
     const heir = l.heirs.length ? pick(l) : 'none';
     if (!heir || heir === 'none') continue;
     try {
       const done = await chooseMain(env, l.target, heir, r.user.id, fetcher, now);
-      if (done.stale) return r.back('principal=busy');
-      if (!done.targets.length) return r.back('principal=photo');
+      if (done.stale) return r.back(doneCount ? 'principal=partial' : 'principal=busy');
+      if (!done.targets.length) return r.back(doneCount ? 'principal=partial' : 'principal=photo');
+      doneCount++;
     } catch {
-      return r.back('principal=publish');
+      return r.back(doneCount ? 'principal=partial' : 'principal=publish');
     }
   }
   return null;

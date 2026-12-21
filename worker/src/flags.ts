@@ -268,11 +268,13 @@ export async function closeFlag(request: Request, env: PhotoEnv, now = new Date(
   if (!canModerate(user.role)) return noStore('forbidden', 403);
   const id = form.get('photo');
   if (typeof id === 'string' && UUID.test(id)) {
-    const f = await db(env).prepare(
-      `SELECT f.suggested, p.station_id FROM photo_flags f JOIN photos p ON p.id = f.photo_id WHERE f.photo_id = ?`,
-    ).bind(id.toLowerCase()).first<{ suggested: string; station_id: string }>();
-    await db(env).prepare('DELETE FROM photo_flags WHERE photo_id = ?').bind(id.toLowerCase()).run();
-    if (f) await noteDecision(env, { kind: 'flag', subject: id.toLowerCase(), place: f.station_id, decision: 'right', detail: f.suggested }, user.id, now);
+    const deleted = await db(env).prepare(
+      `DELETE FROM photo_flags WHERE photo_id = ? RETURNING suggested`,
+    ).bind(id.toLowerCase()).first<{ suggested: string }>();
+    if (deleted) {
+      const p = await db(env).prepare(`SELECT station_id FROM photos WHERE id = ?`).bind(id.toLowerCase()).first<{ station_id: string }>();
+      await noteDecision(env, { kind: 'flag', subject: id.toLowerCase(), place: p?.station_id ?? null, decision: 'right', detail: deleted.suggested }, user.id, now);
+    }
   }
   return redirect(`${queuePath(lang)}?categoria-errada=ok#categoria-errada`);
 }

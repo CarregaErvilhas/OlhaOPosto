@@ -60,7 +60,11 @@ const REDRAWN_PAIRS =
      FROM (SELECT s.location_id, MIN(s.successor_id) AS successor_id ${REDRAWN_FROM}
             GROUP BY s.location_id HAVING COUNT(*) = 1) x
      JOIN locations d ON d.id = x.location_id
-     JOIN locations n ON n.id = x.successor_id AND n.status = 'active' AND n.level = d.level`;
+     JOIN locations n ON n.id = x.successor_id AND n.status = 'active' AND n.level = d.level
+    WHERE NOT EXISTS (
+      SELECT 1 FROM moderation_log m
+       WHERE m.kind = 'redrawn' AND m.subject = d.id AND m.detail = n.id AND m.decision = 'not_same'
+    )`;
 export const REDRAWN_SQL = `${REDRAWN_PAIRS}
     ORDER BY d.id
     LIMIT 100`;

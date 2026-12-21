@@ -96,7 +96,7 @@ ${toc('Índice', PT_TOC)}
 <li>Os pedidos de remoção vêm primeiro, com as horas que faltam. O resto vem do mais antigo para o mais recente.</li>
 <li>Carrega numa linha para a abrir. A primeira já vem aberta; podes ter várias abertas para comparar.</li>
 <li>Os botões por cima filtram por tipo, com quantos casos há em cada um. Depois de uma decisão, voltas ao mesmo filtro.</li>
-<li>O que não se desfaz pede sempre um segundo passo: o botão acaba em «…» e abre a confirmação.</li>
+<li>A maioria das ações irreversíveis pede um segundo passo: o botão acaba em «…» e abre a confirmação (os formulários de junção de postos enviam logo).</li>
 <li>Se o Panoramax não responder, a página avisa que não sabe se há pedidos de remoção. Não quer dizer que não haja.</li>
 </ul>
 
@@ -307,7 +307,7 @@ ${toc('Contents', EN_TOC)}
 <li>Removal requests come first, with the hours left. The rest comes from the oldest to the newest.</li>
 <li>Press a line to open it. The first one is open already; you can keep several open to compare.</li>
 <li>The buttons above filter by type, with how many there are of each. After a decision you come back to the same filter.</li>
-<li>What cannot be undone always takes a second step: the button ends in “…” and opens the confirmation.</li>
+<li>Most irreversible actions take a second step: the button ends in “…” and opens the confirmation (station merge forms submit straight away).</li>
 <li>If Panoramax does not answer, the page says it does not know whether there are removal requests. It does not mean there are none.</li>
 </ul>
 

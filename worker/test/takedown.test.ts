@@ -5,7 +5,9 @@ import { tokenHash } from '../src/auth.ts';
 import worker from '../src/index.ts';
 import { syncCredits } from '../src/credit.ts';
 import { chooseMain } from '../src/publish.ts';
-import { decideTakedown, hideCopies, parseAsked, RECONCILE_BATCH, reconcile, submitTakedown, takedownPage, takedownsHtml, takedownsPage, type PanelItem, type Report, type TakedownEnv } from '../src/takedown.ts';
+import { decideTakedown, hideCopies, parseAsked, RECONCILE_BATCH, reconcile, submitTakedown, takedownPage, type PanelItem, type Report, type TakedownEnv } from '../src/takedown.ts';
+import { inboxPage } from '../src/inbox.ts';
+import { getInbox, inboxOf } from './inbox.ts';
 import { d1 } from './d1.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
@@ -460,7 +462,7 @@ test('keep: a target chosen again for another photo keeps its files', async () =
 test('the admin panel is for moderators only', async () => {
   const w = await world();
   w.db.sql.exec(`UPDATE users SET role = 'trusted'`);
-  const res = await worker.fetch(new Request(`${SITE}/admin/remocoes`, { headers: { cookie: '__Host-oop_session=t' } }), w.env as never, {} as never);
+  const res = await worker.fetch(new Request(`${SITE}/admin/fila?tipo=remocoes`, { headers: { cookie: '__Host-oop_session=t' } }), w.env as never, {} as never);
   assert.equal(res.status, 403);
   const post = await decide(w, '00000000-0000-0000-0000-000000000001', 'keep');
   assert.equal(post.status, 403);
@@ -492,22 +494,27 @@ test('admin panel: report text escaped, buttons only for our photos, overdue sho
     { report: report({ id: 'r3', issue: 'mislocated', ts_opened: '2026-11-25T11:00:00+00:00' }), photo: null },
     { report: report({ id: 'r4', ts_opened: '2026-11-25T11:00:00+00:00' }), photo: { ...photo, uncleared: 2 } },
   ];
-  const html = takedownsPage('pt', items, {}, NOW);
+  const view = (lang: 'pt' | 'en', takedowns: PanelItem[] | null) => inboxPage(lang, inboxOf({ takedowns }), { kind: 'remocoes' }, NOW);
+  const html = view('pt', items);
   assert.ok(!html.includes('<script>alert'));
   assert.ok(html.includes('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;'));
-  const article = (n: number) => html.split('<article').slice(1)[n];
+  // Each line: the hours left on it, the forms inside.
+  const article = (n: number) => html.split('<li class="inbox-row urgent">').slice(1)[n];
   assert.ok(article(0).includes('value="remove"') && article(0).includes('value="keep"'));
   assert.ok(article(0).includes('Atrasada 24 h') && article(0).includes('Privacidade'));
   assert.ok(article(1).includes('sequência') && !article(1).includes('value="remove"'));
   assert.ok(article(2).includes('Não corresponde') && article(2).includes('Faltam 71 h'));
   assert.ok(article(3).includes('ainda não foram limpos'));
-  assert.ok(takedownsPage('en', null, {}, NOW).includes('Could not read the reports'));
+  // Panoramax silent is not the same as nothing waiting.
+  const silent = view('en', null);
+  assert.ok(silent.includes('Panoramax did not answer') && silent.includes('Removals (?)') && !silent.includes('class="inbox-empty"'));
+  assert.ok(view('en', []).includes('Nothing to do here.'));
 });
 
 test('admin panel page: lists the open reports and reconciles first', async () => {
   const w = await world();
   await viewerReport(w, 'privacy');
-  const res = await takedownsHtml('pt', new Request(`${SITE}/admin/remocoes`, { headers: { cookie: '__Host-oop_session=t' } }), w.env, {}, w.fetcher, NOW);
+  const res = await getInbox(w.env, 't', '?tipo=remocoes', w.fetcher, NOW);
   assert.equal(res.status, 200);
   assert.equal(status(w), 'hidden');
   const html = await res.text();

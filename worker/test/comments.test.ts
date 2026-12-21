@@ -18,6 +18,7 @@ import { rejectManualStation } from '../src/manualqueue.ts';
 import { MERGE_SQL, mergeBinds } from '../src/merge.ts';
 import { myPoints, ranking } from '../src/points.ts';
 import { forget } from '../src/trip.ts';
+import { getInbox } from './inbox.ts';
 import { d1 } from './d1.ts';
 
 beforeEach(() => forget());
@@ -144,7 +145,7 @@ test('reports: three accounts hide it until a moderator keeps it; a moderator’
   assert.equal(w.rows()[0].status, 'reported');
   assert.equal((await targetComments(w.env, station(S), 50)).count, 0);
 
-  const admin = await (await commentsAdminHtml('pt', new Request(`${SITE}/admin/comentarios`, { headers: { cookie: '__Host-oop_session=mod' } }), w.env, {})).text();
+  const admin = await (await getInbox(w.env, 'mod', '?tipo=comentarios')).text();
   assert.match(admin, /3 denúncias/);
   assert.match(admin, /Manter \(apaga as denúncias\)/);
 

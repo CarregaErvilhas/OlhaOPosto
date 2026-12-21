@@ -2,8 +2,7 @@
 //
 // When the network model stops grouping a location, the import marks it
 // `dissolved` and writes down which locations took over (location_successors).
-// Its «Local» photos still point at it: they show here, at the foot of the
-// moderation queue, for a moderator to move each one, either to the location
+// Its «Local» photos still point at it: they show in «Por tratar», for a moderator to move each one, either to the location
 // its station is in now (same part) or, when the station is in none, to a
 // photo of the station. Nothing moves on its own: a location that comes back
 // (a model built without the OSM places dissolves every hub for a run) leaves
@@ -21,6 +20,7 @@ import type { PhotoEnv } from './photos.ts';
 import type { PublishEnv } from './publish.ts';
 import { canModerate, queuePath, STAGING_PREFIX } from './moderation.ts';
 import { movePhoto } from './move.ts';
+import type { InboxRow } from './modnav.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 interface Stmt {
@@ -43,6 +43,7 @@ export interface DissolvedPhoto {
   station_name: string | null;
   location_id: string;
   location_name: string | null;
+  created_at: string;
   // Where its station is now: the hub, else the station area, or none.
   st_location: string | null;
   st_location_name: string | null;
@@ -55,7 +56,7 @@ export interface DissolvedPhoto {
 // rows), and the + on p.status from the photos_status_created index (every
 // published photo): D1 Free counts rows read on every queue view.
 export const DISSOLVED_SQL =
-  `SELECT p.id, p.status, p.part, p.credit, p.station_id, s.name AS station_name,
+  `SELECT p.id, p.status, p.part, p.credit, p.created_at, p.station_id, s.name AS station_name,
           p.location_id, l.name AS location_name, s.location_id AS st_location, nl.name AS st_location_name
      FROM photos p CROSS JOIN locations l
      JOIN stations s ON s.id = p.station_id
@@ -72,8 +73,9 @@ export async function dissolvedPhotos(env: PhotoEnv): Promise<DissolvedPhoto[]> 
 
 const T = {
   pt: {
-    title: 'Fotos de locais desfeitos',
-    intro: 'Fotos «Local» de locais que o modelo da rede deixou de juntar. O link estático do local desfeito continua a mostrar a última foto principal. Passa cada foto para o local onde o posto está agora (com a mesma parte) ou, se o posto já não estiver em nenhum local, para foto do posto.',
+    title: 'Local desfeito',
+    meta: 'A foto ficou num local que já não existe',
+    intro: 'O modelo da rede deixou de juntar este local. O link estático dele continua a mostrar a última foto principal. Passa a foto para o local onde o posto está agora (com a mesma parte) ou, se o posto já não estiver em nenhum, para foto do posto.',
     was: 'Era de',
     station: 'Posto',
     part: 'Parte',
@@ -82,7 +84,6 @@ const T = {
     toLocal: (n: string) => `Passar para ${n}`,
     toStation: 'Passar a foto do posto',
     nowNone: 'O posto já não está em nenhum local.',
-    more: (n: number) => `Mostradas as ${n} mais antigas.`,
     done: 'Foto movida.',
     errors: {
       bad: 'Pedido inválido.',
@@ -91,8 +92,9 @@ const T = {
     } as Record<string, string>,
   },
   en: {
-    title: 'Photos of dissolved locations',
-    intro: '«Location» photos of locations the network model no longer groups. The dissolved location’s static link keeps its last main photo. Move each photo to the location its station is in now (same part) or, when the station is in none, to a photo of the station.',
+    title: 'Dissolved location',
+    meta: 'The photo is left on a location that no longer exists',
+    intro: 'The network model no longer groups this location. Its static link keeps showing the last main photo. Move the photo to the location its station is in now (same part) or, when the station is in none, to a photo of the station.',
     was: 'Was of',
     station: 'Station',
     part: 'Part',
@@ -101,7 +103,6 @@ const T = {
     toLocal: (n: string) => `Move to ${n}`,
     toStation: 'Make it a station photo',
     nowNone: 'The station is in no location now.',
-    more: (n: number) => `Showing the ${n} oldest.`,
     done: 'Photo moved.',
     errors: {
       bad: 'Invalid request.',
@@ -131,25 +132,19 @@ ${target}
 </article>`;
 }
 
-// The section at the foot of the queue; nothing at all when the list is
-// empty and there is nothing to say.
-export function dissolvedSection(lang: Lang, items: DissolvedPhoto[], q: string | null): string {
+export function dissolvedRows(lang: Lang, items: DissolvedPhoto[]): InboxRow[] {
   const t = T[lang];
-  const msg = q === 'ok' ? `<p class="notice" role="status">${t.done}</p>`
-    : q && t.errors[q] ? `<p class="notice" role="alert">${esc(t.errors[q])}</p>` : '';
-  if (!items.length && !msg) return '';
-  return [
-    `<h2 id="locais-desfeitos">${t.title}</h2>`,
-    `<p>${t.intro}</p>`,
-    msg,
-    ...items.map((d) => item(lang, d)),
-    items.length >= DISSOLVED_LIMIT ? `<p class="muted">${t.more(DISSOLVED_LIMIT)}</p>` : '',
-  ].filter(Boolean).join('\n');
+  return items.map((d) => ({
+    kind: 'fotos', tag: t.title, title: esc(d.location_name ?? d.location_id), meta: t.meta, at: d.created_at,
+    body: `<p>${t.intro}</p>\n${item(lang, d)}`,
+  }));
 }
 
-export async function dissolvedSectionFor(lang: Lang, env: PhotoEnv, request: Request): Promise<string> {
-  const items = await dissolvedPhotos(env).catch(() => []);
-  return dissolvedSection(lang, items, new URL(request.url).searchParams.get('desfeito'));
+export function dissolvedNotes(lang: Lang, q: URLSearchParams): string[] {
+  const t = T[lang];
+  const v = q.get('desfeito') ?? '';
+  return v === 'ok' ? [`<p class="notice ok" role="status">${t.done}</p>`]
+    : Object.hasOwn(t.errors, v) ? [`<p class="notice" role="alert">${esc(t.errors[v])}</p>`] : [];
 }
 
 const redirect = (location: string, status = 303) =>

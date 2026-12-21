@@ -8,7 +8,7 @@ import { homeMap, searchNotice } from './homemap.ts';
 import type { HomeStats } from './sites.ts';
 import { locationPath, type LocationHit } from './locations.ts';
 import { LEADS, MAX_QUERY, fromLead, fromManual, goneButInService, manualPending, unconfirmed, underConstruction, type EvseMatch, type MainPhotos, type OwnPhoto, type PointRow, type RecentStation, type SearchRow, type StationRow } from './types.ts';
-import type { AlertCounts, AlertKind } from './alerts.ts';
+import { adminTabPath, inboxPath, modLabels, placePhotosPath } from './modnav.ts';
 import { MEDALS, POINTS, SAME_TARGET_DAYS, type Medal, type RankingRow } from './points.ts';
 
 // The brand as written. The apostrophes keep it out of every technical name
@@ -47,9 +47,9 @@ export const stationPath = (lang: Lang, id: string) =>
   `${lang === 'pt' ? '/postos/' : '/en/stations/'}${encodeURIComponent(id)}`;
 export const socketPath = (lang: Lang, evse: string) =>
   `${lang === 'pt' ? '/tomadas/' : '/en/sockets/'}${encodeURIComponent(evse)}`;
-// The moderators' page with every photo of a station (src/stationadmin.ts).
+// The moderators' page with every photo of a station (src/placephotos.ts).
 export const stationAdminPath = (lang: Lang, id: string) =>
-  `${lang === 'pt' ? '/admin/posto/' : '/en/admin/station/'}${encodeURIComponent(id)}`;
+  `${placePhotosPath(lang)}?posto=${encodeURIComponent(id)}`;
 export const photoPath = (lang: Lang, id: string) => `${lang === 'pt' ? '/p/' : '/en/p/'}${encodeURIComponent(id)}`;
 export const searchPath = (lang: Lang) => (lang === 'pt' ? '/pesquisa' : '/en/search');
 export const privacyPath = (lang: Lang) => (lang === 'pt' ? '/privacidade' : '/en/privacy');
@@ -266,43 +266,20 @@ const T = {
     } as Record<string, string>,
     logout: 'Terminar sessão',
     uploadLink: 'Enviar fotos',
-    manageUsers: 'Gerir utilizadores e papéis',
-    takedowns: 'Pedidos de remoção',
-    withoutMain: 'Sem foto principal',
-    changedLocations: 'Locais que mudaram',
-    placePhotos: 'Fotos de um local ou posto',
-    missingStations: 'Postos fora do NAP',
-    manualStations: 'Postos adicionados manualmente',
-    moderationQueue: 'Fila de moderação',
-    commentsQueue: 'Comentários',
     manual: 'Manual de moderação',
-    alertsLabel: 'Novidades',
-    alertsBell: (n: number) => (n === 1 ? '1 novidade na administração' : `${n} novidades na administração`),
-    alertsNew: (n: number) => (n === 1 ? '1 nova' : `${n} novas`),
-    alertsSince: (n: number) => (n === 1 ? '1 novidade desde a última vez que limpaste.' : `${n} novidades desde a última vez que limpaste.`),
-    alertsClear: 'Limpar novidades',
-    alertsNone: 'Sem novidades desde a última vez que limpaste.',
+    alertsBell: (n: number) => (n === 1 ? '1 caso por tratar na moderação' : `${n} casos por tratar na moderação`),
     navLabel: 'Navegação principal',
     footerNavLabel: 'Rodapé',
     skipToContent: 'Saltar para o conteúdo principal',
     myUploads: 'Os meus envios',
     myComments: 'Os meus comentários',
     myFeedback: 'As minhas avaliações',
-    hubTitle: 'Moderação e gestão',
-    hubTriage: 'Triagem',
-    hubCatalogue: 'Catálogo e fotos',
-    hubAlertsSummary: (n: number) => (n === 1 ? '1 novidade' : `${n} novidades`),
-    staffDesc: {
-      moderationQueue: 'Fotos pendentes de aprovação',
-      withoutMain: 'Alvos com link estático a 404',
-      commentsQueue: 'Pendentes ou denunciados',
-      takedowns: 'Denúncias abertas no Panoramax',
-      placePhotos: 'Reorganizar fotos em lote',
-      missingStations: 'Desaparecidos ou fundidos',
-      manualStations: 'Adicionados por pessoas, por rever',
-      changedLocations: 'Alterações dos últimos imports',
-      manageUsers: 'Papéis e permissões de acesso',
-    } as Record<string, string>,
+    hubTitle: 'Moderação',
+    hubDesc: {
+      inbox: 'Fotos, comentários, postos e pedidos de remoção à espera de decisão',
+      place: 'As fotos publicadas de um posto ou local: mover, trocar a principal, remover',
+      admin: 'Utilizadores, histórico, comentários publicados e mudanças nos locais',
+    },
     loginErrors: {
       denied: 'O início de sessão foi cancelado no OpenStreetMap.',
       expired: 'O pedido expirou ou foi aberto noutro separador. Tenta outra vez.',
@@ -495,43 +472,20 @@ const T = {
     } as Record<string, string>,
     logout: 'Sign out',
     uploadLink: 'Upload photos',
-    manageUsers: 'Manage users and roles',
-    takedowns: 'Removal requests',
-    withoutMain: 'Without a main photo',
-    changedLocations: 'Changed locations',
-    placePhotos: 'Photos of a location or station',
-    missingStations: 'Stations missing from the NAP',
-    manualStations: 'Manually added stations',
-    moderationQueue: 'Moderation queue',
-    commentsQueue: 'Comments',
     manual: 'Moderators’ manual',
-    alertsLabel: 'News',
-    alertsBell: (n: number) => (n === 1 ? '1 new item in the admin' : `${n} new items in the admin`),
-    alertsNew: (n: number) => `${n} new`,
-    alertsSince: (n: number) => (n === 1 ? '1 new item since you last cleared.' : `${n} new items since you last cleared.`),
-    alertsClear: 'Clear news',
-    alertsNone: 'Nothing new since you last cleared.',
+    alertsBell: (n: number) => (n === 1 ? '1 item to do in moderation' : `${n} items to do in moderation`),
     navLabel: 'Main navigation',
     footerNavLabel: 'Footer',
     skipToContent: 'Skip to main content',
     myUploads: 'My uploads',
     myComments: 'My comments',
     myFeedback: 'My ratings',
-    hubTitle: 'Moderation and admin',
-    hubTriage: 'Triage',
-    hubCatalogue: 'Catalogue and photos',
-    hubAlertsSummary: (n: number) => (n === 1 ? '1 new' : `${n} new`),
-    staffDesc: {
-      moderationQueue: 'Photos waiting for approval',
-      withoutMain: 'Targets returning 404 on static links',
-      commentsQueue: 'Pending or reported comments',
-      takedowns: 'Open reports on Panoramax',
-      placePhotos: 'Reorganise photos in batches',
-      missingStations: 'Gone from NAP or merged',
-      manualStations: 'Added by people, waiting for review',
-      changedLocations: 'Changes from recent imports',
-      manageUsers: 'Roles and access permissions',
-    } as Record<string, string>,
+    hubTitle: 'Moderation',
+    hubDesc: {
+      inbox: 'Photos, comments, stations and removal requests waiting for a decision',
+      place: 'The published photos of a station or location: move, swap the main one, remove',
+      admin: 'Users, history, published comments and location changes',
+    },
     loginErrors: {
       denied: 'Signing in was cancelled on OpenStreetMap.',
       expired: 'The request expired or was opened in another tab. Try again.',
@@ -724,7 +678,7 @@ ${p.script ? '<script src="/site.js" defer></script>\n' : ''}${p.module ? `<scri
       </nav>
       <span class="nav-sep" aria-hidden="true"></span>
       <div class="header-controls">
-        <a class="alerts-bell" href="${accountPath(p.lang)}#alertas" hidden data-one="${esc(t.alertsBell(1))}" data-many="${esc(t.alertsBell(2).replace('2', '{n}'))}">${ICON_BELL}<span class="alerts-n" aria-hidden="true"></span></a>
+        <a class="alerts-bell" href="${inboxPath(p.lang)}" hidden data-one="${esc(t.alertsBell(1))}" data-many="${esc(t.alertsBell(2).replace('2', '{n}'))}">${ICON_BELL}<span class="alerts-n" aria-hidden="true"></span></a>
         <button type="button" class="theme-btn" id="theme" hidden data-auto="${esc(t.theme)}: ${esc(t.themeAuto)}" data-light="${esc(t.theme)}: ${esc(t.themeLight)}" data-dark="${esc(t.theme)}: ${esc(t.themeDark)}">${ICON_THEME_AUTO}${ICON_THEME_LIGHT}${ICON_THEME_DARK}</button>
         <div class="lang-switch">${LANGS.map(langLink).join('')}</div>
       </div>
@@ -1146,85 +1100,37 @@ ${staticPart}
   });
 }
 
-// The admin lists, each with what came in since the bell was last cleared,
-// and the button that clears it (src/alerts.ts). #alertas is where the bell
-// in the header points.
-type StaffLabel = 'moderationQueue' | 'manageUsers' | 'takedowns' | 'withoutMain' | 'missingStations' | 'manualStations' | 'commentsQueue' | 'placePhotos' | 'changedLocations';
-
-const STAFF_ICONS: Record<StaffLabel, string> = {
-  moderationQueue: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
-  withoutMain: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
-  commentsQueue: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
-  takedowns: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>',
-  placePhotos: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>',
-  missingStations: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>',
-  manualStations: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.1-7-11a7 7 0 0 1 14 0c0 4.9-7 11-7 11z"/><line x1="9" y1="10" x2="15" y2="10"/><line x1="12" y1="7" x2="12" y2="13"/></svg>',
-  changedLocations: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>',
-  manageUsers: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+// The three moderation pages (src/modnav.ts), for moderators and admins.
+// public/alerts.js fills in how many things are waiting, from the bell's total.
+const HUB_ICONS = {
+  inbox: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  place: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>',
+  admin: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
 };
 
-const TRIAGE_LINKS: [AlertKind, Record<Lang, string>, StaffLabel][] = [
-  ['queue', { pt: '/admin/fila', en: '/en/admin/queue' }, 'moderationQueue'],
-  ['noMain', { pt: '/admin/sem-principal', en: '/en/admin/no-main' }, 'withoutMain'],
-  ['comments', { pt: '/admin/comentarios', en: '/en/admin/comments' }, 'commentsQueue'],
-  ['takedowns', { pt: '/admin/remocoes', en: '/en/admin/takedowns' }, 'takedowns'],
-];
-
-const CATALOGUE_LINKS: [AlertKind | null, Record<Lang, string>, StaffLabel][] = [
-  [null, { pt: '/admin/fotos', en: '/en/admin/photos' }, 'placePhotos'],
-  ['missing', { pt: '/admin/postos-fora-do-nap', en: '/en/admin/stations-missing' }, 'missingStations'],
-  ['manual', { pt: '/admin/postos-manuais', en: '/en/admin/manual-stations' }, 'manualStations'],
-  [null, { pt: '/admin/locais-mudados', en: '/en/admin/changed-locations' }, 'changedLocations'],
-];
-
-function hubItem(lang: Lang, kind: AlertKind | null, href: string, label: StaffLabel, alerts?: AlertCounts): string {
+function staffLinks(lang: Lang): string {
   const t = T[lang];
-  const n = kind ? (alerts?.[kind] ?? 0) : 0;
-  const badge = n ? `<span class="alert-badge">${t.alertsNew(n)}</span>` : '';
-  return `<a class="hub-item${n ? ' has-alert' : ''}" href="${href}">
-    <span class="hub-icon">${STAFF_ICONS[label]}</span>
+  const names = modLabels(lang);
+  const item = (key: keyof typeof HUB_ICONS, href: string, badge = '') => `<a class="hub-item" href="${href}">
+    <span class="hub-icon">${HUB_ICONS[key]}</span>
     <span class="hub-text">
-      <strong>${t[label]}</strong>
-      <span>${t.staffDesc[label] ?? ''}</span>
+      <strong>${names[key]}</strong>
+      <span>${t.hubDesc[key]}</span>
     </span>
     ${badge}
     <span class="hub-chev" aria-hidden="true">›</span>
   </a>`;
-}
-
-function staffLinks(lang: Lang, alerts?: AlertCounts): string {
-  const t = T[lang];
-  const total = alerts ? Object.values(alerts).reduce((a, b) => a + b, 0) : 0;
-  const usersN = alerts?.users ?? 0;
-  const usersBadge = usersN ? ` <span class="alert-badge">${t.alertsNew(usersN)}</span>` : '';
-  const summary = total
-    ? `<span class="alerts-summary">${t.hubAlertsSummary(total)}</span>`
-    : '';
-  const clear = total
-    ? `<form method="post" action="/conta/acao" class="hub-clear"><input type="hidden" name="lang" value="${lang}"><input type="hidden" name="action" value="clear_alerts"><button type="submit" class="button secondary compact" title="${esc(t.alertsSince(total))}">${t.alertsClear}</button></form>`
-    : `<span class="hint">${t.alertsNone}</span>`;
-
   return `<section id="alertas" class="card mod-hub" aria-labelledby="h-mod-hub">
   <div class="mod-hub-head">
-    <div class="mod-hub-title">
-      <h2 id="h-mod-hub">${t.hubTitle}</h2>
-      ${summary}
-    </div>
-    ${clear}
+    <h2 id="h-mod-hub">${t.hubTitle}</h2>
+    <a class="button ghost compact" href="${manualPath(lang)}">${t.manual}</a>
   </div>
-  <div class="mod-hub-body">
-    <h3 class="hub-group-label">${t.hubTriage}</h3>
-    <div class="hub-grid">
-      ${TRIAGE_LINKS.map(([kind, href, label]) => hubItem(lang, kind, href[lang], label, alerts)).join('\n      ')}
-    </div>
-    <h3 class="hub-group-label">${t.hubCatalogue}</h3>
-    <div class="hub-grid cols-3">
-      ${CATALOGUE_LINKS.map(([kind, href, label]) => hubItem(lang, kind, href[lang], label, alerts)).join('\n      ')}
-    </div>
-    <div class="hub-foot">
-      <a class="button secondary compact" href="${lang === 'pt' ? '/admin/utilizadores' : '/en/admin/users'}">${STAFF_ICONS.manageUsers}<span>${t.manageUsers}${usersBadge}</span></a>
-      <a class="button ghost compact" href="${manualPath(lang)}">${t.manual}</a>
-    </div>
+  <div class="mod-hub-body hub-grid cols-3">
+    ${[
+      item('inbox', inboxPath(lang), '<span class="alert-badge" data-mod-total hidden></span>'),
+      item('place', placePhotosPath(lang)),
+      item('admin', adminTabPath(lang, 'users')),
+    ].join('\n    ')}
   </div>
 </section>`;
 }
@@ -1239,8 +1145,7 @@ export interface AccountView {
 export function accountPage(
   lang: Lang,
   // sections: the signed-in parts that need D1 (points, tokens), from src/account.ts.
-  // alerts: what came in since the bell was last cleared (src/alerts.ts), moderators and admins only.
-  p: { user: AccountView | null; enabled: boolean; error?: string; sections?: string; alerts?: AlertCounts },
+  p: { user: AccountView | null; enabled: boolean; error?: string; sections?: string },
 ): string {
   const t = T[lang];
   const here = accountPath(lang);
@@ -1267,7 +1172,7 @@ export function accountPage(
       <a class="button secondary compact" href="${lang === 'pt' ? '/conta/avaliacoes' : '/en/account/feedback'}">${t.myFeedback}</a>
     </div>
   </section>
-  ${p.user.role === 'moderator' || p.user.role === 'admin' ? staffLinks(lang, p.alerts) : ''}
+  ${p.user.role === 'moderator' || p.user.role === 'admin' ? staffLinks(lang) : ''}
   ${p.sections ?? ''}
   <form method="post" action="/auth/logout?next=${encodeURIComponent(here)}" class="account-logout">
     <button type="submit" class="button secondary">${t.logout}</button>

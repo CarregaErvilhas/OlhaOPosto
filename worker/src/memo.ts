@@ -38,3 +38,17 @@ export async function memo<T>(origin: string | URL, key: string, ttlSeconds: num
   await caches.default.put(req, res).catch(() => {});
   return value;
 }
+
+// Write a value computed elsewhere (a page that just read everything), or drop
+// one a decision made stale. Best effort, like memo: it expires on its own.
+export async function memoPut(origin: string | URL, key: string, ttlSeconds: number, value: unknown): Promise<void> {
+  if (typeof caches === 'undefined') return;
+  await caches.default.put(new Request(memoUrl(origin, key)), new Response(JSON.stringify(value), {
+    headers: { 'content-type': 'application/json', 'cache-control': `max-age=${ttlSeconds}` },
+  })).catch(() => {});
+}
+
+export async function memoDrop(origin: string | URL, key: string): Promise<void> {
+  if (typeof caches === 'undefined') return;
+  await caches.default.delete(new Request(memoUrl(origin, key))).catch(() => false);
+}

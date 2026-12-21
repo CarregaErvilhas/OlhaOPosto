@@ -5,10 +5,11 @@
 // that the import could not merge on its own is merged here by hand: the
 // same statements as the import (src/merge.ts), photos included.
 
-import { currentUser, page, sameOrigin, type AuthEnv, type SessionUser } from './auth.ts';
-import { BRAND, accountPath, esc, layout, stationPath, type Lang } from './pages.ts';
+import { currentUser, sameOrigin, type AuthEnv } from './auth.ts';
+import { esc, stationPath, type Lang } from './pages.ts';
 interface Env { DB: D1Database; }
 import { canModerate } from './moderation.ts';
+import type { InboxRow } from './modnav.ts';
 import { MERGE_SQL, mergeBinds, osmElements } from './merge.ts';
 import { distanceM, unconfirmed } from './types.ts';
 import { commentUrls } from './comments.ts';
@@ -49,9 +50,9 @@ const WITH_PHOTOS = `EXISTS (SELECT 1 FROM photos p WHERE p.station_id = s.id AN
 const COMMENTS = `SELECT COUNT(*) FROM comments c WHERE c.station_id = s.id AND c.status IN ('pending', 'published', 'reported')`;
 
 type OsmRow = { id: string; source: string; osm_ref: string | null; osm_stalls: string | null; codes: string | null; near_osm: string | null; lat: number; lon: number };
-type Nap = { id: string; source: string; lifecycle: string | null; code: string | null; osm_ref: string | null; lat: number; lon: number; updated_at: string };
+type Nap = { id: string; source: string; lifecycle: string | null; code: string | null; osm_ref: string | null; lat: number; lon: number};
 
-const NAP_COLUMNS = `n.id, n.source, n.lifecycle, n.code, n.osm_ref, n.lat, n.lon, n.updated_at`;
+const NAP_COLUMNS = `n.id, n.source, n.lifecycle, n.code, n.osm_ref, n.lat, n.lon`;
 // What something may merge into: for a lead any live station, for the rest only
 // the NAP's (suggestions below).
 const LIVE = `n.status = 'active' AND (n.source IN ('nap', 'osm') OR (n.source = 'manual' AND n.reviewed_at IS NOT NULL))`;
@@ -103,17 +104,13 @@ async function suggestions(env: Env, rows: OsmRow[]): Promise<Map<string, Nap>> 
 
 // Stations gone from the NAP with photos, and stations under construction
 // with photos that the import did not merge: gone from OSM, or with a NAP
-// station that looks like them. With `since` (the alert bell), only those
-// that changed or got a photo after it, or whose suggested NAP station did: the
-// import does not touch the row that waits when its NAP station shows up.
-export async function missingStationsWithPhotos(env: Env, since?: string): Promise<MissingStation[]> {
-  const query = db(env).prepare(
+// station that looks like them.
+export async function missingStationsWithPhotos(env: Env): Promise<MissingStation[]> {
+  const { results } = await db(env).prepare(
     `SELECT s.id, s.name, s.operator, s.source, s.status, s.lifecycle, s.osm_ref, s.osm_stalls, s.codes, s.near_osm, s.lat, s.lon,
             (${COMMENTS}) AS comment_count,
             (SELECT COUNT(*) FROM photos p WHERE p.station_id = s.id AND p.origin = 'olhaoposto' AND p.status IN ('pending', 'published', 'hidden')) AS photo_count,
-            a.new_id AS alias${since === undefined ? '' : `,
-            (s.updated_at > ?1 OR EXISTS (SELECT 1 FROM photos p WHERE p.station_id = s.id AND p.origin = 'olhaoposto'
-               AND p.status IN ('pending', 'published', 'hidden') AND p.created_at > ?1)) AS fresh`}
+            a.new_id AS alias
        FROM stations s
        LEFT JOIN station_aliases a ON a.old_id = s.id
       WHERE (s.status = 'missing_from_nap' OR (s.source = 'osm' AND s.status IN ('active', 'missing_from_osm'))
@@ -121,14 +118,11 @@ export async function missingStationsWithPhotos(env: Env, since?: string): Promi
              OR (s.source = 'lead' AND s.status IN ('active', 'missing_from_list')))
         AND (${WITH_PHOTOS} OR (s.source <> 'nap' AND (s.near_osm IS NOT NULL OR (${COMMENTS}) > 0)))
       ORDER BY s.id`,
-  );
-  const { results } = await (since === undefined ? query : query.bind(since)).all<Omit<MissingStation, 'suggest'> & OsmRow & { fresh?: number }>();
+  ).all<Omit<MissingStation, 'suggest'> & OsmRow>();
   const suggested = await suggestions(env, results.filter((r) => r.source !== 'nap'));
   const out: MissingStation[] = [];
   for (const r of results) {
-    const target = suggested.get(r.id);
-    const suggest = target?.id ?? null;
-    if (since !== undefined && !r.fresh && !(target && target.updated_at > since)) continue;
+    const suggest = suggested.get(r.id)?.id ?? null;
     // Nothing in the NAP looks like it yet: nothing to do.
     if (r.source !== 'nap' && r.status === 'active' && !suggest) continue;
     // Nothing to keep and nothing like it.
@@ -155,8 +149,9 @@ const db = (env: Env) => env.DB as unknown as { prepare(sql: string): Stmt };
 
 const T = {
   pt: {
-    title: 'Postos fora do NAP',
-    intro: 'Postos que deixaram de aparecer no NAP mas ainda têm fotos, e postos do OpenStreetMap ou adicionados manualmente com fotos que podem ser um posto do NAP e que o import não juntou sozinho. Também os postos por confirmar (CNF-…) com fotos, comentários ou uma obra ao lado, que podem ser qualquer outro posto. Escreve o código do posto novo: o link antigo passa a responder 301, e as fotos, os comentários e as avaliações passam para o posto novo.',
+    tag: 'Fora do NAP',
+    meta: (n: number, s: string | null) => `${n === 1 ? 'Tem 1 foto' : `Tem ${n} fotos`}${s ? ` · pode ser ${s}` : ''}`,
+    intro: 'Este posto não está no NAP e pode ser um que lá está. Escreve o código do posto certo: o link antigo passa a responder 301, e as fotos, os comentários e as avaliações passam para ele. Confirma pelas fotos antes.',
     building: 'Em construção (OSM)',
     buildingGone: 'Fora da lista de obras do OSM',
     unconfirmed: 'Por confirmar',
@@ -168,21 +163,19 @@ const T = {
     manual: 'Adicionado por uma pessoa',
     suggest: 'Sugestão',
     merge: 'Juntar ao posto do NAP',
-    empty: 'Nenhum posto fora do NAP com fotos.',
     station: 'Posto',
     photos: 'Fotos',
-    alias: 'Alias actual',
+    alias: 'Alias atual',
     newCode: 'Código novo',
     save: 'Criar alias',
-    forbidden: 'Esta página é só para moderadores e administradores.',
-    back: 'Voltar à conta',
     ok: 'Alias criado.',
     merged: 'Posto juntado: o link antigo responde 301 e as fotos, os comentários e as avaliações passaram para o posto novo.',
     errors: { forbidden: 'Não podes criar aliases.', bad: 'Pedido inválido.', missing: 'Posto novo não encontrado ou não está ativo.', stale: 'Já existe um alias para este posto.', chain: 'O posto novo também já tem um alias: usa o código de destino dele.', self: 'O código novo tem de ser diferente.' } as Record<string, string>,
   },
   en: {
-    title: 'Stations missing from the NAP',
-    intro: 'Stations that left the NAP but still have photos, and stations from OpenStreetMap or added by hand with photos that may be a NAP station and that the import did not merge on its own. Also the stations to confirm (CNF-…) with photos, comments or works beside them, which may be any other station. Write the new station code: the old link answers 301, and the photos, comments and ratings move to the new station.',
+    tag: 'Not in the NAP',
+    meta: (n: number, s: string | null) => `${n === 1 ? 'Has 1 photo' : `Has ${n} photos`}${s ? ` · it may be ${s}` : ''}`,
+    intro: 'This station is not in the NAP and may be one that is. Write the right station’s code: the old link answers 301, and the photos, comments and ratings move to it. Check the photos first.',
     building: 'Under construction (OSM)',
     buildingGone: 'Off the OSM works list',
     unconfirmed: 'To confirm',
@@ -194,83 +187,56 @@ const T = {
     manual: 'Added by a person',
     suggest: 'Suggestion',
     merge: 'Merge into the NAP station',
-    empty: 'No missing stations with photos.',
     station: 'Station',
     photos: 'Photos',
     alias: 'Current alias',
     newCode: 'New code',
     save: 'Create alias',
-    forbidden: 'This page is only for moderators and administrators.',
-    back: 'Back to account',
     ok: 'Alias created.',
     merged: 'Station merged: the old link answers 301 and the photos, comments and ratings moved to the new station.',
     errors: { forbidden: 'You cannot create aliases.', bad: 'Invalid request.', missing: 'New station not found or not active.', stale: 'An alias already exists for this station.', chain: 'The new station already has an alias too: use its destination code.', self: 'The new code must be different.' } as Record<string, string>,
   },
 };
 
-function forbiddenPage(lang: Lang): string {
-  const t = T[lang];
-  return layout({
-    lang,
-    title: `${t.title} · ${BRAND}`,
-    description: t.title,
-    noindex: true,
-    body: `<div class="page-msg">\n<h1>${t.title}</h1>\n<p>${t.forbidden}</p>\n<p><a href="${accountPath(lang)}">${t.back}</a></p>\n</div>`,
-  });
-}
-
 const redirect = (location: string, status = 302) =>
   new Response(null, { status, headers: { location, 'cache-control': 'no-store' } });
 
-export async function aliasesHtml(lang: Lang, request: Request, env: Env & AuthEnv, headers: Record<string, string>): Promise<Response> {
-  const user = await currentUser(request, env).catch(() => null);
-  if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(aliasPath(lang))}`);
-  if (!canModerate(user.role)) return page(lang, forbiddenPage(lang), 403, headers);
-  const rows = await missingStationsWithPhotos(env);
-  const url = new URL(request.url);
-  const ok = url.searchParams.get('ok');
-  const error = url.searchParams.get('erro') ?? undefined;
+// `no` is the form for «Não é o mesmo» (src/inbox.ts).
+export function missingRows(lang: Lang, rows: MissingStation[], no: (r: MissingStation) => string): InboxRow[] {
   const t = T[lang];
-  const parts: string[] = [`<h1>${t.title}</h1>`, `<p>${t.intro}</p>`];
-  if (ok) parts.push(`<p class="notice" role="status">${ok === 'merged' ? t.merged : t.ok}</p>`);
-  const err = error ? t.errors[error] : undefined;
-  if (err) parts.push(`<p class="notice" role="alert">${esc(err)}</p>`);
-  if (rows.length === 0) parts.push(`<p>${t.empty}</p>`);
-  else {
-    const items = rows.map((r) => {
-      const alias = r.alias ? `<span>${esc(r.alias)}</span>` : '—';
-      const gone = r.status !== 'active';
-      const label = unconfirmed(r) ? (gone ? t.unconfirmedGone : t.unconfirmed) : r.lifecycle === 'operating' ? (gone ? t.osmOnlyGone : t.osmOnly) : (gone ? t.buildingGone : t.building);
-      const mark = r.source === 'osm' || r.source === 'lead' ? ` <span class="chip">${label}</span>` : r.source === 'manual' ? ` <span class="chip">${t.manual}</span>` : '';
-      const suggest = r.suggest ? ` · ${t.suggest}: <a href="${stationPath(lang, r.suggest)}">${esc(r.suggest)}</a>` : '';
-      return `<article class="alias-item">
+  return rows.map((r) => {
+    const alias = r.alias ? `<span>${esc(r.alias)}</span>` : '—';
+    const gone = r.status !== 'active';
+    const label = unconfirmed(r) ? (gone ? t.unconfirmedGone : t.unconfirmed) : r.lifecycle === 'operating' ? (gone ? t.osmOnlyGone : t.osmOnly) : (gone ? t.buildingGone : t.building);
+    const mark = r.source === 'osm' || r.source === 'lead' ? ` <span class="chip">${label}</span>` : r.source === 'manual' ? ` <span class="chip">${t.manual}</span>` : '';
+    const suggest = r.suggest ? ` · ${t.suggest}: <a href="${stationPath(lang, r.suggest)}">${esc(r.suggest)}</a>` : '';
+    return {
+      kind: 'postos', tag: t.tag, title: esc(r.name ?? r.id), meta: esc(t.meta(r.photo_count, r.suggest)), at: null,
+      body: `<article class="alias-item">
+<p>${t.intro}</p>
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.id)}">${esc(r.id)}</a>${r.name ? ` · ${esc(r.name)}` : ''}${r.operator ? ` · ${esc(r.operator)}` : ''}${mark}</p>
 <p>${t.photos}: ${r.photo_count} · ${t.comments}: ${r.comment_count} · ${t.alias}: ${alias}${suggest}</p>
 <form method="post" action="${ALIAS_ACTION}" class="alias-form">
 <input type="hidden" name="old" value="${esc(r.id)}">
 <input type="hidden" name="lang" value="${lang}">
 <label>${t.newCode} <input name="new" required maxlength="64"${r.suggest ? ` value="${esc(r.suggest)}"` : ''}></label>
-<button type="submit" class="button secondary">${r.source === 'nap' ? t.save : r.source === 'lead' ? t.mergeAny : t.merge}</button>
+<button type="submit" class="button">${r.source === 'nap' ? t.save : r.source === 'lead' ? t.mergeAny : t.merge}</button>
 </form>
-</article>`;
-    });
-    parts.push(items.join('\n'));
-  }
-  parts.push(`<p><a href="${accountPath(lang)}">${t.back}</a></p>`);
-  return page(lang, layout({
-    lang,
-    title: `${t.title} · ${BRAND}`,
-    description: t.title,
-    noindex: true,
-    switchTo: { pt: aliasPath('pt'), en: aliasPath('en') },
-    body: parts.join('\n'),
-  }), 200, headers);
+${no(r)}
+</article>`,
+    };
+  });
 }
 
-// Compatibility aliases for function names.
-export const aliasHtml = aliasesHtml;
-export const rekeyHtml = aliasesHtml;
-export const missingStationsHtml = aliasesHtml;
+export function missingNotes(lang: Lang, q: URLSearchParams): string[] {
+  const t = T[lang];
+  const ok = q.get('ok');
+  const err = q.get('erro') ?? '';
+  return [
+    ok ? `<p class="notice ok" role="status">${ok === 'merged' ? t.merged : t.ok}</p>` : '',
+    Object.hasOwn(t.errors, err) ? `<p class="notice" role="alert">${esc(t.errors[err])}</p>` : '',
+  ].filter(Boolean);
+}
 
 export async function rekey(
   request: Request, env: Env & AuthEnv & Pick<PublishEnv, 'CF_ZONE_ID' | 'CF_CACHE_PURGE_TOKEN'>, now = new Date(), fetcher: Fetch = fetch,

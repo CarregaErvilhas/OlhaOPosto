@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import { tokenHash } from '../src/auth.ts';
 import { DECISIONS_MAX_PAGE, decisionsHtml } from '../src/decisions.ts';
 import worker from '../src/index.ts';
-import { decide, queuePage } from '../src/moderation.ts';
+import { decide } from '../src/moderation.ts';
+import { photosView } from './inbox.ts';
 import type { PhotoEnv } from '../src/photos.ts';
 import { cleanNote, reasonForReport } from '../src/reasons.ts';
 import { ownThumbnail, stateOf, uploadsHtml, UPLOADS_PAGE_SIZE } from '../src/uploads.ts';
@@ -74,13 +75,12 @@ test('enum validation lives in the app while photos stays free of rebuild-forcin
 });
 
 test('the queue page has a required reason select on every photo', () => {
-  const html = queuePage('pt', [{
+  const html = photosView('pt', [{
     id: P1, station_id: 'S', station_name: 'Posto', operator: null, evse_compact: null, credit: 'Ana', taken_at: null,
     exif_lat: null, exif_lon: null, distance_m: null, created_at: '2026-11-20T10:00:00Z',
-  }], {});
+  }]);
   assert.match(html, /<select id="reason-[^"]+" name="reason" required>/);
   for (const code of ['wrong_station', 'privacy', 'quality', 'duplicate', 'advertising', 'other']) assert.match(html, new RegExp(`value="${code}"`));
-  assert.match(html, /\/admin\/decisoes/);
 });
 
 test('takedown report categories map to a reason', () => {
@@ -150,8 +150,8 @@ test('decisions history: moderators only, with who, when and reason', async () =
   assert.equal(res.status, 200);
   assert.match(html, /Mo/);
   assert.match(html, /Qualidade fraca/);
-  assert.match(html, /Recusada/);
-  assert.match(html, /Aprovada/);
+  assert.match(html, /Foto recusada/);
+  assert.match(html, /Foto aprovada/);
   assert.ok(html.indexOf('2026-11-25 11:00') < html.indexOf('2026-11-25 10:00'));   // newest first
   assert.equal((await decisionsHtml('pt', req('/admin/decisoes', 'ana-s'), env, {})).status, 403);
   assert.ok(db);

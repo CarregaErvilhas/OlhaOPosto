@@ -305,7 +305,7 @@ test('stationPage: each socket with an EVSE code links to the upload page with t
 });
 
 test('stationPage: one link to send a photo of the station, with or without photos', () => {
-  const links = (page: string) => [...page.matchAll(/<a href="([^"]*\?posto=[^"&]*)">([^<]*)<\/a>/g)].map((m) => [m[1], m[2]]);
+  const links = (page: string) => [...page.matchAll(/<a href="((?!\/admin|\/en\/admin)[^"]*\?posto=[^"&]*)">([^<]*)<\/a>/g)].map((m) => [m[1], m[2]]);
   const mains = { 'EZC-AMD-00051': { credit: 'Ana' } };
   const own = [{ id: 'ph1', credit: 'Ana', panoramax_id: 'pano-1' }];
   const first = [['/enviar?posto=EZC-AMD-00051', 'Envia a primeira']];

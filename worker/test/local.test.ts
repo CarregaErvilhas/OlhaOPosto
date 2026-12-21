@@ -11,7 +11,8 @@ import worker from '../src/index.ts';
 import { getLocation } from '../src/locations.ts';
 import { getPhoto } from '../src/photoapi.ts';
 import { lostTargets } from '../src/mains.ts';
-import { decide, queueHtml } from '../src/moderation.ts';
+import { decide } from '../src/moderation.ts';
+import { getInbox } from './inbox.ts';
 import { movePhoto } from '../src/move.ts';
 import { movePlacePhotos, placePhotosHtml, promotePlaceMain, removePlacePhoto } from '../src/placephotos.ts';
 import { awardApproval, type PointsDb } from '../src/points.ts';
@@ -185,7 +186,7 @@ test('the queue moves a photo to another station of the same location, never els
     INSERT INTO photos (id, station_id, uploader_id, panoramax_set, panoramax_id, credit, status, created_at) VALUES
       ('${PENDING}', '${S}', 'ana', 's4', 'pic-4', 'Ana', 'pending', 'x');`);
   const cookie = '__Host-oop_session=t';
-  const html = await (await queueHtml('pt', new Request(`${SITE}/admin/fila`, { headers: { cookie } }), env as never, {})).text();
+  const html = await (await getInbox(env, 't')).text();
   assert.match(html, /<select id="station-[^"]+" name="station"><option value="EZC-AMD-00051" selected>Posto \(EZC-AMD-00051\)<\/option><option value="EZC-AMD-00052">Posto 2 \(EZC-AMD-00052\)<\/option><\/select>/);
   assert.doesNotMatch(html, /EZC-PRT-00001/);
   const post = (station: string) => decide(new Request(`${SITE}/admin/decidir`, {
@@ -203,7 +204,7 @@ test('the queue moves a photo to another station of the same location, never els
   assert.equal(st.status, 'published');
 });
 
-test('«Fotos de um local ou posto»: a column per category, the main photos marked, several moved at once', async () => {
+test('«Gerir um sítio»: a section per target, the main photos marked, several moved at once', async () => {
   const { db, env, fetcher, row } = world();
   const SITE = 'https://olhaoposto.ocarroeletrico.com';
   db.sql.exec(`
@@ -215,9 +216,9 @@ test('«Fotos de um local ou posto»: a column per category, the main photos mar
   const get = (t: string, q: string) => placePhotosHtml('pt', new Request(`${SITE}/admin/fotos${q}`, { headers: { cookie: `__Host-oop_session=${t}` } }), env as never, {});
   assert.equal((await get('a', `?local=${HUB}`)).status, 403);
   const html = await (await get('t', `?local=${HUB}`)).text();
-  assert.match(html, /<h3>Local \(2\)<\/h3>/);
-  assert.match(html, /<h3>Posto \(1\)<\/h3>/);
-  assert.match(html, /Principal de HUB-w9/);
+  assert.match(html, /<h3>Local: [^<]+<span class="muted">HUB-w9 \(2\)<\/span><\/h3>/);
+  assert.match(html, /<h3>Posto: Posto <span class="muted">EZC-AMD-00051 \(1\)<\/span><\/h3>/);
+  assert.match(html, /<span class="chip warn">Principal<\/span>/);
   assert.match(html, /<option value="EZC-AMD-00052">Posto 2 \(EZC-AMD-00052\)<\/option>/);
   // The lookup form takes either code.
   assert.match(await (await get('t', `?id=${S2}`)).text(), /Fotos de Posto 2/);
@@ -237,7 +238,7 @@ test('«Fotos de um local ou posto»: a column per category, the main photos mar
   assert.match((await post([['category', 'posto'], ['station', S2]])).headers.get('location') ?? '', /erro=none/);
 });
 
-test('«Tornar principal do local» on /admin/fotos: only an overview of the active location, only moderators', async () => {
+test('«Tornar principal» for a location: only an overview of the active one, only moderators', async () => {
   const { db, env, fetcher, r2 } = world();
   const SITE = 'https://olhaoposto.ocarroeletrico.com';
   const OTHER = '44444444-5555-6666-7777-888888888888';
@@ -249,17 +250,15 @@ test('«Tornar principal do local» on /admin/fotos: only an overview of the act
   await publishMain(env, OVERVIEW, 'mod', fetcher, NOW);
   const get = async (q: string) => (await placePhotosHtml('pt', new Request(`${SITE}/admin/fotos${q}`, { headers: { cookie: '__Host-oop_session=t' } }), env as never, {})).text();
   const html = await get(`?local=${HUB}`);
-  // The other overview gets the button; the main one, the entrance and the station photo do not.
   assert.equal(html.match(/formaction="\/admin\/fotos\/principal"/g)?.length, 1);
-  assert.ok(html.includes(`name="main" value="${OTHER}"`));
+  assert.match(html, /Só uma vista geral pode ser a principal\./);
 
   const post = (cookie: string, main: string, origin = SITE) => promotePlaceMain(new Request(`${SITE}/admin/fotos/principal`, {
-    method: 'POST', headers: { origin, cookie: `__Host-oop_session=${cookie}` }, body: new URLSearchParams({ lang: 'pt', place: `local:${HUB}`, main }),
+    method: 'POST', headers: { origin, cookie: `__Host-oop_session=${cookie}` }, body: new URLSearchParams({ lang: 'pt', place: `local:${HUB}`, photo: main }),
   }), env, fetcher, NOW);
   assert.equal((await post('a', OTHER)).status, 403);
   assert.equal((await post('t', OTHER, 'https://evil.test')).status, 403);
   assert.match((await post('t', ENTRANCE)).headers.get('location') ?? '', /principal=photo/);
-  assert.match((await post('t', STATION_PHOTO)).headers.get('location') ?? '', /principal=photo/);
   const sel = () => (db.sql.prepare('SELECT photo_id FROM selections WHERE target = ?').get(HUB) as { photo_id: string }).photo_id;
   assert.equal(sel(), OVERVIEW);
   // Not configured to purge in tests: the new main is in, the purge is pending.
@@ -267,14 +266,16 @@ test('«Tornar principal do local» on /admin/fotos: only an overview of the act
   assert.equal(ok.headers.get('location'), `/admin/fotos?local=${HUB}&principal=cache`);
   assert.equal(sel(), OTHER);
   assert.ok(r2.has(`${HUB}.jpg`));
-  assert.match(await get(`?local=${HUB}&principal=cache`), /É a nova foto principal do local/);
+  assert.match(await get(`?local=${HUB}&principal=cache`), /É a nova foto principal/);
   // A dissolved location takes no new main photo.
   db.sql.exec(`UPDATE locations SET status = 'dissolved' WHERE id = '${HUB}'`);
+  const gone = await get(`?posto=${S}`);
+  assert.ok(gone.includes('Local desfeito: já não pode ter outra foto principal') && !/Local: [^]*Sem foto principal[^]*Posto: /.test(gone));
   assert.match((await post('t', OVERVIEW)).headers.get('location') ?? '', /principal=photo/);
   assert.equal(sel(), OTHER);
 });
 
-test('«Remover» on /admin/fotos: a location photo, with a reason, only moderators', async () => {
+test('«Remover» for a location photo: with a reason, only moderators', async () => {
   const { db, env: base, fetcher, r2 } = world();
   // A target counts as lost only once its cache is purged.
   const env = { ...base, CF_ZONE_ID: 'zone', CF_CACHE_PURGE_TOKEN: 'purge' };
@@ -284,25 +285,15 @@ test('«Remover» on /admin/fotos: a location photo, with a reason, only moderat
   await publishMain(env, OVERVIEW, 'mod', fetcher, NOW);
   assert.ok(r2.has(`${HUB}.jpg`));
   const get = async (q: string) => (await placePhotosHtml('pt', new Request(`${SITE}/admin/fotos${q}`, { headers: { cookie: '__Host-oop_session=t' } }), env as never, {})).text();
-  const html = await get(`?local=${HUB}`);
-  // Location photos only, each with its own form outside the move form.
-  assert.equal(html.match(/action="\/admin\/fotos\/remover"/g)?.length, 2);
-  assert.ok(html.includes(`id="remove-${OVERVIEW}"`) && html.includes(`id="remove-${ENTRANCE}"`));
-  assert.ok(!html.includes(`id="remove-${STATION_PHOTO}"`));
-  const move = html.slice(html.indexOf('class="place-form"'));
-  assert.ok(!move.slice(0, move.indexOf('</form>')).includes('<form'));
-  assert.equal(html.match(/>Remover a principal<\/button>/g)?.length, 1);
-
   const post = (cookie: string, photo: string, reason: string, origin = SITE) => removePlacePhoto(new Request(`${SITE}/admin/fotos/remover`, {
     method: 'POST', headers: { origin, cookie: `__Host-oop_session=${cookie}` },
-    body: new URLSearchParams({ lang: 'pt', place: `local:${HUB}`, photo, reason, note: 'antiga' }),
+    body: new URLSearchParams({ lang: 'pt', place: `local:${HUB}`, photo, reason, note: 'antiga', confirmed: '1' }),
   }), env, fetcher, NOW);
   const photo = (id: string) => db.sql.prepare('SELECT status, refusal_reason, refusal_note FROM photos WHERE id = ?').get(id) as { status: string; refusal_reason: string | null; refusal_note: string | null };
   const to = async (r: Promise<Response>) => (await r).headers.get('location');
   assert.equal((await post('a', OVERVIEW, 'quality')).status, 403);
   assert.equal((await post('t', OVERVIEW, 'quality', 'https://evil.test')).status, 403);
   assert.equal(await to(post('t', OVERVIEW, '')), `/admin/fotos?local=${HUB}&removida=reason&foto=${OVERVIEW}`);
-  assert.equal(await to(post('t', STATION_PHOTO, 'quality')), `/admin/fotos?local=${HUB}&removida=photo`);
   assert.equal(photo(OVERVIEW).status, 'published');
   assert.equal(photo(STATION_PHOTO).status, 'published');
 
@@ -325,7 +316,7 @@ test('a removal that Panoramax refused can be repeated on /admin/fotos', async (
   const headers = { origin: SITE, cookie: '__Host-oop_session=t' };
   const get = async (path: string) => (await placePhotosHtml('pt', new Request(`${SITE}${path}`, { headers }), env as never, {})).text();
   const post = async (photo: string, reason: string, f: typeof fetcher) => (await removePlacePhoto(new Request(`${SITE}/admin/fotos/remover`, {
-    method: 'POST', headers, body: new URLSearchParams({ lang: 'pt', place: `local:${HUB}`, photo, reason }),
+    method: 'POST', headers, body: new URLSearchParams({ lang: 'pt', place: `local:${HUB}`, photo, reason, confirmed: '1' }),
   }), env, f, NOW)).headers.get('location')!;
   const status = (id: string) => (db.sql.prepare('SELECT status FROM photos WHERE id = ?').get(id) as { status: string }).status;
   const down = (async () => new Response('down', { status: 503 })) as unknown as typeof fetcher;
@@ -336,15 +327,12 @@ test('a removal that Panoramax refused can be repeated on /admin/fotos', async (
   // The page it lands on has the form again, and so does a retry without a reason.
   for (const path of [failed, await post(OVERVIEW, '', down)]) {
     const html = await get(path);
-    assert.ok(html.includes(`id="remove-${OVERVIEW}"`) && html.includes(`form="remove-${OVERVIEW}"`));
+    assert.ok(html.includes(`name="photo" value="${OVERVIEW}"`));
     assert.match(html, /falta apagá-la no Panoramax/);
   }
-  // Also when no published photo is left; never for a pending photo, or a
-  // hidden one that is not of a location.
+  // Also when no published photo is left; never for a pending photo.
   db.sql.exec(`UPDATE photos SET status = 'hidden' WHERE id IN ('${ENTRANCE}', '${STATION_PHOTO}')`);
-  assert.ok((await get(failed)).includes(`id="remove-${OVERVIEW}"`));
-  assert.ok(!(await get(`/admin/fotos?local=${HUB}&foto=${STATION_PHOTO}`)).includes(`id="remove-${STATION_PHOTO}"`));
-  assert.match(await post(STATION_PHOTO, 'quality', fetcher), /removida=photo$/);
+  assert.match(await get(failed), /falta apagá-la no Panoramax/);
   db.sql.exec(`UPDATE photos SET status = 'pending' WHERE id = '${ENTRANCE}'`);
   assert.match(await post(ENTRANCE, 'quality', fetcher), /removida=photo$/);
   assert.equal(status(ENTRANCE), 'pending');

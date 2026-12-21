@@ -4,8 +4,9 @@
 // abuse the same way: Turnstile, a per-IP request limit (FLAG_LIMIT, not
 // stored), and one flag per photo: the first suggestion stays, and the same
 // photo flagged again writes nothing. Nothing about who sent it is kept.
-// Moderators see the flags at the foot of the queue, open the photo's place
-// (/admin/fotos) to move it, or close the flag.
+// Moderators see the flags in «Por tratar» and move the photo from there, or
+// close the flag. A photo suggested for a socket needs one chosen, and a main
+// photo its successor: those open the photo's place (/admin/fotos).
 
 import { currentUser, page, sameOrigin } from './auth.ts';
 import { CATEGORY, MOVABLE, categoryOf, categorySql, isMovable, type Movable } from './categories.ts';
@@ -13,6 +14,10 @@ import { BRAND, esc, layout, photoPath, privacyPath, stationPath, type Lang } fr
 import { turnstileOk, type PhotoEnv } from './photos.ts';
 import { allowed, clientIp, type RateEnv } from './ratelimit.ts';
 import { canModerate, queuePath, STAGING_PREFIX } from './moderation.ts';
+import { placePhotosPath, type InboxRow } from './modnav.ts';
+import { noteDecision } from './modlog.ts';
+import { movePhoto } from './move.ts';
+import type { PublishEnv } from './publish.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 interface Stmt {
@@ -26,6 +31,7 @@ const db = (env: { DB: unknown }) => env.DB as unknown as { prepare(sql: string)
 export const FLAG_ACTION = 'category';            // Turnstile action
 export const FLAG_SUBMIT = '/categoria-errada';  // POST, both languages
 export const FLAG_CLOSE = '/admin/categoria-errada';
+export const FLAG_MOVE = '/admin/categoria-errada/mover';
 export const FLAG_LIMIT_ROWS = 50;
 export const flagPath = (lang: Lang, id: string) =>
   `${lang === 'pt' ? '/categoria-errada' : '/en/wrong-category'}?foto=${encodeURIComponent(id)}`;
@@ -65,8 +71,11 @@ const T = {
       turnstile: 'Não foi possível confirmar que és uma pessoa. Tenta outra vez.',
     } as Record<string, string>,
     // Moderation
-    adminTitle: 'Categoria errada? (visitantes)',
-    adminIntro: 'Fotos publicadas que um visitante diz estarem na categoria errada, a mais antiga primeiro. Abre o sítio para a mover, ou fecha a marca se a categoria está certa.',
+    adminTitle: 'Categoria errada?',
+    move: (c: string) => `Mudar para ${c}`,
+    openSocket: 'Escolhe a tomada em «Gerir um sítio».',
+    openMain: 'É a foto principal: muda-a em «Gerir um sítio», onde escolhes a substituta.',
+    moved: 'Foto mudada de categoria.', moveFailed: 'Não foi possível mudar a foto. Nada mudou; abre o sítio e tenta lá.',
     suggests: (a: string, b: string) => `Está em ${a}; sugerem ${b}.`,
     open: 'Abrir o sítio para mover', close: 'Está certa: fechar',
     closedOk: 'Marca fechada.', station: 'Posto',
@@ -86,8 +95,11 @@ const T = {
       limit: 'Too many requests in a row. Wait a minute.',
       turnstile: 'We could not confirm you are a person. Try again.',
     } as Record<string, string>,
-    adminTitle: 'Wrong category? (visitors)',
-    adminIntro: 'Published photos a visitor says are in the wrong category, oldest first. Open the place to move it, or close the flag if the category is right.',
+    adminTitle: 'Wrong category?',
+    move: (c: string) => `Change to ${c}`,
+    openSocket: 'Choose the socket in “Manage a place”.',
+    openMain: 'It is the main photo: change it in “Manage a place”, where you choose its successor.',
+    moved: 'Photo changed category.', moveFailed: 'The photo could not be changed. Nothing changed; open the place and try there.',
     suggests: (a: string, b: string) => `It is in ${a}; they suggest ${b}.`,
     open: 'Open the place to move it', close: 'It is right: close',
     closedOk: 'Flag closed.', station: 'Station',
@@ -163,11 +175,11 @@ export async function submitFlag(request: Request, env: FlagEnv, fetcher: Fetch 
   return back('ok=1');
 }
 
-// --- Moderation: the flags at the foot of the queue ---
+// --- Moderation: the flags in «Por tratar» ---
 
 export interface Flagged {
   id: string; station_id: string; station_name: string | null; st_location: string | null;
-  category: Movable; suggested: Movable; flagged_at: string;
+  category: Movable; suggested: Movable; flagged_at: string; is_main: number;
 }
 
 // From photo_flags (a few rows), each photo by primary key. CROSS JOIN keeps
@@ -175,7 +187,8 @@ export interface Flagged {
 // already moved to the suggested category, or no longer published, drops out.
 export const FLAGGED_SQL =
   `SELECT p.id, p.station_id, s.name AS station_name, s.location_id AS st_location,
-          ${categorySql('p')} AS category, f.suggested, f.flagged_at
+          ${categorySql('p')} AS category, f.suggested, f.flagged_at,
+          EXISTS (SELECT 1 FROM selections sel WHERE sel.photo_id = p.id AND sel.lost_at IS NULL) AS is_main
      FROM photo_flags f CROSS JOIN photos p ON p.id = f.photo_id JOIN stations s ON s.id = p.station_id
     WHERE p.status = 'published' AND ${categorySql('p')} <> f.suggested
     ORDER BY f.flagged_at
@@ -185,34 +198,67 @@ export async function flaggedPhotos(env: { DB: unknown }): Promise<Flagged[]> {
   return (await db(env).prepare(FLAGGED_SQL).all<Flagged>()).results;
 }
 
-export function flaggedSection(lang: Lang, items: Flagged[], q: string | null): string {
+export function flaggedRows(lang: Lang, items: Flagged[]): InboxRow[] {
   const t = T[lang];
-  const msg = q === 'ok' ? `<p class="notice" role="status">${t.closedOk}</p>` : '';
-  if (!items.length && !msg) return '';
-  return [
-    `<h2 id="categoria-errada">${t.adminTitle}</h2>`,
-    `<p>${t.adminIntro}</p>`,
-    msg,
-    ...items.map((f) => {
-      const img = `${STAGING_PREFIX}${encodeURIComponent(f.id)}/`;
-      const place = `${lang === 'pt' ? '/admin/fotos' : '/en/admin/photos'}?${f.st_location ? `local=${encodeURIComponent(f.st_location)}` : `posto=${encodeURIComponent(f.station_id)}`}`;
-      return `<article class="lost-item">
+  return items.map((f) => {
+    const img = `${STAGING_PREFIX}${encodeURIComponent(f.id)}/`;
+    const place = `${placePhotosPath(lang)}?${f.st_location ? `local=${encodeURIComponent(f.st_location)}` : `posto=${encodeURIComponent(f.station_id)}`}`;
+    const says = esc(t.suggests(CATEGORY[f.category].name[lang], CATEGORY[f.suggested].name[lang]));
+    const elsewhere = f.is_main ? t.openMain : f.suggested === 'tomada' ? t.openSocket : '';
+    const form = (action: string, label: string, cls: string) =>
+      `<form method="post" action="${action}"><input type="hidden" name="photo" value="${esc(f.id)}"><input type="hidden" name="lang" value="${lang}"><button type="submit" class="${cls}">${label}</button></form>`;
+    return {
+      kind: 'fotos',
+      tag: t.adminTitle,
+      title: esc(f.station_name ?? f.station_id),
+      meta: says,
+      at: f.flagged_at,
+      body: `<div class="queue-item">
+<a href="${img}main.jpg" target="_blank" rel="noopener"><img src="${img}thumb.jpg" alt="" loading="lazy"></a>
+<div>
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, f.station_id)}" target="_blank" rel="noopener">${esc(f.station_name ?? f.station_id)}</a> <span class="muted">${esc(f.station_id)}</span></p>
-<p><a href="${img}main.jpg" target="_blank" rel="noopener"><img src="${img}thumb.jpg" alt="" loading="lazy" width="160"></a> ${esc(t.suggests(CATEGORY[f.category].name[lang], CATEGORY[f.suggested].name[lang]))}</p>
-<p><a class="button secondary" href="${place}" target="_blank" rel="noopener">${t.open}</a></p>
-<form method="post" action="${FLAG_CLOSE}"><input type="hidden" name="photo" value="${esc(f.id)}"><input type="hidden" name="lang" value="${lang}"><button type="submit" class="button secondary">${t.close}</button></form>
-</article>`;
-    }),
-  ].filter(Boolean).join('\n');
+<p>${says}</p>
+${elsewhere ? `<p class="notice">${elsewhere}</p>` : ''}
+<div class="queue-actions">${elsewhere ? '' : form(FLAG_MOVE, t.move(CATEGORY[f.suggested].name[lang]), 'button')}<a class="button${elsewhere ? '' : ' secondary'}" href="${place}">${t.open}</a>${form(FLAG_CLOSE, t.close, 'button secondary')}</div>
+</div>
+</div>`,
+    };
+  });
 }
 
-export async function flaggedSectionFor(lang: Lang, env: PhotoEnv, request: Request): Promise<string> {
-  const items = await flaggedPhotos(env).catch(() => []);
-  return flaggedSection(lang, items, new URL(request.url).searchParams.get('categoria-errada'));
+export function flagNotes(lang: Lang, q: URLSearchParams): string[] {
+  const t = T[lang];
+  const v = q.get('categoria-errada');
+  return v === 'ok' ? [`<p class="notice ok" role="status">${t.closedOk}</p>`]
+    : v === 'movida' ? [`<p class="notice ok" role="status">${t.moved}</p>`]
+    : v === 'erro' ? [`<p class="notice" role="alert">${t.moveFailed}</p>`] : [];
+}
+
+// POST /admin/categoria-errada/mover: move the photo to the suggested
+// category, on its own station or its station's location. The category comes
+// from the flag, never from the form. The flag leaves the list by itself.
+export async function moveFlagged(request: Request, env: PublishEnv, fetcher: Fetch = fetch, now = new Date()): Promise<Response> {
+  if (!sameOrigin(request)) return noStore('forbidden', 403);
+  let form: FormData;
+  try { form = await request.formData(); } catch { return noStore('bad request', 400); }
+  const lang: Lang = form.get('lang') === 'en' ? 'en' : 'pt';
+  const user = await currentUser(request, env as unknown as PhotoEnv).catch(() => null);
+  if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(queuePath(lang))}`);
+  if (!canModerate(user.role)) return noStore('forbidden', 403);
+  const back = (v: string) => redirect(`${queuePath(lang)}?categoria-errada=${v}`);
+  const id = form.get('photo');
+  if (typeof id !== 'string' || !UUID.test(id)) return back('erro');
+  const f = await db(env).prepare(
+    `SELECT f.suggested, EXISTS (SELECT 1 FROM selections sel WHERE sel.photo_id = f.photo_id AND sel.lost_at IS NULL) AS is_main
+       FROM photo_flags f WHERE f.photo_id = ?`,
+  ).bind(id.toLowerCase()).first<{ suggested: string; is_main: number }>();
+  if (!f || f.is_main || f.suggested === 'tomada') return back('erro');
+  const r = await movePhoto(env, user, id.toLowerCase(), { category: f.suggested }, fetcher, now);
+  return back('ok' in r || r.error === 'unchanged' ? 'movida' : 'erro');
 }
 
 // POST /admin/categoria-errada: close a flag (the category is right).
-export async function closeFlag(request: Request, env: PhotoEnv): Promise<Response> {
+export async function closeFlag(request: Request, env: PhotoEnv, now = new Date()): Promise<Response> {
   if (!sameOrigin(request)) return noStore('forbidden', 403);
   let form: FormData;
   try { form = await request.formData(); } catch { return noStore('bad request', 400); }
@@ -222,7 +268,11 @@ export async function closeFlag(request: Request, env: PhotoEnv): Promise<Respon
   if (!canModerate(user.role)) return noStore('forbidden', 403);
   const id = form.get('photo');
   if (typeof id === 'string' && UUID.test(id)) {
+    const f = await db(env).prepare(
+      `SELECT f.suggested, p.station_id FROM photo_flags f JOIN photos p ON p.id = f.photo_id WHERE f.photo_id = ?`,
+    ).bind(id.toLowerCase()).first<{ suggested: string; station_id: string }>();
     await db(env).prepare('DELETE FROM photo_flags WHERE photo_id = ?').bind(id.toLowerCase()).run();
+    if (f) await noteDecision(env, { kind: 'flag', subject: id.toLowerCase(), place: f.station_id, decision: 'right', detail: f.suggested }, user.id, now);
   }
   return redirect(`${queuePath(lang)}?categoria-errada=ok#categoria-errada`);
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { rekey, aliasesHtml, aliasPath } from '../src/aliases.ts';
+import { rekey, aliasPath } from '../src/aliases.ts';
 import { tokenHash, type AuthEnv } from '../src/auth.ts';
 import { publishMissingMains } from '../src/construction.ts';
 import { commentUrls } from '../src/comments.ts';

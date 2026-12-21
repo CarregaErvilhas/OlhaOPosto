@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { decide, putBack, queuePage, stagingImage, type QueueRow } from '../src/moderation.ts';
+import { decide, putBack, stagingImage, type QueueRow } from '../src/moderation.ts';
+import { photosView } from './inbox.ts';
 import type { PhotoEnv } from '../src/photos.ts';
 import { tokenHash } from '../src/auth.ts';
 import { d1 } from './d1.ts';
@@ -254,8 +255,8 @@ const row = (over: Partial<QueueRow>): QueueRow => ({
   created_at: '2026-11-25T10:00:00.000Z', ...over,
 });
 
-test('queuePage: escapes, warns on no GPS and far photos', () => {
-  const html = queuePage('pt', [row({}), row({ distance_m: 1200, exif_lat: 38.7, exif_lon: -9.2 }), row({ distance_m: 40 })], {});
+test('waiting photos: escapes, warns on no GPS and far photos', () => {
+  const html = photosView('pt', [row({}), row({ distance_m: 1200, exif_lat: 38.7, exif_lon: -9.2 }), row({ distance_m: 40 })]);
   assert.ok(!html.includes('<i>Ana</i>') && !html.includes('Posto <b>'));
   assert.ok(html.includes('Sem GPS'));
   assert.ok(html.includes('A 1200 m do posto: pode ser de outro.'));
@@ -265,9 +266,9 @@ test('queuePage: escapes, warns on no GPS and far photos', () => {
   assert.ok(html.includes(`data-staged="/admin/staging/${ID}/"`));
   assert.match(html, /data-mismatch hidden/);
   assert.match(html, /data-unverified hidden>Não foi possível verificar/);
-  assert.match(queuePage('en', [row({})], {}), /data-unverified hidden>Could not check/);
-  assert.equal(html.match(/action="\/admin\/decidir"/g)?.length, 6);
-  assert.ok(queuePage('en', [], {}).includes('No photos waiting.'));
+  assert.match(photosView('en', [row({})]), /data-unverified hidden>Could not check/);
+  assert.equal(html.match(/action="\/admin\/decidir\?v=fotos"/g)?.length, 6);
+  assert.ok(photosView('en', []).includes('Nothing to do here.'));
 });
 
 test('approve: D1 refusing the write takes the picture out, and puts it back when another approval published it meanwhile', async () => {

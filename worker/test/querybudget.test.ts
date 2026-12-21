@@ -13,13 +13,14 @@ import { filterStations, findEvse, recentPhotoStations, socketsWithoutPhoto } fr
 import { relocatePhotos } from '../src/relocate.ts';
 import { FACETS_KEY, writeSites } from '../src/sites.ts';
 import { noPhotoData } from '../src/nophoto.ts';
-import { alertCounts, cachedAlertCounts } from '../src/alerts.ts';
+import { alertsJson } from '../src/alerts.ts';
+import { DECISIONS_SQL } from '../src/decisions.ts';
+import { inboxHtml, inboxTotal } from '../src/inbox.ts';
 import { missingStationsWithPhotos } from '../src/aliases.ts';
 import { awardApproval } from '../src/points.ts';
 import { lostTargets, missingTargets } from '../src/mains.ts';
 import { flaggedPhotos } from '../src/flags.ts';
 import { redrawnLocations } from '../src/locationaliases.ts';
-import { manualQueueHtml } from '../src/manualqueue.ts';
 import { sweepStaging } from '../src/photos.ts';
 import { stationFeedback } from '../src/feedback.ts';
 import {
@@ -130,6 +131,10 @@ test('guardrail: rejects unindexed scans, correlated subquery scans and automati
          FROM photos p WHERE p.uploader_id = ? LIMIT 20`,
     ).some((v) => v.includes('correlated subquery scans table "selections"') || v.includes('ephemeral automatic index')),
   );
+  // More terms in one UNION than D1 takes; nested ones count on their own.
+  const six = Array.from({ length: 6 }, (_, i) => `SELECT ${i}`);
+  assert.match(checkQueryPlan(six.join(' UNION ALL ')).join(), /6 terms/);
+  assert.deepEqual(checkQueryPlan(`SELECT * FROM (${six.slice(0, 4).join(' UNION ALL ')}) UNION ALL SELECT * FROM (${six.slice(3).join(' UNION ALL ')})`), []);
   // Clean indexed query passes with zero violations.
   assert.deepEqual(
     checkQueryPlan(
@@ -202,20 +207,19 @@ test('hot-path and admin queries use their indexes on a 2,000-station analyzed D
 
   // 2. missingStationsWithPhotos: uses stations_alert_candidates partial index.
   traced.ran.length = 0;
-  await missingStationsWithPhotos(env, '2026-11-01T00:00:00Z');
+  await missingStationsWithPhotos(env);
   assert.ok(
     traced.ran[0].plan.some((d) => d.includes('stations_alert_candidates')),
     traced.ran[0].plan.join('\n'),
   );
   for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], r.plan.join('\n'));
 
-  // 3. alertCounts: uses users_created_at, photos_status_created, selections_lost, comments_open.
+  // 3. The bell's total is the whole of «Por tratar»: every list by an index.
   traced.ran.length = 0;
-  db.prepare(`UPDATE users SET alerts_seen_at = '2026-11-15T00:00:00Z' WHERE id = 'u-0'`).run();
-  await alertCounts(traced as never, 'u-0', new Date('2026-12-06T00:00:00Z'), []);
-  const countsQuery = traced.ran.find((r) => r.query.includes('AS queue'))!;
-  assert.ok(countsQuery.plan.some((d) => d.includes('users_created_at')), countsQuery.plan.join('\n'));
-  for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], r.plan.join('\n'));
+  assert.ok(await inboxTotal(env, SITE, new Date('2026-12-06T00:00:00Z'), async () => Response.json({ reports: [] })) > 0);
+  assert.ok(traced.ran.length >= 9);
+  assert.ok(!traced.ran.some((r) => r.query.includes('FROM evses')), 'counting reads no sockets');
+  for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], `${r.query}\n${r.plan.join('\n')}`);
 
   // 4. awardApproval / recentOnTarget: drives from photos_station -> points_photo (not points_user).
   traced.ran.length = 0;
@@ -269,19 +273,31 @@ test('hot-path and admin queries use their indexes on a 2,000-station analyzed D
   assert.ok(sweep.plan.some((d) => d.includes('photos_status_created')), sweep.plan.join('\n'));
   for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], `${r.query}\n${r.plan.join('\n')}`);
 
-  // 9. manualQueueHtml: uses stations_manual_pending, stations_lat_lon, stations_code and PK.
+  // 9. «Por tratar», every filter: each list by its index, and only the main
+  // photo filter reads the photos of the last 90 days (missingTargets).
   const modTok = 'mod-manual-queue-tok';
   db.prepare(`UPDATE users SET role = 'moderator' WHERE id = 'u-0'`).run();
   db.prepare(`INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, 'u-0', '2026-12-01T00:00:00Z', '2099-01-01T00:00:00Z')`)
     .run(await tokenHash(modTok));
   db.prepare(`INSERT INTO stations (id, name, codes, lat, lon, source, status, added_by, added_at, updated_at)
     VALUES ('MAN-QB00000001', 'Manual QB', 'LSB-00001', 38.7, -9.1, 'manual', 'active', 'u-0', '2026-12-06T00:00:00Z', '2026-12-06T00:00:00Z')`).run();
-  traced.ran.length = 0;
-  const mq = await manualQueueHtml('pt', new Request(`${SITE}/admin/postos-manuais`, { headers: { cookie: `${SESSION_COOKIE}=${modTok}` } }), env, {});
-  assert.equal(mq.status, 200);
-  const mqList = traced.ran.find((r) => r.query.includes('stations_manual_pending') || r.query.includes(`s.source = 'manual'`))!;
-  assert.ok(mqList.plan.some((d) => d.includes('stations_manual_pending')), mqList.plan.join('\n'));
-  for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], `${r.query}\n${r.plan.join('\n')}`);
+  for (const q of ['', '?tipo=remocoes', '?tipo=fotos', '?tipo=comentarios', '?tipo=principal', '?tipo=postos']) {
+    traced.ran.length = 0;
+    const view = await inboxHtml('pt', new Request(`${SITE}/admin/fila${q}`, { headers: { cookie: `${SESSION_COOKIE}=${modTok}` } }), env, {},
+      async () => Response.json({ reports: [] }), new Date('2026-12-06T00:00:00Z'));
+    assert.equal(view.status, 200);
+    const mqList = traced.ran.find((r) => r.query.includes(`s.source = 'manual' AND s.status = 'active' AND s.reviewed_at IS NULL`))!;
+    assert.ok(mqList.plan.some((d) => d.includes('stations_manual_pending')), mqList.plan.join('\n'));
+    assert.equal(traced.ran.some((r) => r.query.includes('photos_approved_at')), q === '?tipo=principal', q);
+    for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], `${r.query}\n${r.plan.join('\n')}`);
+  }
+
+  // The decisions history: the newest rows of each table, never a scan.
+  assert.deepEqual(checkQueryPlan(DECISIONS_SQL), []);
+  const history = explainPlan(DECISIONS_SQL).map((r) => r.detail).join('\n');
+  for (const index of ['photos_approved_at', 'photo_moves_moved_at', 'comments_decided', 'stations_reviewed', 'station_aliases_by', 'location_aliases_by', 'moderation_log_at']) {
+    assert.ok(history.includes(index), `${index}\n${history}`);
+  }
 
   // 10. findEvse uses the partial evses_evse_compact index.
   traced.ran.length = 0;
@@ -397,7 +413,7 @@ test('nophoto facets are served from R2 built by writeSites with zero D1 facet s
   );
 });
 
-test('home page and /conta alerts share Cache API memo across repeated requests', async (t) => {
+test('home page and the bell share Cache API memo across repeated requests', async (t) => {
   const store = new Map<string, Response>();
   (globalThis as { caches?: unknown }).caches = {
     default: {
@@ -408,7 +424,6 @@ test('home page and /conta alerts share Cache API memo across repeated requests'
   t.after(() => { delete (globalThis as { caches?: unknown }).caches; });
 
   const { db } = buildAnalyzedDb();
-  db.prepare(`UPDATE users SET alerts_seen_at = '2026-11-15T00:00:00Z' WHERE id = 'u-0'`).run();
   const traced = tracedDb(db);
 
   // Home page: first hit reads D1, second hit serves recentPhotoStations from memo (0 D1 queries).
@@ -420,14 +435,18 @@ test('home page and /conta alerts share Cache API memo across repeated requests'
   assert.equal(r2.status, 200);
   assert.equal(traced.ran.length, afterFirstHome, 'second home visit should reuse home-recent memo');
 
-  // Alerts: first call computes counts, second call only reads alerts_seen_at (1 PK lookup, 0 missing-station scans).
+  // The bell: the first call reads every list, the next ones (any moderator)
+  // only the session.
+  const tok = 'bell-tok';
+  db.prepare(`UPDATE users SET role = 'moderator' WHERE id = 'u-0'`).run();
+  db.prepare(`INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, 'u-0', '2026-12-01T00:00:00Z', '2099-01-01T00:00:00Z')`).run(await tokenHash(tok));
+  const bell = async () => (await alertsJson(new Request(`${SITE}/conta/alertas.json`, { headers: { cookie: `${SESSION_COOKIE}=${tok}` } }), { DB: traced } as never)).json();
   traced.ran.length = 0;
-  const c1 = await cachedAlertCounts(SITE, { DB: traced } as never, 'u-0');
-  const firstAlertsQueries = traced.ran.length;
-  assert.ok(firstAlertsQueries >= 3);
-  const c2 = await cachedAlertCounts(SITE, { DB: traced } as never, 'u-0');
-  assert.deepEqual(c2, c1);
-  assert.equal(traced.ran.length - firstAlertsQueries, 1, 'cachedAlertCounts hit should only check alerts_seen_at PK');
+  const c1 = await bell();
+  const first = traced.ran.length;
+  assert.ok(first >= 9);
+  assert.deepEqual(await bell(), c1);
+  assert.equal(traced.ran.length - first, 1, 'a memo hit only checks the session');
 });
 
 test('static SQL guardrails: no index-defeating cursor concatenation and clean ALLOWED_SCANS', () => {

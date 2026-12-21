@@ -214,7 +214,8 @@ test('a station area redrawn in OSM: a moderator confirms it, the old id answers
     method: 'POST', headers: { origin, cookie: `__Host-oop_session=${cookie}` }, body: new URLSearchParams({ lang: 'pt', ...fields }),
   }), env, fetcher);
   const as = (t: string, path: string) => worker.fetch(new Request(SITE + path, { headers: { cookie: `__Host-oop_session=${t}` } }), env, {} as never);
-  assert.match(await (await as('m', '/admin/locais-mudados')).text(), /Confirmar: é o mesmo local/);
+  assert.match(await (await as('m', '/admin/fila?tipo=postos')).text(), /É o mesmo local/);
+  assert.doesNotMatch(await (await as('m', '/admin/locais-mudados')).text(), /É o mesmo local/);
   assert.equal((await post('a', { old: 'EST-w200', new: 'EST-w300' })).status, 403);
   assert.equal((await post('m', { old: 'EST-w200', new: 'EST-w300' }, 'https://evil.test')).status, 403);
   assert.match((await post('m', { old: 'EST-w200', new: 'HUB-w100' })).headers.get('location') ?? '', /alias=stale/);

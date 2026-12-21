@@ -4,9 +4,10 @@
 // rejecting it hides it and refuses its pending photos; merging it into the
 // NAP/OSM station that appeared meanwhile goes through the same statements as
 // the other merges (src/merge.ts, src/aliases.ts).
-import { currentUser, page, sameOrigin, type AuthEnv, type SessionUser } from './auth.ts';
-import { BRAND, accountPath, esc, layout, stationPath, type Lang } from './pages.ts';
+import { currentUser, sameOrigin, type AuthEnv, type SessionUser } from './auth.ts';
+import { esc, stationPath, type Lang } from './pages.ts';
 import { canModerate, queuePath, rejectPhoto } from './moderation.ts';
+import { dangerDrawer, type InboxRow } from './modnav.ts';
 import type { PhotoEnv } from './photos.ts';
 import { ALIAS_ACTION } from './aliases.ts';
 import { placeMemoUrls, placeUrls } from './placecache.ts';
@@ -52,9 +53,8 @@ export interface ManualStation {
 
 const T = {
   pt: {
-    title: 'Postos adicionados manualmente',
-    intro: 'Postos que alguém adicionou ao site porque não os encontrou no NAP nem no OpenStreetMap. Mantém o posto, recusa-o (as fotos por aprovar dele também são recusadas) ou junta-o ao posto do NAP ou do OSM que entretanto apareceu. Enquanto espera, o posto já funciona como qualquer outro.',
-    empty: 'Não há postos adicionados manualmente à espera.',
+    tag: 'Posto manual',
+    intro: 'Alguém adicionou este posto porque não o encontrou no NAP nem no OpenStreetMap. Enquanto espera, já funciona como qualquer outro.',
     station: 'Posto',
     ref: 'Referência',
     noRef: 'sem referência',
@@ -68,18 +68,12 @@ const T = {
       return parts.length ? parts.join(', ') : '0';
     },
     managePhotos: 'Gerir fotos',
-    capped: (n: number) => `A mostrar os primeiros ${n} postos à espera.`,
     suggest: 'Sugestão',
-    keep: 'Manter como manual',
+    keep: 'Manter o posto',
     reject: 'Rejeitar',
-    rejectOpen: 'Rejeitar o posto e as fotos por aprovar…',
-    rejectNote: 'As fotos por aprovar são recusadas e os comentários ficam escondidos. Só se o posto não tiver fotos publicadas.',
-    merge: 'Juntar a outro posto',
+    rejectNote: 'O posto desaparece do site, as fotos por aprovar são recusadas e os comentários ficam escondidos.',
     mergeLabel: 'Código do posto de destino',
     mergeButton: 'Juntar',
-    open: 'Ver o posto',
-    forbidden: 'Esta página é só para moderadores e administradores.',
-    back: 'Voltar à conta',
     ok: { kept: 'Posto mantido como manual.', rejected: 'Posto recusado.', merged: 'Posto juntado.' } as Record<string, string>,
     rejectedPhotos: (n: number) => `Posto recusado (${n === 1 ? '1 foto por aprovar recusada' : `${n} fotos por aprovar recusadas`}).`,
     keepMainFailed: 'O posto ficou mantido, mas não foi possível publicar a foto principal agora. Podes escolhê-la manualmente:',
@@ -97,9 +91,8 @@ const T = {
     } as Record<string, string>,
   },
   en: {
-    title: 'Manually added stations',
-    intro: 'Stations someone added to the site because they found them neither in the NAP nor in OpenStreetMap. Keep the station, reject it (its pending photos are rejected too) or merge it into the NAP or OSM station that appeared meanwhile. While it waits, the station already works like any other.',
-    empty: 'No manually added stations waiting.',
+    tag: 'Manual station',
+    intro: 'Someone added this station because they found it neither in the NAP nor in OpenStreetMap. While it waits, it already works like any other.',
     station: 'Station',
     ref: 'Reference',
     noRef: 'no reference',
@@ -113,18 +106,12 @@ const T = {
       return parts.length ? parts.join(', ') : '0';
     },
     managePhotos: 'Manage photos',
-    capped: (n: number) => `Showing the first ${n} waiting stations.`,
     suggest: 'Suggestion',
-    keep: 'Keep as manual',
+    keep: 'Keep the station',
     reject: 'Reject',
-    rejectOpen: 'Reject the station and its pending photos…',
-    rejectNote: 'Its pending photos are rejected and its comments are hidden. Only if it has no published photos.',
-    merge: 'Merge into another station',
+    rejectNote: 'The station leaves the site, its pending photos are rejected and its comments are hidden.',
     mergeLabel: 'Target station code',
     mergeButton: 'Merge',
-    open: 'See the station',
-    forbidden: 'This page is only for moderators and administrators.',
-    back: 'Back to account',
     ok: { kept: 'Station kept as manual.', rejected: 'Station rejected.', merged: 'Station merged.' } as Record<string, string>,
     rejectedPhotos: (n: number) => `Station rejected (${n === 1 ? '1 pending photo rejected' : `${n} pending photos rejected`}).`,
     keepMainFailed: 'The station was kept, but its main photo could not be published right now. You can choose it manually:',
@@ -221,41 +208,40 @@ async function suggestions(env: Env, rows: ManualStation[]): Promise<Map<string,
   return out;
 }
 
-export async function manualQueueHtml(lang: Lang, request: Request, env: AuthEnv, headers: Record<string, string>): Promise<Response> {
-  const user = await currentUser(request, env).catch(() => null);
-  if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(manualQueuePath(lang))}`);
-  const t = T[lang];
-  if (!canModerate(user.role)) {
-    return page(lang, layout({
-      lang, title: `${t.title} · ${BRAND}`, description: t.title, noindex: true,
-      body: `<div class="page-msg">\n<h1>${t.title}</h1>\n<p>${t.forbidden}</p>\n<p><a href="${accountPath(lang)}">${t.back}</a></p>\n</div>`,
-    }), 403, headers);
-  }
+export async function manualStations(env: { DB: unknown }): Promise<ManualStation[]> {
   const rows = (await waitingStations(env)).map((r) => ({ ...r, suggest: null })) as ManualStation[];
   const suggested = await suggestions(env, rows);
   for (const r of rows) r.suggest = suggested.get(r.id) ?? null;
-  const url = new URL(request.url);
-  const ok = url.searchParams.get('ok');
-  const error = url.searchParams.get('erro');
+  return rows;
+}
+
+// ?ok= and what a rejection left behind.
+export function manualNotes(lang: Lang, q: URLSearchParams): string[] {
+  const t = T[lang];
+  const ok = q.get('ok') ?? '';
+  const error = q.get('erro') ?? '';
   const small = (v: string | null) => (/^\d{1,3}$/.test(v ?? '') ? Number(v) : 0);
-  const fotos = small(url.searchParams.get('fotos'));
-  const failed = small(url.searchParams.get('falhou'));
-  const left = small(url.searchParams.get('faltam'));
-  const mainFailed = url.searchParams.get('sem_link') === '1';
-  const failedStation = url.searchParams.get('posto');
+  const fotos = small(q.get('fotos'));
+  const failed = small(q.get('falhou'));
+  const left = small(q.get('faltam'));
+  const failedStation = q.get('posto');
   const failedPhotosLink = failedStation && STATION_ID.test(failedStation)
     ? ` <a href="${lang === 'pt' ? '/admin/fotos' : '/en/admin/photos'}?posto=${encodeURIComponent(failedStation)}">${t.managePhotos} (${esc(failedStation)})</a>`
     : '';
-  const toQueue = `<a href="${queuePath(lang)}">${t.toQueue}</a>`;
-  const okText = ok === 'rejected' && fotos > 0 ? t.rejectedPhotos(fotos) : (ok ? t.ok[ok] : undefined);
-  const notes = [
-    okText ? `<p class="notice" role="status">${okText}</p>` : '',
-    mainFailed ? `<p class="notice" role="alert">${t.keepMainFailed}${failedPhotosLink}</p>` : '',
-    error && t.errors[error] ? `<p class="notice" role="alert">${esc(t.errors[error])}</p>` : '',
+  const toQueue = `<a href="${queuePath(lang)}?tipo=fotos">${t.toQueue}</a>`;
+  const okText = ok === 'rejected' && fotos > 0 ? t.rejectedPhotos(fotos) : Object.hasOwn(t.ok, ok) ? t.ok[ok] : '';
+  return [
+    okText ? `<p class="notice ok" role="status">${okText}</p>` : '',
+    q.get('sem_link') === '1' ? `<p class="notice" role="alert">${t.keepMainFailed}${failedPhotosLink}</p>` : '',
+    Object.hasOwn(t.errors, error) ? `<p class="notice" role="alert">${esc(t.errors[error])}</p>` : '',
     failed > 0 ? `<p class="notice" role="alert">${t.rejectFailed(failed)} ${toQueue}</p>` : '',
     left > 0 ? `<p class="notice" role="alert">${t.rejectLeft(left)} ${toQueue}</p>` : '',
-  ].join('');
-  const items = rows.map((r) => {
+  ].filter(Boolean);
+}
+
+export function manualRows(lang: Lang, rows: ManualStation[]): InboxRow[] {
+  const t = T[lang];
+  return rows.map((r) => {
     const suggest = r.suggest
       ? ` · ${t.suggest}: <a href="${stationPath(lang, r.suggest)}">${esc(r.suggest)}</a>`
       : '';
@@ -264,22 +250,21 @@ export async function manualQueueHtml(lang: Lang, request: Request, env: AuthEnv
     const photosAdmin = `${lang === 'pt' ? '/admin/fotos' : '/en/admin/photos'}?posto=${encodeURIComponent(r.id)}`;
     const rejectBlock = r.published_count > 0
       ? `<p class="hint">${t.errors.photos} <a href="${photosAdmin}">${t.managePhotos}</a></p>`
-      : `<details>
-<summary>${t.rejectOpen}</summary>
-<p class="hint">${t.rejectNote}</p>
-<form method="post" action="${MANUAL_REJECT_ACTION}">
+      : dangerDrawer(lang, t.reject, t.rejectNote, `<form method="post" action="${MANUAL_REJECT_ACTION}">
 <input type="hidden" name="lang" value="${lang}"><input type="hidden" name="id" value="${esc(r.id)}">
-<button type="submit" class="button secondary">${t.reject}</button>
-</form>
-</details>`;
-    return `<article class="alias-item">
+<button type="submit" class="button danger">${t.reject}</button>
+</form>`);
+    return {
+      kind: 'postos', tag: t.tag, title: esc(r.name ?? r.id), at: r.added_at,
+      meta: `${t.photos}: ${t.photosSummary(r.pending_count, r.published_count)}${r.suggest ? ` · ${t.suggest}: ${esc(r.suggest)}` : ''}`,
+      body: `<article class="alias-item">
+<p>${t.intro}</p>
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.id)}">${esc(r.id)}</a>${stationName}</p>
 <p class="meta">${t.ref}: ${r.codes ? esc(r.codes) : t.noRef} · ${t.coords}: <a href="${osmMap}" target="_blank" rel="noopener">${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}</a> · ${t.photos}: ${t.photosSummary(r.pending_count, r.published_count)}${r.added_at ? ` · ${t.addedBy}: ${r.added_by_name ? `<span lang="">${esc(r.added_by_name)}</span>` : '—'} (${esc(r.added_at.slice(0, 10))})` : ''}${suggest}</p>
-<p><a href="${stationPath(lang, r.id)}">${t.open}</a>${r.published_count > 0 ? ` · <a href="${photosAdmin}">${t.managePhotos}</a>` : ''}</p>
-<div class="zone-tools">
+<div class="queue-actions">
 <form method="post" action="${MANUAL_KEEP_ACTION}">
 <input type="hidden" name="lang" value="${lang}"><input type="hidden" name="id" value="${esc(r.id)}">
-<button type="submit" class="button secondary">${t.keep}</button>
+<button type="submit" class="button">${t.keep}</button>
 </form>
 ${rejectBlock}
 </div>
@@ -290,17 +275,9 @@ ${rejectBlock}
 <label>${t.mergeLabel} <input name="new" required maxlength="64"${r.suggest ? ` value="${esc(r.suggest)}"` : ''}></label>
 <button type="submit" class="button secondary">${t.mergeButton}</button>
 </form>
-</article>`;
-  }).join('\n');
-  const capped = rows.length >= QUEUE_LIMIT ? `<p class="hint">${t.capped(QUEUE_LIMIT)}</p>\n` : '';
-  return page(lang, layout({
-    lang,
-    title: `${t.title} · ${BRAND}`,
-    description: t.title,
-    noindex: true,
-    switchTo: { pt: manualQueuePath('pt'), en: manualQueuePath('en') },
-    body: `<h1>${t.title}</h1>\n<p>${t.intro}</p>\n${notes}\n${capped}${rows.length ? items : `<p>${t.empty}</p>`}\n<p><a href="${accountPath(lang)}">${t.back}</a></p>`,
-  }), 200, headers);
+</article>`,
+    };
+  });
 }
 
 // The station row a moderator may decide on: still manual and undecided.

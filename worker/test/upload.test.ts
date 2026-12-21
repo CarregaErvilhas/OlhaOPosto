@@ -31,6 +31,11 @@ test('uploadPage: signed in gets the form, the script and an escaped name', () =
   // Both consents are required by the browser before the form submits.
   assert.match(out, /id="ok-privacy" name="ok_privacy" required/);
   assert.match(out, /id="ok-license" name="ok_license" required/);
+  // Each consent is one full-width target; the terms link sits outside it, so a tap never does both.
+  const confirms = [...out.matchAll(/<label class="choice confirm">.*?<\/label>/gs)].map((m) => m[0]);
+  assert.equal(confirms.length, 2);
+  for (const c of confirms) assert.ok(!c.includes('<a '));
+  assert.match(out, /class="confirm-terms"><a href="[^"]+" target="_blank"/);
 });
 
 test('uploadPage: the messages for the script are valid JSON that cannot close the script element', () => {

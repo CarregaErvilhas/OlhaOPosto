@@ -89,7 +89,8 @@ const T = {
     check2: 'Vão à parte, só para a moderação e nunca publicados: a data e o GPS da foto.',
     check3: 'Tamanhos gerados: 2048, 1024 e 400 px.',
     okPrivacy: 'Confirmo que não há caras nem matrículas legíveis.',
-    okLicense: `Tirei esta foto, aceito as <a href="${termsPath('pt')}" target="_blank" rel="noopener">condições de utilização</a> e publico-a sob CC BY-SA 4.0, com autorização para dados derivados em ODbL.`,
+    okLicense: 'Tirei esta foto, aceito as condições de utilização e publico-a sob CC BY-SA 4.0, com autorização para dados derivados em ODbL.',
+    readTerms: 'Ler as condições de utilização',
     prepare: 'Preparar a foto',
     send: 'Enviar a foto',
     sendProgress: 'Progresso do envio da foto',
@@ -293,7 +294,8 @@ const T = {
     check2: 'Sent apart, only for moderation and never published: the photo’s date and GPS.',
     check3: 'Sizes made: 2048, 1024 and 400 px.',
     okPrivacy: 'I confirm there are no readable faces or number plates.',
-    okLicense: `I took this photo, accept the <a href="${termsPath('en')}" target="_blank" rel="noopener">terms of use</a> and publish it under CC BY-SA 4.0, with permission for derived data under ODbL.`,
+    okLicense: 'I took this photo, accept the terms of use and publish it under CC BY-SA 4.0, with permission for derived data under ODbL.',
+    readTerms: 'Read the terms of use',
     prepare: 'Prepare the photo',
     send: 'Send the photo',
     sendProgress: 'Photo upload progress',
@@ -514,8 +516,9 @@ function form(
   <p id="photo-status" class="status" role="status"></p>
   <p id="photo-error" class="status error" role="alert"></p>
 </section>
+<div class="photo-steps">
 <div id="photo-strip" class="photo-strip" hidden>
-  <canvas id="strip-thumb" class="photo-thumb" width="48" height="48" aria-hidden="true"></canvas>
+  <canvas id="strip-thumb" class="photo-thumb" aria-hidden="true"></canvas>
   <div class="photo-strip-info">
     <strong id="strip-name"></strong>
     <div class="photo-strip-meta">
@@ -628,6 +631,7 @@ function form(
     <p class="hint">${t.link} <code id="target-link"></code></p>
   </div>
 </section>
+</div>
 <section class="card" id="step-blur" aria-labelledby="h-blur" hidden>
   <h2 id="h-blur">${t.stepBlur}</h2>
   <div class="stage" id="stage">
@@ -653,8 +657,9 @@ function form(
     <li>${t.check2}</li>
     <li>${t.check3}</li>
   </ul>
-  <p class="check"><input type="checkbox" id="ok-privacy" name="ok_privacy" required> <label for="ok-privacy">${t.okPrivacy}</label></p>
-  <p class="check"><input type="checkbox" id="ok-license" name="ok_license" required> <label for="ok-license">${t.okLicense}</label></p>
+  <label class="choice confirm"><input type="checkbox" id="ok-privacy" name="ok_privacy" required> <span>${t.okPrivacy}</span></label>
+  <label class="choice confirm"><input type="checkbox" id="ok-license" name="ok_license" required> <span>${t.okLicense}</span></label>
+  <p class="confirm-terms"><a href="${termsPath(lang)}" target="_blank" rel="noopener">${t.readTerms}</a></p>
   ${sending && sitekey ? `<div class="cf-turnstile" data-sitekey="${esc(sitekey)}" data-action="${TURNSTILE_ACTION}" data-language="${lang === 'pt' ? 'pt-pt' : 'en'}" data-size="flexible" data-appearance="interaction-only"></div>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ''}
   <button type="submit" id="submit-photo" class="button">${sending ? t.send : t.prepare}</button>

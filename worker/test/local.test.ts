@@ -13,7 +13,7 @@ import { getPhoto } from '../src/photoapi.ts';
 import { lostTargets } from '../src/mains.ts';
 import { decide, queueHtml } from '../src/moderation.ts';
 import { movePhoto } from '../src/move.ts';
-import { movePlacePhotos, placePhotosHtml, promotePlaceMain } from '../src/placephotos.ts';
+import { movePlacePhotos, placePhotosHtml, promotePlaceMain, removePlacePhoto } from '../src/placephotos.ts';
 import { awardApproval, type PointsDb } from '../src/points.ts';
 import { chooseMain, publishMain, type PublishEnv } from '../src/publish.ts';
 import { d1 } from './d1.ts';
@@ -68,7 +68,7 @@ function world() {
   const env = {
     DB: db, PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test',
     PICTURES: { async put(k: string) { r2.add(k); }, async delete(ks: string[]) { for (const k of ks) r2.delete(k); } },
-    STAGING: { async get(k: string) { const b = staged(k); return { arrayBuffer: async () => b.buffer } as unknown; } },
+    STAGING: { async get(k: string) { const b = staged(k); return { arrayBuffer: async () => b.buffer } as unknown; }, async delete() {} },
   } as unknown as PublishEnv;
   const row = (id: string) => ({ ...db.sql.prepare('SELECT station_id, evse_compact, kind, location_id, part FROM photos WHERE id = ?').get(id) });
   return { db, env, r2, patches, fetcher, row };
@@ -272,6 +272,49 @@ test('«Tornar principal do local» on /admin/fotos: only an overview of the act
   db.sql.exec(`UPDATE locations SET status = 'dissolved' WHERE id = '${HUB}'`);
   assert.match((await post('t', OVERVIEW)).headers.get('location') ?? '', /principal=photo/);
   assert.equal(sel(), OTHER);
+});
+
+test('«Remover» on /admin/fotos: a location photo, with a reason, only moderators', async () => {
+  const { db, env: base, fetcher, r2 } = world();
+  // A target counts as lost only once its cache is purged.
+  const env = { ...base, CF_ZONE_ID: 'zone', CF_CACHE_PURGE_TOKEN: 'purge' };
+  const SITE = 'https://olhaoposto.ocarroeletrico.com';
+  db.sql.exec(`INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES
+    ('${await tokenHash('t')}', 'mod', 'x', '2999-01-01'), ('${await tokenHash('a')}', 'ana', 'x', '2999-01-01');`);
+  await publishMain(env, OVERVIEW, 'mod', fetcher, NOW);
+  assert.ok(r2.has(`${HUB}.jpg`));
+  const get = async (q: string) => (await placePhotosHtml('pt', new Request(`${SITE}/admin/fotos${q}`, { headers: { cookie: '__Host-oop_session=t' } }), env as never, {})).text();
+  const html = await get(`?local=${HUB}`);
+  // Location photos only, each with its own form outside the move form.
+  assert.equal(html.match(/action="\/admin\/fotos\/remover"/g)?.length, 2);
+  assert.ok(html.includes(`id="remove-${OVERVIEW}"`) && html.includes(`id="remove-${ENTRANCE}"`));
+  assert.ok(!html.includes(`id="remove-${STATION_PHOTO}"`));
+  const move = html.slice(html.indexOf('class="place-form"'));
+  assert.ok(!move.slice(0, move.indexOf('</form>')).includes('<form'));
+  assert.equal(html.match(/>Remover a principal<\/button>/g)?.length, 1);
+
+  const post = (cookie: string, photo: string, reason: string, origin = SITE) => removePlacePhoto(new Request(`${SITE}/admin/fotos/remover`, {
+    method: 'POST', headers: { origin, cookie: `__Host-oop_session=${cookie}` },
+    body: new URLSearchParams({ lang: 'pt', place: `local:${HUB}`, photo, reason, note: 'antiga' }),
+  }), env, fetcher, NOW);
+  const photo = (id: string) => db.sql.prepare('SELECT status, refusal_reason, refusal_note FROM photos WHERE id = ?').get(id) as { status: string; refusal_reason: string | null; refusal_note: string | null };
+  const to = async (r: Promise<Response>) => (await r).headers.get('location');
+  assert.equal((await post('a', OVERVIEW, 'quality')).status, 403);
+  assert.equal((await post('t', OVERVIEW, 'quality', 'https://evil.test')).status, 403);
+  assert.equal(await to(post('t', OVERVIEW, '')), `/admin/fotos?local=${HUB}&removida=reason`);
+  assert.equal(await to(post('t', STATION_PHOTO, 'quality')), `/admin/fotos?local=${HUB}&removida=photo`);
+  assert.equal(photo(OVERVIEW).status, 'published');
+  assert.equal(photo(STATION_PHOTO).status, 'published');
+
+  assert.equal(await to(post('t', OVERVIEW, 'quality')), `/admin/fotos?local=${HUB}&removida=ok`);
+  assert.deepEqual({ ...photo(OVERVIEW) }, { status: 'removed', refusal_reason: 'quality', refusal_note: 'antiga' });
+  assert.ok(!r2.has(`${HUB}.jpg`));
+  assert.equal((await lostTargets(env))[0]?.target, HUB);
+  const after = await get(`?local=${HUB}&removida=ok`);
+  assert.match(after, /Foto removida\./);
+  assert.ok(!after.includes(OVERVIEW));
+  // A repeat finds nothing to remove.
+  assert.equal(await to(post('t', OVERVIEW, 'quality')), `/admin/fotos?local=${HUB}&removida=photo`);
 });
 
 test('the location page carries the hidden moderator link to its photos', async () => {

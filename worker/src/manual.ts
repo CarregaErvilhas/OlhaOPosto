@@ -195,7 +195,7 @@ ${reasons('pt')}
 <li>Na coluna ${cat('pt', 'local')}, cada vista geral que ainda não é a principal tem o botão «Tornar principal do local». A principal atual tem a marca «Principal de …».</li>
 <li>Carrega no botão da vista geral melhor. O link estático do local passa a mostrá-la.</li>
 </ol>
-<p>Só vistas gerais de um local ativo: a entrada e a sinalética nunca são principais, e um local desfeito fica com a principal que tinha. A antiga continua publicada; se deve sair, remove-a depois.</p>
+<p>Só vistas gerais de um local ativo: a entrada e a sinalética nunca são principais, e um local desfeito fica com a principal que tinha. A antiga continua publicada; se deve sair, remove-a depois na mesma página, com «Remover», um «Motivo» e uma «Nota (opcional)». As fotos de um local só se removem aí: não aparecem na página de moderação do posto.</p>
 
 <h2 id="sem-principal">Como se escolhe a principal de um alvo sem principal</h2>
 <p>Quando uma foto principal é ocultada ou removida, o link estático passa a 404 e a seguinte <strong>nunca</strong> passa a principal sozinha. O mesmo acontece, raramente, quando a troca do crédito encontra uma cópia estragada: a principal sai e o alvo aparece nesta lista.</p>
@@ -437,7 +437,7 @@ ${reasons('en')}
 <li>In the ${cat('en', 'local')} column, each overview that is not the main photo yet has the button “Make it the location’s main photo”. The current main is marked “Main photo of …”.</li>
 <li>Press the button on the better overview. The location’s static link shows it from then on.</li>
 </ol>
-<p>Only overviews of an active location: the entrance and the signs are never main, and a dissolved location keeps the main photo it had. The old one stays published; if it should go, remove it afterwards.</p>
+<p>Only overviews of an active location: the entrance and the signs are never main, and a dissolved location keeps the main photo it had. The old one stays published; if it should go, remove it afterwards on the same page, with “Remove”, a “Reason” and a “Note (optional)”. A location’s photos are only removed there: they do not show on the station’s moderation page.</p>
 
 <h2 id="no-main">How to choose the main photo of a target without one</h2>
 <p>When a main photo is hidden or removed, the static link answers 404 and the next photo <strong>never</strong> becomes main on its own. The same happens, rarely, when a credit change finds a damaged copy: the main photo goes and the target shows up in this list.</p>

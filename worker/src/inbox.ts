@@ -127,7 +127,8 @@ function totalOf(d: Inbox): InboxTotal {
 
 export async function inboxTotal(env: InboxEnv, origin: string, now = new Date(), fetcher: Fetch = fetch): Promise<InboxTotal> {
   const hit = await memoGet<InboxTotal | number>(origin, TOTAL_MEMO);
-  if (hit !== undefined) return typeof hit === 'number' ? { total: hit } : hit;
+  // Ignore legacy numeric cache entries so partial state is recomputed.
+  if (hit && typeof hit === 'object') return hit;
   const d = await loadInbox(env, origin, null, fetcher, now, false);
   const res = totalOf(d);
   // Shorter memo while Panoramax is silent: shields D1 Free from repeated bell

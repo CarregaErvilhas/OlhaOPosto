@@ -102,7 +102,7 @@ test('a decision goes back to the list it was sent from, with its message', asyn
   assert.ok(!said('ok=constructor&erro=__proto__&principal=toString').includes('class="notice'));
 });
 
-test('the pages it took over redirect to their filter, old names too', () => {
+test('the pages it took over redirect to their filter, old names too', async () => {
   const to = (path: string) => movedToInbox(new URL(path, SITE));
   assert.equal(to('/admin/remocoes'), '/admin/fila?tipo=remocoes');
   assert.equal(to('/admin/sem-principal?principal=filled-2'), '/admin/fila?tipo=principal&principal=filled-2');
@@ -110,6 +110,12 @@ test('the pages it took over redirect to their filter, old names too', () => {
   assert.equal(to('/admin/postos-manuais'), '/admin/fila?tipo=postos');
   // Still pages of their own.
   for (const p of ['/admin/fila', '/admin/comentarios', '/admin/locais-mudados', '/admin/fotos']) assert.equal(to(p), null);
+  // Legacy /admin/posto/{id} decodes the path segment before setting ?posto= and preserves query params.
+  const r1 = await worker.fetch(new Request(`${SITE}/admin/posto/EZC%2DAMD%2D00051?erro=bad`), {} as never, {} as never);
+  assert.equal(r1.status, 302);
+  assert.equal(r1.headers.get('location'), '/admin/fotos?erro=bad&posto=EZC-AMD-00051');
+  const r2 = await worker.fetch(new Request(`${SITE}/admin/posto/%ZZ`), {} as never, {} as never);
+  assert.equal(r2.status, 400);
 });
 
 test('«Não é o mesmo»: the pair leaves the list, until there is another suggestion', async () => {

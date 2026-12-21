@@ -69,5 +69,5 @@ test('the account page: three moderation links for staff, the number left to ale
   assert.ok(!accountPage('pt', { user: { name: 'Ana', role: 'contributor' }, enabled: true }).includes('id="alertas"'));
   // The bell of every page opens the list itself.
   assert.match(html, /class="alerts-bell" href="\/admin\/fila" hidden/);
-  assert.ok(homePage);
+  assert.match(homePage('pt'), /class="alerts-bell" href="\/admin\/fila" hidden/);
 });

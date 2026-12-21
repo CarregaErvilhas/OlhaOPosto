@@ -6,7 +6,8 @@ import { test } from 'node:test';
 
 import { tokenHash } from '../src/auth.ts';
 import { categoryOf, categorySql } from '../src/categories.ts';
-import { decide, queueHtml, queuePage, type QueueRow } from '../src/moderation.ts';
+import { decide, type QueueRow } from '../src/moderation.ts';
+import { getInbox, photosView } from './inbox.ts';
 import type { PhotoEnv } from '../src/photos.ts';
 import { uploadPage } from '../src/upload.ts';
 import { d1 } from './d1.ts';
@@ -74,18 +75,18 @@ test('categorySql says what categoryOf says', () => {
 
 test('queue: counts per category, the filter, and the socket choice', async () => {
   const w = await world();
-  const get = (q = '') => queueHtml('pt', new Request(`${SITE}/admin/fila${q}`, { headers: { cookie: '__Host-oop_session=t' } }), w.env, {});
+  const get = (q = '') => getInbox(w.env, 't', `?tipo=fotos${q}`);
   const all = await (await get()).text();
   assert.ok(all.includes('Todas (2)') && all.includes('Tomada (1)') && all.includes('Chapa (1)') && all.includes('Posto (0)') && all.includes('Local (0)'));
   assert.ok(all.includes('/moderation.js'));
   // The socket photo has its socket selected among the station's two.
   assert.ok(all.includes(`<option value="${SOCKET1}" selected>PT*EZC*E*AMD*00051*1 · T2 · 22 kW</option>`));
   assert.ok(all.includes(`<option value="${SOCKET2}">`));
-  const plates = await (await get('?categoria=chapa')).text();
+  const plates = await (await get('&categoria=chapa')).text();
   assert.ok(plates.includes(PLATE) && !plates.includes(`value="${PHOTO}"`));
   assert.ok(plates.includes('aria-current="page">Chapa (1)'));
   // Anything else is no filter.
-  assert.ok((await (await get('?categoria=mapa')).text()).includes(`value="${PHOTO}"`));
+  assert.ok((await (await get('&categoria=mapa')).text()).includes(`value="${PHOTO}"`));
 });
 
 test('approve as another category: moved first, then approved', async () => {
@@ -135,16 +136,16 @@ test('moved, then Panoramax down: still in the queue, and the page says so', asy
   const r = await decide(post({ photo: PHOTO, action: 'approve', category: 'posto' }), w.env, w.fetcher, NOW);
   assert.match(where(r), /mudou=posto&erro=moved_panoramax/);
   assert.deepEqual(w.photo(), { station_id: S, evse_compact: null, kind: 'photo', status: 'pending' });
-  const html = queuePage('pt', [], { moved: 'posto', error: 'moved_panoramax' });
+  const html = photosView('pt', [], 'mudou=posto&erro=moved_panoramax');
   assert.ok(html.includes('Categoria mudada para Posto.') && html.includes('continua na fila'));
 });
 
-test('queuePage: the photo’s category checked, Tomada off without socket codes', () => {
+test('waiting photos: the photo’s category checked, Tomada off without socket codes', () => {
   const row: QueueRow = {
     id: PHOTO, station_id: S, station_name: 'Posto', operator: 'EZ', evse_compact: null, kind: 'plate', credit: 'Ana',
     taken_at: null, exif_lat: null, exif_lon: null, distance_m: null, created_at: '2026-11-29T10:00:00Z',
   };
-  const html = queuePage('pt', [row], {});
+  const html = photosView('pt', [row]);
   assert.ok(html.includes('value="chapa" checked'));
   assert.ok(html.includes('value="tomada" disabled'));
   assert.ok(html.includes('id="queue-msg"') && html.includes('"approveAs":"Mudar para {name} e aprovar"'));

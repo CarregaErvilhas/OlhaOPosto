@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { addStationAction, addStationPage, manualStationId, presetNewStation } from '../src/addstation.ts';
-import { keepManualStation, manualQueueHtml, rejectManualStation } from '../src/manualqueue.ts';
+import { keepManualStation, rejectManualStation } from '../src/manualqueue.ts';
+import { movedToInbox } from '../src/inbox.ts';
+import { getInbox } from './inbox.ts';
 import { missingStationsWithPhotos, rekey } from '../src/aliases.ts';
 import { getStation, listStations } from '../src/data.ts';
 import { searchBody, stationBody } from '../src/bodies.ts';
@@ -21,6 +23,8 @@ const ANA = '__Host-oop_session=a';
 const post = (path: string, body: Record<string, string>, cookie = SESSION) =>
   new Request(SITE + path, { method: 'POST', headers: { origin: SITE, cookie }, body: new URLSearchParams(body) });
 const get = (path: string, cookie = SESSION) => new Request(SITE + path, { headers: { cookie } });
+// Where the page a decision used to go back to leads now.
+const inboxQuery = (path: string) => new URL(movedToInbox(new URL(path, SITE))!, SITE).search;
 
 async function seed(db: ReturnType<typeof d1>) {
   db.sql.exec(`
@@ -67,7 +71,8 @@ test('routes: the add page is a page, not a station id; the queue needs sign-in'
   }
   const admin = await fetch('/admin/postos-manuais');
   assert.equal(admin.status, 302);
-  assert.match(admin.headers.get('location')!, /\/auth\/osm\/login\?next=%2Fadmin%2Fpostos-manuais/);
+  assert.equal(admin.headers.get('location'), '/admin/fila?tipo=postos');
+  assert.equal((await fetch('/admin/fila?tipo=postos')).headers.get('location'), '/auth/osm/login?next=%2Fadmin%2Ffila%3Ftipo%3Dpostos');
 });
 
 test('manualStationId is ours, upper case, and never a NAP or OSM id', () => {
@@ -172,17 +177,17 @@ test('the manual queue: moderators see the stations and a suggestion; others get
     INSERT INTO stations (id, code, name, lat, lon, source, status, updated_at) VALUES
       ('EZC-AMD-00051', 'AMD-00051', 'NAP Perto', 38.7002, -9.1002, 'nap', 'active', 'x');
   `);
-  const res = await manualQueueHtml('pt', get('/admin/postos-manuais'), { DB: db } as never, {});
+  const res = await getInbox({ DB: db }, SESSION.split('=')[1], '?tipo=postos');
   assert.equal(res.status, 200);
   const html = await res.text();
   assert.match(html, /MAN-AAAAAAAAAA/);
   assert.match(html, /Posto Novo/);
-  assert.match(html, /Manter como manual/);
+  assert.match(html, /Manter o posto/);
   assert.match(html, /EZC-AMD-00051/); // the suggestion
   // A merge that rekey refused says why here too.
-  const refused = await manualQueueHtml('pt', get('/admin/postos-manuais?erro=missing'), { DB: db } as never, {});
+  const refused = await getInbox({ DB: db }, SESSION.split('=')[1], inboxQuery('/admin/postos-manuais?erro=missing'));
   assert.match(await refused.text(), /Posto de destino não encontrado/);
-  const denied = await manualQueueHtml('en', get('/en/admin/manual-stations', ANA), { DB: db } as never, {});
+  const denied = await getInbox({ DB: db }, ANA.split('=')[1], '?tipo=postos', undefined, undefined, 'en');
   assert.equal(denied.status, 403);
 });
 
@@ -311,7 +316,7 @@ test('keeping a manual station reports when publishing its main photo fails and 
   assert.match(loc, /ok=kept/);
   assert.match(loc, /sem_link=1/);
   assert.match(loc, /posto=MAN-DDDDDDDDDD/);
-  const pageRes = await manualQueueHtml('pt', get(loc), { DB: db } as never, {});
+  const pageRes = await getInbox({ DB: db }, SESSION.split('=')[1], inboxQuery(loc));
   const html = await pageRes.text();
   assert.match(html, /não foi possível publicar a foto principal/);
   assert.match(html, /\/admin\/fotos\?posto=MAN-DDDDDDDDDD/);
@@ -350,7 +355,7 @@ test('manual queue: lowercase ref and full station id suggestions, OSM coords li
     INSERT INTO photos (id, station_id, uploader_id, credit, status, approved_at, created_at)
       VALUES ('66666666-6666-6666-6666-666666666666', 'MAN-2222222222', 'ana', 'Ana', 'published', '2026-12-12', '2026-12-12');
   `);
-  const res = await manualQueueHtml('pt', get('/admin/postos-manuais?ok=rejected&fotos=2'), { DB: db } as never, {});
+  const res = await getInbox({ DB: db }, SESSION.split('=')[1], inboxQuery('/admin/postos-manuais?ok=rejected&fotos=2'));
   const html = await res.text();
   assert.match(html, /2 fotos por aprovar recusadas/);
   assert.match(html, /openstreetmap\.org\/\?mlat=41&amp;mlon=-8/);

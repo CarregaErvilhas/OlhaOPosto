@@ -357,6 +357,15 @@ export function explainPlan(sql: string): PlanRow[] {
 export function checkQueryPlan(sql: string): string[] {
   const norm = normalizeSql(sql);
   if (!/^(SELECT|WITH|UPDATE|DELETE)\b/i.test(norm)) return [];
+  // The terms of each compound SELECT, by nesting level: D1 takes 5 at most.
+  const terms: number[] = [1];
+  let most = 1;
+  for (const m of norm.replace(/'[^']*'/g, "''").matchAll(/[()]|\b(?:UNION(?: ALL)?|EXCEPT|INTERSECT)\b/gi)) {
+    if (m[0] === '(') terms.push(1);
+    else if (m[0] === ')') terms.pop();
+    else most = Math.max(most, ++terms[terms.length - 1]);
+  }
+  if (most > 5) return [`compound SELECT with ${most} terms; D1 takes at most 5`];
   const { tables } = plannerDb();
   const plan = explainPlan(sql);
   const byId = new Map(plan.map((r) => [r.id, r]));

@@ -9,7 +9,7 @@ import { tokenHash } from '../src/auth.ts';
 import { DISSOLVED_SQL, dissolvedPhotos, moveDissolved } from '../src/dissolved.ts';
 import worker from '../src/index.ts';
 import { lostTargets } from '../src/mains.ts';
-import { queueHtml } from '../src/moderation.ts';
+import { getInbox } from './inbox.ts';
 import type { PhotoEnv } from '../src/photos.ts';
 import { chooseMain, publishMain, type PublishEnv } from '../src/publish.ts';
 import { d1 } from './d1.ts';
@@ -96,10 +96,9 @@ test('the queue lists the photos of dissolved locations, read from the photos si
   assert.match(plan[0], /photos_location/);
   assert.ok(!plan.some((d) => /^SCAN l\b/.test(d)), plan.join(' | '));
 
-  const res = await queueHtml('pt', new Request(`${SITE}/admin/fila`, { headers: { cookie: '__Host-oop_session=t' } }),
-    w.env as unknown as PhotoEnv, {});
+  const res = await getInbox(w.env, 't');
   const page = await res.text();
-  assert.match(page, /Fotos de locais desfeitos/);
+  assert.match(page, /<span class="inbox-tag">Local desfeito<\/span>/);
   assert.match(page, /Passar para Parque Norte/);
   assert.match(page, /Passar a foto do posto/);
   // A location that comes back leaves the list by itself.

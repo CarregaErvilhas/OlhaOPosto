@@ -2,7 +2,7 @@
 // means a new id: the import dissolves the old location and its stations go
 // to the new one. When every station of a dissolved location went to one
 // location of the same level, it is probably the same place drawn again; a
-// moderator confirms it on /admin/locais-mudados. Then the old id answers 301
+// moderator confirms it in «Por tratar», or says it is not (src/inbox.ts). Then the old id answers 301
 // (location_aliases, as station_aliases for stations), its «Local» photos
 // (with their parts) and its comments move to the new one, which takes its main
 // photo when it has none. The old static link keeps its last photo: the link
@@ -18,6 +18,7 @@ import { placeUrls } from './placecache.ts';
 import { EXPORT_GEN_SQL } from './exports.ts';
 import { RELOCATE_PENDING_SQL } from './relocate.ts';
 import { canModerate } from './moderation.ts';
+import { dangerDrawer, type InboxRow } from './modnav.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 interface Stmt {
@@ -70,10 +71,11 @@ export async function redrawnLocations(env: { DB: unknown }): Promise<Redrawn[]>
 
 const T = {
   pt: {
-    title: 'Redesenhados no OSM?',
-    intro: 'Locais desfeitos cujos postos foram todos para um só local do mesmo nível: provavelmente o mesmo sítio, desenhado de novo no OSM. Ao confirmar, o ID antigo passa a redirecionar para o novo, as fotos «Local» (com a mesma parte) e os comentários passam para o novo, e o novo fica com a foto principal se ainda não tiver. O link estático antigo continua com a última foto.',
-    pair: (o: string, n: string) => `${o} → ${n}`,
-    confirm: 'Confirmar: é o mesmo local',
+    title: 'Local redesenhado',
+    meta: 'Parece o mesmo sítio, desenhado de novo no OSM',
+    what: 'O ID antigo passa a redirecionar para o novo e as fotos mudam de local.',
+    intro: 'Os postos deste local desfeito foram todos para um só local do mesmo nível: provavelmente o mesmo sítio, desenhado de novo no OSM. Ao confirmar, o ID antigo passa a redirecionar para o novo, as fotos «Local» (com a mesma parte) e os comentários passam para o novo, e o novo fica com a foto principal se ainda não tiver. O link estático antigo continua com a última foto.',
+    confirm: 'É o mesmo local',
     done: 'Alias criado.',
     errors: {
       bad: 'Pedido inválido.',
@@ -81,10 +83,11 @@ const T = {
     } as Record<string, string>,
   },
   en: {
-    title: 'Redrawn in OSM?',
-    intro: 'Dissolved locations whose stations all went to one location of the same level: probably the same place, drawn again in OSM. Confirming makes the old id redirect to the new one, moves the “Location” photos (with the same part) and the comments to the new one, and gives the new one the main photo if it has none. The old static link keeps its last photo.',
-    pair: (o: string, n: string) => `${o} → ${n}`,
-    confirm: 'Confirm: same location',
+    title: 'Redrawn location',
+    meta: 'It looks like the same place, drawn again in OSM',
+    what: 'The old id starts redirecting to the new one and the photos change location.',
+    intro: 'The stations of this dissolved location all went to one location of the same level: probably the same place, drawn again in OSM. Confirming makes the old id redirect to the new one, moves the “Location” photos (with the same part) and the comments to the new one, and gives the new one the main photo if it has none. The old static link keeps its last photo.',
+    confirm: 'It is the same location',
     done: 'Alias created.',
     errors: {
       bad: 'Invalid request.',
@@ -93,23 +96,27 @@ const T = {
   },
 };
 
-export function redrawnSection(lang: Lang, items: Redrawn[], q: string | null): string {
+// `no` is the form for «Não é o mesmo» (src/inbox.ts).
+export function redrawnRows(lang: Lang, items: Redrawn[], no: (r: Redrawn) => string): InboxRow[] {
   const t = T[lang];
-  const msg = q === 'ok' ? `<p class="notice" role="status">${t.done}</p>`
-    : q && Object.hasOwn(t.errors, q) ? `<p class="notice" role="alert">${esc(t.errors[q])}</p>` : '';
-  if (!items.length && !msg) return '';
-  return [
-    `<h2 id="redesenhados">${t.title}</h2>`,
-    `<p>${t.intro}</p>`,
-    msg,
-    ...items.map((r) => `<form method="post" action="${REDRAWN_ACTION}" class="lost-item">
+  return items.map((r) => ({
+    kind: 'postos', tag: t.title, title: esc(r.old_name ?? r.old_id), meta: t.meta, at: null,
+    body: `<p>${t.intro}</p>
 <p><a href="${locationPath(lang, r.old_id)}">${esc(r.old_name ?? r.old_id)}</a> <span class="muted">${esc(r.old_id)}</span> → <a href="${locationPath(lang, r.new_id)}">${esc(r.new_name ?? r.new_id)}</a> <span class="muted">${esc(r.new_id)}</span></p>
+<div class="queue-actions">${dangerDrawer(lang, t.confirm, t.what, `<form method="post" action="${REDRAWN_ACTION}">
 <input type="hidden" name="old" value="${esc(r.old_id)}">
 <input type="hidden" name="new" value="${esc(r.new_id)}">
 <input type="hidden" name="lang" value="${lang}">
 <button type="submit" class="button">${t.confirm}</button>
-</form>`),
-  ].filter(Boolean).join('\n');
+</form>`)}${no(r)}</div>`,
+  }));
+}
+
+export function redrawnNotes(lang: Lang, q: URLSearchParams): string[] {
+  const t = T[lang];
+  const v = q.get('alias') ?? '';
+  return v === 'ok' ? [`<p class="notice ok" role="status">${t.done}</p>`]
+    : Object.hasOwn(t.errors, v) ? [`<p class="notice" role="alert">${esc(t.errors[v])}</p>`] : [];
 }
 
 const redirect = (location: string, status = 303) =>

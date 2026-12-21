@@ -9,6 +9,7 @@
 
 import { currentUser, page, sameOrigin, type AuthEnv, type SessionUser } from './auth.ts';
 import { BRAND, accountPath, esc, layout, type Lang } from './pages.ts';
+import { modNav } from './modnav.ts';
 
 export const ROLES = ['contributor', 'trusted', 'moderator', 'admin'] as const;
 export type Role = (typeof ROLES)[number];
@@ -105,7 +106,7 @@ export function usersPage(
   p: { q: string; ok?: boolean; error?: string },
 ): string {
   const t = T[lang];
-  const parts: string[] = [`<h1>${t.title}</h1>`, `<p>${t.intro}</p>`];
+  const parts: string[] = [modNav(lang, 'users'), `<h1>${t.title}</h1>`, `<p>${t.intro}</p>`];
   if (p.ok) parts.push(`<p class="notice" role="status">${t.ok}</p>`);
   const err = p.error ? t.errors[p.error] : undefined;
   if (err) parts.push(`<p class="notice" role="alert">${esc(err)}</p>`);
@@ -143,7 +144,6 @@ export function usersPage(
         `<tbody>${rows.join('')}</tbody></table></div>`,
     );
   }
-  parts.push(`<p><a href="${accountPath(lang)}">${t.back}</a></p>`);
   return layout({
     lang,
     title: `${t.title} · ${BRAND}`,

@@ -1,11 +1,13 @@
-// The moderators' page of a station's photos (src/stationadmin.ts).
+// «Gerir um sítio» for one station (src/placephotos.ts): its main photo, its
+// plates, and the one rule for a main photo that leaves. The photos of a
+// location are in test/local.test.ts.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { tokenHash } from '../src/auth.ts';
 import worker from '../src/index.ts';
 import { syncMoveTags } from '../src/move.ts';
-import { stationAdminAction } from '../src/stationadmin.ts';
+import { movePlacePhotos, promotePlaceMain, removePlacePhoto } from '../src/placephotos.ts';
 import { chooseMain, drainPurgeQueue } from '../src/publish.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -67,52 +69,98 @@ async function world() {
 }
 
 const cookie = (t: string) => `__Host-oop_session=${t}`;
-const post = (fields: Record<string, string>, session = 'm') => new Request(`${SITE}/admin/posto-foto`, {
+const PLACE = 'EZC-AMD-00051';
+const SOCKET = 'PTEZCEAMD000511';
+const post = (path: string, fields: Record<string, string> | [string, string][], session = 'm') => new Request(`${SITE}/admin/fotos/${path}`, {
   method: 'POST',
-  headers: { origin: SITE, cookie: cookie(session), 'content-type': 'application/x-www-form-urlencoded' },
-  body: new URLSearchParams(fields).toString(),
+  headers: { origin: SITE, cookie: cookie(session) },
+  body: new URLSearchParams([['lang', 'pt'], ['place', `posto:${PLACE}`], ...(Array.isArray(fields) ? fields : Object.entries(fields))]),
 });
+type World = Awaited<ReturnType<typeof world>>;
+const promote = (w: World, photo: string, session = 'm', fetcher: unknown = w.fetcher) => promotePlaceMain(post('principal', { photo }, session), w.env as never, fetcher as never, NOW);
+const remove = (w: World, fields: Record<string, string>) => removePlacePhoto(post('remover', fields), w.env as never, w.fetcher as never, NOW);
+const move = (w: World, fields: Record<string, string> | [string, string][], fetcher: unknown = w.fetcher) => movePlacePhotos(post('mover', fields), w.env as never, fetcher as never, NOW);
+const to = (r: Response) => r.headers.get('location') ?? '';
+const mainOf = (w: World, target = PLACE) =>
+  (w.db.sql.prepare('SELECT photo_id FROM selections WHERE target = ? AND lost_at IS NULL').get(target) as { photo_id: string } | undefined)?.photo_id ?? null;
+const photo = (w: World, id: string) => ({ ...w.db.sql.prepare('SELECT status, evse_compact, kind, refusal_reason FROM photos WHERE id = ?').get(id) }) as
+  { status: string; evse_compact: string | null; kind: string; refusal_reason: string | null };
 
 test('the page groups the photos by target, marks the main one, and is for moderators only', async () => {
   const w = await world();
   const ctx = { waitUntil() {} } as never;
-  const get = (s: string) => worker.fetch(new Request(`${SITE}/admin/posto/EZC-AMD-00051`, { headers: { cookie: cookie(s) } }), w.env as never, ctx);
-  const res = await get('m');
+  const get = (path: string, s: string) => worker.fetch(new Request(SITE + path, { headers: { cookie: cookie(s) } }), w.env as never, ctx);
+  // The page each station had leads here.
+  assert.equal(to(await get(`/admin/posto/${PLACE}`, 'm')), `/admin/fotos?posto=${PLACE}`);
+  assert.equal(to(await get(`/en/admin/station/${PLACE}`, 'm')), `/en/admin/photos?posto=${PLACE}`);
+  const res = await get(`/admin/fotos?posto=${PLACE}`, 'm');
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('cache-control'), 'no-store');
   const html = await res.text();
-  assert.ok(html.includes('id="t-EZC-AMD-00051"') && html.includes('id="t-PTEZCEAMD000511"'));
-  // A is the main: no promote button on it; B has one.
-  const block = (id: string) => html.slice(html.indexOf(`value="${id}"`) - 600, html.indexOf(`value="${id}"`) + 600);
-  assert.ok(html.indexOf('Principal') < html.indexOf(`value="${B}"`));
-  assert.ok(block(B).includes('Tornar principal'));
-  assert.ok(html.includes('Remover a principal'));
-  assert.equal((await get('t')).status, 403);
+  const [, station, socket, plates] = html.split('<section class="card place-target">');
+  assert.ok(station.includes('Posto: Amadora') && station.includes(A) && station.includes(B));
+  // The main photo first, with its mark, once.
+  assert.ok(station.indexOf(A) < station.indexOf(B));
+  assert.equal(html.match(/<span class="chip warn">Principal<\/span>/g)?.length, 1);
+  assert.ok(socket.includes('Tomada: PT*EZC*E*AMD*00051*1') && socket.includes(S) && socket.includes('Sem foto principal: escolhe uma.'));
+  assert.ok(plates.includes(P) && plates.includes('Nunca são a foto principal.'));
+  assert.equal((await get(`/admin/fotos?posto=${PLACE}`, 't')).status, 403);
+  // By name too.
+  const found = await (await get('/admin/fotos?id=amad', 'm')).text();
+  assert.ok(found.includes(`href="/admin/fotos?posto=${PLACE}">Amadora</a>`));
 });
 
-test('promote makes another photo the main one; remove takes a photo out with its reason', async () => {
+test('make main: each photo of its own target, one at a time, moderators only', async () => {
   const w = await world();
-  const r = await stationAdminAction(post({ action: 'promote', station: 'EZC-AMD-00051', target: 'EZC-AMD-00051', photo: B, lang: 'pt' }), w.env as never, w.fetcher as never, NOW);
-  assert.equal(r.status, 303);
-  assert.match(r.headers.get('location')!, /\?r=promoted#t-EZC-AMD-00051$/);
-  assert.equal(w.db.sql.prepare('SELECT photo_id FROM selections WHERE target = ?').get('EZC-AMD-00051')!.photo_id, B);
-  // A socket photo never becomes the station's main photo.
-  const bad = await stationAdminAction(post({ action: 'promote', station: 'EZC-AMD-00051', target: 'EZC-AMD-00051', photo: S, lang: 'pt' }), w.env as never, w.fetcher as never, NOW);
-  assert.match(bad.headers.get('location')!, /\?r=photo/);
-  // Removing needs a reason.
-  const none = await stationAdminAction(post({ action: 'remove', station: 'EZC-AMD-00051', target: 'EZC-AMD-00051', photo: A, lang: 'pt' }), w.env as never, w.fetcher as never, NOW);
-  assert.match(none.headers.get('location')!, /\?r=reason/);
-  const gone = await stationAdminAction(post({ action: 'remove', station: 'EZC-AMD-00051', target: 'EZC-AMD-00051', photo: A, reason: 'duplicate', lang: 'pt' }), w.env as never, w.fetcher as never, NOW);
-  assert.match(gone.headers.get('location')!, /\?r=removed/);
-  const row = w.db.sql.prepare('SELECT status, refusal_reason FROM photos WHERE id = ?').get(A) as { status: string; refusal_reason: string };
-  assert.notEqual(row.status, 'published');
-  assert.equal(row.refusal_reason, 'duplicate');
+  assert.match(to(await promote(w, B)), /&principal=ok$/);
+  assert.equal(mainOf(w), B);
+  // A socket photo is its socket's main one, never the station's.
+  assert.match(to(await promote(w, S)), /&principal=ok$/);
+  assert.deepEqual([mainOf(w), mainOf(w, SOCKET)], [B, S]);
+  assert.match(to(await promotePlaceMain(post('principal', [['photo', A], ['photo', B]]), w.env as never, w.fetcher as never, NOW)), /erro=one$/);
+  assert.match(to(await promotePlaceMain(post('principal', {}), w.env as never, w.fetcher as never, NOW)), /erro=none$/);
+  assert.equal((await promote(w, A, 't')).status, 403);
+  assert.equal(mainOf(w), B);
 });
 
-test('a trusted account can neither promote nor remove from this page', async () => {
+test('remove: a reason, and for the main photo the one that takes its place, in the same step', async () => {
   const w = await world();
-  const r = await stationAdminAction(post({ action: 'promote', station: 'EZC-AMD-00051', target: 'EZC-AMD-00051', photo: B, lang: 'pt' }, 't'), w.env as never, w.fetcher as never, NOW);
-  assert.equal(r.status, 403);
+  assert.match(to(await remove(w, { photo: B })), /removida=reason/);
+  // The main photo, with another to choose: asked, and nothing done yet.
+  const ask = await remove(w, { photo: A, reason: 'duplicate', note: 'antiga' });
+  assert.equal(ask.status, 200);
+  const html = await ask.text();
+  assert.ok(html.includes('Que foto fica como principal de Amadora?') && html.includes(`name="heir:${PLACE}" value="${B}"`));
+  assert.ok(html.includes('name="reason" value="duplicate"') && html.includes('name="note" value="antiga"'));
+  // Only photos that can: not the one that goes, a socket's or a plate.
+  for (const id of [A, S, P]) assert.ok(!html.includes(`name="heir:${PLACE}" value="${id}"`));
+  assert.equal(photo(w, A).status, 'published');
+  // Without the choice it asks again; a photo that cannot be the main one is no choice.
+  assert.equal((await remove(w, { photo: A, reason: 'duplicate', confirmed: '1' })).status, 200);
+  assert.equal((await remove(w, { photo: A, reason: 'duplicate', confirmed: '1', [`heir:${PLACE}`]: P })).status, 200);
+  assert.equal(mainOf(w), A);
+  const done = await remove(w, { photo: A, reason: 'duplicate', confirmed: '1', [`heir:${PLACE}`]: B });
+  assert.match(to(done), /removida=ok$/);
+  assert.equal(mainOf(w), B);
+  assert.deepEqual([photo(w, A).status, photo(w, A).refusal_reason], ['removed', 'duplicate']);
+  // The link never stopped having a photo.
+  assert.ok(w.r2.has(`${PLACE}.jpg`));
+
+  // The last one: a warning, then it goes and the target waits for another.
+  const last = await (await remove(w, { photo: B, reason: 'quality' })).text();
+  assert.ok(last.includes('não há outra foto para o lugar dela') && !last.includes('type="radio"'));
+  assert.equal(photo(w, B).status, 'published');
+  assert.match(to(await remove(w, { photo: B, reason: 'quality', confirmed: '1' })), /removida=ok$/);
+  assert.equal(mainOf(w), null);
+});
+
+test('a successor that cannot be published stops the removal and the move', async () => {
+  const w = await world();
+  w.env.STAGING.get = async () => null;
+  const heir = { confirmed: '1', [`heir:${PLACE}`]: B };
+  assert.match(to(await remove(w, { photo: A, reason: 'quality', ...heir })), /principal=publish$/);
+  assert.match(to(await move(w, { photo: A, category: 'chapa', station: PLACE, ...heir })), /principal=publish$/);
+  assert.deepEqual([photo(w, A).status, photo(w, A).kind], ['published', 'photo']);
 });
 
 test('/api/v1/me says whether to show the moderators link, never cached', async () => {
@@ -128,18 +176,11 @@ test('/api/v1/me says whether to show the moderators link, never cached', async 
   assert.deepEqual(await me({}), { role: null, moderator: false });
 });
 
-test('a rating plate is in its own section, can be removed and never made main', async () => {
+test('a rating plate can be removed and never made main', async () => {
   const w = await world();
-  const ctx = { waitUntil() {} } as never;
-  const html = await (await worker.fetch(new Request(`${SITE}/admin/posto/EZC-AMD-00051`, { headers: { cookie: cookie('m') } }), w.env as never, ctx)).text();
-  const plates = html.slice(html.indexOf('id="chapas"'));
-  assert.ok(plates.includes(`value="${P}"`));
-  assert.ok(!plates.includes('Tornar principal'));
-  // Not under the station's own photos.
-  assert.ok(html.indexOf(`value="${P}"`) > html.indexOf('id="chapas"'));
-  const r = await stationAdminAction(post({ action: 'promote', station: 'EZC-AMD-00051', target: 'EZC-AMD-00051', photo: P, lang: 'pt' }), w.env as never, w.fetcher as never, NOW);
-  assert.match(r.headers.get('location')!, /\?r=photo/);
-  assert.equal(w.db.sql.prepare('SELECT photo_id FROM selections WHERE target = ?').get('EZC-AMD-00051')!.photo_id, A);
+  assert.match(to(await promote(w, P)), /principal=photo$/);
+  assert.equal(mainOf(w), A);
+  assert.match(to(await remove(w, { photo: P, reason: 'quality' })), /removida=ok$/);
 });
 
 test('the station page shows rating plates in their own gallery, not as photos', async () => {
@@ -155,7 +196,7 @@ test('the station page shows rating plates in their own gallery, not as photos',
   assert.deepEqual(api.photos.map((p) => [p.id, p.kind, p.socket]), [[B, 'photo', null], [S, 'photo', 'PTEZCEAMD000511'], [P, 'plate', null]]);
 });
 
-test('move: a photo goes to a socket or the plates, its Panoramax tags follow, the main stays put', async () => {
+test('move: to a socket or the plates, the Panoramax tags follow; the main photo only with a successor', async () => {
   const w = await world();
   const patches: { url: string; body: unknown }[] = [];
   let fail = false;
@@ -164,13 +205,11 @@ test('move: a photo goes to a socket or the plates, its Panoramax tags follow, t
       patches.push({ url: String(url), body: JSON.parse(String(init.body)) });
       return new Response('{}', { status: fail ? 500 : 200 });
     }
-    return new Response('{}');
+    return w.fetcher(url);
   };
-  const move = (photo: string, to: string) => stationAdminAction(post({ action: 'move', station: 'EZC-AMD-00051', target: 'EZC-AMD-00051', photo, to, lang: 'pt' }), w.env as never, fetcher as never, NOW);
-  const row = (id: string) => w.db.sql.prepare('SELECT evse_compact, kind FROM photos WHERE id = ?').get(id) as { evse_compact: string | null; kind: string };
-
-  assert.match((await move(B, 'PTEZCEAMD000511')).headers.get('location')!, /r=moved\b/);
-  assert.deepEqual({ ...row(B) }, { evse_compact: 'PTEZCEAMD000511', kind: 'photo' });
+  const socket = { category: 'tomada', socket: SOCKET, station: PLACE };
+  assert.match(to(await move(w, { photo: B, ...socket }, fetcher)), /movidas=1&falhadas=0$/);
+  assert.equal(photo(w, B).evse_compact, SOCKET);
   assert.equal(patches[0].url, 'https://pano.test/api/pictures/pic-b');
   assert.deepEqual(patches[0].body, {
     semantics: [
@@ -178,35 +217,33 @@ test('move: a photo goes to a socket or the plates, its Panoramax tags follow, t
       { action: 'add', key: 'osm|ref:EU:EVSE', value: 'PT*EZC*E*AMD*00051*1' },
     ],
   });
+  // B is now the socket's main photo (it had none), and S can take its place.
+  const plate = { category: 'chapa', station: PLACE };
+  assert.equal(mainOf(w, SOCKET), B);
+  const ask = await (await move(w, { photo: B, ...plate }, fetcher)).text();
+  assert.ok(ask.includes(`name="heir:${SOCKET}" value="${S}"`) && ask.includes('name="category" value="chapa"'));
+  assert.match(to(await move(w, { photo: B, ...plate, confirmed: '1', [`heir:${SOCKET}`]: S }, fetcher)), /movidas=1/);
+  assert.deepEqual([photo(w, B).evse_compact, photo(w, B).kind, mainOf(w, SOCKET)], [null, 'plate', S]);
 
-  await move(B, 'plate');
-  assert.deepEqual({ ...row(B) }, { evse_compact: null, kind: 'plate' });
-  assert.deepEqual(patches[1].body, { semantics: [
-    { action: 'delete', key: 'OlhaOPosto|kind', value: 'plate' },
-    { action: 'add', key: 'OlhaOPosto|kind', value: 'plate' },
-    { action: 'delete', key: 'osm|ref:EU:EVSE', value: 'PT*EZC*E*AMD*00051*1' },
-  ] });
+  // «None of these»: the static link is left without a photo, on purpose.
+  assert.match(to(await move(w, { photo: B, category: 'posto', station: PLACE }, fetcher)), /movidas=1/);
+  assert.match(to(await move(w, { photo: A, ...plate, confirmed: '1', [`heir:${PLACE}`]: 'none' }, fetcher)), /movidas=1/);
+  assert.equal(mainOf(w), null);
+
+  // Both photos of a target together: there is nobody left to ask about.
+  const both = await move(w, [['photo', S], ['photo', B], ['category', 'chapa'], ['station', PLACE]], fetcher);
+  assert.ok((await both.text()).includes('não há outra foto para o lugar dela'));
 
   // Panoramax fails: D1 updates and photo_moves queues a retry for the cron.
   fail = true;
-  assert.match((await move(B, 'EZC-AMD-00051')).headers.get('location')!, /r=moved_tags\b/);
-  assert.equal(row(B).kind, 'photo');
-  const pending = w.db.sql.prepare('SELECT tags_synced_at FROM photo_moves WHERE photo_id = ? ORDER BY id DESC LIMIT 1').get(B) as { tags_synced_at: string | null };
-  assert.equal(pending.tags_synced_at, null);
-  // Sending the same move again before the cron still says the tags wait.
-  assert.match((await move(B, 'EZC-AMD-00051')).headers.get('location')!, /r=moved_tags\b/);
+  assert.match(to(await move(w, { photo: P, category: 'posto', station: PLACE }, fetcher)), /movidas=1/);
+  const tags = () => (w.db.sql.prepare('SELECT tags_synced_at FROM photo_moves WHERE photo_id = ? ORDER BY id DESC LIMIT 1').get(P) as { tags_synced_at: string | null }).tags_synced_at;
+  assert.equal(tags(), null);
   fail = false;
   assert.equal(await syncMoveTags(w.env as never, fetcher as never), 1);
-  const synced = w.db.sql.prepare('SELECT tags_synced_at FROM photo_moves WHERE photo_id = ? ORDER BY id DESC LIMIT 1').get(B) as { tags_synced_at: string | null };
-  assert.ok(synced.tags_synced_at);
-  // Once synced, the same repeat is a plain move.
-  assert.match((await move(B, 'EZC-AMD-00051')).headers.get('location')!, /r=moved\b/);
-
-  // The main photo does not move.
-  assert.match((await move(A, 'plate')).headers.get('location')!, /r=ismain/);
-  assert.equal(row(A).kind, 'photo');
+  assert.ok(tags());
   // Unknown socket.
-  assert.match((await move(S, 'PTNOPE1')).headers.get('location')!, /r=bad/);
+  assert.match(to(await move(w, { photo: P, category: 'tomada', socket: 'PTNOPE1', confirmed: '1' }, fetcher)), /movidas=0&falhadas=1/);
 });
 
 test('a purge that fails is queued, told to the moderator, and retried by the cron until Cloudflare accepts', async () => {
@@ -226,8 +263,8 @@ test('a purge that fails is queued, told to the moderator, and retried by the cr
   const log = console.error;
   console.error = (...a: unknown[]) => { errors.push(a.join(' ')); };
   try {
-    const r = await stationAdminAction(post({ action: 'promote', station: 'EZC-AMD-00051', target: 'EZC-AMD-00051', photo: B, lang: 'pt' }), w.env as never, fetcher as never, NOW);
-    assert.match(r.headers.get('location')!, /\?r=cache#t-EZC-AMD-00051$/);
+    const r = await promote(w, B, 'm', fetcher);
+    assert.match(to(r), /principal=cache$/);
     // The swap itself went through: D1 and R2 have the new photo.
     assert.equal(w.db.sql.prepare('SELECT photo_id FROM selections WHERE target = ?').get('EZC-AMD-00051')!.photo_id, B);
     const queued = () => (w.db.sql.prepare('SELECT url, attempts, last_error FROM purge_queue ORDER BY url').all() as { url: string; attempts: number; last_error: string | null }[]);
@@ -253,8 +290,8 @@ test('a purge that fails is queued, told to the moderator, and retried by the cr
 
     // Without the purge secrets: queued as well, with the reason in the logs.
     w.env.CF_CACHE_PURGE_TOKEN = undefined;
-    const r2 = await stationAdminAction(post({ action: 'promote', station: 'EZC-AMD-00051', target: 'EZC-AMD-00051', photo: A, lang: 'pt' }), w.env as never, fetcher as never, NOW);
-    assert.match(r2.headers.get('location')!, /\?r=cache/);
+    const r2 = await promote(w, A, 'm', fetcher);
+    assert.match(to(r2), /principal=cache$/);
     // The API and the MCP tool get the reason, never the token.
     const chosen = await chooseMain(w.env as never, 'EZC-AMD-00051', B, 'mod', fetcher as never, NOW);
     assert.equal(chosen.cachePending, true);
@@ -297,21 +334,13 @@ test('the purge queue migration queues every live static link once', () => {
   ]);
 });
 
-test('location photos sharing the station_id are excluded from /admin/posto and rejected by stationAdminAction', async () => {
+test('a socket photo that is also its station’s main one: one successor per link', async () => {
   const w = await world();
-  w.db.sql.exec(`
-    INSERT INTO locations (id, level, name, osm_element, lat, lon, status, updated_at) VALUES
-      ('EST-w1422478146', 'estacao', 'Repsol', 'way/1422478146', 39.15, -8.91, 'active', 'x');
-    INSERT INTO photos (id, station_id, location_id, part, panoramax_set, panoramax_id, credit, uploader_id, approved_by, status, approved_at, created_at) VALUES
-      ('${L}', 'EZC-AMD-00051', 'EST-w1422478146', 'overview', 's5', 'pic-l', 'Ana', 'ana', 'mod', 'published', '2026-05-01', '2026-05-01');
-  `);
-  const ctx = { waitUntil() {} } as never;
-  const html = await (await worker.fetch(new Request(`${SITE}/admin/posto/EZC-AMD-00051`, { headers: { cookie: cookie('m') } }), w.env as never, ctx)).text();
-  assert.ok(!html.includes(L));
-  // The location is a target chooseMain accepts for this photo: only the
-  // station page's own check refuses it.
-  const res = await stationAdminAction(post({ action: 'promote', station: 'EZC-AMD-00051', target: 'EST-w1422478146', photo: L, lang: 'pt' }), w.env as never, w.fetcher as never, NOW);
-  assert.equal(res.status, 303);
-  assert.match(res.headers.get('location')!, /\?r=photo#t-EST-w1422478146$/);
-  assert.equal(w.r2.size, 0);
+  w.db.sql.exec(`UPDATE selections SET photo_id = '${S}'; INSERT INTO selections (target, station_id, photo_id, chosen_at, published_at) VALUES ('${SOCKET}', '${PLACE}', '${S}', 'x', 'x')`);
+  const html = await (await remove(w, { photo: S, reason: 'quality' })).text();
+  // The station can take A or B; the socket has nobody else.
+  assert.ok(html.includes(`name="heir:${PLACE}" value="${A}"`) && html.includes(`name="heir:${PLACE}" value="${B}"`));
+  assert.ok(!html.includes(`name="heir:${SOCKET}"`) && html.includes('Tomada PT*EZC*E*AMD*00051*1: não há outra foto'));
+  assert.match(to(await remove(w, { photo: S, reason: 'quality', confirmed: '1', [`heir:${PLACE}`]: B })), /removida=ok$/);
+  assert.deepEqual([mainOf(w), mainOf(w, SOCKET)], [B, null]);
 });

@@ -27,6 +27,7 @@
 
 import { currentUser, page, sameOrigin, type AuthEnv } from './auth.ts';
 import { canModerate } from './moderation.ts';
+import { dangerDrawer, modLabels, modNav, type InboxRow } from './modnav.ts';
 import { memo, memoUrl } from './memo.ts';
 import { locationPath } from './locations.ts';
 import { BRAND, SITE, accountPath, esc, layout, socketAnchor, socketOptionLabel, stationPath, termsPath, type Lang } from './pages.ts';
@@ -198,8 +199,8 @@ const T = {
     mineNone: 'Ainda não fizeste nenhum comentário.',
     delete: 'Apagar', deleted: 'Comentário apagado.',
     status: { pending: 'À espera de moderação', published: 'Publicado', reported: 'Escondido: denunciado, à espera de moderação', hidden: 'Escondido por um moderador' } as Record<string, string>,
-    adminTitle: 'Comentários', adminIntro: 'Primeiros comentários de cada conta, à espera de aprovação, e comentários escondidos por denúncias, o mais antigo primeiro.',
-    adminNone: 'Nada à espera.', recentTitle: 'Últimos publicados', recentIntro: 'Para ver o que entrou sem passar pela fila. «Esconder» é definitivo.',
+    adminTag: 'Comentário', recentIntro: 'Os mais recentes, para ver o que entrou sem passar pela fila. Os que esperam decisão estão em «Por tratar».', recentNone: 'Ainda não há comentários publicados.',
+    hideWhat: 'O comentário deixa de aparecer no site.',
     approve: 'Publicar', keep: 'Manter (apaga as denúncias)', hide: 'Esconder',
     accept: 'Aceitar resposta', accepted: 'Resposta aceite',
     answerResult: {
@@ -243,8 +244,8 @@ const T = {
     mineNone: 'You have not made any comment yet.',
     delete: 'Delete', deleted: 'Comment deleted.',
     status: { pending: 'Waiting for moderation', published: 'Published', reported: 'Hidden: reported, waiting for moderation', hidden: 'Hidden by a moderator' } as Record<string, string>,
-    adminTitle: 'Comments', adminIntro: 'Each account’s first comment, waiting for approval, and comments hidden by reports, oldest first.',
-    adminNone: 'Nothing waiting.', recentTitle: 'Latest published', recentIntro: 'To see what came in without going through the queue. “Hide” is final.',
+    adminTag: 'Comment', recentIntro: 'The latest, to see what came in without going through the queue. Those waiting for a decision are in “To do”.', recentNone: 'No published comments yet.',
+    hideWhat: 'The comment no longer shows on the site.',
     approve: 'Publish', keep: 'Keep (deletes the reports)', hide: 'Hide',
     accept: 'Accept answer', accepted: 'Answer accepted',
     answerResult: {
@@ -579,7 +580,7 @@ export async function deleteComment(request: Request, env: AuthEnv): Promise<Res
 
 // --- moderation ---
 
-interface OpenRow extends ListedTarget {
+export interface OpenRow extends ListedTarget {
   id: string; author: string; body: string;
   status: string; created_at: string; reports: number;
   answer_accepted_at: string | null;
@@ -604,8 +605,8 @@ export const RECENT_SQL =
 
 function adminItem(lang: Lang, c: OpenRow): string {
   const t = T[lang];
-  const button = (to: string, label: string) =>
-    `<form method="post" action="${COMMENT_DECIDE}"><input type="hidden" name="lang" value="${lang}"><input type="hidden" name="comentario" value="${esc(c.id)}"><input type="hidden" name="para" value="${to}"><button type="submit" class="button secondary">${label}</button></form>`;
+  const button = (to: string, label: string, cls: string) =>
+    `<form method="post" action="${COMMENT_DECIDE}"><input type="hidden" name="lang" value="${lang}"><input type="hidden" name="comentario" value="${esc(c.id)}"><input type="hidden" name="para" value="${to}"><button type="submit" class="${cls}">${label}</button></form>`;
   const accept = c.status === 'published' && c.station_id !== null
     ? c.answer_accepted_at
       ? `<strong>${t.accepted}</strong>`
@@ -615,34 +616,51 @@ function adminItem(lang: Lang, c: OpenRow): string {
   return `<article class="lost-item comment">
 <p class="comment-meta">${targetLine(lang, c, ' target="_blank" rel="noopener"')} · <span lang="">${esc(c.author)}</span> · <time datetime="${esc(c.created_at)}">${esc(day(lang, c.created_at))}</time>${what ? ` · <strong>${what}</strong>` : ''}</p>
 <p class="comment-body" lang="">${esc(c.body)}</p>
-<div class="actions">${c.status === 'published' ? accept : button('published', c.status === 'pending' ? t.approve : t.keep)}${button('hidden', t.hide)}</div>
+<div class="actions">${c.status === 'published' ? accept : button('published', c.status === 'pending' ? t.approve : t.keep, 'button')}${dangerDrawer(lang, t.hide, t.hideWhat, button('hidden', t.hide, 'button danger'))}</div>
 </article>`;
 }
 
+// The comments waiting for a decision, as lines of «Por tratar».
+export async function openComments(env: { DB: unknown }): Promise<OpenRow[]> {
+  return (await db(env).prepare(OPEN_SQL).all<OpenRow>()).results;
+}
+export function commentRows(lang: Lang, rows: OpenRow[]): InboxRow[] {
+  const t = T[lang];
+  return rows.map((c) => ({
+    kind: 'comentarios', tag: t.adminTag, title: `<span lang="">${esc(c.author)}</span>`, at: c.created_at,
+    meta: `${c.status === 'pending' ? t.firstOf : t.reports(Number(c.reports))} · ${esc(c.target_name ?? targetOf(c).id)}`,
+    body: adminItem(lang, c),
+  }));
+}
+
+export function commentNotes(lang: Lang, q: URLSearchParams): string[] {
+  const t = T[lang];
+  const done = q.get('feito');
+  const answer = q.get('resposta') ?? '';
+  return [
+    done === '0' ? `<p class="notice" role="alert">${t.notDecided}</p>` : done ? `<p class="notice ok" role="status">${t.decided}</p>` : '',
+    Object.hasOwn(t.answerResult, answer)
+      ? `<p class="notice${answer === 'ok' ? ' ok' : ''}" role="${answer === 'ok' || answer === 'ja' ? 'status' : 'alert'}">${esc(t.answerResult[answer])}</p>` : '',
+  ].filter(Boolean);
+}
+
+// /admin/comentarios: the latest published ones, in «Administração».
 export async function commentsAdminHtml(lang: Lang, request: Request, env: AuthEnv, headers: Record<string, string>): Promise<Response> {
   const user = await currentUser(request, env).catch(() => null);
   if (!user) return new Response(null, { status: 302, headers: { location: `/auth/osm/login?next=${encodeURIComponent(commentsAdminPath(lang))}`, 'cache-control': 'no-store' } });
   if (!canModerate(user.role)) return noStore('forbidden', 403);
   const t = T[lang];
-  const [open, recent] = await Promise.all([
-    db(env).prepare(OPEN_SQL).all<OpenRow>(),
-    db(env).prepare(RECENT_SQL).all<OpenRow>(),
-  ]);
-  const params = new URL(request.url).searchParams;
-  const done = params.get('feito');
-  const answer = params.get('resposta');
-  const answerMsg = answer && Object.hasOwn(t.answerResult, answer) ? t.answerResult[answer] : null;
+  const recent = await db(env).prepare(RECENT_SQL).all<OpenRow>();
+  const title = modLabels(lang).tabs.comments;
   const parts = [
-    `<h1>${t.adminTitle}</h1>`,
-    done === '0' ? `<p class="notice" role="alert">${t.notDecided}</p>` : done ? `<p class="notice" role="status">${t.decided}</p>` : '',
-    answerMsg ? `<p class="notice" role="${answer === 'ok' || answer === 'ja' ? 'status' : 'alert'}">${esc(answerMsg)}</p>` : '',
-    `<p>${t.adminIntro}</p>`,
-    open.results.length ? open.results.map((c) => adminItem(lang, c)).join('\n') : `<p class="muted">${t.adminNone}</p>`,
-    `<h2>${t.recentTitle}</h2>`, `<p>${t.recentIntro}</p>`,
-    recent.results.map((c) => adminItem(lang, c)).join('\n'),
+    modNav(lang, 'comments'),
+    `<h1>${title}</h1>`,
+    ...commentNotes(lang, new URL(request.url).searchParams),
+    `<p>${t.recentIntro}</p>`,
+    recent.results.length ? recent.results.map((c) => adminItem(lang, c)).join('\n') : `<p class="muted">${t.recentNone}</p>`,
   ];
   return page(lang, layout({
-    lang, title: `${t.adminTitle} · ${BRAND}`, description: t.adminTitle, noindex: true,
+    lang, title: `${title} · ${BRAND}`, description: title, noindex: true,
     switchTo: { pt: commentsAdminPath('pt'), en: commentsAdminPath('en') }, body: parts.filter(Boolean).join('\n'),
   }), 200, headers);
 }

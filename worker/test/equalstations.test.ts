@@ -21,7 +21,6 @@ const ALLOWED: Record<string, { lines: number; why: string }> = {
   'merge.ts': { lines: 3, why: 'merging one station into another (identity)' },
   'aliases.ts': { lines: 22, why: 'which station merges into which (identity)' },
   'manualqueue.ts': { lines: 6, why: 'the moderators queue of stations people added' },
-  'alerts.ts': { lines: 1, why: 'the count of that queue' },
   'addstation.ts': { lines: 1, why: 'the daily cap of added stations' },
   'photos.ts': { lines: 2, why: 'creating an added station, and its daily cap' },
   'moderation.ts': { lines: 1, why: 'the notice on stations still in the queue' },

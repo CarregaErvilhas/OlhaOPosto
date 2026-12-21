@@ -6,10 +6,10 @@
 
 import { currentUser, page } from './auth.ts';
 import { locationPath } from './locations.ts';
-import { BRAND, accountPath, esc, layout, type Lang } from './pages.ts';
+import { BRAND, esc, layout, type Lang } from './pages.ts';
 import type { PhotoEnv } from './photos.ts';
 import { canModerate } from './moderation.ts';
-import { redrawnLocations, redrawnSection } from './locationaliases.ts';
+import { modLabels, modNav } from './modnav.ts';
 
 interface Stmt {
   bind(...values: unknown[]): Stmt;
@@ -44,8 +44,7 @@ const ORDER = ['new', 'revived', 'dissolved', 'changed', 'stations'] as const;
 
 const T = {
   pt: {
-    title: 'Locais que mudaram',
-    intro: 'Os hubs e as estações que cada import do modelo da rede mudou, nos últimos 30 dias, do mais recente para o mais antigo. As fotos de um local que se desfez aparecem na fila de moderação, para mover.',
+    intro: 'Os hubs e as estações que cada import do modelo da rede mudou, nos últimos 30 dias, do mais recente para o mais antigo. Só para consultar: um local redesenhado por confirmar, ou uma foto de um local desfeito, aparece em «Por tratar».',
     empty: 'Nenhum local mudou nos últimos 30 dias.',
     run: (at: string) => `Import de ${at.slice(0, 16).replace('T', ' ')} UTC`,
     change: {
@@ -53,12 +52,10 @@ const T = {
     } as Record<string, string>,
     level: { hub: 'hub', estacao: 'estação' } as Record<string, string>,
     more: (n: number) => `Mostradas as ${n} mudanças mais recentes.`,
-    back: 'Voltar à conta',
     forbidden: 'Só moderadores e administradores podem ver esta página.',
   },
   en: {
-    title: 'Changed locations',
-    intro: 'The hubs and station areas each import of the network model changed, over the last 30 days, newest first. The photos of a location that dissolved show in the moderation queue, to move.',
+    intro: 'The hubs and station areas each import of the network model changed, over the last 30 days, newest first. For reference only: a redrawn location to confirm, or a photo of a dissolved one, shows in “To do”.',
     empty: 'No location changed in the last 30 days.',
     run: (at: string) => `Import of ${at.slice(0, 16).replace('T', ' ')} UTC`,
     change: {
@@ -66,7 +63,6 @@ const T = {
     } as Record<string, string>,
     level: { hub: 'hub', estacao: 'station area' } as Record<string, string>,
     more: (n: number) => `Showing the ${n} latest changes.`,
-    back: 'Back to the account',
     forbidden: 'Only moderators and admins can see this page.',
   },
 };
@@ -92,25 +88,25 @@ export function changesBody(lang: Lang, rows: LocationChangeRow[]): string {
 
 export async function changesHtml(lang: Lang, request: Request, env: PhotoEnv, headers: Record<string, string>): Promise<Response> {
   const t = T[lang];
+  const title = modLabels(lang).tabs.locations;
   const user = await currentUser(request, env).catch(() => null);
   if (!user) return new Response(null, { status: 302, headers: { location: `/auth/osm/login?next=${encodeURIComponent(changesPath(lang))}`, 'cache-control': 'no-store' } });
   const shell = (body: string) => layout({
     lang,
-    title: `${t.title} · ${BRAND}`,
-    description: t.title,
+    title: `${title} · ${BRAND}`,
+    description: title,
     noindex: true,
     switchTo: { pt: changesPath('pt'), en: changesPath('en') },
     body,
   });
   if (!canModerate(user.role)) {
-    return page(lang, shell(`<div class="page-msg">\n<h1>${t.title}</h1>\n<p>${t.forbidden}</p>\n<p><a href="${accountPath(lang)}">${t.back}</a></p>\n</div>`), 403, headers);
+    return page(lang, shell(`<div class="page-msg">\n<h1>${title}</h1>\n<p>${t.forbidden}</p>\n</div>`), 403, headers);
   }
-  const [rows, redrawn] = await Promise.all([locationChanges(env), redrawnLocations(env).catch(() => [])]);
+  const rows = await locationChanges(env);
   return page(lang, shell([
-    `<h1>${t.title}</h1>`,
+    modNav(lang, 'locations'),
+    `<h1>${title}</h1>`,
     `<p>${t.intro}</p>`,
-    redrawnSection(lang, redrawn, new URL(request.url).searchParams.get('alias')),
     changesBody(lang, rows),
-    `<p><a href="${accountPath(lang)}">${t.back}</a></p>`,
   ].join('\n')), 200, headers);
 }

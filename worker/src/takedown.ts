@@ -29,13 +29,14 @@
 import { reasonForReport, type Reason as RefusalReason } from './reasons.ts';
 import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
 import { removeFromPanoramax, stagedKeys, type GalleryPhoto } from './galleries.ts';
-import { BRAND, PANORAMAX_URL, PICTURES, SITE, accountPath, esc, layout, privacyPath, stationPath, type Lang } from './pages.ts';
+import { BRAND, PANORAMAX_URL, PICTURES, SITE, esc, layout, privacyPath, stationPath, type Lang } from './pages.ts';
 import { PHOTO_ID } from './photopage.ts';
 import { turnstileOk, type PhotoEnv } from './photos.ts';
 import { pictureUrls, publishMain, purgeUrls, queuePurge, type PublishEnv } from './publish.ts';
 import { retireLive } from './credit.ts';
 import { canModerate, STAGING_PREFIX } from './moderation.ts';
-import { lostSectionFor } from './mains.ts';
+import { dangerDrawer, type InboxRow } from './modnav.ts';
+import { noteDecision } from './modlog.ts';
 import { allowed, clientIp, type RateLimiter } from './ratelimit.ts';
 import { HOME_RECENT_MEMO, MAIN_PHOTOS_MEMO, memoUrl } from './memo.ts';
 import { PHOTOS_EXPORT, SITEMAP, placeUrls, placesOfPhoto } from './placecache.ts';
@@ -129,9 +130,8 @@ const T = {
       panoramax: 'Não conseguimos registar o pedido agora. Tenta outra vez daqui a pouco, ou escreve para info@ocarroeletrico.com.',
     } as Record<string, string>,
     // Admin panel
-    adminTitle: 'Pedidos de remoção',
-    adminIntro: `Denúncias abertas sobre as nossas fotos, do formulário de remoção ou do botão do visualizador do Panoramax, da mais antiga para a mais recente. As de privacidade, desfocagem, conteúdo impróprio e direitos de autor já ocultaram a foto; decide em ${DEADLINE_H} horas. Remover apaga-a do Panoramax e do armazenamento privado. Se era a foto principal, o posto ou a tomada fica sem principal até escolheres outra, mais abaixo. Manter fecha a denúncia, volta a publicar a foto e preenche os links estáticos que ainda estiverem vazios.`,
-    empty: 'Não há denúncias abertas.',
+    adminTitle: 'Remoção',
+    removeWhat: 'A foto é apagada do Panoramax e do armazenamento privado.',
     station: 'Posto',
     issueLabel: 'Motivo',
     comments: 'Comentário',
@@ -154,13 +154,11 @@ const T = {
     adminErrors: {
       stale: 'Esta denúncia já foi decidida.',
       panoramax: 'O Panoramax não respondeu. Nada mudou; tenta outra vez.',
-      list: 'Não foi possível ler as denúncias no Panoramax.',
+      list: 'O Panoramax não respondeu: não sabemos se há pedidos de remoção à espera. O resto da lista está completo.',
       closed: 'A ligação ao Panoramax não está configurada.',
       bad: 'Pedido inválido.',
       publish: 'Foto mantida, mas a cópia para o link estático falhou.',
     } as Record<string, string>,
-    forbidden: 'Esta página é só para moderadores e administradores.',
-    back: 'Voltar à conta',
   },
   en: {
     title: 'Ask for a photo to be removed',
@@ -190,9 +188,8 @@ const T = {
       notfound: 'We found no published photo with that code or link. Check it, or write to info@ocarroeletrico.com.',
       panoramax: 'We could not record the request just now. Try again shortly, or write to info@ocarroeletrico.com.',
     } as Record<string, string>,
-    adminTitle: 'Removal requests',
-    adminIntro: `Open reports on our photos, from the removal form or the Panoramax viewer's button, oldest first. Privacy, blurring, inappropriate content and copyright reports have hidden the photo already; decide within ${DEADLINE_H} hours. Remove deletes it from Panoramax and from the private storage. If it was the main photo, the station or socket stays without one until you choose another, further down. Keep closes the report, publishes the photo again and refills the static links that are still empty.`,
-    empty: 'No open reports.',
+    adminTitle: 'Removal',
+    removeWhat: 'The photo is deleted from Panoramax and from the private storage.',
     station: 'Station',
     issueLabel: 'Reason',
     comments: 'Comment',
@@ -215,13 +212,11 @@ const T = {
     adminErrors: {
       stale: 'This report was already decided.',
       panoramax: 'Panoramax did not answer. Nothing changed; try again.',
-      list: 'Could not read the reports from Panoramax.',
+      list: 'Panoramax did not answer: we do not know if removal requests are waiting. The rest of the list is complete.',
       closed: 'The Panoramax connection is not configured.',
       bad: 'Invalid request.',
       publish: 'Photo kept, but copying it to the static link failed.',
     } as Record<string, string>,
-    forbidden: 'This page is only for moderators and admins.',
-    back: 'Back to account',
   },
 };
 
@@ -635,7 +630,7 @@ export interface PanelItem {
 const hoursLeft = (openedAt: string, now: Date) =>
   Math.floor((Date.parse(openedAt) + DEADLINE_H * 3_600_000 - now.getTime()) / 3_600_000);
 
-function item(lang: Lang, { report: r, photo }: PanelItem, now: Date): string {
+export function takedownItem(lang: Lang, { report: r, photo }: PanelItem, now: Date): string {
   const t = T[lang];
   const left = hoursLeft(r.ts_opened, now);
   const button = (action: string, label: string, cls: string) =>
@@ -655,7 +650,7 @@ function item(lang: Lang, { report: r, photo }: PanelItem, now: Date): string {
     state = `<p><strong>${t.station}:</strong> <a href="${stationPath(lang, photo.station_id)}" target="_blank" rel="noopener">${esc(photo.station_name ?? photo.station_id)}</a> <span class="muted">${esc(photo.station_id)}${photo.evse_compact ? ` · ${esc(photo.evse_compact)}` : ''}</span> · ${photo.status === 'published' ? t.visible : t.hidden} · ${viewer}</p>` +
       (photo.uncleared && photo.status !== 'published' ? `<p class="notice">${t.pending}</p>` : '');
   }
-  const actions = photo ? button('remove', t.remove, 'button') + button('keep', t.keep, 'button secondary') : '';
+  const actions = photo ? button('keep', t.keep, 'button secondary') + dangerDrawer(lang, t.remove, t.removeWhat, button('remove', t.remove, 'button danger')) : '';
   return `<article class="queue-item">
 ${photo ? `<a href="${img}main.jpg" target="_blank" rel="noopener"><img src="${img}thumb.jpg" alt="" loading="lazy"></a>` : '<div></div>'}
 <div>
@@ -668,38 +663,31 @@ ${actions ? `<div class="queue-actions">${actions}</div>` : ''}
 </article>`;
 }
 
-export function takedownsPage(lang: Lang, items: PanelItem[] | null, p: { ok?: string; error?: string; lost?: string }, now = new Date()): string {
+// The open requests as lines of «Por tratar», with the hours left to decide.
+export function takedownRows(lang: Lang, items: PanelItem[], now: Date): InboxRow[] {
   const t = T[lang];
-  const parts = [`<h1>${t.adminTitle}</h1>`, `<p>${t.adminIntro}</p>`];
-  const ok = p.ok ? t.done[p.ok] : undefined;
-  if (ok) parts.push(`<p class="notice" role="status">${ok}</p>`);
-  const err = p.error ? t.adminErrors[p.error] : undefined;
-  if (err) parts.push(`<p class="notice" role="alert">${esc(err)}</p>`);
-  if (items === null) parts.push(`<p class="notice" role="alert">${t.adminErrors.list}</p>`);
-  else parts.push(items.length ? items.map((i) => item(lang, i, now)).join('\n') : `<p>${t.empty}</p>`);
-  // Targets left without a main photo, to choose the next one (src/mains.ts).
-  if (p.lost) parts.push(p.lost);
-  parts.push(`<p><a href="${accountPath(lang)}">${t.back}</a></p>`);
-  return layout({
-    lang,
-    title: `${t.adminTitle} · ${BRAND}`,
-    description: t.adminTitle,
-    noindex: true,
-    switchTo: { pt: takedownsPath('pt'), en: takedownsPath('en') },
-    body: parts.join('\n'),
+  return items.map((i) => {
+    const left = hoursLeft(i.report.ts_opened, now);
+    return {
+      kind: 'remocoes', tag: t.adminTitle, urgent: true, at: i.report.ts_opened, due: t.due(left),
+      title: esc(i.photo?.station_name ?? i.photo?.station_id ?? 'Panoramax'),
+      meta: `${esc(Object.hasOwn(t.issues, i.report.issue) ? t.issues[i.report.issue] : i.report.issue)}${i.photo ? ` · ${i.photo.status === 'published' ? t.visible : t.hidden}` : ''}`,
+      body: takedownItem(lang, i, now),
+    };
   });
 }
 
-function forbiddenPage(lang: Lang): string {
+export function takedownNotes(lang: Lang, q: URLSearchParams): string[] {
   const t = T[lang];
-  return layout({
-    lang,
-    title: `${t.adminTitle} · ${BRAND}`,
-    description: t.adminTitle,
-    noindex: true,
-    body: `<div class="page-msg">\n<h1>${t.adminTitle}</h1>\n<p>${t.forbidden}</p>\n<p><a href="${accountPath(lang)}">${t.back}</a></p>\n</div>`,
-  });
+  const ok = q.get('ok') ?? '';
+  const err = q.get('erro') ?? '';
+  return [
+    Object.hasOwn(t.done, ok) ? `<p class="notice ok" role="status">${t.done[ok]}</p>` : '',
+    Object.hasOwn(t.adminErrors, err) ? `<p class="notice" role="alert">${esc(t.adminErrors[err])}</p>` : '',
+  ].filter(Boolean);
 }
+// Panoramax could not be read: never the same as «nothing waiting».
+export const takedownsUnknown = (lang: Lang) => `<p class="notice" role="alert">${T[lang].adminErrors.list}</p>`;
 
 async function photoFor(env: PhotoEnv, pictureId: string): Promise<PanelItem['photo']> {
   return db(env).prepare(
@@ -710,28 +698,19 @@ async function photoFor(env: PhotoEnv, pictureId: string): Promise<PanelItem['ph
   ).bind(pictureId.toLowerCase()).first<NonNullable<PanelItem['photo']>>();
 }
 
-export async function takedownsHtml(lang: Lang, request: Request, env: TakedownEnv, headers: Record<string, string>, fetcher: Fetch = fetch, now = new Date()): Promise<Response> {
-  const user = await currentUser(request, env).catch(() => null);
-  if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(takedownsPath(lang))}`);
-  if (!canModerate(user.role)) return page(lang, forbiddenPage(lang), 403, headers);
+// The open requests with their photos, oldest first; null when Panoramax cannot
+// be read. A report whose auto-hide has not reached our copies yet (one that
+// did not come from our form) runs reconcile() first, so the page shows what is
+// true now. Any other view leaves it to the cron: it costs external requests.
+export async function openTakedowns(env: TakedownEnv, fetcher: Fetch, now: Date): Promise<PanelItem[] | null> {
   const reports = await openReports(env, fetcher);
-  // Bring our copies up to date first, so the page shows what is true now.
-  await reconcile(env, fetcher, reports).catch(warn('takedown panel: reconcile'));
-  let items: PanelItem[] | null = null;
-  if (reports) {
-    items = [];
-    const sorted = [...reports].sort((a, b) => a.ts_opened.localeCompare(b.ts_opened));
-    for (const report of sorted) {
-      items.push({ report, photo: report.picture_id ? await photoFor(env, report.picture_id) : null });
-    }
-  }
-  const url = new URL(request.url);
-  const lost = await lostSectionFor(lang, env, request, 'takedowns');
-  return page(lang, takedownsPage(lang, items, {
-    lost,
-    ok: url.searchParams.get('ok') ?? undefined,
-    error: url.searchParams.get('erro') ?? undefined,
-  }, now), 200, headers);
+  if (!reports) return null;
+  const sorted = [...reports].sort((a, b) => a.ts_opened.localeCompare(b.ts_opened));
+  const read = () => Promise.all(sorted.map(async (report) => ({ report, photo: report.picture_id ? await photoFor(env, report.picture_id) : null })));
+  const items = await read();
+  if (!items.some((i) => i.photo?.status === 'published' && hides(i.report))) return items;
+  await reconcile(env, fetcher, reports, now).catch(warn('takedown panel: reconcile'));
+  return read();
 }
 
 // POST /admin/remocao: remove or keep.
@@ -758,12 +737,15 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
   if (!['open', 'open_autofix', 'waiting'].includes(report.status)) return back('erro=stale');
   if (!report.picture_id) return back('erro=bad');
   const photo = await db(env).prepare(
-    `SELECT id, panoramax_set, status FROM photos WHERE panoramax_id = ? AND panoramax_id IS NOT NULL AND status IN ('published', 'hidden')`,
-  ).bind(report.picture_id.toLowerCase()).first<{ id: string; panoramax_set: string | null; status: string }>();
+    `SELECT id, station_id, panoramax_set, status FROM photos WHERE panoramax_id = ? AND panoramax_id IS NOT NULL AND status IN ('published', 'hidden')`,
+  ).bind(report.picture_id.toLowerCase()).first<{ id: string; station_id: string; panoramax_set: string | null; status: string }>();
   if (!photo) return back('erro=stale');
 
+  const logged = (decision: 'removed' | 'kept') =>
+    noteDecision(env, { kind: 'takedown', subject: photo.id, place: photo.station_id, decision, detail: report.issue }, user.id, now);
   if (action === 'remove') {
     const r = await removePhoto(env, photo, fetcher, now, { reason: reasonForReport(report.issue) });
+    if (r === 'ok') await logged('removed');
     return back(r === 'ok' ? 'ok=remove' : 'erro=panoramax');
   }
 
@@ -781,6 +763,7 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
     method: 'PATCH', headers: { ...authed(env), ...json }, body: JSON.stringify({ visibility: 'anyone' }),
   }).catch(() => null);
   if (!vis?.ok) return back('erro=panoramax');
+  await logged('kept');
   const [res] = await db(env).batch([
     db(env).prepare(`UPDATE photos SET status = 'published' WHERE id = ? AND status = 'hidden'`).bind(photo.id),
     // A merge or alias may have moved this photo while it was hidden; schedule

@@ -13,10 +13,10 @@
 // PUT /api/v1/selections/{target}: a station takes only photos of the station
 // in general, a socket only photos of that socket.
 //
-// The list shows on its own page and at the foot of the moderation queue and
-// of the removal panel, the two places where a main photo leaves.
+// The targets show in «Por tratar» (src/inbox.ts), except those with no other
+// photo to choose: nothing to decide until one arrives.
 //
-// The same page lists the targets that never got a main photo although they
+// Its «Foto principal» filter also lists the targets that never got a main photo although they
 // have a published photo (missingTargets): a direct publish whose copy to the
 // static link failed (before the galleries, the copy needed Panoramax's hd.jpg,
 // not there yet right after the upload), or a claim abandoned halfway
@@ -24,11 +24,12 @@
 // in bulk, the first approved photo of each target, as an approval would have.
 
 import { LOCATION_ID, locationPath } from './locations.ts';
-import { currentUser, page, sameOrigin } from './auth.ts';
-import { BRAND, accountPath, esc, layout, socketPath, stationPath, type Lang } from './pages.ts';
+import { currentUser, sameOrigin } from './auth.ts';
+import { esc, socketPath, stationPath, type Lang } from './pages.ts';
 import type { PhotoEnv } from './photos.ts';
 import { CLAIM_TTL_MS, chooseMain, publishMain, type PublishEnv } from './publish.ts';
-import { canModerate, queuePath, STAGING_PREFIX } from './moderation.ts';
+import { canModerate, STAGING_PREFIX } from './moderation.ts';
+import { type InboxRow } from './modnav.ts';
 import { PUBLIC_SQL, STATION_ID } from './types.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -43,14 +44,6 @@ const db = (env: PhotoEnv) => env.DB as unknown as { prepare(sql: string): Stmt 
 export const lostPath = (lang: Lang) => (lang === 'pt' ? '/admin/sem-principal' : '/en/admin/no-main');
 export const PROMOTE_ACTION = '/admin/principal';
 export const FILL_ACTION = '/admin/principal/preencher';
-// Where the promote form may send the moderator back to (never a free URL).
-const BACK: Record<string, (lang: Lang) => string> = {
-  // Arrows, not the functions themselves: moderation.ts imports this file,
-  // so its exports are not there yet while this one is evaluated.
-  lost: (lang) => lostPath(lang),
-  queue: (lang) => queuePath(lang),
-  takedowns: (lang) => (lang === 'pt' ? '/admin/remocoes' : '/en/admin/takedowns'),
-};
 const LOST_LIMIT = 50;
 // Missing targets: only photos approved in the last days (the photos_approved_at
 // index), and a few per bulk request, for the subrequest limit of a Worker.
@@ -66,8 +59,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const T = {
   pt: {
     title: 'Sem foto principal',
-    intro: 'Postos e tomadas cuja foto principal foi ocultada ou removida. O link estático dá 404 até alguém escolher outra: a seguinte nunca passa a principal sozinha. Escolhe uma das outras fotos publicadas do mesmo alvo e carrega no botão; sem escolha, fica sem foto principal.',
-    empty: 'Não há postos nem tomadas sem foto principal.',
+    meta: (n: number) => (n === 1 ? 'O link estático dá 404 · 1 foto para escolher' : `O link estático dá 404 · ${n} fotos para escolher`),
+    noneTitle: (n: number) => `Sem principal e sem outra foto para escolher (${n})`,
+    noneIntro: 'Nada a fazer até chegar uma foto nova: a primeira aprovada passa a principal.',
     station: 'Posto',
     location: 'Local',
     socket: 'Tomada',
@@ -91,13 +85,12 @@ const T = {
       photo: 'Essa foto já não está publicada ou não é deste alvo.',
       publish: 'A cópia para o link estático falhou. Nada mudou; tenta outra vez.',
     } as Record<string, string>,
-    forbidden: 'Esta página é só para moderadores e administradores.',
-    back: 'Voltar à conta',
   },
   en: {
     title: 'Without a main photo',
-    intro: 'Stations and sockets whose main photo was hidden or removed. The static link answers 404 until someone chooses another: the next one never becomes main on its own. Pick one of the other published photos of the same target and press the button; with no choice, it stays without a main photo.',
-    empty: 'No station or socket is without a main photo.',
+    meta: (n: number) => (n === 1 ? 'The static link answers 404 · 1 photo to pick from' : `The static link answers 404 · ${n} photos to pick from`),
+    noneTitle: (n: number) => `No main photo and no other to pick (${n})`,
+    noneIntro: 'Nothing to do until a new photo arrives: the first approved one becomes main.',
     station: 'Station',
     location: 'Location',
     socket: 'Socket',
@@ -121,8 +114,6 @@ const T = {
       photo: 'That photo is no longer published or is not of this target.',
       publish: 'Copying it to the static link failed. Nothing changed; try again.',
     } as Record<string, string>,
-    forbidden: 'This page is only for moderators and admins.',
-    back: 'Back to account',
   },
 };
 
@@ -253,7 +244,7 @@ export async function missingTargets(env: PhotoEnv, now = new Date()): Promise<(
     .map((t) => ({ ...t, photos: t.photos.slice(0, PHOTOS_PER_TARGET) }));
 }
 
-function lostItem(lang: Lang, l: LostTarget, back: string, sinceLabel?: string): string {
+function lostItem(lang: Lang, l: LostTarget, sinceLabel?: string): string {
   const t = T[lang];
   const socket = l.target !== l.station_id;
   const what = LOCATION_ID.test(l.target)
@@ -279,7 +270,6 @@ ${since}
 <form method="post" action="${PROMOTE_ACTION}">
 <input type="hidden" name="target" value="${esc(l.target)}">
 <input type="hidden" name="lang" value="${lang}">
-<input type="hidden" name="back" value="${esc(back)}">
 <fieldset><legend>${t.pick}</legend>
 <div class="lost-gallery">
 ${choices}
@@ -290,26 +280,36 @@ ${choices}
 </article>`;
 }
 
-// The list with its message, for this page and the foot of the other two.
-// `back` names the page the form returns to (a key of BACK).
-export function lostSection(
-  lang: Lang, items: LostTarget[], p: { back: string; heading?: boolean; ok?: string; error?: string },
-): string {
+// The targets someone can choose a main photo for, as lines of «Por tratar».
+export const canChoose = (l: LostTarget) => l.photos.length > 0;
+export function lostRows(lang: Lang, items: LostTarget[]): InboxRow[] {
   const t = T[lang];
-  const ok = p.ok === 'ok' ? `<p class="notice" role="status">${t.done}</p>` : '';
-  const err = p.error && t.errors[p.error] ? `<p class="notice" role="alert">${esc(t.errors[p.error])}</p>` : '';
-  // On the other panels an empty list with nothing to say takes no room.
-  if (p.heading && !items.length && !ok && !err) return '';
-  const parts: string[] = [];
-  if (p.heading) parts.push(`<h2 id="sem-principal">${t.title}</h2>`, `<p>${t.intro}</p>`);
-  if (ok) parts.push(ok);
-  if (err) parts.push(err);
-  if (!items.length) parts.push(`<p>${t.empty}</p>`);
-  else {
-    parts.push(items.map((i) => lostItem(lang, i, p.back)).join('\n'));
-    if (items.length >= LOST_LIMIT) parts.push(`<p class="muted">${t.more(LOST_LIMIT)}</p>`);
-  }
-  return parts.join('\n');
+  return items.filter(canChoose).map((l) => ({
+    kind: 'principal',
+    tag: t.title,
+    title: esc(l.target === l.station_id ? l.station_name ?? l.station_id : `${l.station_name ?? l.station_id} · ${l.target}`),
+    meta: t.meta(l.photos.length),
+    at: l.lost_at,
+    body: lostItem(lang, l),
+  }));
+}
+
+// The rest of them, closed at the foot of the «Foto principal» filter.
+export function noneSection(lang: Lang, items: LostTarget[]): string {
+  const none = items.filter((l) => !canChoose(l));
+  if (!none.length) return '';
+  const t = T[lang];
+  return `<details class="inbox-idle"><summary>${t.noneTitle(none.length)}</summary>\n<p>${t.noneIntro}</p>\n${none.map((l) => lostItem(lang, l)).join('\n')}\n</details>`;
+}
+
+// ?principal= after a choice or a fill.
+export function lostNotes(lang: Lang, q: URLSearchParams): string[] {
+  const t = T[lang];
+  const v = q.get('principal') ?? '';
+  const filled = /^filled-(\d{1,3})$/.exec(v);
+  if (v === 'ok') return [`<p class="notice ok" role="status">${t.done}</p>`];
+  if (filled) return [`<p class="notice ok" role="status">${t.filled(Number(filled[1]))}</p>`];
+  return Object.hasOwn(t.errors, v) ? [`<p class="notice" role="alert">${esc(t.errors[v])}</p>`] : [];
 }
 
 // The targets that never had a main photo, with the bulk fill; nothing when
@@ -323,65 +323,15 @@ export function missingSection(lang: Lang, items: LostTarget[], skip = 0): strin
     `<h2 id="nunca">${t.missingTitle} (${items.length})</h2>`,
     `<p>${t.missingIntro}</p>`,
     `<form method="post" action="${FILL_ACTION}"><input type="hidden" name="lang" value="${lang}">${from}<button type="submit" class="button">${t.fill(n)}</button></form>`,
-    items.slice(0, LOST_LIMIT).map((i) => lostItem(lang, i, 'lost', t.waiting)).join('\n'),
+    items.slice(0, LOST_LIMIT).map((i) => lostItem(lang, i, t.waiting)).join('\n'),
     items.length > LOST_LIMIT ? `<p class="muted">${t.more(LOST_LIMIT)}</p>` : '',
   ].filter(Boolean).join('\n');
-}
-
-// The section for the queue and the removal panel, from the request's query.
-export async function lostSectionFor(lang: Lang, env: PhotoEnv, request: Request, back: string): Promise<string> {
-  const items = await lostTargets(env).catch(() => []);
-  const q = new URL(request.url).searchParams.get('principal') ?? undefined;
-  return lostSection(lang, items, { back, heading: true, ...(q === 'ok' ? { ok: q } : { error: q }) });
-}
-
-export function lostPage(lang: Lang, items: LostTarget[], p: { ok?: string; error?: string; filled?: number }, missing: LostTarget[] = [], skip = 0): string {
-  const t = T[lang];
-  const filled = p.filled ? `<p class="notice" role="status">${t.filled(p.filled)}</p>` : '';
-  return layout({
-    lang,
-    title: `${t.title} · ${BRAND}`,
-    description: t.title,
-    noindex: true,
-    switchTo: { pt: lostPath('pt'), en: lostPath('en') },
-    body: [
-      `<h1>${t.title}</h1>`,
-      `<p>${t.intro}</p>`,
-      filled,
-      lostSection(lang, items, { back: 'lost', ...p }),
-      missingSection(lang, missing, skip),
-      `<p><a href="${accountPath(lang)}">${t.back}</a></p>`,
-    ].join('\n'),
-  });
 }
 
 const redirect = (location: string, status = 302) =>
   new Response(null, { status, headers: { location, 'cache-control': 'no-store' } });
 const noStore = (body: string, status: number) =>
   new Response(body, { status, headers: { 'cache-control': 'no-store' } });
-
-function forbiddenPage(lang: Lang): string {
-  const t = T[lang];
-  return layout({
-    lang,
-    title: `${t.title} · ${BRAND}`,
-    description: t.title,
-    noindex: true,
-    body: `<div class="page-msg">\n<h1>${t.title}</h1>\n<p>${t.forbidden}</p>\n<p><a href="${accountPath(lang)}">${t.back}</a></p>\n</div>`,
-  });
-}
-
-export async function lostHtml(lang: Lang, request: Request, env: PhotoEnv, headers: Record<string, string>): Promise<Response> {
-  const user = await currentUser(request, env).catch(() => null);
-  if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(lostPath(lang))}`);
-  if (!canModerate(user.role)) return page(lang, forbiddenPage(lang), 403, headers);
-  const [items, missing] = await Promise.all([lostTargets(env), missingTargets(env)]);
-  const q = new URL(request.url).searchParams.get('principal') ?? undefined;
-  const filled = /^filled-(\d+)$/.exec(q ?? '');
-  const p = q === 'ok' ? { ok: q } : filled ? { filled: Number(filled[1]) } : { error: q };
-  const skip = Number(new URL(request.url).searchParams.get('pular') ?? 0) || 0;
-  return page(lang, lostPage(lang, items, p, missing, skip), 200, headers);
-}
 
 // POST /admin/principal: promote one published photo to main of a target
 // that lost its own. Moderators and admins only.
@@ -390,8 +340,7 @@ export async function promoteMain(request: Request, env: PublishEnv, fetcher: Fe
   let form: FormData;
   try { form = await request.formData(); } catch { return noStore('bad request', 400); }
   const lang: Lang = form.get('lang') === 'en' ? 'en' : 'pt';
-  const backKey = form.get('back');
-  const backPath = (BACK[typeof backKey === 'string' && Object.hasOwn(BACK, backKey) ? backKey : 'lost'])(lang);
+  const backPath = lostPath(lang);
   const back = (q: string) => redirect(`${backPath}?principal=${q}#sem-principal`, 303);
   const user = await currentUser(request, env).catch(() => null);
   if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(backPath)}`, 303);

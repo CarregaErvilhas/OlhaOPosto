@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { tokenHash } from '../src/auth.ts';
-import { BULK_LIMIT, approveMany, bulkFailures, decide, queuePage, type QueueRow } from '../src/moderation.ts';
+import { BULK_LIMIT, approveMany, bulkFailures, decide, type QueueRow } from '../src/moderation.ts';
+import { photosView } from './inbox.ts';
 import type { PublishEnv } from '../src/publish.ts';
 import { d1 } from './d1.ts';
 import { callList, fakePanoramax } from './pano.ts';
@@ -211,18 +212,24 @@ const row = (i: number): QueueRow => ({
   credit: 'Ana', taken_at: null, exif_lat: null, exif_lon: null, distance_m: 10, created_at: '2026-11-30T10:00:00.000Z',
 });
 
-test('queuePage: the bulk form, a checkbox per card, the outcome', () => {
-  const html = queuePage('pt', [row(1), row(2)], {
-    bulk: { approved: 3, mains: 1, unpublished: 0, failed: bulkFailures(`${id(2)}:panoramax,nope:stale,${id(9)}:weird`) },
-  });
-  assert.match(html, /<form id="bulk-approve" class="bulk-bar" method="post" action="\/admin\/aprovar-varias" hidden>/);
+test('the photos filter: the bulk form, a checkbox per line, the outcome', () => {
+  const outcome = `lote=3&principais=1&falhou=${id(2)}:panoramax,nope:stale,${id(9)}:weird`;
+  const html = photosView('pt', [row(1), row(2)], outcome);
+  assert.match(html, /<form id="bulk-approve" class="bulk-bar" method="post" action="\/admin\/aprovar-varias\?v=fotos" hidden>/);
   assert.equal(html.match(/name="photo" value="[^"]+" form="bulk-approve"/g)?.length, 2);
+  // public/moderation.js finds each card's box by the photo's id, holds it
+  // until the three sizes are checked, and needs its words.
+  for (const i of [1, 2]) assert.ok(html.includes(`data-staged="/admin/staging/${id(i)}/" data-photo="${id(i)}"`));
+  assert.ok(html.includes('class="bulk-pick" hidden') && html.includes('id="queue-msg"') && html.includes('src="/moderation.js"'));
   assert.ok(html.includes('3 fotos aprovadas. 1 publicada como foto principal.'));
   assert.ok(html.includes('1 foto não foi aprovada: o motivo está no cartão dela'));
-  assert.equal(html.match(/Não aprovada: o Panoramax não respondeu/g)?.length, 1);
+  // On the closed line and on the card.
+  assert.equal(html.match(/Não aprovada: o Panoramax não respondeu/g)?.length, 2);
   assert.ok(html.includes('<dialog class="bulk-dlg" id="bulk-confirm"'));
   // The single approve and reject forms are as they were.
-  assert.equal(html.match(/action="\/admin\/decidir"/g)?.length, 4);
+  assert.equal(html.match(/action="\/admin\/decidir\?v=fotos"/g)?.length, 4);
+  // Among everything else there is no bulk approve.
+  assert.ok(!photosView('pt', [row(1)], '', null).includes('bulk-approve'));
   assert.deepEqual([...bulkFailures(`${id(2)}:panoramax,nope:stale,${id(9)}:weird`)], [[id(2), 'panoramax']]);
 });
 
@@ -230,7 +237,7 @@ test('bulk: back to the same category; a failure off the page is listed in the n
   const w = await world(1, { galleries: true, failGallery: 1 });
   const res = await approveMany(post([id(1)], { categoria: 'tomada' }), w.env, w.fetcher, NOW);
   assert.match(res.headers.get('location')!, /^\/admin\/fila\?categoria=tomada&lote=0&falhou=/);
-  const html = queuePage('pt', [row(2)], { bulk: { approved: 0, mains: 0, unpublished: 0, failed: bulkFailures(`${id(1)}:exposed`) } });
+  const html = photosView('pt', [row(2)], `lote=0&falhou=${id(1)}:exposed`);
   assert.ok(html.includes(`<li><code>${id(1)}</code>: Não aprovada: a base de dados falhou e o Panoramax`));
 });
 

@@ -7,11 +7,12 @@ import { LOCATION_ID, getLocation, locationBody, locationIdOf, locationMessages,
 import { ROLE_ACTION, setRole, usersHtml } from './admin.ts';
 import { decisionsHtml } from './decisions.ts';
 import { OWN_THUMB_PREFIX, ownThumbnail, uploadsHtml } from './uploads.ts';
-import { BULK_ACTION, DECIDE_ACTION, STAGING_PREFIX, approveMany, decide, queueHtml, stagingImage } from './moderation.ts';
+import { BULK_ACTION, DECIDE_ACTION, STAGING_PREFIX, approveMany, decide, stagingImage } from './moderation.ts';
+import { NOT_SAME_ACTION, inboxHtml, inboxReturn, markNotSame, movedToInbox } from './inbox.ts';
 import { afterMerges } from './construction.ts';
 import { movePhoto, syncMoveTags } from './move.ts';
 import { relocatePhotos } from './relocate.ts';
-import { ALIAS_ACTION, aliasPath, aliasesHtml, getStationAlias, rekey } from './aliases.ts';
+import { ALIAS_ACTION, getStationAlias, rekey } from './aliases.ts';
 import { ALERTS_JSON, alertsJson } from './alerts.ts';
 import { ACCOUNT_ACTION, accountAction, accountHtml } from './account.ts';
 import { callback, login, logout } from './auth.ts';
@@ -38,7 +39,7 @@ import { termsPage } from './terms.ts';
 import { groupPage } from './grupo.ts';
 import { evseBody, mainPhotoBody, searchBody, stationBody } from './bodies.ts';
 import { creditPage, getCredit } from './photopage.ts';
-import { FILL_ACTION, PROMOTE_ACTION, fillMissing, lostHtml, promoteMain } from './mains.ts';
+import { FILL_ACTION, PROMOTE_ACTION, fillMissing, promoteMain } from './mains.ts';
 import { changesHtml } from './locationchanges.ts';
 import {
   COMMENT_ACCEPT, COMMENT_DECIDE, COMMENT_DELETE, COMMENT_REPORT, COMMENT_SUBMIT, PAGE_COMMENTS, cachedComments, commentsAdminHtml, commentsBody, commentsSection,
@@ -48,18 +49,17 @@ import {
   FEEDBACK_DELETE, FEEDBACK_SUBMIT, cachedStationFeedback, deleteFeedback, feedbackBody, feedbackChip, feedbackSection,
   myFeedbackHtml, purgeDeletedCheckins, socketIssueBadge, submitFeedback,
 } from './feedback.ts';
-import { FLAG_CLOSE, FLAG_SUBMIT, closeFlag, flagHtml, submitFlag } from './flags.ts';
+import { FLAG_CLOSE, FLAG_MOVE, FLAG_SUBMIT, closeFlag, flagHtml, moveFlagged, submitFlag } from './flags.ts';
 import { PLACE_MAIN_ACTION, PLACE_MOVE_ACTION, PLACE_REMOVE_ACTION, movePlacePhotos, placePhotosHtml, promotePlaceMain, removePlacePhoto } from './placephotos.ts';
 import { REDRAWN_ACTION, confirmRedrawn, getLocationAlias } from './locationaliases.ts';
 import { DISSOLVED_ACTION, moveDissolved } from './dissolved.ts';
 import { currentUser } from './auth.ts';
 import { canModerate } from './moderation.ts';
-import { STATION_ADMIN_ACTION, STATION_ADMIN_ROUTE, stationAdminAction, stationAdminHtml } from './stationadmin.ts';
-import { TAKEDOWN_DECIDE, decideTakedown, reconcile, submitTakedown, takedownHtml, takedownsHtml, type TakedownEnv } from './takedown.ts';
+import { TAKEDOWN_DECIDE, decideTakedown, reconcile, submitTakedown, takedownHtml, type TakedownEnv } from './takedown.ts';
 import { SITES_CRON, readHomeStats, refreshSites, sitesResponse, type SitesEnv } from './sites.ts';
 import { runTasks } from './tasks.ts';
 import { ADD_STATION_ACTION, ADD_STATION_PATH, addStationAction, addStationHtml } from './addstation.ts';
-import { MANUAL_KEEP_ACTION, MANUAL_REJECT_ACTION, keepManualStation, manualQueueHtml, rejectManualStation } from './manualqueue.ts';
+import { MANUAL_KEEP_ACTION, MANUAL_REJECT_ACTION, keepManualStation, rejectManualStation } from './manualqueue.ts';
 import { isMcpPath } from './mcp.ts';
 import type { OAuthEnv } from './oauth.ts';
 
@@ -694,10 +694,11 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (request.method === 'POST' && pathname === FEEDBACK_DELETE) return deleteFeedback(request, env);
     if (request.method === 'POST' && pathname === FLAG_SUBMIT) return submitFlag(request, env);
     if (request.method === 'POST' && pathname === FLAG_CLOSE) return closeFlag(request, env);
-    if (request.method === 'POST' && pathname === PLACE_MOVE_ACTION) return movePlacePhotos(request, env);
+    if (request.method === 'POST' && pathname === PLACE_MOVE_ACTION) return movePlacePhotos(request, env, fetch, new Date(), HTML_HEADERS);
     if (request.method === 'POST' && pathname === PLACE_MAIN_ACTION) return promotePlaceMain(request, env);
-    if (request.method === 'POST' && pathname === PLACE_REMOVE_ACTION) return removePlacePhoto(request, env);
-    if (request.method === 'POST' && pathname === STATION_ADMIN_ACTION) return stationAdminAction(request, env);
+    if (request.method === 'POST' && pathname === PLACE_REMOVE_ACTION) return removePlacePhoto(request, env, fetch, new Date(), HTML_HEADERS);
+    if (request.method === 'POST' && pathname === FLAG_MOVE) return moveFlagged(request, env);
+    if (request.method === 'POST' && pathname === NOT_SAME_ACTION) return markNotSame(request, env);
     if (request.method === 'PUT') {
       const m = pathname.match(/^\/api\/v1\/selections\/([^/]+)$/);
       if (m) {
@@ -790,32 +791,25 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (pathname === '/en/admin/decisions') return decisionsHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/admin/manual') return manualHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/manual') return manualHtml('en', request, env, HTML_HEADERS);
-    if (pathname === '/admin/fila') return queueHtml('pt', request, env, HTML_HEADERS);
-    if (pathname === '/en/admin/queue') return queueHtml('en', request, env, HTML_HEADERS);
+    if (pathname === '/admin/fila') return inboxHtml('pt', request, env, HTML_HEADERS);
+    if (pathname === '/en/admin/queue') return inboxHtml('en', request, env, HTML_HEADERS);
+    // The pages «Por tratar» and «Gerir um sítio» took over: old links.
+    const inbox = movedToInbox(url);
+    if (inbox) return new Response(null, { status: 302, headers: { location: inbox, 'cache-control': 'no-store' } });
+    const oldStation = pathname.match(/^(\/en)?\/admin\/(?:posto|station)\/([^/]+)$/);
+    if (oldStation) return new Response(null, { status: 302, headers: { location: `${oldStation[1] ? '/en/admin/photos' : '/admin/fotos'}?posto=${oldStation[2]}`, 'cache-control': 'no-store' } });
     if (pathname.startsWith(STAGING_PREFIX)) return stagingImage(request, env, pathname.slice(STAGING_PREFIX.length));
     if (pathname === '/admin/utilizadores') return usersHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/users') return usersHtml('en', request, env, HTML_HEADERS);
-    if (pathname === '/admin/postos-fora-do-nap' || pathname === '/admin/aliases' || pathname === '/admin/rekeys' || pathname === '/admin/rekey') return aliasesHtml('pt', request, env, HTML_HEADERS);
-    if (pathname === '/en/admin/stations-missing' || pathname === '/en/admin/aliases' || pathname === '/en/admin/rekeys' || pathname === '/en/admin/rekey') return aliasesHtml('en', request, env, HTML_HEADERS);
-    if (pathname === '/admin/postos-manuais') return manualQueueHtml('pt', request, env, HTML_HEADERS);
-    if (pathname === '/en/admin/manual-stations') return manualQueueHtml('en', request, env, HTML_HEADERS);
     // The removal form loads Turnstile, like the upload page.
     if (pathname === '/categoria-errada') return flagHtml('pt', request, env, TURNSTILE_HEADERS);
     if (pathname === '/en/wrong-category') return flagHtml('en', request, env, TURNSTILE_HEADERS);
     if (pathname === '/report') return takedownHtml('pt', request, env, TURNSTILE_HEADERS);
     if (pathname === '/en/report') return takedownHtml('en', request, env, TURNSTILE_HEADERS);
-    if (pathname === '/admin/remocoes') return takedownsHtml('pt', request, env, HTML_HEADERS);
-    if (pathname === '/en/admin/takedowns') return takedownsHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/admin/fotos') return placePhotosHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/photos') return placePhotosHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/admin/locais-mudados') return changesHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/changed-locations') return changesHtml('en', request, env, HTML_HEADERS);
-    if (pathname === '/admin/sem-principal') return lostHtml('pt', request, env, HTML_HEADERS);
-    for (const lang of ['pt', 'en'] as const) {
-      const m = pathname.match(STATION_ADMIN_ROUTE[lang]);
-      if (m) return stationAdminHtml(lang, request, env, HTML_HEADERS, m[1]);
-    }
-    if (pathname === '/en/admin/no-main') return lostHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/enviar') return uploadHtml('pt', request, env, UPLOAD_HEADERS);
     if (pathname === '/en/upload') return uploadHtml('en', request, env, UPLOAD_HEADERS);
     if (pathname === '/auth/osm/login' || pathname === '/auth/osm/callback') {
@@ -839,7 +833,9 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
 export default {
   async fetch(request: Request, env: Env & TakedownEnv & RateEnv & OAuthEnv, ctx: ExecutionContext): Promise<Response> {
     try {
-      return await handleFetch(request, env, ctx);
+      const res = await handleFetch(request, env, ctx);
+      // A decision sent from «Por tratar» goes back there (src/inbox.ts).
+      return request.method === 'POST' && new URL(request.url).pathname.startsWith('/admin/') ? await inboxReturn(new URL(request.url), res) : res;
     } catch (err) {
       if (!isD1Error(err)) throw err;
       console.error('worker D1 error:', err);

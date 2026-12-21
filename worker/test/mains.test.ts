@@ -3,8 +3,9 @@ import { test } from 'node:test';
 
 import { tokenHash } from '../src/auth.ts';
 import worker from '../src/index.ts';
-import { fillMissing, lostPage, lostTargets, missingTargets, promoteMain } from '../src/mains.ts';
-import { queuePage } from '../src/moderation.ts';
+import { fillMissing, lostTargets, missingSection, missingTargets, promoteMain } from '../src/mains.ts';
+import { inboxCounts, inboxPage } from '../src/inbox.ts';
+import { inboxOf } from './inbox.ts';
 import { publishMain, type PublishEnv } from '../src/publish.ts';
 import { d1 } from './d1.ts';
 
@@ -130,14 +131,13 @@ test('promote: wrong photo, no photo, other roles and other sites are refused', 
   assert.equal(await loc({ target: '<x>', photo: GEN }), '/admin/sem-principal?principal=bad#sem-principal');
   // A target with a live main photo is not replaced from here.
   assert.equal(await loc({ target: 'PTEZCEAMD000512', photo: OTHER }), '/admin/sem-principal?principal=stale#sem-principal');
-  // The way back is one of ours, never a free URL.
-  assert.equal(await loc({ target: '<x>', back: 'https://evil.example/' }), '/admin/sem-principal?principal=bad#sem-principal');
-  assert.equal(await loc({ target: '<x>', back: 'takedowns', lang: 'en' }), '/en/admin/takedowns?principal=bad#sem-principal');
+  // The way back is ours, whatever the form says.
+  assert.equal(await loc({ target: '<x>', back: 'https://evil.example/', lang: 'en' }), '/en/admin/no-main?principal=bad#sem-principal');
   assert.equal(w.r2.size, 0);
   assert.equal((await promote(w, { target: 'EZC-AMD-00051', photo: GEN }, { origin: 'https://evil.example' })).status, 403);
   w.db.sql.exec(`UPDATE users SET role = 'trusted' WHERE id = 'mod'`);
   assert.equal((await promote(w, { target: 'EZC-AMD-00051', photo: GEN })).status, 403);
-  assert.equal((await get(w, '/admin/sem-principal')).status, 403);
+  assert.equal((await get(w, '/admin/fila?tipo=principal')).status, 403);
   assert.equal(row(w, 'EZC-AMD-00051').lost_at, '2026-11-25T10:00:00.000Z');
 });
 
@@ -191,32 +191,38 @@ test('claim: a lost selection reserved for cleanup is not taken', async () => {
   assert.equal(w.r2.size, 0);
 });
 
-test('page: galleries with a radio per photo, a target without other photos says so, text escaped', async () => {
+test('the main photo filter: a radio per photo, a target without other photos apart, text escaped', async () => {
   const evil = `<script>alert("x")</script>'`;
   const w = await world({ name: evil, credit: evil });
   w.db.sql.exec(`UPDATE photos SET status = 'hidden' WHERE id = '${GEN}'`);
-  const res = await get(w, '/admin/sem-principal');
+  // The page it had before leads to the filter.
+  assert.equal((await get(w, '/admin/sem-principal?principal=ok')).headers.get('location'), '/admin/fila?tipo=principal&principal=ok');
+  const res = await get(w, '/admin/fila?tipo=principal');
   assert.equal(res.status, 200);
   const html = await res.text();
   assert.ok(!html.includes('<script>alert'));
   assert.ok(html.includes('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;'));
-  const [station, socket] = html.split('<article class="lost-item">').slice(1);
+  const [socket, station] = html.split('<article class="lost-item">').slice(1);
+  // Nobody can decide on the station yet: closed at the foot, and not counted.
+  assert.ok(html.indexOf('class="inbox-idle"') > html.indexOf('</ul>'));
+  assert.equal(inboxCounts(inboxOf({ lost: await lostTargets(w.env) })).principal, 1);
   assert.ok(station.includes('Não há outras fotos publicadas') && !station.includes('<form'));
   assert.ok(socket.includes(`type="radio" name="photo" value="${SOCK}"`));
   assert.ok(socket.includes(`/admin/staging/${SOCK}/thumb.jpg`));
-  assert.ok(socket.includes('name="target" value="PTEZCEAMD000511"') && socket.includes('action="/admin/principal"'));
+  assert.ok(socket.includes('name="target" value="PTEZCEAMD000511"') && socket.includes('action="/admin/principal?v=principal"'));
   assert.ok(!html.includes(OTHER));   // a socket with its main photo is not listed
-  assert.ok(lostPage('en', [], {}).includes('No station or socket is without a main photo.'));
+  assert.ok(inboxPage('en', inboxOf(), { kind: 'principal' }).includes('Nothing to do here.'));
 });
 
-test('the queue and the removal panel show the list only when there is one', async () => {
+test('a target without its main photo waits in «Por tratar» once, until it has one', async () => {
   const w = await world();
-  const queue = await (await get(w, '/admin/fila?principal=ok')).text();
-  assert.ok(queue.includes('id="sem-principal"') && queue.includes('name="back" value="queue"'));
-  assert.ok(queue.includes('Foto principal escolhida'));
+  const page = await (await get(w, '/admin/fila?principal=ok')).text();
+  assert.equal(page.match(/<span class="inbox-tag">Sem foto principal<\/span>/g)?.length, (await lostTargets(w.env)).filter((l) => l.photos.length).length);
+  assert.ok(page.includes('Foto principal escolhida'));
+  // From everything, a choice comes back to everything.
+  assert.ok(page.includes('action="/admin/principal?v=tudo"'));
   w.db.sql.exec(`DELETE FROM selections WHERE lost_at IS NOT NULL`);
-  assert.ok(!(await (await get(w, '/admin/fila')).text()).includes('id="sem-principal"'));
-  assert.ok(!queuePage('pt', [], {}).includes('sem-principal'));
+  assert.ok(!(await (await get(w, '/admin/fila')).text()).includes('Sem foto principal'));
 });
 
 // Targets that never had a main photo: the lost rows of the world go, and two
@@ -270,11 +276,11 @@ test('promoteMain: a target that never had a main photo can be chosen by hand to
 });
 
 test('the page lists the targets that never had a main photo, with the bulk button', async () => {
-  const html = lostPage('pt', [], {}, await missingTargets((await neverHad()).env, NOW));
+  const html = missingSection('pt', await missingTargets((await neverHad()).env, NOW));
   assert.match(html, /Nunca tiveram foto principal \(2\)/);
   assert.match(html, /action="\/admin\/principal\/preencher"/);
   assert.match(html, /À espera desde/);
-  assert.doesNotMatch(lostPage('pt', [], {}), /Nunca tiveram/);
+  assert.equal(missingSection('pt', []), '');
 });
 
 test('promote: two moderators on a target that never had a main photo, only one wins', async () => {
@@ -316,7 +322,7 @@ test('a station with only socket photos stays listed after its socket is chosen 
   await promote(w, { target: 'PTEZCEAMD000511', photo: SOCK });
   const missing = await missingTargets(w.env, NOW);
   assert.deepEqual(missing.map((m) => [m.target, m.first]), [['EZC-AMD-00051', SOCK]]);
-  const html = lostPage('pt', [], {}, missing);
+  const html = missingSection('pt', missing);
   assert.match(html, /Só há fotos de tomadas deste posto/);
   assert.doesNotMatch(html, /name="photo"/);
   assert.equal((await fill(w)).headers.get('location'), '/admin/sem-principal?principal=filled-1#nunca');
@@ -363,7 +369,7 @@ test('fillMissing: past 15 persistent failures, the next clicks reach the target
   const first = await click();
   assert.equal(first, '/admin/sem-principal?principal=fill&pular=15#nunca');
   // The page carries the cursor into the next click's form.
-  assert.match(lostPage('pt', [], { error: 'fill' }, await missingTargets(w.env, NOW), 15), /name="skip" value="15"/);
+  assert.match(missingSection('pt', await missingTargets(w.env, NOW), 15), /name="skip" value="15"/);
   assert.equal(await click('15'), '/admin/sem-principal?principal=filled-1&pular=16#nunca');
   assert.equal(row(w, 'EZC-AMD-00200').published_at, NOW.toISOString());
   // Past the end it starts over.

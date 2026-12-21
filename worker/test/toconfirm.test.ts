@@ -255,7 +255,7 @@ test('a lead takes a comment, is suggested to moderators, and merges by hand wit
   importInto(w.db, { planned: [osm('OSM-n5', { lifecycle: 'construction', lat: 40.6502 }), osm('OSM-n6', { lifecycle: 'construction', lat: 40.6504 })],
     toConfirm: [lead(LEAD), lead(hex(7), { near: 'node/6' }), osm('OSM-n1'), osm('OSM-n3')] });
   assert.deepEqual(await ids(), [[hex(7), 'OSM-n6', 0], [LEAD, 'OSM-n5', 1]]);
-  const page = await (await worker.fetch(new Request(`${SITE}/admin/postos-fora-do-nap`, { headers: { cookie: '__Host-oop_session=m' } }), w.env, {} as never)).text();
+  const page = await (await worker.fetch(new Request(`${SITE}/admin/fila?tipo=postos`, { headers: { cookie: '__Host-oop_session=m' } }), w.env, {} as never)).text();
   assert.match(page, /Por confirmar<\/span>/);
   assert.match(page, /Juntar ao posto</);
 

@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { tokenHash } from '../src/auth.ts';
-import { FLAGGED_SQL, closeFlag, flagHtml, flaggedPhotos, submitFlag } from '../src/flags.ts';
-import { queueHtml } from '../src/moderation.ts';
+import { FLAGGED_SQL, closeFlag, flagHtml, flaggedPhotos, moveFlagged, submitFlag } from '../src/flags.ts';
+import { getInbox } from './inbox.ts';
 import { d1 } from './d1.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
@@ -68,10 +68,10 @@ test('one flag per photo, nothing about who sent it; refused without Turnstile, 
   assert.deepEqual(limited.rows(), []);
 });
 
-test('moderators see the flag at the foot of the queue and close it; a photo moved to it drops out', async () => {
+test('moderators see the flag in «Por tratar» and close it; a photo moved to it drops out', async () => {
   const w = await world();
   await w.post({ categoria: 'chapa' });
-  const queue = await (await queueHtml('pt', new Request(`${SITE}/admin/fila`, { headers: { cookie: '__Host-oop_session=m' } }), w.env, {})).text();
+  const queue = await (await getInbox(w.env, 'm')).text();
   assert.match(queue, /Está em Posto; sugerem Chapa\./);
   assert.match(queue, /href="\/admin\/fotos\?posto=EZC-AMD-00051"/);
   // From photo_flags, each photo by primary key.
@@ -88,4 +88,34 @@ test('moderators see the flag at the foot of the queue and close it; a photo mov
   assert.equal(w.rows().length, 1);
   assert.match((await close('m')).headers.get('location') ?? '', /categoria-errada=ok/);
   assert.deepEqual(w.rows(), []);
+  // Written down for the history: the category was right.
+  assert.deepEqual({ ...w.db.sql.prepare('SELECT kind, subject, place, decision, detail, decided_by FROM moderation_log').get() },
+    { kind: 'flag', subject: PHOTO, place: S, decision: 'right', detail: 'chapa', decided_by: 'mod' });
+});
+
+test('one button moves the photo to the category suggested; a socket or a main photo opens its place instead', async () => {
+  const w = await world();
+  const move = (cookie: string, origin = SITE) => moveFlagged(new Request(`${SITE}/admin/categoria-errada/mover`, {
+    method: 'POST', headers: { origin, cookie: `__Host-oop_session=${cookie}` }, body: new URLSearchParams({ photo: PHOTO, lang: 'pt' }),
+  }), w.env, async () => new Response('{}'), NOW);
+  const kind = () => (w.db.sql.prepare('SELECT kind FROM photos WHERE id = ?').get(PHOTO) as { kind: string }).kind;
+  const page = async () => (await getInbox(w.env, 'm')).text();
+  await w.post({ categoria: 'chapa' });
+  assert.match(await page(), /action="\/admin\/categoria-errada\/mover\?v=tudo"/);
+  assert.equal((await move('a')).status, 403);
+  assert.equal((await move('m', 'https://evil.test')).status, 403);
+  // The main photo needs a successor, which this button does not ask for.
+  w.db.sql.exec(`INSERT INTO selections (target, station_id, photo_id, chosen_at, published_at) VALUES ('${S}', '${S}', '${PHOTO}', 'x', 'x')`);
+  assert.match((await move('m')).headers.get('location') ?? '', /categoria-errada=erro/);
+  const main = await page();
+  assert.ok(!main.includes('/admin/categoria-errada/mover') && main.includes('onde escolhes a substituta'));
+  assert.equal(kind(), 'photo');
+  w.db.sql.exec('DELETE FROM selections');
+  assert.match((await move('m')).headers.get('location') ?? '', /categoria-errada=movida/);
+  assert.equal(kind(), 'plate');
+  assert.ok(!(await page()).includes('Categoria errada?</span>'));
+  // For a socket, someone has to say which one.
+  w.db.sql.exec(`UPDATE photo_flags SET suggested = 'tomada'`);
+  assert.match((await move('m')).headers.get('location') ?? '', /categoria-errada=erro/);
+  assert.match(await page(), /Escolhe a tomada em «Gerir um sítio»/);
 });

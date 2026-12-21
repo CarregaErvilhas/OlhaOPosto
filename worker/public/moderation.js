@@ -26,7 +26,8 @@ checking();
 // on its own card).
 function sizes() {
   const cards = [...document.querySelectorAll('.queue-item[data-staged]')];
-  const boxOf = (card) => card.querySelector('input[form="bulk-approve"][name="photo"]');
+  // On the photo's line, outside the card (src/inbox.ts).
+  const boxOf = (card) => document.querySelector(`input[form="bulk-approve"][name="photo"][value="${card.dataset.photo}"]`);
   for (const c of cards) {
     const box = boxOf(c);
     if (box) box.dataset.hold = '';

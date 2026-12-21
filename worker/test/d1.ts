@@ -19,7 +19,10 @@ function workerOrigin(): string | null {
 }
 
 export function d1() {
-  const sql = new DatabaseSync(':memory:');
+  // D1's own limits: 5 terms in a UNION and 100 bound parameters (SQLite alone
+  // takes 500 and 32 766). Older Node versions ignore the option;
+  // test/querybudget.ts counts the terms too.
+  const sql = new DatabaseSync(':memory:', { limits: { compoundSelect: 5, variableNumber: 100 } } as object);
   for (const f of readdirSync(DIR).filter((n) => n.endsWith('.sql')).sort()) {
     sql.exec(readFileSync(join(DIR, f), 'utf8'));
   }

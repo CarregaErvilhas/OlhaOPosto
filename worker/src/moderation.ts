@@ -28,17 +28,14 @@ import { FAR_M, unconfirmed, underConstruction } from './types.ts';
 import { publishMain } from './publish.ts';
 import { awardApproval, type PointsDb } from './points.ts';
 import { cleanNote, isReason, reasonOptions, type Reason } from './reasons.ts';
-import { lostSectionFor } from './mains.ts';
-import { dissolvedSectionFor } from './dissolved.ts';
-import { flaggedSectionFor } from './flags.ts';
 import { CATEGORY, MOVABLE, PARTS, PART_NAME, categoryIcon, categoryOf, categorySql, isMovable, isPart, type Movable } from './categories.ts';
 import { locationPath } from './locations.ts';
 import { EXPORT_GEN_IF_CHANGED_SQL } from './exports.ts';
+import { inboxPath, modLabels, type InboxRow } from './modnav.ts';
 import { movePhoto } from './move.ts';
 import { warn } from './tasks.ts';
 
-export const decisionsPath = (lang: Lang) => (lang === 'pt' ? '/admin/decisoes' : '/en/admin/decisions');
-export const queuePath = (lang: Lang) => (lang === 'pt' ? '/admin/fila' : '/en/admin/queue');
+export const queuePath = inboxPath;
 // One POST for both languages; the form says which page to go back to.
 export const DECIDE_ACTION = '/admin/decidir';
 // Approve the photos ticked in the queue, each where it is (no moves).
@@ -83,9 +80,6 @@ const staging = (env: PhotoEnv) =>
 
 const T = {
   pt: {
-    title: 'Fila de moderação',
-    intro: `Fotos à espera de decisão, da mais antiga para a mais recente. Aprovar publica a foto na galeria do posto ou do local no Panoramax; recusar apaga-a do armazenamento privado. Fotos a mais de ${FAR_M} m do posto ou sem GPS podem ser de outro posto: confirma antes de aprovar.`,
-    empty: 'Não há fotos à espera.',
     building: 'Posto em construção: numa obra há trabalhadores e carrinhas com o nome da empresa. Vê as caras e os letreiros com atenção antes de aprovar.',
     unconfirmed: 'Posto por confirmar: pode não haver lá nenhum posto. A foto serve se mostrar o posto, a obra ou que já lá não está nada.',
     manualStation: 'Posto adicionado manualmente (ainda por rever): confirma no mapa se o posto existe no sítio indicado antes de aprovar.',
@@ -121,11 +115,12 @@ const T = {
     near: (m: number) => `A ${m} m do posto.`,
     unknown: 'desconhecida',
     approve: 'Aprovar',
+    tag: 'Foto nova',
     reject: 'Recusar',
+    rejectNote: 'A foto é apagada. Uma foto do sítio certo na categoria errada corrige-se acima, não se recusa.',
     reason: 'Motivo da recusa',
     reasonPick: 'Escolhe o motivo…',
     note: 'Nota para o autor (opcional)',
-    history: 'Histórico de decisões',
     ok: { approve: 'Foto aprovada.', main: 'Foto aprovada e publicada como foto principal: o link estático já a mostra.', reject: 'Foto recusada e apagada.' } as Record<string, string>,
     errors: {
       stale: 'Esta foto já foi decidida por outra pessoa.',
@@ -146,8 +141,6 @@ const T = {
       bulk_none: 'Não escolheste nenhuma foto.',
       bulk_limit: `Escolhe no máximo ${BULK_LIMIT} fotos de cada vez. Nada mudou.`,
     } as Record<string, string>,
-    forbidden: 'Esta página é só para moderadores e administradores.',
-    back: 'Voltar à conta',
     more: (n: number) => `Mostram-se só as ${n} mais antigas.`,
     bulk: {
       pick: 'Escolher para aprovar',
@@ -173,9 +166,6 @@ const T = {
     },
   },
   en: {
-    title: 'Moderation queue',
-    intro: `Photos waiting for a decision, oldest first. Approving publishes the photo in the gallery of its station or location on Panoramax; rejecting deletes it from the private storage. Photos more than ${FAR_M} m from the station, or without GPS, may be of another station: check before approving.`,
-    empty: 'No photos waiting.',
     building: 'Station under construction: building sites have workers, and vans with the company name. Check faces and lettering carefully before approving.',
     unconfirmed: 'Station to confirm: there may be no charger there. The photo is useful if it shows the station, the works, or that nothing is there any more.',
     manualStation: 'Manually added station (waiting for review): check on the map that the station exists where it says before approving.',
@@ -211,11 +201,12 @@ const T = {
     near: (m: number) => `${m} m from the station.`,
     unknown: 'unknown',
     approve: 'Approve',
+    tag: 'New photo',
     reject: 'Reject',
+    rejectNote: 'The photo is deleted. A photo of the right place in the wrong category is fixed above, not rejected.',
     reason: 'Reason for refusing',
     reasonPick: 'Choose the reason…',
     note: 'Note for the author (optional)',
-    history: 'Decisions history',
     ok: { approve: 'Photo approved.', main: 'Photo approved and published as the main photo: the static link shows it now.', reject: 'Photo rejected and deleted.' } as Record<string, string>,
     errors: {
       stale: 'Someone else already decided on this photo.',
@@ -236,8 +227,6 @@ const T = {
       bulk_none: 'You did not pick any photo.',
       bulk_limit: `Pick at most ${BULK_LIMIT} photos at a time. Nothing changed.`,
     } as Record<string, string>,
-    forbidden: 'This page is only for moderators and admins.',
-    back: 'Back to account',
     more: (n: number) => `Only the ${n} oldest are shown.`,
     bulk: {
       pick: 'Pick to approve',
@@ -364,9 +353,6 @@ function approveForm(lang: Lang, r: QueueRow, sockets: QueueSocket[], siblings: 
 
 function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = [], siblings: QueueSibling[] = [], failed?: BulkFailed): string {
   const t = T[lang];
-  // The bulk approve's checkbox, in the bulk form by its id (a card already
-  // holds two forms). Hidden until public/moderation.js shows the bulk bar.
-  const pick = `<label class="choice bulk-pick" hidden><input type="checkbox" name="photo" value="${esc(r.id)}" form="bulk-approve"> ${t.bulk.pick}</label>`;
   const why = failed ? `<p class="notice" role="alert">${t.bulk.why[failed]}</p>` : '';
   const stated = { source: r.station_source, lifecycle: r.station_lifecycle };
   const building = underConstruction(stated) ? `<p class="notice">${t.building}</p>`
@@ -393,17 +379,19 @@ function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = [], siblings: Qu
   // that the three are the same picture (data-staged, data-mismatch,
   // data-unverified).
   const sizeLinks = `<a href="${img}thumb.jpg" target="_blank" rel="noopener">400 px</a> · <a href="${img}main.jpg" target="_blank" rel="noopener">1024 px</a> · <a href="${img}full.jpg" target="_blank" rel="noopener">2048 px</a>`;
-  return `<article class="queue-item" tabindex="-1" data-staged="${img}">
+  return `<article class="queue-item" tabindex="-1" data-staged="${img}" data-photo="${esc(r.id)}">
 <a href="${img}full.jpg" target="_blank" rel="noopener" title="${t.full}"><img src="${img}thumb.jpg" alt="" loading="lazy"></a>
 <div>
-${pick}${why}${(['mismatch', 'unverified'] as const).map((k) => `<p class="notice" role="alert" data-${k} hidden>${t[k]} ${sizeLinks}</p>`).join('\n')}
+${why}${(['mismatch', 'unverified'] as const).map((k) => `<p class="notice" role="alert" data-${k} hidden>${t[k]} ${sizeLinks}</p>`).join('\n')}
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.station_id)}" target="_blank" rel="noopener">${esc(r.station_name ?? r.station_id)}</a> <span class="muted">${esc(r.station_id)}${r.operator ? ` · ${esc(r.operator)}` : ''}</span> · <a href="${lang === 'pt' ? '/admin/fotos' : '/en/admin/photos'}?${r.st_location ? `local=${encodeURIComponent(r.st_location)}` : `posto=${encodeURIComponent(r.station_id)}`}" target="_blank" rel="noopener">${t.allPhotos}</a></p>
 <p><span class="chip">${categoryIcon(cat)} ${CATEGORY[cat].name[lang]}${isPart(r.part) ? ` · ${PART_NAME[r.part][lang]}` : ''}</span>${r.evse_compact ? ` <strong>${t.socket}:</strong> ${esc(r.evse_compact)}` : ''}${r.location_id ? ` <strong>${t.location}:</strong> <a href="${locationPath(lang, r.location_id)}" target="_blank" rel="noopener">${esc(r.location_name ?? r.location_id)}</a>` : ''}</p>
 <p><strong>${t.sentBy}:</strong> <span lang="">${esc(r.credit ?? '—')}</span> · <strong>${t.sentAt}:</strong> ${esc(r.created_at.slice(0, 16).replace('T', ' '))}</p>
 <p><strong>${t.takenAt}:</strong> ${esc(r.taken_at ? r.taken_at.slice(0, 16).replace('T', ' ') : t.unknown)} · <strong>${t.gps}:</strong> ${gps}</p>
 ${warn}
 <div class="queue-actions">${approveForm(lang, r, sockets, siblings)}</div>
-<form method="post" action="${DECIDE_ACTION}" class="reject-form">
+<details class="photo-drawer danger"><summary class="button danger-ghost compact">${t.reject}…</summary>
+<form method="post" action="${DECIDE_ACTION}" class="reject-form drawer-body">
+<p>${t.rejectNote} <strong>${modLabels(lang).noUndo}</strong></p>
 <input type="hidden" name="photo" value="${esc(r.id)}">
 <input type="hidden" name="action" value="reject">
 <input type="hidden" name="lang" value="${lang}">
@@ -411,7 +399,7 @@ ${warn}
 <select id="reason-${esc(r.id)}" name="reason" required>${reasonOptions(lang, t.reasonPick)}</select>
 <label for="note-${esc(r.id)}">${t.note}</label>
 <input id="note-${esc(r.id)}" name="note" maxlength="200" autocomplete="off">
-<button type="submit" class="button secondary">${t.reject}</button></form>
+<button type="submit" class="button danger">${t.reject}</button></form></details>
 </div>
 </article>`;
 }
@@ -419,21 +407,12 @@ ${warn}
 // ?categoria=posto|tomada|chapa: the queue of one category.
 export const queueFilter = (v: string | null): Movable | null => (isMovable(v) ? v : null);
 
-export interface QueueView {
-  ok?: string;
-  error?: string;
-  lost?: string;
-  dissolved?: string;
-  flagged?: string;
-  // The category just moved to (?mudou=), for the notice.
-  moved?: string | null;
-  filter?: Movable | null;
-  // Pending photos per category, for the filter.
-  counts?: Partial<Record<Movable, number>>;
-  sockets?: QueueSocket[];
-  siblings?: QueueSibling[];
-  // The outcome of a bulk approve (?lote=), for the notice and the cards.
-  bulk?: { approved: number; mains: number; unpublished: number; failed: Map<string, BulkFailed> };
+export interface QueueData {
+  rows: QueueRow[];
+  // Pending photos per category, for the filter and the totals.
+  counts: Partial<Record<Movable, number>>;
+  sockets: QueueSocket[];
+  siblings: QueueSibling[];
 }
 
 // The bulk bar: the form the cards' checkboxes belong to, «pick the first
@@ -458,82 +437,85 @@ function filterNav(lang: Lang, filter: Movable | null, counts: Partial<Record<Mo
   const t = T[lang];
   const total = MOVABLE.reduce((n, c) => n + (counts[c] ?? 0), 0);
   const link = (c: Movable | null, label: string, n: number) =>
-    `<a class="chip${c === filter ? ' ok' : ''}" href="${queuePath(lang)}${c ? `?categoria=${c}` : ''}"${c === filter ? ' aria-current="page"' : ''}>${label} (${n})</a>`;
+    `<a class="chip${c === filter ? ' ok' : ''}" href="${queuePath(lang)}?tipo=fotos${c ? `&amp;categoria=${c}` : ''}"${c === filter ? ' aria-current="page"' : ''}>${label} (${n})</a>`;
   return `<nav class="chips" aria-label="${esc(t.filter)}">${link(null, t.all, total)}` +
     MOVABLE.map((c) => link(c, CATEGORY[c].name[lang], counts[c] ?? 0)).join('') + '</nav>';
 }
 
-export function queuePage(lang: Lang, rows: QueueRow[], p: QueueView): string {
+// The waiting photos as lines of «Por tratar» (src/inbox.ts). `failed`: why a
+// bulk approve left each one behind.
+export function queueRows(lang: Lang, d: QueueData, failed?: Map<string, BulkFailed>): InboxRow[] {
   const t = T[lang];
-  const parts = [`<h1>${t.title}</h1>`];
-  const moved = p.moved && isMovable(p.moved) ? t.moved(CATEGORY[p.moved].name[lang]) : '';
-  const ok = p.ok ? t.ok[p.ok] : undefined;
-  if (ok || moved) parts.push(`<p class="notice" role="status">${[moved, ok].filter(Boolean).join(' ')}</p>`);
-  const err = p.error ? t.errors[p.error] : undefined;
-  if (err) parts.push(`<p class="notice" role="alert">${esc(err)}</p>`);
-  if (p.bulk) {
-    const b = p.bulk;
-    const done = [t.bulk.done(b.approved), b.mains ? t.bulk.mains(b.mains) : '', b.unpublished ? t.bulk.unpublished(b.unpublished) : ''];
-    parts.push(`<p class="notice" role="status">${done.filter(Boolean).join(' ')}</p>`);
-    if (b.failed.size) {
-      // A failed photo the page does not show (past the first QUEUE_LIMIT, or
-      // decided since): its id and why, here, since it has no card.
-      const shown = new Set(rows.map((r) => r.id));
-      const rest = [...b.failed].filter(([id]) => !shown.has(id));
-      parts.push(`<div class="notice" role="alert"><p>${t.bulk.failed(b.failed.size)}</p>` +
-        (rest.length ? `<ul>${rest.map(([id, why]) => `<li><code>${esc(id)}</code>: ${t.bulk.why[why]}</li>`).join('')}</ul>` : '') + '</div>');
-    }
-  }
-  parts.push(`<p>${t.intro}</p>`);
-  if (p.counts) parts.push(filterNav(lang, p.filter ?? null, p.counts));
-  if (rows.length === 0) parts.push(`<p>${t.empty}</p>`);
-  else {
-    const msg = {
-      order: MOVABLE,
-      names: Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].name[lang]])),
-      effects: Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].effect[lang]])),
-      keep: t.keep, change: t.change, socketChange: t.socketChange, partChange: t.partChange, stationChange: t.stationChange, approve: t.approve, approveAs: t.approveAs,
-      bulk: { limit: BULK_LIMIT, button: t.bulk.button, title: t.bulk.title, confirm: t.bulk.confirm },
+  return d.rows.map((r) => {
+    const sib = r.st_location ? d.siblings.filter((x) => x.location_id === r.st_location) : [];
+    const ids = new Set([r.station_id, ...sib.map((x) => x.id)]);
+    const why = failed?.get(r.id);
+    const where = r.distance_m === null ? t.noGps : r.distance_m > FAR_M ? t.far(r.distance_m) : t.near(r.distance_m);
+    return {
+      kind: 'fotos',
+      tag: t.tag,
+      title: esc(r.station_name ?? r.station_id),
+      meta: `${CATEGORY[categoryOf(r)].name[lang]} · ${why ? t.bulk.why[why] : where}`,
+      at: r.created_at,
+      // Its own line, outside the closed card; in the bulk form by its id.
+      // Hidden until public/moderation.js shows the bulk bar.
+      pick: `<label class="bulk-pick" hidden><input type="checkbox" name="photo" value="${esc(r.id)}" form="bulk-approve" aria-label="${esc(`${t.bulk.pick}: ${r.station_name ?? r.station_id}`)}"></label>`,
+      body: card(lang, r, d.sockets.filter((x) => ids.has(x.station_id)), sib, why),
     };
-    parts.push(`<script type="application/json" id="queue-msg">${JSON.stringify(msg).replace(/</g, '\\u003c')}</script>`);
-    parts.push(`<p class="hint">${t.keys}</p>`);
-    parts.push(bulkBar(lang, p.filter ?? null));
-    const sockets = p.sockets ?? [];
-    const siblings = p.siblings ?? [];
-    parts.push(rows.map((r) => {
-      const sib = r.st_location ? siblings.filter((x) => x.location_id === r.st_location) : [];
-      const ids = new Set([r.station_id, ...sib.map((x) => x.id)]);
-      return card(lang, r, sockets.filter((x) => ids.has(x.station_id)), sib, p.bulk?.failed.get(r.id));
-    }).join('\n'));
-    if (rows.length >= QUEUE_LIMIT) parts.push(`<p class="muted">${t.more(QUEUE_LIMIT)}</p>`);
-  }
-  // Targets that lost their main photo, to choose the next one (src/mains.ts).
-  if (p.lost) parts.push(p.lost);
-  // «Local» photos of dissolved locations, to move (src/dissolved.ts).
-  if (p.dissolved) parts.push(p.dissolved);
-  // Visitors' «Categoria errada?» (src/flags.ts).
-  if (p.flagged) parts.push(p.flagged);
-  parts.push(`<p><a href="${decisionsPath(lang)}">${t.history}</a> · <a href="${accountPath(lang)}">${t.back}</a></p>`);
-  return layout({
-    lang,
-    title: `${t.title} · ${BRAND}`,
-    description: t.title,
-    noindex: true,
-    switchTo: { pt: queuePath('pt'), en: queuePath('en') },
-    module: rows.length ? '/moderation.js' : undefined,
-    body: parts.join('\n'),
   });
 }
 
-function forbiddenPage(lang: Lang): string {
+// What a decision on a photo did, from the query string it came back with.
+export function queueNotes(lang: Lang, q: URLSearchParams, shown: Set<string>): string[] {
   const t = T[lang];
-  return layout({
-    lang,
-    title: `${t.title} · ${BRAND}`,
-    description: t.title,
-    noindex: true,
-    body: `<div class="page-msg">\n<h1>${t.title}</h1>\n<p>${t.forbidden}</p>\n<p><a href="${accountPath(lang)}">${t.back}</a></p>\n</div>`,
-  });
+  const out: string[] = [];
+  const movedTo = q.get('mudou');
+  const moved = isMovable(movedTo) ? t.moved(CATEGORY[movedTo].name[lang]) : '';
+  const okKey = q.get('ok') ?? '';
+  const ok = Object.hasOwn(t.ok, okKey) ? t.ok[okKey] : '';
+  if (ok || moved) out.push(`<p class="notice ok" role="status">${[moved, ok].filter(Boolean).join(' ')}</p>`);
+  const errKey = q.get('erro') ?? '';
+  if (Object.hasOwn(t.errors, errKey)) out.push(`<p class="notice" role="alert">${esc(t.errors[errKey])}</p>`);
+  if (q.has('lote')) {
+    const mains = count(q.get('principais'));
+    const unpublished = count(q.get('sem_link'));
+    const failed = bulkFailures(q.get('falhou'));
+    out.push(`<p class="notice ok" role="status">${[
+      t.bulk.done(count(q.get('lote'))), mains ? t.bulk.mains(mains) : '', unpublished ? t.bulk.unpublished(unpublished) : '',
+    ].filter(Boolean).join(' ')}</p>`);
+    if (failed.size) {
+      // A failed photo the page does not show (past the first QUEUE_LIMIT, or
+      // decided since): its id and why, here, since it has no card.
+      const rest = [...failed].filter(([id]) => !shown.has(id));
+      out.push(`<div class="notice" role="alert"><p>${t.bulk.failed(failed.size)}</p>` +
+        (rest.length ? `<ul>${rest.map(([id, why]) => `<li><code>${esc(id)}</code>: ${t.bulk.why[why]}</li>`).join('')}</ul>` : '') + '</div>');
+    }
+  }
+  return out;
+}
+
+// Above the photos when only they show: the category filter and the bulk bar.
+export function queueTools(lang: Lang, filter: Movable | null, d: QueueData): string {
+  if (!d.rows.length) return filter ? filterNav(lang, filter, d.counts) : '';
+  return [
+    filterNav(lang, filter, d.counts),
+    bulkBar(lang, filter),
+    `<p class="hint">${T[lang].keys}</p>`,
+    d.rows.length >= QUEUE_LIMIT ? `<p class="muted">${T[lang].more(QUEUE_LIMIT)}</p>` : '',
+  ].filter(Boolean).join('\n');
+}
+
+// The words public/moderation.js needs, on any page with a waiting photo.
+export function queueScript(lang: Lang): string {
+  const t = T[lang];
+  const msg = {
+    order: MOVABLE,
+    names: Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].name[lang]])),
+    effects: Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].effect[lang]])),
+    keep: t.keep, change: t.change, socketChange: t.socketChange, partChange: t.partChange, stationChange: t.stationChange, approve: t.approve, approveAs: t.approveAs,
+    bulk: { limit: BULK_LIMIT, button: t.bulk.button, title: t.bulk.title, confirm: t.bulk.confirm },
+  };
+  return `<script type="application/json" id="queue-msg">${JSON.stringify(msg).replace(/</g, '\\u003c')}</script>`;
 }
 
 const redirect = (location: string, status = 302) =>
@@ -546,12 +528,9 @@ async function moderator(request: Request, env: PhotoEnv): Promise<SessionUser |
   return user && canModerate(user.role) ? user : null;
 }
 
-export async function queueHtml(lang: Lang, request: Request, env: PhotoEnv, headers: Record<string, string>): Promise<Response> {
-  const user = await currentUser(request, env).catch(() => null);
-  if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(queuePath(lang))}`);
-  if (!canModerate(user.role)) return page(lang, forbiddenPage(lang), 403, headers);
-  const url = new URL(request.url);
-  const filter = queueFilter(url.searchParams.get('categoria'));
+// `cards: false`: only to count, without what the forms offer (every socket
+// of the photos' locations, most of the rows a view reads).
+export async function loadQueue(env: PhotoEnv, filter: Movable | null = null, cards = true): Promise<QueueData> {
   // D1 Free counts rows read: all three read only the pending photos (the
   // photos_status_created index) and, for the sockets, those stations' points
   // (the evses primary key starts with station_id).
@@ -569,45 +548,27 @@ export async function queueHtml(lang: Lang, request: Request, env: PhotoEnv, hea
     `SELECT ${categorySql('p')} AS category, COUNT(*) AS n FROM photos p WHERE p.status = 'pending' GROUP BY 1`,
   ).all<{ category: Movable; n: number }>();
   const rows = results ?? [];
+  const counts = Object.fromEntries((byCategory ?? []).map((r) => [r.category, r.n]));
+  if (!cards) return { rows, counts, sockets: [], siblings: [] };
+  // The lists go as one JSON parameter: D1 takes 100 at most, and a full page
+  // of photos in large hubs has more stations than that.
   // The other stations of each photo's location (stations_location index):
   // a few per location, and their sockets below.
   const locs = [...new Set(rows.map((r) => r.st_location).filter((x): x is string => !!x))];
   const siblings = locs.length
     ? (await db(env).prepare(
-      `SELECT location_id, id, name FROM stations WHERE location_id IN (${locs.map(() => '?').join(', ')}) ORDER BY location_id, name, id`,
-    ).bind(...locs).all<QueueSibling>()).results ?? []
+      `SELECT location_id, id, name FROM stations WHERE location_id IN (SELECT value FROM json_each(?)) ORDER BY location_id, name, id`,
+    ).bind(JSON.stringify(locs)).all<QueueSibling>()).results ?? []
     : [];
   const stations = [...new Set([...rows.map((r) => r.station_id), ...siblings.map((x) => x.id)])];
   const sockets = stations.length
     ? (await db(env).prepare(
       `SELECT station_id, evse_compact, evse_id, connector, max_kw FROM evses
-        WHERE station_id IN (${stations.map(() => '?').join(', ')}) AND COALESCE(evse_compact, '') <> ''
+        WHERE station_id IN (SELECT value FROM json_each(?)) AND COALESCE(evse_compact, '') <> ''
         ORDER BY station_id, point_id`,
-    ).bind(...stations).all<QueueSocket>()).results ?? []
+    ).bind(JSON.stringify(stations)).all<QueueSocket>()).results ?? []
     : [];
-  const lost = await lostSectionFor(lang, env, request, 'queue');
-  const dissolved = await dissolvedSectionFor(lang, env, request);
-  const flagged = await flaggedSectionFor(lang, env, request);
-  return page(lang, queuePage(lang, rows, {
-    lost,
-    dissolved,
-    flagged,
-    filter,
-    counts: Object.fromEntries((byCategory ?? []).map((r) => [r.category, r.n])),
-    sockets,
-    siblings,
-    moved: url.searchParams.get('mudou'),
-    bulk: url.searchParams.has('lote')
-      ? {
-        approved: count(url.searchParams.get('lote')),
-        mains: count(url.searchParams.get('principais')),
-        unpublished: count(url.searchParams.get('sem_link')),
-        failed: bulkFailures(url.searchParams.get('falhou')),
-      }
-      : undefined,
-    ok: url.searchParams.get('ok') ?? undefined,
-    error: url.searchParams.get('erro') ?? undefined,
-  }), 200, headers);
+  return { rows, counts, sockets, siblings };
 }
 
 // A small count from the query string; anything else is 0.

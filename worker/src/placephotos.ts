@@ -8,15 +8,20 @@
 // An overview of the active location can also be made the location's main
 // photo here (PLACE_MAIN_ACTION, through chooseMain like PUT
 // /api/v1/selections): the only page where a location's main photo changes.
+// «Local» photos are also removed here, with a reason (PLACE_REMOVE_ACTION,
+// through deletePhoto): the station's page (src/stationadmin.ts) leaves them out.
 
 import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
 import { CATEGORY, MOVABLE, PARTS, PART_NAME, categoryOf, isMovable, isPart, type Movable } from './categories.ts';
 import { LOCATION_ID, locationPath } from './locations.ts';
 import { BRAND, accountPath, esc, layout, stationPath, type Lang } from './pages.ts';
+import { deletePhoto } from './photoapi.ts';
 import type { PhotoEnv } from './photos.ts';
 import { chooseMain, type PublishEnv } from './publish.ts';
 import { canModerate, STAGING_PREFIX } from './moderation.ts';
 import { movePhoto } from './move.ts';
+import { isReason, reasonOptions } from './reasons.ts';
+import type { TakedownEnv } from './takedown.ts';
 import { STATION_ID } from './types.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -30,6 +35,7 @@ const db = (env: { DB: unknown }) => env.DB as unknown as { prepare(sql: string)
 export const placePhotosPath = (lang: Lang) => (lang === 'pt' ? '/admin/fotos' : '/en/admin/photos');
 export const PLACE_MOVE_ACTION = '/admin/fotos/mover';
 export const PLACE_MAIN_ACTION = '/admin/fotos/principal';
+export const PLACE_REMOVE_ACTION = '/admin/fotos/remover';
 export const PLACE_PHOTO_LIMIT = 200;
 // Each move tags the photo on Panoramax (a few subrequests): a handful per
 // request keeps a submission inside the Worker's subrequest limit.
@@ -129,6 +135,14 @@ const T = {
       busy: 'Outra foto está a ser publicada para este local. Espera um pouco e tenta outra vez.',
       publish: 'Não foi possível copiar a foto para o link estático. Nada mudou; tenta outra vez.',
     } as Record<string, string>,
+    remove: 'Remover', removeMain: 'Remover a principal',
+    reason: 'Motivo', reasonPick: 'Escolhe o motivo', note: 'Nota (opcional)',
+    removed: {
+      ok: 'Foto removida.',
+      reason: 'Escolhe um motivo para remover.',
+      photo: 'Essa foto já não está publicada, ou não é de um local. Nada mudou.',
+      panoramax: 'Não foi possível remover a foto no Panoramax. Tenta outra vez.',
+    } as Record<string, string>,
     station2: 'Posto da foto', back: 'Voltar à conta', sentBy: 'Foto de',
     forbidden: 'Só moderadores e administradores podem ver esta página.',
   },
@@ -157,6 +171,14 @@ const T = {
       busy: 'Another photo is being published for this location. Wait a moment and try again.',
       publish: 'Copying the photo to the static link failed. Nothing changed; try again.',
     } as Record<string, string>,
+    remove: 'Remove', removeMain: 'Remove the main photo',
+    reason: 'Reason', reasonPick: 'Choose the reason', note: 'Note (optional)',
+    removed: {
+      ok: 'Photo removed.',
+      reason: 'Choose a reason to remove it.',
+      photo: 'That photo is no longer published, or is not of a location. Nothing changed.',
+      panoramax: 'Removing the photo on Panoramax failed. Try again.',
+    } as Record<string, string>,
     station2: 'Photo’s station', back: 'Back to the account', sentBy: 'Photo by',
     forbidden: 'Only moderators and admins can see this page.',
   },
@@ -176,14 +198,16 @@ function lookupForm(lang: Lang, value: string): string {
 }
 
 export function placeBody(
-  lang: Lang, p: Place, q: { movidas?: string | null; falhadas?: string | null; erro?: string | null; principal?: string | null },
+  lang: Lang, p: Place, q: { movidas?: string | null; falhadas?: string | null; erro?: string | null; principal?: string | null; removida?: string | null },
 ): string {
   const t = T[lang];
   const nameOf = (sid: string) => p.stations.find((s) => s.id === sid)?.name ?? sid;
   // Keys from the query string: own entries only, never Object.prototype's.
   const mainMsg = q.principal && Object.hasOwn(t.mainDone, q.principal)
     ? `<p class="notice" role="${q.principal === 'ok' ? 'status' : 'alert'}">${esc(t.mainDone[q.principal])}</p>` : '';
-  const msg = mainMsg || (q.movidas ? `<p class="notice" role="status">${t.done(Number(q.movidas) || 0, Number(q.falhadas) || 0)}</p>`
+  const removedMsg = q.removida && Object.hasOwn(t.removed, q.removida)
+    ? `<p class="notice" role="${q.removida === 'ok' ? 'status' : 'alert'}">${esc(t.removed[q.removida])}</p>` : '';
+  const msg = mainMsg || removedMsg || (q.movidas ? `<p class="notice" role="status">${t.done(Number(q.movidas) || 0, Number(q.falhadas) || 0)}</p>`
     : q.erro && Object.hasOwn(t.errors, q.erro) ? `<p class="notice" role="alert">${esc(t.errors[q.erro])}</p>` : '');
   const locationId = p.location?.id ?? null;
   const canPromote = (x: PlacePhoto) => locationId !== null && x.location_id === locationId
@@ -207,6 +231,28 @@ export function placeBody(
   ];
   const srHeadings = MOVABLE.map((c) => `<h3>${CATEGORY[c].name[lang]} (${counts.get(c) ?? 0})</h3>`).join('');
 
+  // The cards sit inside the move form and forms cannot nest: each removal has
+  // its own form after it, and its fields point there with `form=`.
+  const removeForms: string[] = [];
+  const removeDrawer = (x: PlacePhoto) => {
+    const form = `remove-${esc(x.id)}`;
+    const label = p.mains.has(x.id) ? t.removeMain : t.remove;
+    removeForms.push(`<form method="post" action="${PLACE_REMOVE_ACTION}" id="${form}">
+<input type="hidden" name="lang" value="${lang}">
+<input type="hidden" name="place" value="${esc(p.kind)}:${esc(p.id)}">
+<input type="hidden" name="photo" value="${esc(x.id)}">
+</form>`);
+    return `<details class="photo-drawer danger">
+<summary class="button danger-ghost compact">${label}</summary>
+<div class="drawer-body remove-photo">
+<label for="reason-${esc(x.id)}">${t.reason}</label>
+<select id="reason-${esc(x.id)}" name="reason" form="${form}" required>${reasonOptions(lang, t.reasonPick)}</select>
+<label for="note-${esc(x.id)}">${t.note}</label>
+<input id="note-${esc(x.id)}" name="note" form="${form}" maxlength="200" autocomplete="off">
+<button type="submit" form="${form}" class="button danger compact">${label}</button>
+</div></details>`;
+  };
+
   const cards = p.photos.map((x) => {
     const c = categoryOf(x);
     const img = `${STAGING_PREFIX}${encodeURIComponent(x.id)}/`;
@@ -223,6 +269,7 @@ export function placeBody(
   <p class="hint">${p.stations.length > 1 ? `<strong>${esc(nameOf(x.station_id))}</strong> · ` : ''}<a href="${img}main.jpg" target="_blank" rel="noopener">${t.sentBy} <span lang="">${esc(x.credit ?? BRAND)}</span></a></p>
   ${main ? `<p class="place-mains">${main}</p>` : ''}
   ${canPromote(x) ? `<p class="place-promote"><button type="submit" class="button secondary compact" formaction="${PLACE_MAIN_ACTION}" formnovalidate name="main" value="${esc(x.id)}">${t.makeMain}</button></p>` : ''}
+  ${x.location_id ? removeDrawer(x) : ''}
 </div>
 </li>`;
   });
@@ -259,6 +306,7 @@ export function placeBody(
     `<p class="hint">${t.max(PLACE_MOVE_MAX)}</p>`,
     `</fieldset>`,
     `</form>`,
+    ...removeForms,
     `</section>`,
   ].filter(Boolean).join('\n');
 }
@@ -286,7 +334,7 @@ export async function placePhotosHtml(lang: Lang, request: Request, env: PhotoEn
     raw && !place ? `<p class="notice" role="alert">${t.notFound}</p>` : '',
     place ? placeBody(lang, place, {
       movidas: url.searchParams.get('movidas'), falhadas: url.searchParams.get('falhadas'), erro: url.searchParams.get('erro'),
-      principal: url.searchParams.get('principal'),
+      principal: url.searchParams.get('principal'), removida: url.searchParams.get('removida'),
     }) : '',
     `<p><a href="${accountPath(lang)}">${t.back}</a></p>`,
   ].filter(Boolean).join('\n');
@@ -365,4 +413,33 @@ export async function promotePlaceMain(request: Request, env: PublishEnv, fetche
   } catch {
     return back('principal=publish');
   }
+}
+
+// POST /admin/fotos/remover: remove one «Local» photo with a reason, the same
+// path as DELETE /api/v1/photos/{id}. Station and socket photos are removed on
+// the station's page. Removing the main photo leaves the location in «Sem foto
+// principal».
+export async function removePlacePhoto(request: Request, env: TakedownEnv, fetcher: Fetch = fetch, now = new Date()): Promise<Response> {
+  if (!sameOrigin(request)) return noStore('forbidden', 403);
+  let form: FormData;
+  try { form = await request.formData(); } catch { return noStore('bad request', 400); }
+  const lang: Lang = form.get('lang') === 'en' ? 'en' : 'pt';
+  const [pk, pid = ''] = String(form.get('place') ?? '').split(':');
+  const kind = pk === 'local' ? 'local' : 'posto';
+  const okPlace = kind === 'local' ? LOCATION_ID.test(pid) : STATION_ID.test(pid);
+  const backTo = okPlace ? `${placePhotosPath(lang)}${placeQuery({ kind, id: pid })}` : placePhotosPath(lang);
+  const back = (q: string) => redirect(`${backTo}${okPlace ? '&' : '?'}${q}`);
+  const user = await currentUser(request, env).catch(() => null);
+  if (!user) return redirect(`/auth/osm/login?next=${encodeURIComponent(backTo)}`);
+  if (!canModerate(user.role)) return noStore('forbidden', 403);
+  const raw = form.get('photo');
+  if (!okPlace || typeof raw !== 'string' || !UUID.test(raw)) return back('erro=bad');
+  const id = raw.toLowerCase();
+  const reason = form.get('reason');
+  if (!isReason(reason)) return back('removida=reason');
+  const photo = await db(env).prepare(`SELECT location_id FROM photos WHERE id = ? AND status = 'published'`).bind(id).first<{ location_id: string | null }>();
+  if (!photo?.location_id) return back('removida=photo');
+  const r = await deletePhoto(env, user, id, { reason, note: form.get('note') ?? undefined }, fetcher as typeof fetch, now);
+  if ('ok' in r) return back('removida=ok');
+  return back(r.error === 'panoramax' ? 'removida=panoramax' : 'removida=photo');
 }

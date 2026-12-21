@@ -17,6 +17,7 @@ const A = '00000000-0000-0000-0000-00000000000a';
 const B = '00000000-0000-0000-0000-00000000000b';
 const S = '00000000-0000-0000-0000-00000000000c';
 const P = '00000000-0000-0000-0000-00000000000d';
+const L = '00000000-0000-0000-0000-00000000000e';
 
 function jpeg(width: number, height: number): Uint8Array {
   const seg = (m: number, p: number[]) => [0xff, m, (p.length + 2) >> 8, (p.length + 2) & 0xff, ...p];
@@ -51,7 +52,7 @@ async function world() {
   `);
   const r2 = new Map<string, number>();
   const staging = new Map<string, Uint8Array>();
-  for (const id of [A, B, S, P]) {
+  for (const id of [A, B, S, P, L]) {
     staging.set(`${id}/main.jpg`, jpeg(1024, 768));
     staging.set(`${id}/thumb.jpg`, jpeg(400, 300));
   }
@@ -298,7 +299,6 @@ test('the purge queue migration queues every live static link once', () => {
 
 test('location photos sharing the station_id are excluded from /admin/posto and rejected by stationAdminAction', async () => {
   const w = await world();
-  const L = '00000000-0000-0000-0000-00000000000e';
   w.db.sql.exec(`
     INSERT INTO locations (id, level, name, osm_element, lat, lon, status, updated_at) VALUES
       ('EST-w1422478146', 'estacao', 'Repsol', 'way/1422478146', 39.15, -8.91, 'active', 'x');
@@ -308,7 +308,10 @@ test('location photos sharing the station_id are excluded from /admin/posto and 
   const ctx = { waitUntil() {} } as never;
   const html = await (await worker.fetch(new Request(`${SITE}/admin/posto/EZC-AMD-00051`, { headers: { cookie: cookie('m') } }), w.env as never, ctx)).text();
   assert.ok(!html.includes(L));
-  const res = await stationAdminAction(post({ action: 'promote', station: 'EZC-AMD-00051', target: 'EZC-AMD-00051', photo: L, lang: 'pt' }), w.env as never, w.fetcher as never, NOW);
+  // The location is a target chooseMain accepts for this photo: only the
+  // station page's own check refuses it.
+  const res = await stationAdminAction(post({ action: 'promote', station: 'EZC-AMD-00051', target: 'EST-w1422478146', photo: L, lang: 'pt' }), w.env as never, w.fetcher as never, NOW);
   assert.equal(res.status, 303);
-  assert.match(res.headers.get('location')!, /\?r=photo#t-EZC-AMD-00051$/);
+  assert.match(res.headers.get('location')!, /\?r=photo#t-EST-w1422478146$/);
+  assert.equal(w.r2.size, 0);
 });

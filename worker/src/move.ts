@@ -130,6 +130,9 @@ async function resolve(env: PublishEnv, category: Movable, target: string, from:
 export async function movePhoto(
   env: PublishEnv, user: SessionUser, id: string, input: { category?: unknown; target?: unknown; part?: unknown },
   fetcher: Fetch = fetch, now = new Date(), guard?: MoveGuard,
+  // `notMain`: only a photo that is no main photo (a flag's move, which asks
+  // for no successor). Checked in the write, like the main photos read below.
+  opts: { notMain?: boolean } = {},
 ): Promise<MoveResult> {
   if (!canModerate(user.role)) return fail('forbidden', 403);
   if (!PHOTO_ID.test(id)) return fail('not_found', 404);
@@ -174,10 +177,11 @@ export async function movePhoto(
   // nothing else can become its main photo (src/publish.ts).
   const keep = photo.status === 'published' ? mainTargets(to) : [];
   const { results: live } = await db(env).prepare(
-    `SELECT sel.target FROM selections sel LEFT JOIN locations l ON l.id = sel.target
-      WHERE sel.photo_id = ? AND sel.lost_at IS NULL AND (l.status IS NULL OR l.status <> 'dissolved')`,
-  ).bind(id).all<{ target: string }>();
-  const lost = live.map((r) => r.target).filter((t) => !keep.includes(t));
+    `SELECT sel.target, l.status IS 'dissolved' AS dissolved FROM selections sel LEFT JOIN locations l ON l.id = sel.target
+      WHERE sel.photo_id = ? AND sel.lost_at IS NULL`,
+  ).bind(id).all<{ target: string; dissolved: number }>();
+  if (opts.notMain && live.length) return fail('stale', 409);
+  const lost = live.filter((r) => !r.dissolved).map((r) => r.target).filter((t) => !keep.includes(t));
   const nowIso = now.toISOString();
   // The guard is checked in the same write, not by the caller: both lookups
   // are primary keys.
@@ -186,6 +190,12 @@ export async function movePhoto(
       ' AND (SELECT COALESCE(gs.location_id, gs.area_id) FROM stations gs WHERE gs.id = photos.station_id) IS ?'
     : '';
   const guardArgs = guard ? ['dissolved', guard.station] : [];
+  // No main photo the read did not see: one chosen meanwhile (a moderator, an
+  // approval) would keep a link the photo no longer stands for. The move is
+  // `stale` and nothing changes; selections_photo makes it an index lookup.
+  const mainsSql = ` AND NOT EXISTS (SELECT 1 FROM selections ms WHERE ms.photo_id = photos.id AND ms.lost_at IS NULL${
+    live.length ? ` AND ms.target NOT IN (${live.map(() => '?').join(', ')})` : ''})`;
+  const mainsArgs = live.map((r) => r.target);
 
   // 2. D1 first, in one transaction: the row, the lost selections and the
   // move. When D1 refuses (the daily write limit of the Free plan) nothing
@@ -199,9 +209,9 @@ export async function movePhoto(
     const res = await db(env).batch([
       db(env).prepare(
         `UPDATE photos SET station_id = ?, evse_compact = ?, kind = ?, location_id = ?, part = ?
-          WHERE id = ? AND station_id IS ? AND evse_compact IS ? AND kind IS ? AND location_id IS ? AND part IS ?${guardSql}`,
+          WHERE id = ? AND station_id IS ? AND evse_compact IS ? AND kind IS ? AND location_id IS ? AND part IS ?${guardSql}${mainsSql}`,
       ).bind(to.station_id, to.evse_compact, to.kind, to.location_id, to.part,
-        id, photo.station_id, photo.evse_compact, photo.kind, photo.location_id, photo.part, ...guardArgs),
+        id, photo.station_id, photo.evse_compact, photo.kind, photo.location_id, photo.part, ...guardArgs, ...mainsArgs),
       db(env).prepare(
         `INSERT INTO photo_moves (photo_id, from_category, from_station, from_socket, from_location,
                                   to_category, to_station, to_socket, to_location, moved_by, moved_at)

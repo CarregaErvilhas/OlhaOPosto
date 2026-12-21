@@ -151,9 +151,12 @@ const RECLAIMABLE_SQL = `(lost_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM photo
 // `takesOverSocketMain`: the photo is of the station itself, and a socket
 // photo may be standing in for it. That stand-in gives way (issue #191): the
 // socket photo keeps its own link, the station gets the photo of the station.
+//
+// `expect` (with `force`): the live main photo the caller saw. Another one
+// there now (another moderator chose it meanwhile) is not replaced.
 async function claimTarget(
   env: PublishEnv, target: string, stationId: string, photoId: string, userId: string, now: string,
-  takesOverSocketMain = false, force = false,
+  takesOverSocketMain = false, force = false, expect?: string,
 ): Promise<Claim | null> {
   const r = await db(env).prepare(
     `INSERT OR IGNORE INTO selections (target, station_id, photo_id, chosen_by, chosen_at) VALUES (?, ?, ?, ?, ?)`,
@@ -183,7 +186,8 @@ async function claimTarget(
       `SELECT photo_id, chosen_by, chosen_at, lost_at, published_at, credit_pending FROM selections
         WHERE target = ? AND published_at IS NOT NULL AND lost_at IS NULL`,
     ).bind(target).first<NonNullable<Claim['prior']>>();
-    if (!live) return null;
+    // The UPDATE below compares photo_id too, so the check holds at the write.
+    if (!live || (expect !== undefined && live.photo_id !== expect)) return null;
     const u = await db(env).prepare(
       `UPDATE selections SET photo_id = ?, chosen_by = ?, chosen_at = ?, published_at = NULL, lost_at = NULL, credit_pending = 0
         WHERE target = ? AND photo_id = ? AND chosen_at = ? AND published_at IS NOT NULL AND lost_at IS NULL`,
@@ -454,9 +458,12 @@ export interface Chosen {
 // `reserve`: only for a target without a live main photo (the «Sem
 // principal» page). The target is claimed before the copies, like an
 // approval, so two moderators cannot both fill it; the other gets `stale`.
+// `replaces`: the main photo the caller saw leaving (the place manager's
+// successor). A different live main photo there now stays, and the caller
+// gets `stale`; a target left without one is filled.
 export async function chooseMain(
   env: PublishEnv, target: string, photoId: string, userId: string,
-  fetcher: Fetch = fetch, now = new Date(), opts: { reserve?: boolean } = {},
+  fetcher: Fetch = fetch, now = new Date(), opts: { reserve?: boolean; replaces?: string } = {},
 ): Promise<Chosen> {
   const none: Chosen = { targets: [], cachePending: false };
   if (!env.PICTURES || !env.STAGING || !STATION_ID.test(target)) return none;
@@ -482,7 +489,7 @@ export async function chooseMain(
   // The same lease as an approval (claimTarget): the copies below are not
   // written at the same time as another publish of this target. `reserve`
   // keeps its rule, only filling a target without a live main photo.
-  const reserved = await claimTarget(env, target, stationId, photoId, userId, now.toISOString(), false, !opts.reserve);
+  const reserved = await claimTarget(env, target, stationId, photoId, userId, now.toISOString(), false, !opts.reserve, opts.replaces);
   if (!reserved) return { ...none, stale: true };
 
   const targets = [target];

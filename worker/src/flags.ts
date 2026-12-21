@@ -15,7 +15,6 @@ import { turnstileOk, type PhotoEnv } from './photos.ts';
 import { allowed, clientIp, type RateEnv } from './ratelimit.ts';
 import { canModerate, queuePath, STAGING_PREFIX } from './moderation.ts';
 import { placePhotosPath, type InboxRow } from './modnav.ts';
-import { noteDecision } from './modlog.ts';
 import { movePhoto } from './move.ts';
 import type { PublishEnv } from './publish.ts';
 
@@ -26,7 +25,7 @@ interface Stmt {
   all<T>(): Promise<{ results: T[] }>;
   run(): Promise<{ meta: { changes: number } }>;
 }
-const db = (env: { DB: unknown }) => env.DB as unknown as { prepare(sql: string): Stmt };
+const db = (env: { DB: unknown }) => env.DB as unknown as { prepare(sql: string): Stmt; batch(stmts: Stmt[]): Promise<unknown> };
 
 export const FLAG_ACTION = 'category';            // Turnstile action
 export const FLAG_SUBMIT = '/categoria-errada';  // POST, both languages
@@ -253,7 +252,9 @@ export async function moveFlagged(request: Request, env: PublishEnv, fetcher: Fe
        FROM photo_flags f WHERE f.photo_id = ?`,
   ).bind(id.toLowerCase()).first<{ suggested: string; is_main: number }>();
   if (!f || f.is_main || f.suggested === 'tomada') return back('erro');
-  const r = await movePhoto(env, user, id.toLowerCase(), { category: f.suggested }, fetcher, now);
+  // The read above answers fast; movePhoto checks it again in the write, so a
+  // photo made main meanwhile is not moved without a successor.
+  const r = await movePhoto(env, user, id.toLowerCase(), { category: f.suggested }, fetcher, now, undefined, { notMain: true });
   return back('ok' in r || r.error === 'unchanged' ? 'movida' : 'erro');
 }
 
@@ -268,13 +269,18 @@ export async function closeFlag(request: Request, env: PhotoEnv, now = new Date(
   if (!canModerate(user.role)) return noStore('forbidden', 403);
   const id = form.get('photo');
   if (typeof id === 'string' && UUID.test(id)) {
-    const deleted = await db(env).prepare(
-      `DELETE FROM photo_flags WHERE photo_id = ? RETURNING suggested`,
-    ).bind(id.toLowerCase()).first<{ suggested: string }>();
-    if (deleted) {
-      const p = await db(env).prepare(`SELECT station_id FROM photos WHERE id = ?`).bind(id.toLowerCase()).first<{ station_id: string }>();
-      await noteDecision(env, { kind: 'flag', subject: id.toLowerCase(), place: p?.station_id ?? null, decision: 'right', detail: deleted.suggested }, user.id, now);
-    }
+    const pid = id.toLowerCase();
+    // Same transaction: records the exact flag this request closed, and a
+    // failed write keeps the flag open instead of losing its history.
+    await db(env).batch([
+      db(env).prepare(
+        `INSERT INTO moderation_log (kind, subject, place, decision, detail, decided_by, decided_at)
+         SELECT 'flag', f.photo_id, p.station_id, 'right', f.suggested, ?, ?
+           FROM photo_flags f LEFT JOIN photos p ON p.id = f.photo_id
+          WHERE f.photo_id = ?`,
+      ).bind(user.id, now.toISOString(), pid),
+      db(env).prepare(`DELETE FROM photo_flags WHERE photo_id = ?`).bind(pid),
+    ]);
   }
   return redirect(`${queuePath(lang)}?categoria-errada=ok#categoria-errada`);
 }

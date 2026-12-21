@@ -744,6 +744,8 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
   ).bind(report.picture_id.toLowerCase()).first<{ id: string; station_id: string; panoramax_set: string | null; status: string }>();
   if (!photo) return back('erro=stale');
 
+  // Panoramax already changed before this runs, so a failed log cannot undo it
+  // and must not tell the moderator the decision failed (noteDecision warns).
   const logged = (decision: 'removed' | 'kept') =>
     noteDecision(env, { kind: 'takedown', subject: photo.id, place: photo.station_id, decision, detail: report.issue }, user.id, now);
   if (action === 'remove') {
@@ -753,8 +755,11 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
   }
 
   // keep: close every open report on this picture first, or the next
-  // reconcile() would hide it again; then make it public.
-  const open = (await openReports(env, fetcher)) ?? [report];
+  // reconcile() would hide it again; then make it public. Without the list
+  // (Panoramax slow or down) another report that hides it may still be open:
+  // nothing is closed or published.
+  const open = await openReports(env, fetcher);
+  if (!open) return back('erro=panoramax');
   for (const r of open.filter((x) => x.picture_id?.toLowerCase() === report.picture_id!.toLowerCase())) {
     const res = await fetcher(`${base}/api/reports/${encodeURIComponent(r.id)}`, {
       method: 'PATCH', headers: { ...authed(env), ...json },

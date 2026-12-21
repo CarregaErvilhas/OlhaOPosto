@@ -35,7 +35,7 @@ export const MANUAL_KEEP_ACTION = '/admin/postos-manuais/manter';
 export const MANUAL_REJECT_ACTION = '/admin/postos-manuais/rejeitar';
 // Near enough for a pin placed on a map, farther than the OSM merge's 60 m.
 export const MANUAL_SUGGEST_M = 100;
-const QUEUE_LIMIT = 100;
+export const QUEUE_LIMIT = 100;
 const MAX_REJECT_PHOTOS = 10;
 
 export interface ManualStation {

@@ -229,7 +229,8 @@ function targetName(lang: Lang, p: Place, target: string): string {
 // socket photo only of its socket, a location's only if it is an overview.
 const ownTarget = (x: PlacePhoto): string | null => mainTargets(x)[0] ?? null;
 
-interface Leaving { target: string; heirs: PlacePhoto[]; frozen: boolean }
+// `incumbent`: the main photo that leaves, so its successor replaces only it.
+interface Leaving { target: string; incumbent: string; heirs: PlacePhoto[]; frozen: boolean }
 // The static links that lose their photo when `ids` go: all of theirs when
 // removed; when moved, those the photo no longer stands for.
 function leaving(p: Place, ids: string[], stays: (x: PlacePhoto) => string[] | null): Leaving[] {
@@ -239,7 +240,7 @@ function leaving(p: Place, ids: string[], stays: (x: PlacePhoto) => string[] | n
     for (const target of p.mains.get(x.id) ?? []) {
       const frozen = p.frozen.has(target);
       if (keeps && (frozen || keeps.includes(target))) continue;
-      out.push({ target, frozen, heirs: frozen ? [] : p.photos.filter((h) => !ids.includes(h.id) && ownTarget(h) === target) });
+      out.push({ target, incumbent: x.id, frozen, heirs: frozen ? [] : p.photos.filter((h) => !ids.includes(h.id) && ownTarget(h) === target) });
     }
   }
   return out;
@@ -483,15 +484,15 @@ async function placePost(request: Request, env: { DB: unknown }): Promise<PlaceP
   return { lang, form, user, kind, id, okPlace, ids, back: (q) => redirect(`${backTo}${okPlace ? '&' : '?'}${q}`) };
 }
 
-// The main photos that leave, and their successors: a boolean (true when a
-// cache purge is pending) when the change can go on, else the answer (the
-// question, or what stopped it). A successor is chosen before anything moves or
-// goes.
+// The main photos that leave, and their successors: how many were published
+// and whether a cache purge is pending when the change can go on, else the
+// answer (the question, or what stopped it). A successor is chosen before
+// anything moves or goes.
 async function successors(
   env: PublishEnv, r: PlacePost, place: Place | null, lost: Leaving[], step: { action: string; label: string; danger: boolean },
   fetcher: Fetch, now: Date, headers: Record<string, string>,
-): Promise<Response | boolean> {
-  if (!place || !lost.length) return false;
+): Promise<Response | { done: number; cachePending: boolean }> {
+  if (!place || !lost.length) return { done: 0, cachePending: false };
   const pick = (l: Leaving) => {
     const v = r.form.get(`heir:${l.target}`);
     return v === 'none' ? 'none' : l.heirs.find((h) => h.id === v)?.id ?? null;
@@ -506,7 +507,9 @@ async function successors(
     const heir = l.heirs.length ? pick(l) : 'none';
     if (!heir || heir === 'none') continue;
     try {
-      const done = await chooseMain(env, l.target, heir, r.user.id, fetcher, now);
+      // Only over the photo that leaves: a main photo another moderator
+      // chose since the read stays, and nothing moves or goes (busy).
+      const done = await chooseMain(env, l.target, heir, r.user.id, fetcher, now, { replaces: l.incumbent });
       if (done.stale) return r.back(doneCount ? 'principal=partial' : 'principal=busy');
       if (!done.targets.length) return r.back(doneCount ? 'principal=partial' : 'principal=photo');
       cachePending = cachePending || Boolean(done.cachePending);
@@ -515,7 +518,7 @@ async function successors(
       return r.back(doneCount ? 'principal=partial' : 'principal=publish');
     }
   }
-  return cachePending;
+  return { done: doneCount, cachePending };
 }
 
 // POST /admin/fotos/mover: move the chosen photos, one movePhoto each. The
@@ -557,7 +560,8 @@ export async function movePlacePhotos(
       .catch(() => ({ error: 'unavailable' as const, status: 503 }));
     if ('ok' in m) moved++; else failed++;
   }
-  return back(`movidas=${moved}&falhadas=${failed}${ask ? '&principal=cache' : ''}`);
+  const main = ask.cachePending ? '&principal=cache' : failed && ask.done ? '&principal=ok' : '';
+  return back(`movidas=${moved}&falhadas=${failed}${main}`);
 }
 
 // POST /admin/fotos/principal: make one photo the main one of its own target
@@ -603,6 +607,7 @@ export async function removePlacePhoto(
   const ask = await successors(env, r, place, leaving(place, [id], () => null), { action: PLACE_REMOVE_ACTION, label: T[r.lang].remove, danger: true }, fetcher, now, headers);
   if (ask instanceof Response) return ask;
   const gone = await deletePhoto(env, r.user, id, { reason, note: r.form.get('note') ?? undefined }, fetcher as typeof fetch, now);
-  if ('ok' in gone) return r.back(`removida=ok${ask ? '&principal=cache' : ''}`);
-  return r.back(gone.error === 'panoramax' ? `removida=panoramax&foto=${id}` : 'removida=photo');
+  if ('ok' in gone) return r.back(`removida=ok${ask.cachePending ? '&principal=cache' : ''}`);
+  const main = ask.cachePending ? '&principal=cache' : ask.done ? '&principal=ok' : '';
+  return r.back(`${gone.error === 'panoramax' ? `removida=panoramax&foto=${id}` : 'removida=photo'}${main}`);
 }

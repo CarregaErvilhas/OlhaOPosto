@@ -392,6 +392,21 @@ test('keep: reports closed first, picture public, photo published, empty links r
   assert.equal(status(w), 'published');
 });
 
+test('keep: refuses to republish when the open reports list cannot be read', async () => {
+  const w = await world();
+  await submitTakedown(ask('EZC-AMD-00051'), w.env, w.fetcher);
+  await viewerReport(w, 'copyright');
+  const [id] = w.reports.keys();
+  const realFetch = w.fetcher;
+  w.fetcher = async (url, init) => (String(url).includes('/users/me/reports') ? new Response('down', { status: 503 }) : realFetch(url, init));
+  const res = await decide(w, id, 'keep');
+  assert.equal(res.headers.get('location'), '/admin/remocoes?erro=panoramax');
+  // Neither report was closed and the photo stayed hidden.
+  assert.deepEqual([...w.reports.values()].map((r) => r.status), ['open_autofix', 'open_autofix']);
+  assert.equal(w.pano.visibility, 'owner-only');
+  assert.equal(status(w), 'hidden');
+});
+
 test('keep: a failed republish after a half-failed hide leaves no public files under a lost row', async () => {
   const w = await world();
   const pictures = w.env.PICTURES as unknown as { delete(keys: string[]): Promise<void> };

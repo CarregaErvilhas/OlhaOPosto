@@ -23,7 +23,8 @@ const movedPoint = (table: string) => `CASE
 
 export const MERGE_SQL: readonly string[] = [
   // The old page and API answer 301 from now on.
-  `INSERT INTO station_aliases (old_id, new_id, created_by, created_at) VALUES (?1, ?2, ?3, ?4)
+  // merged_into keeps ?2 for the history when a later merge moves new_id on.
+  `INSERT INTO station_aliases (old_id, new_id, created_by, created_at, merged_into) VALUES (?1, ?2, ?3, ?4, ?2)
      ON CONFLICT (old_id) DO NOTHING`,
   // Our photos on Panoramax still carry OlhaOPosto|site=<old id>: the cron
   // swaps the tag and clears site_tag_old.

@@ -65,9 +65,10 @@ const REDRAWN_PAIRS =
       SELECT 1 FROM moderation_log m
        WHERE m.kind = 'redrawn' AND m.subject = d.id AND m.detail = n.id AND m.decision = 'not_same'
     )`;
+export const REDRAWN_LIMIT = 100;
 export const REDRAWN_SQL = `${REDRAWN_PAIRS}
     ORDER BY d.id
-    LIMIT 100`;
+    LIMIT ${REDRAWN_LIMIT}`;
 
 export async function redrawnLocations(env: { DB: unknown }): Promise<Redrawn[]> {
   return (await db(env).prepare(REDRAWN_SQL).all<Redrawn>()).results;
@@ -154,8 +155,9 @@ export async function confirmRedrawn(request: Request, env: PublishEnv, fetcher:
       // pair that is no longer a candidate leaves new_id NULL, which breaks its
       // NOT NULL and rolls everything back.
       D.prepare(
-        `INSERT INTO location_aliases (old_id, new_id, created_by, created_at)
-         SELECT ?1, (SELECT new_id FROM (${REDRAWN_PAIRS}) WHERE old_id = ?1 AND new_id = ?2), ?3, ?4`,
+        // merged_into keeps ?2 for the history when a later merge moves new_id on.
+        `INSERT INTO location_aliases (old_id, new_id, created_by, created_at, merged_into)
+         SELECT ?1, (SELECT new_id FROM (${REDRAWN_PAIRS}) WHERE old_id = ?1 AND new_id = ?2), ?3, ?4, ?2`,
       ).bind(oldId, newId, user.id, at),
       // Aliases stay one hop, as the stations' do: an older id goes where its
       // photos and comments go now, even if the import revives the one between.

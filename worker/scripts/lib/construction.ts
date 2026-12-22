@@ -344,25 +344,47 @@ export function diffConstruction(
   return d;
 }
 
+function overHalf(d: ConstructionDiff, current: CurrentRow[], of: (c: CurrentRow) => boolean, name: string): string | null {
+  const xs = current.filter((c) => (c.source === 'osm' || c.source === 'lead') && c.status === 'active' && of(c));
+  const gone = new Set(d.missing);
+  const n = xs.filter((c) => gone.has(c.id)).length;
+  return xs.length >= 10 && n > xs.length / 2 ? `${n} of ${xs.length} ${name}` : null;
+}
+
 // Guard against a broken `planned` or `operating` array marking every
-// station from OSM as gone: refuse over half of a real set. `toConfirm` is
-// counted on its own: cut to nothing, it would hide among the others.
-// The same for the NAP stations flagged as still in service on OSM
+// station from OSM as gone: refuse over half of a real set. Those to confirm
+// have a guard of their own (checkToConfirm). The same for the NAP stations flagged as still in service on OSM
 // (`flagged`, how many D1 has): a cut `operating` array would clear them all.
 export function checkConstructionMissing(d: ConstructionDiff, current: CurrentRow[], flagged = 0): string | null {
-  const active = current.filter((c) => (c.source === 'osm' || c.source === 'lead') && c.status === 'active');
-  const gone = new Set(d.missing);
-  const cut = (xs: CurrentRow[], name: string) => {
-    const n = xs.filter((c) => gone.has(c.id)).length;
-    return xs.length >= 10 && n > xs.length / 2 ? `${n} of ${xs.length} ${name}` : null;
-  };
   const cleared = d.napCleared?.length ?? 0;
-  const what = cut(active.filter((c) => c.lifecycle !== 'unconfirmed'), 'stations from OSM would become missing_from_osm')
-    ?? cut(active.filter((c) => c.lifecycle === 'unconfirmed'), 'stations to confirm would leave the list')
+  const what = overHalf(d, current, (c) => c.lifecycle !== 'unconfirmed', 'stations from OSM would become missing_from_osm')
     ?? (flagged >= 10 && cleared > flagged / 2
       ? `${cleared} of ${flagged} NAP stations would lose their in-service-on-OSM flag`
       : null);
   return what ? `refusing: ${what}. Check the feed; rerun with --allow-mass-missing if it is right.` : null;
+}
+
+// The same guard for the places to confirm. They come from a map drawn by hand
+// (its points can all get new ids at once) and may have nothing there: not
+// worth holding back the stations. The caller leaves that list as it is
+// (holdToConfirm) and imports the rest.
+export function checkToConfirm(d: ConstructionDiff, current: CurrentRow[]): string | null {
+  const what = overHalf(d, current, (c) => c.lifecycle === 'unconfirmed', 'stations to confirm would leave the list');
+  return what ? `${what}: list left as it was. Check the feed; rerun with --force --allow-mass-missing if it is right.` : null;
+}
+
+// The diff without the places to confirm that leave the list, and without the
+// new ones: they may be the ones that leave, under another id. One of the list
+// that is built or opens still changes, and one that merges still does.
+export function holdToConfirm(d: ConstructionDiff, current: CurrentRow[]): ConstructionDiff {
+  const cur = new Map(current.map((c) => [c.id, c]));
+  const added = new Set(d.upsert.filter((r) => r.lifecycle === 'unconfirmed' && !cur.has(r.id)).map((r) => r.id));
+  return {
+    ...d,
+    upsert: d.upsert.filter((r) => !added.has(r.id)),
+    merges: d.merges.filter((m) => !added.has(m.from)),
+    missing: d.missing.filter((id) => cur.get(id)?.lifecycle !== 'unconfirmed'),
+  };
 }
 
 const ROWS_PER_INSERT = 100;

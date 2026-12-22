@@ -7,6 +7,10 @@
 # station under construction should merge into its NAP station soon after
 # both show up. A run whose feed has the same generatedAt as the last import
 # stops after one D1 read.
+#
+# The `alert` job opens an issue when the import has failed several times in a
+# row, or when it left a list as it was because the feed's looked cut, and
+# closes it once that is over.
 
 name: Import stations
 
@@ -31,6 +35,9 @@ jobs:
   import:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      lists: ${{ steps.import.outputs.lists }}
+      held: ${{ steps.import.outputs.held }}
     defaults:
       run:
         working-directory: worker
@@ -48,6 +55,7 @@ jobs:
       - run: npm ci --no-fund --no-audit
 
       - name: Import
+        id: import
         env:
           # API token with D1 Edit on the account; both are repository secrets.
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -57,3 +65,58 @@ jobs:
         run: |
           if [ "$FORCE" = "true" ]; then set -- --force; fi
           node scripts/import-stations.ts --remote "$@"
+
+  alert:
+    needs: import
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - name: Open or close the issues
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.import.result }}
+          LISTS: ${{ needs.import.outputs.lists }}
+          HELD: ${{ needs.import.outputs.held }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          docs="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/Docs/cloudflare.md#5-importação-dos-postos"
+          # One open issue per title, ours only: hourly runs must not repeat it.
+          number() {
+            gh api "$repo/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+              | jq -r --arg t "$1" '[.[] | select(.title == $t)][0].number // empty'
+          }
+          raise() {
+            n=$(number "$1")
+            if [ -z "$n" ]; then gh api "$repo/issues" -f title="$1" -f body="$2" --jq .html_url; fi
+          }
+          clear() {
+            n=$(number "$1")
+            if [ -n "$n" ]; then
+              gh api "$repo/issues/$n/comments" -f body="Resolvido nesta corrida: $run" --silent
+              gh api -X PATCH "$repo/issues/$n" -f state=closed --silent
+            fi
+          }
+          failing="O import dos postos está a falhar"
+          held="O import dos postos deixou uma lista por atualizar"
+
+          if [ "$RESULT" = success ]; then
+            clear "$failing"
+          else
+            # This run and the two before it: one failure alone fixes itself.
+            before=$(gh api "$repo/actions/workflows/import-stations.yml/runs?branch=main&status=completed&per_page=2" \
+              --jq '[.workflow_runs[].conclusion | select(. != "success")] | length')
+            if [ "$before" = 2 ]; then
+              raise "$failing" "$(printf 'Falhou três vezes seguidas. Até passar, nenhum posto é atualizado.\n\nO erro está no passo «Import» desta corrida: %s\n\nComo funciona e o que o faz parar: %s\n\nEsta issue fecha-se sozinha quando o import passar.' "$run" "$docs")"
+            fi
+          fi
+          # `lists` is empty when the run did not look at them (feed unchanged).
+          if [ "$RESULT" = success ] && [ "$LISTS" = ok ]; then clear "$held"; fi
+          if [ "$RESULT" = success ] && [ "$LISTS" = held ]; then
+            raise "$held" "$(printf 'O resto foi importado. Esta parte ficou como estava, porque a do feed parece vir cortada ou com outros ids:\n\n> %s\n\nCorrida: %s\n\nComo funciona: %s\n\nEsta issue fecha-se sozinha quando a lista voltar a ser importada.' "$HELD" "$run" "$docs")"
+          fi

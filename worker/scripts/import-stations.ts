@@ -13,7 +13,7 @@
 //
 // Only rows that changed are written: D1 Free counts rows written per day.
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -23,7 +23,8 @@ import {
   type CurrentEvse, type CurrentStation, EVSE_COLUMNS, STATION_COLUMNS,
 } from './lib/stations.ts';
 import {
-  checkConstructionMissing, constructionSql, diffConstruction, toConstructionRows, type CurrentRow, type Lifecycle,
+  checkConstructionMissing, checkToConfirm, constructionSql, diffConstruction, holdToConfirm, toConstructionRows,
+  type CurrentRow, type Lifecycle,
 } from './lib/construction.ts';
 import {
   checkDissolved, diffLocations, LOCATION_COLUMNS, locationsSql, toLocationRows, type CurrentLocation, type Membership,
@@ -116,7 +117,7 @@ d1(target, (db) => {
   const osmRows = present.size ? toConstructionRows([...(feed.planned ?? []), ...(feed.operating ?? []), ...(feed.toConfirm ?? [])]) : null;
   // A few hundred rows at most, read only on a run with a new feed.
   const aliases = new Map(db.query<{ old_id: string; new_id: string }>(`SELECT old_id, new_id FROM station_aliases`).map((a) => [a.old_id, a.new_id]));
-  const cd = diffConstruction(osmRows, osmCurrent, [...nap.values()], present, aliases);
+  let cd = diffConstruction(osmRows, osmCurrent, [...nap.values()], present, aliases);
   const count = (l: Lifecycle) => (osmRows ?? []).filter((r) => r.lifecycle === l).length;
   console.log(osmRows === null
     ? `from OSM: no planned, operating or toConfirm array in the feed; merges ${cd.merges.length}`
@@ -128,6 +129,15 @@ d1(target, (db) => {
       ` | NAP stations gone but in service on OSM: +${cd.napInService?.length ?? 0} -${cd.napCleared?.length ?? 0}`);
   const cRefusal = checkConstructionMissing(cd, osmCurrent, flagged.size);
   if (cRefusal && !values['allow-mass-missing']) throw new Error(cRefusal);
+  // Lists that look cut stay as they are and the rest is imported. The
+  // workflow opens an issue about them (`held`).
+  const held: string[] = [];
+  const hold = (what: string) => { console.log(`::warning::${what}`); held.push(what); };
+  const uncertain = checkToConfirm(cd, osmCurrent);
+  if (uncertain && !values['allow-mass-missing']) {
+    hold(uncertain);
+    cd = holdToConfirm(cd, osmCurrent);
+  }
 
   // Taken away, says OSM: only on the stations this run leaves gone from the
   // NAP or from OSM, and not in service on OSM.
@@ -141,7 +151,7 @@ d1(target, (db) => {
   let rd = diffRemoved(feed.removed, removable);
   const cut = checkRemoved(rd, removable);
   if (cut && !values['allow-mass-missing']) {
-    console.log(`::warning::removed on OSM: ${cut}`);
+    hold(`removed on OSM: ${cut}`);
     rd = diffRemoved(undefined, removable);
   }
   console.log(feed.removed === undefined ? 'removed on OSM: no removed array in the feed'
@@ -200,6 +210,8 @@ d1(target, (db) => {
     writeFileSync(file, statements.join('\n') + '\n');
     const written = db.executeFile(file);
     console.log(`done: ${statements.length} statements` + (written === null ? '' : `, ${written} rows written`));
+    // Only a run that got here has looked at the lists.
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `lists=${held.length ? 'held' : 'ok'}\nheld=${held.join(' | ')}\n`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

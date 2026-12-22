@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  checkConstructionMissing, constructionSql, diffConstruction, toConstructionRows,
+  checkConstructionMissing, checkToConfirm, constructionSql, diffConstruction, holdToConfirm, toConstructionRows,
   type ConstructionRow, type CurrentRow, type FeedPlanned, type Lifecycle,
 } from '../scripts/lib/construction.ts';
 import { validateFeed } from '../scripts/lib/stations.ts';
@@ -166,11 +166,34 @@ test('the brake counts the ones to confirm on their own', () => {
   const leads = toConstructionRows(Array.from({ length: 12 }, (_, i) => lead(hex(i)))).map((r) => current(r));
   const others = toConstructionRows(Array.from({ length: 40 }, (_, i) => osm(`OSM-n${i + 1}`, { lifecycle: 'operating' }))).map((r) => current(r));
   const all = [...leads, ...others];
-  const cut = (missing: CurrentRow[]) => checkConstructionMissing({ upsert: [], merges: [], missing: missing.map((c) => c.id) }, all);
-  assert.match(cut(leads.slice(0, 7)) ?? '', /7 of 12 stations to confirm/);
-  assert.equal(cut(leads.slice(0, 6)), null);
-  assert.match(cut(others.slice(0, 21)) ?? '', /21 of 40 stations from OSM/);
-  assert.equal(cut([...leads.slice(0, 6), ...others.slice(0, 20)]), null);
+  const cut = (missing: CurrentRow[]) => {
+    const d = { upsert: [], merges: [], missing: missing.map((c) => c.id) };
+    return [checkToConfirm(d, all), checkConstructionMissing(d, all)];
+  };
+  // Only that list is held: the stations are imported all the same.
+  const [held, refused] = cut(leads.slice(0, 7));
+  assert.match(held ?? '', /^7 of 12 stations to confirm/);
+  assert.equal(refused, null);
+  assert.match(cut(others.slice(0, 21))[1] ?? '', /21 of 40 stations from OSM/);
+  assert.deepEqual(cut([...leads.slice(0, 6), ...others.slice(0, 20)]), [null, null]);
+});
+
+test('a held list stays as it is, and the rest goes on', () => {
+  const nap = [{ id: 'EDP-TND-00005', status: 'active', code: 'TND-00005', osm_ref: 'node/77' }];
+  const cur = toConstructionRows([
+    ...Array.from({ length: 12 }, (_, i) => lead(hex(i))), osm('OSM-n1'), osm('OSM-n2', { lifecycle: 'operating' }),
+  ]).map((r) => current(r));
+  // Every lead under a new id, one site that opened, one gone, two new ones, one of them the NAP's.
+  const rows = toConstructionRows([
+    ...Array.from({ length: 12 }, (_, i) => lead(hex(100 + i))), osm('OSM-n1', { lifecycle: 'operating' }),
+    osm('OSM-n3', { lifecycle: 'construction' }), osm('OSM-n77'),
+  ]);
+  const d = diffConstruction(rows, cur, nap);
+  assert.deepEqual([d.missing.length, d.merges], [13, [{ from: 'OSM-n77', to: 'EDP-TND-00005' }]]);
+  assert.ok(checkToConfirm(d, cur));
+  const h = holdToConfirm(d, cur);
+  assert.deepEqual([h.upsert.map((r) => r.id), h.missing, h.merges], [['OSM-n1', 'OSM-n3'], ['OSM-n2'], []]);
+  assert.equal(checkToConfirm(h, cur), null);
 });
 
 async function world() {

@@ -53,6 +53,14 @@ test('autoMerge: same element and a matching code, or no codes to compare', () =
   assert.equal(autoMerge({ osm_ref: null, codes: null }, { osm_ref: null, code: null }), false);
 });
 
+test('MOBI- is part of the code: FIG-00002 is another station', () => {
+  const [a] = toConstructionRows([planned('OSM-w1', { codes: ['mobi-fig-00002', 'MOBI-FIG-00003', 'MOBI-1'] })]);
+  assert.deepEqual([a.code, a.codes], ['MOBI-FIG-00002', 'MOBI-FIG-00002 MOBI-FIG-00003']);
+  const merges = (code: string) => diffConstruction([a], [current(a)], [napAt('X-1', 'way/1', code)]).merges;
+  assert.deepEqual(merges('FIG-00002'), []);
+  assert.deepEqual(merges('MOBI-FIG-00002'), [{ from: 'OSM-w1', to: 'X-1' }]);
+});
+
 test('new, changed, back and missing stations under construction', () => {
   const [a, b, c, e] = toConstructionRows([planned('OSM-w1'), planned('OSM-w2'), planned('OSM-w3'), planned('OSM-w5')]);
   const cur = [current(a), current({ ...b, name: 'old' }), current(c, 'missing_from_osm'),

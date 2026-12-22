@@ -88,7 +88,8 @@ const str = (v: unknown): string | null =>
   typeof v === 'string' && v.trim() !== '' ? v.trim() : null;
 
 // MOBI.E codes as the feed expands them (ALM-00114); anything else is dropped.
-const CODE = /^[A-Z]{3}-\d{4,5}$/;
+// MOBI- is part of the code: MOBI-FIG-00002 and FIG-00002 are two stations.
+const CODE = /^(?:MOBI-)?[A-Z]{3}-\d{4,5}$/;
 const ELEMENT = /^(node|way)\/\d+$/;
 
 // Third-party text: each note on one line, no control characters, capped.

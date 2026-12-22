@@ -11,7 +11,7 @@ interface Env { DB: D1Database; }
 import { canModerate } from './moderation.ts';
 import type { InboxRow } from './modnav.ts';
 import { MERGE_SQL, mergeBinds, osmElements } from './merge.ts';
-import { distanceM, unconfirmed } from './types.ts';
+import { distanceM, removedOnOsm, unconfirmed } from './types.ts';
 import { commentUrls } from './comments.ts';
 import { feedbackUrls } from './feedback.ts';
 import { placeUrls } from './placecache.ts';
@@ -42,17 +42,23 @@ export interface MissingStation {
   // or one of its codes (at any distance), or less than SUGGEST_M away. For a lead, any
   // station that is not one to confirm: the works the feed says are beside it first.
   suggest: string | null;
+  // OSM says it was taken away, and the station of the same operator that is
+  // on that spot now, if any. Not a `suggest`: it is probably another machine.
+  removed?: boolean;
+  inPlace?: { id: string; m: number } | null;
 }
 
 export const SUGGEST_M = 60;
+// Chargers side by side are 3 to 5 m apart; the nearest one wins.
+const IN_PLACE_M = 10;
 const WITH_PHOTOS = `EXISTS (SELECT 1 FROM photos p WHERE p.station_id = s.id AND p.origin = 'olhaoposto' AND p.status IN ('pending', 'published', 'hidden'))`;
 
 const COMMENTS = `SELECT COUNT(*) FROM comments c WHERE c.station_id = s.id AND c.status IN ('pending', 'published', 'reported')`;
 
-type OsmRow = { id: string; source: string; osm_ref: string | null; osm_stalls: string | null; codes: string | null; near_osm: string | null; lat: number; lon: number };
-type Nap = { id: string; source: string; lifecycle: string | null; code: string | null; osm_ref: string | null; lat: number; lon: number};
+type OsmRow = { id: string; source: string; osm_ref: string | null; osm_stalls: string | null; codes: string | null; near_osm: string | null; lat: number; lon: number; operator: string | null };
+type Nap = { id: string; source: string; lifecycle: string | null; code: string | null; osm_ref: string | null; lat: number; lon: number; operator: string | null };
 
-const NAP_COLUMNS = `n.id, n.source, n.lifecycle, n.code, n.osm_ref, n.lat, n.lon`;
+const NAP_COLUMNS = `n.id, n.source, n.lifecycle, n.code, n.osm_ref, n.lat, n.lon, n.operator`;
 // What something may merge into: for a lead any live station, for the rest only
 // the NAP's (suggestions below).
 const LIVE = `n.status = 'active' AND (n.source IN ('nap', 'osm') OR (n.source = 'manual' AND n.reviewed_at IS NOT NULL))`;
@@ -102,12 +108,30 @@ async function suggestions(env: Env, rows: OsmRow[]): Promise<Map<string, Nap>> 
   return out;
 }
 
+// The live station of the same operator on the spot of each removed one. One
+// query for the whole list, and none when no station was removed.
+async function inPlaceOf(env: Env, rows: OsmRow[]): Promise<Map<string, { id: string; m: number }>> {
+  const out = new Map<string, { id: string; m: number }>();
+  if (rows.length === 0) return out;
+  const d = 0.0002;
+  const { results } = await env.DB.prepare(BY_BOX).bind(JSON.stringify(rows.map((r) => [r.lat - d, r.lat + d, r.lon - d, r.lon + d])))
+    .all<Nap & { box: number }>();
+  for (const n of results) {
+    const r = rows[n.box];
+    const m = distanceM(r.lat, r.lon, n.lat, n.lon);
+    if (n.id === r.id || unconfirmed(n) || !n.operator || n.operator !== r.operator || m > IN_PLACE_M) continue;
+    const best = out.get(r.id);
+    if (!best || m < best.m) out.set(r.id, { id: n.id, m });
+  }
+  return out;
+}
+
 // Stations gone from the NAP with photos, and stations under construction
 // with photos that the import did not merge: gone from OSM, or with a NAP
 // station that looks like them.
 export async function missingStationsWithPhotos(env: Env): Promise<MissingStation[]> {
   const { results } = await db(env).prepare(
-    `SELECT s.id, s.name, s.operator, s.source, s.status, s.lifecycle, s.osm_ref, s.osm_stalls, s.codes, s.near_osm, s.lat, s.lon,
+    `SELECT s.id, s.name, s.operator, s.source, s.status, s.lifecycle, s.osm_ref, s.osm_stalls, s.codes, s.near_osm, s.lat, s.lon, s.removed_on_osm,
             (${COMMENTS}) AS comment_count,
             (SELECT COUNT(*) FROM photos p WHERE p.station_id = s.id AND p.origin = 'olhaoposto' AND p.status IN ('pending', 'published', 'hidden')) AS photo_count,
             a.new_id AS alias
@@ -118,8 +142,12 @@ export async function missingStationsWithPhotos(env: Env): Promise<MissingStatio
              OR (s.source = 'lead' AND s.status IN ('active', 'missing_from_list')))
         AND (${WITH_PHOTOS} OR (s.source <> 'nap' AND (s.near_osm IS NOT NULL OR (${COMMENTS}) > 0)))
       ORDER BY s.id`,
-  ).all<Omit<MissingStation, 'suggest'> & OsmRow>();
-  const suggested = await suggestions(env, results.filter((r) => r.source !== 'nap'));
+  ).all<Omit<MissingStation, 'suggest'> & OsmRow & { removed_on_osm: number | null }>();
+  const [suggested, inPlace] = await Promise.all([
+    // Not for a removed one: what is beside it now is probably another machine.
+    suggestions(env, results.filter((r) => r.source !== 'nap' && !removedOnOsm(r))),
+    inPlaceOf(env, results.filter(removedOnOsm)),
+  ]);
   const out: MissingStation[] = [];
   for (const r of results) {
     const suggest = suggested.get(r.id)?.id ?? null;
@@ -127,7 +155,7 @@ export async function missingStationsWithPhotos(env: Env): Promise<MissingStatio
     if (r.source !== 'nap' && r.status === 'active' && !suggest) continue;
     // Nothing to keep and nothing like it.
     if (r.source !== 'nap' && !suggest && !r.photo_count && !r.comment_count) continue;
-    out.push({ id: r.id, name: r.name, operator: r.operator, photo_count: r.photo_count, comment_count: r.comment_count, alias: r.alias, source: r.source, status: r.status, lifecycle: r.lifecycle, suggest });
+    out.push({ id: r.id, name: r.name, operator: r.operator, photo_count: r.photo_count, comment_count: r.comment_count, alias: r.alias, source: r.source, status: r.status, lifecycle: r.lifecycle, suggest, removed: removedOnOsm(r), inPlace: inPlace.get(r.id) ?? null });
   }
   return out;
 }
@@ -152,6 +180,10 @@ const T = {
     tag: 'Fora do NAP',
     meta: (n: number, s: string | null) => `${n === 1 ? 'Tem 1 foto' : `Tem ${n} fotos`}${s ? ` · pode ser ${s}` : ''}`,
     intro: 'Este posto não está no NAP e pode ser um que lá está. Escreve o código do posto certo: o link antigo passa a responder 301, e as fotos, os comentários e as avaliações passam para ele. Confirma pelas fotos antes.',
+    removed: 'Removido, segundo o OSM',
+    removedMeta: 'removido, segundo o OSM',
+    removedIntro: 'O OpenStreetMap diz que este posto foi removido do local. Carrega em «Fica como está»: sai desta lista, e a página e as fotos ficam como histórico. Só escreve um código novo se as fotos mostrarem uma máquina que ainda lá está e que apenas mudou de código.',
+    inPlace: (link: string, m: number) => `No mesmo sítio está agora ${link} (${m < 1 ? 'a menos de 1 m' : `a ${m} m`}), do mesmo operador. Pode ser outra máquina: compara com as fotos.`,
     building: 'Em construção (OSM)',
     buildingGone: 'Fora da lista de obras do OSM',
     unconfirmed: 'Por confirmar',
@@ -176,6 +208,10 @@ const T = {
     tag: 'Not in the NAP',
     meta: (n: number, s: string | null) => `${n === 1 ? 'Has 1 photo' : `Has ${n} photos`}${s ? ` · it may be ${s}` : ''}`,
     intro: 'This station is not in the NAP and may be one that is. Write the right station’s code: the old link answers 301, and the photos, comments and ratings move to it. Check the photos first.',
+    removed: 'Removed, says OSM',
+    removedMeta: 'removed, says OSM',
+    removedIntro: 'OpenStreetMap says this station was taken away. Choose “Leave it as it is”: it leaves this list, and the page and photos stay as a record. Only write a new code if the photos show a machine that is still there and only changed its code.',
+    inPlace: (link: string, m: number) => `On the same spot there is now ${link} (${m < 1 ? 'less than 1 m away' : `${m} m away`}), of the same operator. It may be another machine: compare it with the photos.`,
     building: 'Under construction (OSM)',
     buildingGone: 'Off the OSM works list',
     unconfirmed: 'To confirm',
@@ -208,14 +244,14 @@ export function missingRows(lang: Lang, rows: MissingStation[], no: (r: MissingS
     const alias = r.alias ? `<span>${esc(r.alias)}</span>` : '—';
     const gone = r.status !== 'active';
     const label = unconfirmed(r) ? (gone ? t.unconfirmedGone : t.unconfirmed) : r.lifecycle === 'operating' ? (gone ? t.osmOnlyGone : t.osmOnly) : (gone ? t.buildingGone : t.building);
-    const mark = r.source === 'osm' || r.source === 'lead' ? ` <span class="chip">${label}</span>` : r.source === 'manual' ? ` <span class="chip">${t.manual}</span>` : '';
+    const mark = r.removed ? ` <span class="chip">${t.removed}</span>` : r.source === 'osm' || r.source === 'lead' ? ` <span class="chip">${label}</span>` : r.source === 'manual' ? ` <span class="chip">${t.manual}</span>` : '';
     const suggest = r.suggest ? ` · ${t.suggest}: <a href="${stationPath(lang, r.suggest)}">${esc(r.suggest)}</a>` : '';
     return {
-      kind: 'postos', tag: t.tag, title: esc(r.name ?? r.id), meta: esc(t.meta(r.photo_count, r.suggest)), at: null,
+      kind: 'postos', tag: t.tag, title: esc(r.name ?? r.id), meta: esc(t.meta(r.photo_count, r.suggest) + (r.removed ? ` · ${t.removedMeta}` : '')), at: null,
       body: `<article class="alias-item">
-<p>${t.intro}</p>
+<p>${r.removed ? t.removedIntro : t.intro}</p>
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.id)}">${esc(r.id)}</a>${r.name ? ` · ${esc(r.name)}` : ''}${r.operator ? ` · ${esc(r.operator)}` : ''}${mark}</p>
-<p>${t.photos}: ${r.photo_count} · ${t.comments}: ${r.comment_count} · ${t.alias}: ${alias}${suggest}</p>
+<p>${t.photos}: ${r.photo_count} · ${t.comments}: ${r.comment_count} · ${t.alias}: ${alias}${suggest}</p>${r.removed && r.inPlace ? `\n<p>${t.inPlace(`<a href="${stationPath(lang, r.inPlace.id)}">${esc(r.inPlace.id)}</a>`, Math.round(r.inPlace.m))}</p>` : ''}
 <form method="post" action="${ALIAS_ACTION}" class="alias-form">
 <input type="hidden" name="old" value="${esc(r.id)}">
 <input type="hidden" name="lang" value="${lang}">

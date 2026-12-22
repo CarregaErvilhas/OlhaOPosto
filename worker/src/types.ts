@@ -24,6 +24,8 @@ export interface StationRow {
   // this one). On a NAP row missing from the
   // NAP: 'operating' while OSM still maps it as in service, else null.
   lifecycle?: string | null;
+  // 1 on a station that left its source and that OSM says was taken away.
+  removed_on_osm?: number | null;
   // An OSM row in service: 'yes' or 'customers'.
   access?: string | null;
   // On one to confirm: what is written about it at its source, one note per
@@ -119,6 +121,10 @@ export const osmInService = (s: { source?: string | null; lifecycle?: string | n
 export const goneButInService = (s: { source?: string | null; status?: string; lifecycle?: string | null }) =>
   s.source === 'nap' && s.status === 'missing_from_nap' && s.lifecycle === 'operating';
 
+// Gone from its source, and OSM says it was taken away from the place.
+export const removedOnOsm = (s: { status?: string; removed_on_osm?: number | null }) =>
+  s.status !== 'active' && s.removed_on_osm === 1;
+
 // Beyond this, a photo is considered far from its station (Docs/plan.md).
 export const FAR_M = 300;
 
@@ -135,6 +141,7 @@ export interface SearchRow {
   status: string;
   source: string;
   lifecycle?: string | null;
+  removed_on_osm?: number | null;
   reviewed_at?: string | null;
 }
 

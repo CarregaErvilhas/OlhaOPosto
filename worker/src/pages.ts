@@ -7,7 +7,7 @@
 import { homeMap, searchNotice } from './homemap.ts';
 import type { HomeStats } from './sites.ts';
 import { locationPath, type LocationHit } from './locations.ts';
-import { LEADS, MAX_QUERY, fromLead, fromManual, goneButInService, manualPending, unconfirmed, underConstruction, type EvseMatch, type MainPhotos, type OwnPhoto, type PointRow, type RecentStation, type SearchRow, type StationRow } from './types.ts';
+import { LEADS, MAX_QUERY, fromLead, fromManual, goneButInService, manualPending, removedOnOsm, unconfirmed, underConstruction, type EvseMatch, type MainPhotos, type OwnPhoto, type PointRow, type RecentStation, type SearchRow, type StationRow } from './types.ts';
 import { adminTabPath, inboxPath, modLabels, placePhotosPath } from './modnav.ts';
 import { MEDALS, POINTS, SAME_TARGET_DAYS, type Medal, type RankingRow } from './points.ts';
 
@@ -126,6 +126,8 @@ const T = {
     sockets: (n: number) => (n === 1 ? '1 tomada' : `${n} tomadas`),
     noPhotos: 'Sem fotos',
     goneNotice: (s: string) => `Este posto deixou de aparecer no ${s}. Fica aqui com tudo o que tem, mas pode já não existir.`,
+    removed: 'Removido',
+    removedNotice: 'Este posto foi removido do local, segundo o OpenStreetMap. A página e as fotos ficam aqui como histórico.',
     goneInServiceNotice: 'Este posto deixou de aparecer no NAP, mas o OpenStreetMap ainda o dá como ao serviço. Fica aqui com tudo o que tem.',
     buildingNotice: 'Em construção: pode ainda não carregar.',
     buildingGoneNotice: 'A obra deste posto saiu do OpenStreetMap: pode já ter aberto, ou ter parado. Fica aqui com tudo o que tem.',
@@ -334,6 +336,8 @@ const T = {
     sockets: (n: number) => (n === 1 ? '1 socket' : `${n} sockets`),
     noPhotos: 'No photos',
     goneNotice: (s: string) => `This station no longer appears in ${s === 'NAP' ? 'the NAP' : s}. It stays here with everything it has, but it may no longer exist.`,
+    removed: 'Removed',
+    removedNotice: 'This station was taken away, according to OpenStreetMap. The page and its photos stay here as a record.',
     goneInServiceNotice: 'This station no longer appears in the NAP, but OpenStreetMap still maps it as in service. It stays here with everything it has.',
     buildingNotice: 'Under construction: it may not charge yet.',
     buildingGoneNotice: 'The works for this station left OpenStreetMap: it may have opened, or the works may have stopped. It stays here with everything it has.',
@@ -841,17 +845,19 @@ function ownGallery(lang: Lang, stationId: string, photos: OwnPhoto[], heading =
 
 // The state of a station, the same words for every source: to confirm, being built, or gone
 // from the source its data comes from. Null: nothing to say.
-type Stated = { source?: string | null; status: string; lifecycle?: string | null };
+type Stated = { source?: string | null; status: string; lifecycle?: string | null; removed_on_osm?: number | null };
 const gone = (s: Stated) => s.status !== 'active';
 const sourceName = (lang: Lang, s: Stated) => T[lang].source[s.source ?? 'nap'] ?? T[lang].source.nap;
 export function stateLabel(lang: Lang, s: Stated): string | null {
   const t = T[lang];
+  if (removedOnOsm(s)) return t.removed;
   if (unconfirmed(s)) return gone(s) ? t.unconfirmedGone : t.unconfirmed;
   if (underConstruction(s)) return gone(s) ? t.buildingGone : t.building;
   return gone(s) ? t.gone(sourceName(lang, s)) : null;
 }
 function stateNotice(lang: Lang, s: Stated): string | null {
   const t = T[lang];
+  if (removedOnOsm(s)) return t.removedNotice;
   if (unconfirmed(s)) return gone(s) ? t.unconfirmedGoneNotice : t.unconfirmedNotice;
   if (underConstruction(s)) return gone(s) ? t.buildingGoneNotice : t.buildingNotice;
   if (goneButInService(s)) return t.goneInServiceNotice;

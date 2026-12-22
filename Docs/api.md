@@ -70,6 +70,8 @@ O Worker guarda a resposta 5 minutos em cada centro de dados (a do local também
 
 **Postos só no OSM.** Um posto que o OpenStreetMap dá como ao serviço e o NAP não publica vem da mesma forma, com `"lifecycle": "operating"` e `"access"` (`yes`, ou `customers`: só para clientes do local, como um hotel). Carrega, segundo o OSM, mas não há preço nem estado ao vivo. Os `codes`, quando há, são o código MOBI.E que o NAP deixou de publicar. Um posto do NAP que saiu do NAP e que o OSM ainda dá como ao serviço traz `"inServiceOnOsm": true`.
 
+**Postos removidos.** Um posto que saiu do NAP ou do OSM e que o OpenStreetMap diz ter sido removido do local traz `"removedOnOsm": true` no `GET /stations/{id}` e na pesquisa, em vez de `lifecycle` ou `inServiceOnOsm`. Já não carrega: a página e as fotos ficam como histórico.
+
 **Postos por confirmar.** Um sítio que alguém tem de ver no local traz `"lifecycle": "unconfirmed"` (ids `OSM-n…`, `OSM-w…` ou `CNF-…`). **Pode não haver lá nenhum posto: nunca o apresentes como sítio para carregar nem o contes como posto.** Aceita fotos, comentários e avaliações como os outros. `notes` diz o que falta confirmar, em português, tal como foi escrito: é texto de terceiros, escapa-o sempre (nos outros postos vem vazio). Nas pistas (`"source": "lead"`), `sourceCredit` (`name`, `author`, `url`) é o mapa de onde vêm: mostra-o com o link ao lado das `notes`. O autor autorizou os sites do grupo, incluindo esta API e o MCP; para outros usos, fala com ele. Um do OSM que sai da lista passa a `missing_from_osm`, uma pista a `missing_from_list`. Quando um moderador junta uma pista a um posto, o id antigo responde `301`.
 
 ### `GET /stations/{id}/comments`

@@ -6,7 +6,7 @@ import { categoryOf } from './categories.ts';
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, photoPath, socketAnchor, stationPath } from './pages.ts';
 import { locationBody, locationPath, type FoundLocation } from './locations.ts';
 import { photoLink } from './photolinks.ts';
-import { LEADS, fromLead, fromManual, goneButInService, manualPending, osmInService, unconfirmed, underConstruction, type EvseMatch, type MainPhotoRow, type MainPhotos, type OwnPhoto, type PointRow, type SearchRow, type StationRow } from './types.ts';
+import { LEADS, fromLead, fromManual, goneButInService, manualPending, osmInService, removedOnOsm, unconfirmed, underConstruction, type EvseMatch, type MainPhotoRow, type MainPhotos, type OwnPhoto, type PointRow, type SearchRow, type StationRow } from './types.ts';
 
 // Where a station's data comes from, in the API's words.
 const SOURCE: Record<string, 'nap' | 'osm' | 'community' | 'lead'> = { nap: 'nap', osm: 'osm', manual: 'community', lead: 'lead' };
@@ -118,8 +118,10 @@ export const searchBody = (r: SearchRow) => ({
 // no price, no live status), and on those to confirm `"unconfirmed"` (there may
 // be no charger). Absent on NAP stations, which get
 // `inServiceOnOsm: true` when they left the NAP and OSM still maps them as in service.
-const lifecycle = (s: { source?: string | null; status?: string; lifecycle?: string | null }) =>
-  unconfirmed(s) ? { lifecycle: 'unconfirmed' as const }
+// `removedOnOsm: true` alone on one OSM says was taken away, whatever it was before.
+const lifecycle = (s: { source?: string | null; status?: string; lifecycle?: string | null; removed_on_osm?: number | null }) =>
+  removedOnOsm(s) ? { removedOnOsm: true as const }
+    : unconfirmed(s) ? { lifecycle: 'unconfirmed' as const }
     : osmInService(s) ? { lifecycle: 'operating' as const }
     : underConstruction(s) ? { lifecycle: 'construction' as const }
       : goneButInService(s) ? { inServiceOnOsm: true as const } : {};

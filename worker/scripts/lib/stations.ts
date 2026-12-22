@@ -2,6 +2,7 @@
 // No I/O here, so it can be unit tested (test/stations.test.ts).
 
 import type { FeedPlanned } from './construction.ts';
+import type { FeedRemoved } from './removed.ts';
 import type { FeedHub, FeedStationArea } from './locations.ts';
 
 export interface FeedPoint {
@@ -38,6 +39,8 @@ export interface Feed {
   operating?: FeedPlanned[];
   // Places that may have a charger, to check on site.
   toConfirm?: FeedPlanned[];
+  // Chargers OSM says were taken away (scripts/lib/removed.ts).
+  removed?: FeedRemoved[];
   // Hubs and station areas (scripts/lib/locations.ts). Absent in older feeds.
   stationAreas?: FeedStationArea[];
   hubs?: FeedHub[];
@@ -102,6 +105,7 @@ export function validateFeed(feed: unknown): Feed {
   if (f.planned !== undefined && !Array.isArray(f.planned)) throw new Error('feed: planned must be an array');
   if (f.operating !== undefined && !Array.isArray(f.operating)) throw new Error('feed: operating must be an array');
   if (f.toConfirm !== undefined && !Array.isArray(f.toConfirm)) throw new Error('feed: toConfirm must be an array');
+  if (f.removed !== undefined && !Array.isArray(f.removed)) throw new Error('feed: removed must be an array');
   return f;
 }
 

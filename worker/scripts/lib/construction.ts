@@ -344,25 +344,49 @@ export function diffConstruction(
   return d;
 }
 
+function overHalf(d: ConstructionDiff, current: CurrentRow[], of: (c: CurrentRow) => boolean, name: string): string | null {
+  const xs = current.filter((c) => (c.source === 'osm' || c.source === 'lead') && c.status === 'active' && of(c));
+  const gone = new Set(d.missing);
+  const n = xs.filter((c) => gone.has(c.id)).length;
+  return xs.length >= 10 && n > xs.length / 2 ? `${n} of ${xs.length} ${name}` : null;
+}
+
 // Guard against a broken `planned` or `operating` array marking every
-// station from OSM as gone: refuse over half of a real set. `toConfirm` is
-// counted on its own: cut to nothing, it would hide among the others.
-// The same for the NAP stations flagged as still in service on OSM
+// station from OSM as gone: refuse over half of a real set. Those to confirm
+// have a guard of their own (checkToConfirm). The same for the NAP stations flagged as still in service on OSM
 // (`flagged`, how many D1 has): a cut `operating` array would clear them all.
 export function checkConstructionMissing(d: ConstructionDiff, current: CurrentRow[], flagged = 0): string | null {
-  const active = current.filter((c) => (c.source === 'osm' || c.source === 'lead') && c.status === 'active');
-  const gone = new Set(d.missing);
-  const cut = (xs: CurrentRow[], name: string) => {
-    const n = xs.filter((c) => gone.has(c.id)).length;
-    return xs.length >= 10 && n > xs.length / 2 ? `${n} of ${xs.length} ${name}` : null;
-  };
   const cleared = d.napCleared?.length ?? 0;
-  const what = cut(active.filter((c) => c.lifecycle !== 'unconfirmed'), 'stations from OSM would become missing_from_osm')
-    ?? cut(active.filter((c) => c.lifecycle === 'unconfirmed'), 'stations to confirm would leave the list')
+  const what = overHalf(d, current, (c) => c.lifecycle !== 'unconfirmed', 'stations from OSM would become missing_from_osm')
     ?? (flagged >= 10 && cleared > flagged / 2
       ? `${cleared} of ${flagged} NAP stations would lose their in-service-on-OSM flag`
       : null);
   return what ? `refusing: ${what}. Check the feed; rerun with --allow-mass-missing if it is right.` : null;
+}
+
+// The same guard for the places to confirm. They come from a map drawn by hand
+// (its points can all get new ids at once) and may have nothing there: not
+// worth holding back the stations. The caller leaves that list as it is
+// (holdToConfirm) and imports the rest.
+export function checkToConfirm(d: ConstructionDiff, current: CurrentRow[]): string | null {
+  const what = overHalf(d, current, (c) => c.lifecycle === 'unconfirmed', 'stations to confirm would leave the list');
+  return what ? `${what}: list left as it was. Check the feed; rerun with --force --allow-mass-missing if it is right.` : null;
+}
+
+// The diff with the list of places to confirm as D1 has it: none leaves, comes
+// in, comes back or changes. A new one may be one that leaves, under another
+// id, and one that is off the feed's list (`rows`) says nothing, so it does not
+// merge either. One of the list that is built or opens still changes.
+export function holdToConfirm(d: ConstructionDiff, current: CurrentRow[], rows: ConstructionRow[]): ConstructionDiff {
+  const cur = new Map(current.map((c) => [c.id, c]));
+  const inFeed = new Set(rows.map((r) => r.id));
+  const off = (c: CurrentRow) => c.status === 'active' && c.lifecycle === 'unconfirmed' && !inFeed.has(c.id);
+  return {
+    ...d,
+    upsert: d.upsert.filter((r) => r.lifecycle !== 'unconfirmed'),
+    merges: d.merges.filter((m) => cur.has(m.from) && !off(cur.get(m.from)!)),
+    missing: d.missing.filter((id) => cur.get(id)?.lifecycle !== 'unconfirmed'),
+  };
 }
 
 const ROWS_PER_INSERT = 100;
@@ -394,10 +418,13 @@ function chunks<T>(xs: T[], n: number): T[][] {
   return out;
 }
 
-// MERGE_SQL with its ?n placeholders as literals, for the import's SQL file.
-// diffConstruction already resolved the target's alias.
+// Where a merge into `to` ends: a moderator, or this run, may have merged that
+// one on since the import read D1, and the content must go where the redirect does.
+const endOf = (to: string) => `COALESCE((SELECT new_id FROM station_aliases WHERE old_id = ${sqlValue(to)}), ${sqlValue(to)})`;
+
+// MERGE_SQL with its ?n placeholders filled in, for the import's SQL file.
 export function mergeStatements(m: Merge, at: string): string[] {
-  const values = [m.from, m.to, null, at].map(sqlValue);
+  const values = [sqlValue(m.from), endOf(m.to), 'NULL', sqlValue(at)];
   return MERGE_SQL.map((s) => s.replace(/\?([1-4])/g, (_, n: string) => values[Number(n) - 1]));
 }
 
@@ -441,11 +468,8 @@ export function constructionSql(d: ConstructionDiff, generatedAt: string): strin
     // into an OSM one that now merges into the NAP follows it.
     // Only if this merge's redirect is the one D1 has: a moderator may have
     // merged the station elsewhere since the import read D1, and that stands.
-    const ours = `EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ${sqlValue(m.from)} AND new_id = ${sqlValue(m.to)})`;
-    out.push(`UPDATE station_aliases SET new_id = ${sqlValue(m.to)} WHERE new_id = ${sqlValue(m.from)} AND ${ours};`);
-    // And into a station that this run merged on: straight to the new one.
-    out.push(`UPDATE station_aliases SET new_id = (SELECT new_id FROM station_aliases WHERE old_id = ${sqlValue(m.to)}) ` +
-      `WHERE old_id = ${sqlValue(m.from)} AND ${ours} AND EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ${sqlValue(m.to)});`);
+    out.push(`UPDATE station_aliases SET new_id = ${endOf(m.to)} WHERE new_id = ${sqlValue(m.from)} ` +
+      `AND EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ${sqlValue(m.from)} AND new_id = ${endOf(m.to)});`);
   }
   return out;
 }

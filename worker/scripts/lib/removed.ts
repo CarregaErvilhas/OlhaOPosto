@@ -88,7 +88,7 @@ export function diffRemoved(removed: FeedRemoved[] | undefined, stations: Remova
 export function checkRemoved(d: RemovedDiff, stations: RemovableRow[]): string | null {
   const marked = stations.filter((s) => s.gone && s.removed_on_osm === 1).length;
   return marked >= 10 && d.dropped > marked / 2
-    ? `${d.dropped} of ${marked} stations would lose their removed-on-OSM mark: marks left as they were. Check the feed; rerun with --allow-mass-missing if it is right.`
+    ? `${d.dropped} of ${marked} stations would lose their removed-on-OSM mark: marks left as they were. Check the feed; rerun with --force --allow-mass-missing if it is right.`
     : null;
 }
 

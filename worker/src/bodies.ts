@@ -43,7 +43,6 @@ export function stationBody(found: { station: StationRow; points: PointRow[]; ma
     lon: s.lon,
     status: s.status,
     ...lifecycle(s),
-    ...(removedOnOsm(s) ? { removedOnOsm: true as const } : {}),
     ...manualState(s),
     osm: s.osm_ref,
     // The hub, else the station area, the station belongs to (GET /api/v1/locations/{id}).
@@ -119,8 +118,10 @@ export const searchBody = (r: SearchRow) => ({
 // no price, no live status), and on those to confirm `"unconfirmed"` (there may
 // be no charger). Absent on NAP stations, which get
 // `inServiceOnOsm: true` when they left the NAP and OSM still maps them as in service.
-const lifecycle = (s: { source?: string | null; status?: string; lifecycle?: string | null }) =>
-  unconfirmed(s) ? { lifecycle: 'unconfirmed' as const }
+// `removedOnOsm: true` alone on one OSM says was taken away, whatever it was before.
+const lifecycle = (s: { source?: string | null; status?: string; lifecycle?: string | null; removed_on_osm?: number | null }) =>
+  removedOnOsm(s) ? { removedOnOsm: true as const }
+    : unconfirmed(s) ? { lifecycle: 'unconfirmed' as const }
     : osmInService(s) ? { lifecycle: 'operating' as const }
     : underConstruction(s) ? { lifecycle: 'construction' as const }
       : goneButInService(s) ? { inServiceOnOsm: true as const } : {};

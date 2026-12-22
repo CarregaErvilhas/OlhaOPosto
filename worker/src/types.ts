@@ -24,8 +24,7 @@ export interface StationRow {
   // this one). On a NAP row missing from the
   // NAP: 'operating' while OSM still maps it as in service, else null.
   lifecycle?: string | null;
-  // 1 on a station that left its source and that OSM says was taken away. Only
-  // from getStation.
+  // 1 on a station that left its source and that OSM says was taken away.
   removed_on_osm?: number | null;
   // An OSM row in service: 'yes' or 'customers'.
   access?: string | null;
@@ -142,6 +141,7 @@ export interface SearchRow {
   status: string;
   source: string;
   lifecycle?: string | null;
+  removed_on_osm?: number | null;
   reviewed_at?: string | null;
 }
 

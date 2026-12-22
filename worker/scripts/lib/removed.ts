@@ -2,6 +2,7 @@
 // were taken away. It only marks stations that already left their source (the
 // NAP or OSM); one still in it is never touched, whatever OSM says.
 
+import { osmElement } from '../../src/merge.ts';
 import { distanceM } from '../../src/types.ts';
 import { sqlValue } from './stations.ts';
 
@@ -23,6 +24,20 @@ export interface RemovableRow {
   lon: number;
   removed_on_osm: number | null;
   gone: boolean;
+}
+
+// `active`: in the NAP feed or in one of OSM's lists in this run, or merging.
+// `left`: it leaves its source in this run. `inService`: gone from the NAP, but
+// OSM has it in service.
+export function removableRows(
+  stations: (Omit<RemovableRow, 'gone'> & { source: string; status: string })[],
+  run: { active: ReadonlySet<string>; left: ReadonlySet<string>; inService: ReadonlySet<string> },
+): RemovableRow[] {
+  return stations.filter((s) => s.source === 'nap' || s.source === 'osm').map((s) => ({
+    ...s,
+    gone: !run.active.has(s.id) && !run.inService.has(s.id)
+      && (run.left.has(s.id) || s.status === 'missing_from_nap' || s.status === 'missing_from_osm'),
+  }));
 }
 
 export interface RemovedDiff {
@@ -55,7 +70,8 @@ export function diffRemoved(removed: FeedRemoved[] | undefined, stations: Remova
     const codes = [...new Set([s.code, ...(s.codes ?? '').split(' ')])].filter((c): c is string => !!c);
     const el = s.osm_ref ? byElement.get(s.osm_ref) : undefined;
     // The element counts only if the codes do not disagree, as in autoMerge.
-    const is = (el && (!el.codes?.length || !codes.length || codes.some((c) => el.codes!.includes(c))))
+    // A station from OSM is its element: no code to compare.
+    const is = (el && (osmElement(s.id) === s.osm_ref || !el.codes?.length || !codes.length || codes.some((c) => el.codes!.includes(c))))
       || codes.some((c) => (byCode.get(c) ?? []).some((r) => distanceM(s.lat, s.lon, r.lat, r.lon) <= CODE_M));
     if (is && !marked) d.set.push(s.id);
     if (!is && marked) {
@@ -66,11 +82,13 @@ export function diffRemoved(removed: FeedRemoved[] | undefined, stations: Remova
   return d;
 }
 
-// Against a cut `removed` array: refuse to lose over half of ten or more marks.
+// Against a cut `removed` array: over half of ten or more marks lost. The marks
+// then stay as they are and the rest of the import goes on: they are only words
+// on a page, not worth holding back the stations.
 export function checkRemoved(d: RemovedDiff, stations: RemovableRow[]): string | null {
   const marked = stations.filter((s) => s.gone && s.removed_on_osm === 1).length;
   return marked >= 10 && d.dropped > marked / 2
-    ? `refusing: ${d.dropped} of ${marked} stations would lose their removed-on-OSM mark. Check the feed; rerun with --allow-mass-missing if it is right.`
+    ? `${d.dropped} of ${marked} stations would lose their removed-on-OSM mark: marks left as they were. Check the feed; rerun with --allow-mass-missing if it is right.`
     : null;
 }
 

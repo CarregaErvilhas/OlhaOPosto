@@ -244,7 +244,7 @@ export function filterSql(f: StationFilters): { sql: string; binds: string[] } {
 }
 
 const PUBLIC = `s.status IN ${PUBLIC_SQL}`;
-const SEARCH_COLUMNS = 's.id, s.name, s.opc, s.operator, s.address, s.municipality, s.region, s.lat, s.lon, s.status, s.source, s.lifecycle, s.reviewed_at';
+const SEARCH_COLUMNS = 's.id, s.name, s.opc, s.operator, s.address, s.municipality, s.region, s.lat, s.lon, s.status, s.source, s.lifecycle, s.removed_on_osm, s.reviewed_at';
 
 // Public stations whose code, name, address, town or operator match every
 // word typed, best match first (FTS5 bm25). Reads the index entries that match

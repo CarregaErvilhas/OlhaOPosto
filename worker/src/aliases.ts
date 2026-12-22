@@ -144,7 +144,8 @@ export async function missingStationsWithPhotos(env: Env): Promise<MissingStatio
       ORDER BY s.id`,
   ).all<Omit<MissingStation, 'suggest'> & OsmRow & { removed_on_osm: number | null }>();
   const [suggested, inPlace] = await Promise.all([
-    suggestions(env, results.filter((r) => r.source !== 'nap')),
+    // Not for a removed one: what is beside it now is probably another machine.
+    suggestions(env, results.filter((r) => r.source !== 'nap' && !removedOnOsm(r))),
     inPlaceOf(env, results.filter(removedOnOsm)),
   ]);
   const out: MissingStation[] = [];
@@ -243,16 +244,14 @@ export function missingRows(lang: Lang, rows: MissingStation[], no: (r: MissingS
     const alias = r.alias ? `<span>${esc(r.alias)}</span>` : '—';
     const gone = r.status !== 'active';
     const label = unconfirmed(r) ? (gone ? t.unconfirmedGone : t.unconfirmed) : r.lifecycle === 'operating' ? (gone ? t.osmOnlyGone : t.osmOnly) : (gone ? t.buildingGone : t.building);
-    // With a suggestion, the usual text: the button below says «not the same».
-    const removed = r.removed && !r.suggest;
     const mark = r.removed ? ` <span class="chip">${t.removed}</span>` : r.source === 'osm' || r.source === 'lead' ? ` <span class="chip">${label}</span>` : r.source === 'manual' ? ` <span class="chip">${t.manual}</span>` : '';
     const suggest = r.suggest ? ` · ${t.suggest}: <a href="${stationPath(lang, r.suggest)}">${esc(r.suggest)}</a>` : '';
     return {
-      kind: 'postos', tag: t.tag, title: esc(r.name ?? r.id), meta: esc(t.meta(r.photo_count, r.suggest) + (removed ? ` · ${t.removedMeta}` : '')), at: null,
+      kind: 'postos', tag: t.tag, title: esc(r.name ?? r.id), meta: esc(t.meta(r.photo_count, r.suggest) + (r.removed ? ` · ${t.removedMeta}` : '')), at: null,
       body: `<article class="alias-item">
-<p>${removed ? t.removedIntro : t.intro}</p>
+<p>${r.removed ? t.removedIntro : t.intro}</p>
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.id)}">${esc(r.id)}</a>${r.name ? ` · ${esc(r.name)}` : ''}${r.operator ? ` · ${esc(r.operator)}` : ''}${mark}</p>
-<p>${t.photos}: ${r.photo_count} · ${t.comments}: ${r.comment_count} · ${t.alias}: ${alias}${suggest}</p>${removed && r.inPlace ? `\n<p>${t.inPlace(`<a href="${stationPath(lang, r.inPlace.id)}">${esc(r.inPlace.id)}</a>`, Math.round(r.inPlace.m))}</p>` : ''}
+<p>${t.photos}: ${r.photo_count} · ${t.comments}: ${r.comment_count} · ${t.alias}: ${alias}${suggest}</p>${r.removed && r.inPlace ? `\n<p>${t.inPlace(`<a href="${stationPath(lang, r.inPlace.id)}">${esc(r.inPlace.id)}</a>`, Math.round(r.inPlace.m))}</p>` : ''}
 <form method="post" action="${ALIAS_ACTION}" class="alias-form">
 <input type="hidden" name="old" value="${esc(r.id)}">
 <input type="hidden" name="lang" value="${lang}">

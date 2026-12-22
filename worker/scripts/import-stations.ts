@@ -28,7 +28,7 @@ import {
 import {
   checkDissolved, diffLocations, LOCATION_COLUMNS, locationsSql, toLocationRows, type CurrentLocation, type Membership,
 } from './lib/locations.ts';
-import { checkRemoved, diffRemoved, removedSql, type RemovableRow } from './lib/removed.ts';
+import { checkRemoved, diffRemoved, removableRows, removedSql, type RemovableRow } from './lib/removed.ts';
 import { d1, type Target } from './lib/wrangler.ts';
 
 const FEED_URL = 'https://proximacentauri.ocarroeletrico.com/chargers.json';
@@ -131,19 +131,21 @@ d1(target, (db) => {
 
   // Taken away, says OSM: only on the stations this run leaves gone from the
   // NAP or from OSM, and not in service on OSM.
-  const back = new Set([...rows.stations.map((s) => s.id), ...cd.upsert.map((r) => r.id), ...(cd.napInService ?? []), ...cd.merges.map((m) => m.from)]);
-  const left = new Set([...gone, ...cd.missing]);
   const cleared = new Set(cd.napCleared ?? []);
-  const removable = allStations.filter((s) => s.source === 'nap' || s.source === 'osm').map((s): RemovableRow => ({
-    ...s,
-    gone: !back.has(s.id) && (left.has(s.id) || s.status === 'missing_from_nap' || s.status === 'missing_from_osm')
-      && !(s.source === 'nap' && s.lifecycle === 'operating' && !cleared.has(s.id)),
-  }));
-  const rd = diffRemoved(feed.removed, removable);
+  const removable = removableRows(allStations, {
+    // Not the conflicts: a row of another source keeps what it has.
+    active: new Set([...rows.stations.map((s) => s.id).filter((id) => !d.conflicts.includes(id)), ...cd.upsert.map((r) => r.id), ...cd.merges.map((m) => m.from)]),
+    left: new Set([...gone, ...cd.missing]),
+    inService: new Set([...[...flagged].filter((id) => !cleared.has(id)), ...(cd.napInService ?? [])]),
+  });
+  let rd = diffRemoved(feed.removed, removable);
+  const cut = checkRemoved(rd, removable);
+  if (cut && !values['allow-mass-missing']) {
+    console.log(`::warning::removed on OSM: ${cut}`);
+    rd = diffRemoved(undefined, removable);
+  }
   console.log(feed.removed === undefined ? 'removed on OSM: no removed array in the feed'
     : `removed on OSM: ${feed.removed.length} in the feed | stations +${rd.set.length} -${rd.clear.length}`);
-  const rRefusal = checkRemoved(rd, removable);
-  if (rRefusal && !values['allow-mass-missing']) throw new Error(rRefusal);
 
   // Locations (hubs and station areas). After the stations: the memberships
   // are written on the station rows, new ones included.

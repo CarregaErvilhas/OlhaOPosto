@@ -191,9 +191,9 @@ Postos que o OpenStreetMap dá como abertos e ao serviço e que o NAP não publi
 Sair do NAP não quer dizer que o posto já não exista. Quando o OpenStreetMap diz que foi mesmo retirado (`removed:man_made=charge_point` ou `removed:amenity=charging_station`), a página di-lo.
 
 - **Origem:** o array `removed` do feed, com o elemento, os códigos que tinha e as coordenadas. O import (`scripts/lib/removed.ts`) põe `removed_on_osm = 1` só em postos que já saíram do NAP ou do OSM e que o OSM não dê como ao serviço: um posto ativo nunca é marcado, diga o OSM o que disser. Bate pelo elemento, se os códigos não discordarem, ou por um código a menos de 500 m (dois operadores podem usar o mesmo).
-- **Volta a `NULL`** quando o posto regressa ou o OSM deixa de o dar como removido. Sem a chave `removed` as marcas ficam; o import recusa perder mais de metade de 10 ou mais de uma vez.
-- **Página:** a marca «Removido» e o aviso de que fica como histórico. A API e o MCP trazem `removedOnOsm: true`.
-- **«Por tratar»:** a linha «Fora do NAP» diz que foi removido e recomenda «Fica como está». Se houver um posto ativo do mesmo operador a menos de 10 m, mostra-o, mas nunca o escreve em «Código novo»: quase sempre é outra máquina, e o alias passava-lhe as fotos da antiga.
+- **Volta a `NULL`** quando o posto regressa ou o OSM deixa de o dar como removido. Sem a chave `removed` as marcas ficam. Se uma corrida fosse tirar mais de metade de 10 ou mais, ficam também como estavam e o import avisa, mas o resto é escrito na mesma. Cada import com a chave confere todas as marcas dos postos que saíram.
+- **Página:** a marca «Removido», também na pesquisa, e o aviso de que fica como histórico. A API e o MCP trazem `removedOnOsm: true` em vez de `lifecycle` ou `inServiceOnOsm`.
+- **«Por tratar»:** a linha «Fora do NAP» diz que foi removido e recomenda «Fica como está», sem sugestão de fusão. Se houver um posto ativo do mesmo operador a menos de 10 m, mostra-o, mas nunca o escreve em «Código novo»: quase sempre é outra máquina, e o alias passava-lhe as fotos da antiga.
 
 ## Postos por confirmar
 

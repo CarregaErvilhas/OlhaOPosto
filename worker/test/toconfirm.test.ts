@@ -191,9 +191,26 @@ test('a held list stays as it is, and the rest goes on', () => {
   const d = diffConstruction(rows, cur, nap);
   assert.deepEqual([d.missing.length, d.merges], [13, [{ from: 'OSM-n77', to: 'EDP-TND-00005' }]]);
   assert.ok(checkToConfirm(d, cur));
-  const h = holdToConfirm(d, cur);
+  const h = holdToConfirm(d, cur, rows);
   assert.deepEqual([h.upsert.map((r) => r.id), h.missing, h.merges], [['OSM-n1', 'OSM-n3'], ['OSM-n2'], []]);
   assert.equal(checkToConfirm(h, cur), null);
+});
+
+test('a held list brings no old one back, changes none and merges none for being off it', () => {
+  const db = d1();
+  const old = [...Array.from({ length: 12 }, (_, i) => lead(hex(i))), osm('OSM-n1'), osm('OSM-n2')];
+  importInto(db, { operating: [], toConfirm: [...old, lead(LEAD)] });
+  importInto(db, { operating: [], toConfirm: old });
+  assert.equal(state(db, LEAD).status, 'missing_from_list');
+  const cur = db.sql.prepare(`SELECT ${D1_COLUMNS} FROM stations`).all() as unknown as CurrentRow[];
+  // LEAD is back, OSM-n1 has other notes, and OSM-n2 is off the list and a charge_point of OSM-w9.
+  const rows = toConstructionRows([
+    osm('OSM-w9', { lifecycle: 'operating', osm: { element: 'way/9', stalls: ['node/2'] } }), lead(LEAD), osm('OSM-n1', { notes: ['Outra'] }),
+  ]);
+  const d = diffConstruction(rows, cur, []);
+  assert.deepEqual([d.upsert.map((r) => r.id), d.merges], [['OSM-w9', LEAD, 'OSM-n1'], [{ from: 'OSM-n2', to: 'OSM-w9' }]]);
+  const h = holdToConfirm(d, cur, rows);
+  assert.deepEqual([h.upsert.map((r) => r.id), h.missing, h.merges], [['OSM-w9'], [], []]);
 });
 
 async function world() {
@@ -404,6 +421,19 @@ test('a merge a moderator made after the import read D1 keeps its redirect', () 
   db.sql.exec(`INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('OSM-n1', 'OSM-n5', 'x'), ('OSM-w8', 'OSM-w7', 'x')`);
   db.sql.exec(constructionSql({ upsert: [], missing: [], merges: [{ from: 'OSM-n1', to: 'OSM-w8' }] }, 'y').join('\n'));
   assert.equal(db.sql.prepare(`SELECT new_id FROM station_aliases WHERE old_id = 'OSM-n1'`).get()!.new_id, 'OSM-n5');
+});
+
+test('a station a moderator merged on after the import read D1 passes on what the import brings it', () => {
+  const db = d1();
+  importInto(db, { planned: [], operating: [osm('OSM-w8', { lifecycle: 'operating', osm: { element: 'way/8' } }), osm('OSM-w7', { lifecycle: 'operating', osm: { element: 'way/7' } })], toConfirm: [osm('OSM-n1')] });
+  db.sql.exec(`INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('u', 1, 'U', 'trusted', 'x', 'x');
+    INSERT INTO comments (id, station_id, user_id, body, status, created_at) VALUES ('c', 'OSM-n1', 'u', 'x', 'published', 'x');
+    INSERT INTO stations (id, source, lat, lon, status, updated_at) VALUES ('MAN-1', 'manual', 40.65, -8.61, 'merged', 'x');
+    INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('MAN-1', 'OSM-n1', 'x'), ('OSM-w8', 'OSM-w7', 'x')`);
+  db.sql.exec(constructionSql({ upsert: [], missing: [], merges: [{ from: 'OSM-n1', to: 'OSM-w8' }] }, 'y').join('\n'));
+  assert.equal(db.sql.prepare('SELECT station_id FROM comments').get()!.station_id, 'OSM-w7');
+  assert.deepEqual(db.sql.prepare('SELECT old_id, new_id FROM station_aliases ORDER BY old_id').all().map((a) => `${a.old_id} ${a.new_id}`),
+    ['MAN-1 OSM-w7', 'OSM-n1 OSM-w7', 'OSM-w8 OSM-w7']);
 });
 
 test('migration 0045 writes no station row, and the moderators’ list reads by its index', () => {

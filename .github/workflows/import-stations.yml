@@ -68,7 +68,7 @@ jobs:
 
   alert:
     needs: import
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -109,13 +109,18 @@ jobs:
             clear "$failing"
           else
             # This run and the two before it: one failure alone fixes itself.
-            before=$(gh api "$repo/actions/workflows/import-stations.yml/runs?branch=main&status=completed&per_page=2" \
-              --jq '[.workflow_runs[].conclusion | select(. != "success")] | length')
+            # Their import job, as a run also fails when only this one does.
+            runs=$(gh api "$repo/actions/workflows/import-stations.yml/runs?branch=main&status=completed&per_page=2" --jq '.workflow_runs[].id')
+            before=0
+            for id in $runs; do
+              import=$(gh api "$repo/actions/runs/$id/jobs" --jq '.jobs[] | select(.name == "import") | .conclusion')
+              case "$import" in success | "") ;; *) before=$((before + 1)) ;; esac
+            done
             if [ "$before" = 2 ]; then
               raise "$failing" "$(printf 'Falhou três vezes seguidas. Até passar, nenhum posto é atualizado.\n\nO erro está no passo «Import» desta corrida: %s\n\nComo funciona e o que o faz parar: %s\n\nEsta issue fecha-se sozinha quando o import passar.' "$run" "$docs")"
             fi
           fi
-          # `lists` is empty when the run did not look at them (feed unchanged).
+          # `lists` is empty when the run did not look at them (feed unchanged, or without one).
           if [ "$RESULT" = success ] && [ "$LISTS" = ok ]; then clear "$held"; fi
           if [ "$RESULT" = success ] && [ "$LISTS" = held ]; then
             raise "$held" "$(printf 'O resto foi importado. Esta parte ficou como estava, porque a do feed parece vir cortada ou com outros ids:\n\n> %s\n\nCorrida: %s\n\nComo funciona: %s\n\nEsta issue fecha-se sozinha quando a lista voltar a ser importada.' "$HELD" "$run" "$docs")"

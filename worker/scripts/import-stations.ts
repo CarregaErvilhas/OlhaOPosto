@@ -136,7 +136,7 @@ d1(target, (db) => {
   const uncertain = checkToConfirm(cd, osmCurrent);
   if (uncertain && !values['allow-mass-missing']) {
     hold(uncertain);
-    cd = holdToConfirm(cd, osmCurrent);
+    cd = holdToConfirm(cd, osmCurrent, osmRows ?? []);
   }
 
   // Taken away, says OSM: only on the stations this run leaves gone from the
@@ -210,8 +210,10 @@ d1(target, (db) => {
     writeFileSync(file, statements.join('\n') + '\n');
     const written = db.executeFile(file);
     console.log(`done: ${statements.length} statements` + (written === null ? '' : `, ${written} rows written`));
-    // Only a run that got here has looked at the lists.
-    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `lists=${held.length ? 'held' : 'ok'}\nheld=${held.join(' | ')}\n`);
+    // Only a run that got here has looked at the lists, and one that is not in
+    // the feed was not imported.
+    const lists = held.length ? 'held' : feed.toConfirm && feed.removed ? 'ok' : '';
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `lists=${lists}\nheld=${held.join(' | ')}\n`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

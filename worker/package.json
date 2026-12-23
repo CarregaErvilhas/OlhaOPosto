@@ -39,5 +39,8 @@
     "@modelcontextprotocol/server": "2.4.0",
     "agents": "0.35.0",
     "zod": "4.6.7"
+  },
+  "overrides": {
+    "undici@7.30.2": "7.30.4"
   }
 }

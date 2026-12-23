@@ -245,7 +245,7 @@ s3://<access-key-id>:<secret-access-key>@panoramax/data?endpoint_url=https://<ac
 
 **O que se viu no ensaio:**
 
-- O original fica em `data/permanent/<xx>/<xx>/<xx>/<xx>/<resto do uuid>.jpg` **tal como foi enviado, com o EXIF todo**. Os tamanhos ficam em `data/derivatives/…/<uuid>/` e são só `sd.jpg` e `thumb.jpg`: o `hd.jpg` da API é o próprio original. Por isso o Worker tem de tirar o EXIF e reduzir para 2048 px **antes** de enviar (`plan.md`, *Fluxo de upload*).
+- O original fica em `data/permanent/<xx>/<xx>/<xx>/<xx>/<resto do uuid>.jpg` **tal como foi enviado, com o EXIF todo**. Os tamanhos ficam em `data/derivatives/…/<uuid>/` e são só `sd.jpg` e `thumb.jpg`: o `hd.jpg` da API é o próprio original. Por isso o browser tira o EXIF e reduz para 4096 px, no máximo, **antes** de enviar, e o Worker confirma-o ([`arquitetura.md`](arquitetura.md), *Fluxo de envio*).
 - Uma foto de 4,4 MB deu `sd` de 400 kB e `thumb` de 29 kB.
 - Apagar um upload set pela API apaga também os ficheiros no R2, em segundo plano, pelo *worker* (o bucket ficou vazio em menos de um minuto).
 
@@ -288,7 +288,7 @@ curl -s -o /dev/null -w '%{http_code}\n' --resolve "panoramax.ocarroeletrico.com
 curl -s -o /dev/null -w '%{http_code}\n' https://panoramax.ocarroeletrico.com/api/configuration
 ```
 
-**Limite de envio.** As fotos chegam com 2048 px (menos de 2 MB), por isso os [limites do Zerops e do proxy](https://github.com/CarregaErvilhas/Architecture/blob/main/Docs/zerops-exposure.md#behind-the-two-proxies) não contam.
+**Limite de envio.** As fotos chegam com 4096 px e 6 MB, no máximo, por isso os [limites do Zerops e do proxy](https://github.com/CarregaErvilhas/Architecture/blob/main/Docs/zerops-exposure.md#behind-the-two-proxies) não contam.
 
 **Proxies.** O Panoramax monta os URLs absolutos das respostas STAC a partir dos `X-Forwarded-*`. O `INFRA_NB_PROXIES` dele aplica a mesma contagem aos cinco cabeçalhos, e isso não serve aqui (visto no subdomínio, com `INFRA_NB_PROXIES=1`):
 

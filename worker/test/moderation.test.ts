@@ -246,6 +246,18 @@ test('staging images: moderators only, strict paths', async () => {
   assert.equal((await stagingImage(req, world().env, `${ID}/full.jpg`)).status, 200);
   assert.equal((await stagingImage(req, world({ role: 'contributor' }).env, `${ID}/full.jpg`)).status, 403);
   assert.equal((await stagingImage(req, world().env, `${ID}/original.jpg`)).status, 404);
+  // The size that goes to Panoramax: the larger file, or the full one of a photo that has none.
+  const asked: string[] = [];
+  const both = world();
+  const get = (both.env.STAGING as unknown as { get(k: string): Promise<unknown> }).get;
+  (both.env.STAGING as unknown as { get: unknown }).get = async (k: string) => { asked.push(k); return get(k); };
+  assert.equal((await stagingImage(req, both.env, `${ID}/large.jpg`)).status, 200);
+  assert.deepEqual(asked, [`${ID}/large.jpg`, `${ID}/full.jpg`]);
+  both.r2.add(`${ID}/large.jpg`);
+  asked.length = 0;
+  assert.equal((await stagingImage(req, both.env, `${ID}/large.jpg`)).status, 200);
+  assert.deepEqual(asked, [`${ID}/large.jpg`]);
+  assert.equal((await stagingImage(req, world({ role: 'contributor' }).env, `${ID}/large.jpg`)).status, 403);
   assert.equal((await stagingImage(req, world().env, `../${ID}/main.jpg`)).status, 404);
 });
 
@@ -261,7 +273,8 @@ test('waiting photos: escapes, warns on no GPS and far photos', () => {
   assert.ok(html.includes('Sem GPS'));
   assert.ok(html.includes('A 1200 m do posto: pode ser de outro.'));
   assert.ok(html.includes('A 40 m do posto.'));
-  // The click opens the size that goes to Panoramax, and the page checks all three.
+  // The click opens the size that goes to Panoramax, and the page checks them all.
+  assert.ok(html.includes(`href="/admin/staging/${ID}/large.jpg" target="_blank" rel="noopener" title=`));
   assert.ok(html.includes(`href="/admin/staging/${ID}/full.jpg"`));
   assert.ok(html.includes(`data-staged="/admin/staging/${ID}/"`));
   assert.match(html, /data-mismatch hidden/);

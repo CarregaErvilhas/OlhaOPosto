@@ -245,7 +245,7 @@ O *token* age como a conta, com o papel e os limites dela, lidos em cada pedido.
 
 ### `POST /photos`
 
-Envio de uma foto (multipart). Campos: `full`, `main`, `thumb` (JPEGs dos três tamanhos: lado maior até 2048, 1024 e 400 px, a mesma imagem, já desfocados e sem nenhum metadado), `meta` (JSON com `station`, `target`, `kind`, `location`, `part`, `taken_at`, `exif_lat`, `exif_lon`, `license: true`, `no_people: true`; `kind` é `photo` por omissão, ou `plate` para a chapa de um carregador, com `target` = o id do posto; para fotos de local, usar `kind: "photo"`, `target` = o id do posto, `location` = o id de um local a que esse posto pertence (o hub ou a zona onde está), e `part` = `overview`, `entrance` ou `signs`) e, só com a sessão do site, `turnstile`.
+Envio de uma foto (multipart). Campos: `full`, `main`, `thumb` (JPEGs dos três tamanhos: lado maior até 2048, 1024 e 400 px, a mesma imagem, já desfocados e sem nenhum metadado), `meta` (JSON com `station`, `target`, `kind`, `location`, `part`, `taken_at`, `exif_lat`, `exif_lon`, `license: true`, `no_people: true`; `kind` é `photo` por omissão, ou `plate` para a chapa de um carregador, com `target` = o id do posto; para fotos de local, usar `kind: "photo"`, `target` = o id do posto, `location` = o id de um local a que esse posto pertence (o hub ou a zona onde está), e `part` = `overview`, `entrance` ou `signs`; `large`, opcional, é a resposta do `POST /photos/large`, abaixo) e, só com a sessão do site, `turnstile`.
 
 ```bash
 curl -X POST 'https://olhaoposto.ocarroeletrico.com/api/v1/photos' \
@@ -254,7 +254,18 @@ curl -X POST 'https://olhaoposto.ocarroeletrico.com/api/v1/photos' \
   -F 'meta={"station":"EZC-AMD-00051","target":"PTEZCEAMD000511","taken_at":"2026-11-20T10:15:00Z","exif_lat":38.7879,"exif_lon":-9.2268,"license":true,"no_people":true}'
 ```
 
-Responde `201 { "id", "status": "pending"|"published" }`. Moderadores e administradores publicam sempre direto; contas `trusted` quando a foto foi tirada a 300 m ou menos de um posto ativo. O GPS é só para a moderação, nunca publicado. Erros: `400 bad_photo` (EXIF ou outro metadado, tamanho, forma), `400 bad_target`, `400 consent_required`, `429 daily_limit` (50 por dia para contribuidores), `429 too_fast`, `409 duplicate`, `503 unavailable` (a base de dados não aceita escritas de momento, por exemplo o limite diário da D1; não se guardou nada, repete mais tarde).
+Responde `201 { "id", "status": "pending"|"published" }`. Moderadores e administradores publicam sempre direto; contas `trusted` quando a foto foi tirada a 300 m ou menos de um posto ativo. O GPS é só para a moderação, nunca publicado. Erros: `400 bad_photo` (EXIF ou outro metadado, tamanho, forma), `400 bad_target`, `400 bad_large` (não existe, é de outra conta ou já foi apagado), `400 consent_required`, `429 daily_limit` (50 por dia para contribuidores), `429 too_fast`, `409 duplicate`, `503 unavailable` (a base de dados não aceita escritas de momento, por exemplo o limite diário da D1; não se guardou nada, repete mais tarde).
+
+### `POST /photos/large`
+
+Opcional, para uma foto com mais de 2048 px: a mesma imagem do `full`, até 4096 px no lado maior e 6 MB, já desfocada e sem metadados. O corpo do pedido é o próprio JPEG. É o ficheiro que o Panoramax recebe em vez do `full`; os links estáticos continuam nos três tamanhos. Envia-se antes da foto:
+
+```bash
+curl -X POST 'https://olhaoposto.ocarroeletrico.com/api/v1/photos/large' \
+  -H 'authorization: Bearer oop_...' -H 'content-type: image/jpeg' --data-binary @4096.jpg
+```
+
+Responde `201 { "large" }`: põe esse valor no `large` do `meta` e envia a foto logo a seguir. Um ficheiro cuja foto não chegue em cerca de uma hora é apagado. Erros: `400 bad_photo` (metadados, ou lado maior fora de 2049 a 4096 px), `413 too_large`, `429 too_fast`, `502 upload_failed`.
 
 ### `DELETE /photos/{id}`
 

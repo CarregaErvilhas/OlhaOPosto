@@ -4,10 +4,11 @@
 // three sizes (public/upload.js). The Worker never trusts that: it checks the
 // session, the origin, the daily limit, the target, that every file is a
 // clean JPEG of the right size and not one already sent, and only then stores
-// the photo. All three sizes wait in the private bucket pictures-staging
-// until a moderator approves the photo, which sends the 2048 px one into the
-// gallery of its station or location on our Panoramax server
-// (src/galleries.ts). The D1 row is written first, so a failure halfway is
+// the photo. A photo larger than 2048 px has a fourth file, up to 4096 px, sent
+// first and on its own (uploadLarge). They all wait in the private bucket
+// pictures-staging until a moderator approves the photo, which sends the
+// largest one into the gallery of its station or location on our Panoramax
+// server (src/galleries.ts). The D1 row is written first, so a failure halfway is
 // always traceable and cleaned up.
 //
 // Closed (503) until sign-in is on, the Panoramax token exists and the
@@ -19,7 +20,7 @@ import { PANORAMAX_URL, type Lang } from './pages.ts';
 import { distanceM, FAR_M, PUBLIC_SQL, STATION_ID } from './types.ts';
 import { TURNSTILE_ACTION, presetLocation, presetSocket, presetStation, uploadPage } from './upload.ts';
 import { allowed, type RateEnv } from './ratelimit.ts';
-import { stagedKeys } from './galleries.ts';
+import { INCOMING, incomingKey, largeKey, stagedKeys } from './galleries.ts';
 import { isPart, type Part } from './categories.ts';
 import { LOCATION_ID } from './locations.ts';
 import { warn } from './tasks.ts';
@@ -30,8 +31,13 @@ import { MANUAL_CHANGED_SQL } from './sites.ts';
 
 // The slice of R2 used here, so the tests typecheck under Node.
 export interface Bucket {
-  put(key: string, value: Uint8Array, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
+  put(key: string, value: Uint8Array, options?: {
+    httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string>;
+  }): Promise<unknown>;
   delete(keys: string | string[]): Promise<void>;
+  head(key: string): Promise<{ customMetadata?: Record<string, string> } | null>;
+  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
+  list(options: { prefix: string }): Promise<{ objects: { key: string; uploaded: Date }[] }>;
 }
 
 export interface PhotoEnv extends AuthEnv, RateEnv {
@@ -56,13 +62,16 @@ export { PANORAMAX_URL };
 export const DAILY_LIMIT: Record<string, number> = { contributor: 50 };
 export const DAILY_LIMIT_OTHERS = 500;
 
-// Longest side and largest file for each size the page makes.
+// Longest side and largest file for each size the page makes. `large` is the
+// one only Panoramax gets, and only for a photo that is larger than `full`.
 const SIZES = {
+  large: { max: 4096, bytes: 6_000_000 },
   full: { max: 2048, bytes: 6_000_000 },
   main: { max: 1024, bytes: 2_000_000 },
   thumb: { max: 400, bytes: 500_000 },
 } as const;
 type SizeName = keyof typeof SIZES;
+const FORM_SIZES = ['full', 'main', 'thumb'] as const;
 export const MAX_BODY = 9_000_000;
 const MIN_SIDE = 100;
 
@@ -130,7 +139,11 @@ export interface PhotoMeta {
   taken_at: string | null;
   exif_lat: number | null;
   exif_lon: number | null;
+  // What uploadLarge answered for this photo's 4096 px file.
+  large?: string;
 }
+
+const LARGE_TOKEN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 // The Panoramax tag of a location photo, next to OlhaOPosto|site (which the
 // viewer's links and the merges of stations under construction read).
@@ -199,6 +212,10 @@ export function parseMeta(raw: unknown, now = new Date()): PhotoMeta | string {
   if (lat !== null && lon !== null && (Math.abs(lat) > 90 || Math.abs(lon) > 180)) return 'bad_meta';
   const out: PhotoMeta = { station, target, kind, location, part, taken_at: taken, exif_lat: lat, exif_lon: lon };
   if (newStation) out.new_station = newStation;
+  if (m.large != null) {
+    if (typeof m.large !== 'string' || !LARGE_TOKEN.test(m.large)) return 'bad_large';
+    out.large = m.large;
+  }
   return out;
 }
 
@@ -267,6 +284,40 @@ async function readCappedBody(request: Request, max: number): Promise<Uint8Array
   return out;
 }
 
+// POST /api/v1/photos/large: the 4096 px file of a photo about to be sent, as
+// the whole body. Answers { large }, the token the photo's `meta` then carries.
+// On its own because of the 10 ms of CPU of the Free plan: in the form with the
+// other three it took about 10 ms by itself, most of it in formData()
+// (Docs/cloudflare.md, *Página de envio*). It waits in incoming/, not under a
+// photo id, so a photo in the queue never changes after a moderator saw it; one
+// whose photo never came is deleted by the cron (sweepIncoming).
+export async function uploadLarge(request: Request, env: PhotoEnv, now = new Date()): Promise<Response> {
+  if (!uploadsOpen(env)) return reply(503, { error: 'uploads_closed' });
+  const caller = await apiCaller(request, env, 'photos:write', now);
+  if ('error' in caller) return reply(caller.status, { error: caller.error });
+  // Its own count: the same limit as the photos, without halving theirs.
+  const ip = request.headers.get('cf-connecting-ip');
+  if (!(await allowed(env.UPLOAD_LIMIT, `large:${caller.user.id}`)) || (ip && !(await allowed(env.UPLOAD_LIMIT, `large-ip:${ip}`)))) {
+    return reply(429, { error: 'too_fast' });
+  }
+  if (Number(request.headers.get('content-length') ?? 0) > SIZES.large.bytes) return reply(413, { error: 'too_large' });
+  const bytes = await readCappedBody(request, SIZES.large.bytes);
+  if (bytes === null) return reply(413, { error: 'too_large' });
+  const shape = checkImage(bytes, 'large');
+  // No larger than `full`: there is nothing to gain from it.
+  if (!shape || Math.max(shape.width, shape.height) <= SIZES.full.max) return reply(400, { error: 'bad_photo' });
+  const large = crypto.randomUUID();
+  try {
+    await env.STAGING!.put(incomingKey(large), bytes, {
+      httpMetadata: { contentType: 'image/jpeg' },
+      customMetadata: { user: caller.user.id, width: String(shape.width), height: String(shape.height) },
+    });
+  } catch {
+    return reply(502, { error: 'upload_failed' });
+  }
+  return reply(201, { large });
+}
+
 // `signedIn` is for callers that have already checked who is sending (the
 // MCP server, src/mcp.ts, with an OAuth grant or a token): everything after
 // the sign-in check is the same.
@@ -313,7 +364,7 @@ export async function submitPhoto(
 
   const files = {} as Record<SizeName, Uint8Array>;
   const shapes = {} as Record<SizeName, { width: number; height: number }>;
-  for (const name of Object.keys(SIZES) as SizeName[]) {
+  for (const name of FORM_SIZES) {
     const f = form.get(name);
     if (!f || typeof f === 'string') return reply(400, { error: 'bad_photo' });
     if (f.size > SIZES[name].bytes) return reply(413, { error: 'too_large' });
@@ -324,6 +375,15 @@ export async function submitPhoto(
   }
   if (!sameShape(shapes.full, shapes.main) || !sameShape(shapes.full, shapes.thumb)) {
     return reply(400, { error: 'bad_photo' });
+  }
+  // Sent by the same person, and the same picture as far as can be told here
+  // (public/moderation.js compares what they show).
+  if (meta.large) {
+    const found = await env.STAGING!.head(incomingKey(meta.large)).catch(() => undefined);
+    if (found === undefined) return reply(502, { error: 'upload_failed' });
+    const sent = found?.customMetadata;
+    if (!sent || sent.user !== user.id) return reply(400, { error: 'bad_large' });
+    if (!sameShape({ width: Number(sent.width), height: Number(sent.height) }, shapes.full)) return reply(400, { error: 'bad_photo' });
   }
 
   const target: StationTarget | null = meta.new_station
@@ -430,6 +490,11 @@ export async function submitPhoto(
     await env.STAGING!.put(staged[0], files.main, jpeg);
     await env.STAGING!.put(staged[1], files.thumb, jpeg);
     await env.STAGING!.put(staged[2], files.full, jpeg);
+    if (meta.large) {
+      const large = await env.STAGING!.get(incomingKey(meta.large));
+      if (!large) throw new Error('large file gone');
+      await env.STAGING!.put(largeKey(id), new Uint8Array(await large.arrayBuffer()), jpeg);
+    }
     stagedOk = true;
     // One transaction: activate a brand-new manual station (and bump the map
     // marker) together with the guarded photo finalization and licence
@@ -479,6 +544,7 @@ export async function submitPhoto(
     ctx.waitUntil(cleanUp(env, staged, id, createdStationId));
     return reply(400, { error: 'bad_target' });
   }
+  if (meta.large) ctx.waitUntil(env.STAGING!.delete(incomingKey(meta.large)).catch(warn(`upload: delete incoming ${id}`)));
   // Published at once: approved as a moderator would, by the sender
   // (src/moderation.ts), into the gallery of its station or location. When
   // that fails, the photo stays pending and the queue approves it later.
@@ -568,6 +634,16 @@ export async function sweepStaging(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = 
     `INSERT INTO import_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
   ).bind(SWEEP_CURSOR, `${last.created_at}|${last.id}`).run();
   return swept + gone.length;
+}
+
+// 4096 px files whose photo never came (uploadLarge): a send that failed after
+// it, or a closed tab. The photo follows within seconds, so an hour is dead.
+export async function sweepIncoming(env: Pick<PhotoEnv, 'STAGING'>, now = new Date()): Promise<number> {
+  if (!env.STAGING) return 0;
+  const { objects } = await env.STAGING.list({ prefix: INCOMING });
+  const dead = objects.filter((o) => o.uploaded.getTime() < now.getTime() - SWEEP_AFTER_MS).map((o) => o.key);
+  if (dead.length) await env.STAGING.delete(dead);
+  return dead.length;
 }
 
 async function releaseReservation(env: PhotoEnv, photoId: string, stationId: string) {

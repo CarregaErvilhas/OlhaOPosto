@@ -103,8 +103,8 @@ ${toc('Índice', PT_TOC)}
 <h2 id="aprovar">Como se aprova uma foto</h2>
 <ol>
 <li>Em «Por tratar», abre uma «Foto nova». O filtro «Fotos» mostra só fotos, até ${QUEUE_LIMIT} de cada vez, e filtra também por categoria.</li>
-<li>Carrega na miniatura para ver a foto em 2048 px, a que vai para o Panoramax.</li>
-<li>Os três tamanhos (400, 1024 e 2048 px) são todos publicados. Se não forem a mesma imagem, ou se um deles não carregar e a verificação não puder ser feita, o cartão avisa e a foto fica fora da aprovação de várias: abre cada tamanho antes de decidir e, se um deles for outra foto, recusa-a.</li>
+<li>Carrega na miniatura para ver a foto no maior tamanho (até 4096 px), o que vai para o Panoramax.</li>
+<li>Os tamanhos (400, 1024, 2048 px e, numa foto maior, um até 4096 px) são todos publicados. Se não forem a mesma imagem, ou se um deles não carregar e a verificação não puder ser feita, o cartão avisa e a foto fica fora da aprovação de várias: abre cada tamanho antes de decidir e, se um deles for outra foto, recusa-a.</li>
 <li>Lê os avisos do cartão:
 <ul>
 <li>«Sem GPS» ou «A … m do posto: pode ser de outro» (a mais de ${FAR_M} m): confirma pela imagem que é este posto.</li>
@@ -315,8 +315,8 @@ ${toc('Contents', EN_TOC)}
 <h2 id="approve">How to approve a photo</h2>
 <ol>
 <li>In “To do”, open a “New photo”. The “Photos” filter shows only photos, up to ${QUEUE_LIMIT} at a time, and also filters by category.</li>
-<li>Press the thumbnail to see the photo at 2048 px, the one that goes to Panoramax.</li>
-<li>All three sizes (400, 1024 and 2048 px) are published. If they are not the same picture, or one of them does not load and the check cannot run, the card warns you and the photo is left out of the bulk approval: open each size before deciding and, if one of them is another photo, reject it.</li>
+<li>Press the thumbnail to see the photo at its largest size (up to 4096 px), the one that goes to Panoramax.</li>
+<li>All the sizes (400, 1024, 2048 px and, for a larger photo, one up to 4096 px) are published. If they are not the same picture, or one of them does not load and the check cannot run, the card warns you and the photo is left out of the bulk approval: open each size before deciding and, if one of them is another photo, reject it.</li>
 <li>Read the card’s warnings:
 <ul>
 <li>“No GPS” or “… m from the station: it may be another one” (more than ${FAR_M} m): check from the picture that it is this station.</li>

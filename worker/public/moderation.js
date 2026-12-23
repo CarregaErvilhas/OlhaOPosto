@@ -7,8 +7,8 @@
 // Also the bulk approve: shows the checkboxes and the bar, keeps the count
 // and «pick the first N» in step, never lets more than the limit be ticked
 // (the server refuses more anyway), and asks before sending.
-// Also checks that the three sizes of each photo are the same picture
-// (public/samepicture.js): only the thumb shows on the card, but all three
+// Also checks that the sizes of each photo are the same picture
+// (public/samepicture.js): only the thumb shows on the card, but all of them
 // are published.
 import { GRID, verdict } from './samepicture.js';
 
@@ -51,7 +51,7 @@ function sizes() {
         clearTimeout(timer);
         ctx.clearRect(0, 0, GRID, GRID);
         ctx.drawImage(img, 0, 0, GRID, GRID);
-        resolve(ctx.getImageData(0, 0, GRID, GRID).data);
+        resolve({ data: ctx.getImageData(0, 0, GRID, GRID).data, long: Math.max(img.naturalWidth, img.naturalHeight) });
       };
       img.onerror = () => {
         if (settled) return;
@@ -63,11 +63,13 @@ function sizes() {
     });
     for (const card of cards) {
       const base = card.dataset.staged;
-      const grids = [];
-      // One at a time: the canvas is shared.
-      for (const size of ['full', 'main', 'thumb']) grids.push(await grid(`${base}${size}.jpg`));
+      // One at a time: the canvas is shared. `large` is the 2048 px file for a
+      // photo that has no larger one: no need to load that one twice.
+      const large = await grid(`${base}large.jpg`);
+      const grids = [large];
+      for (const size of large && large.long > 2048 ? ['full', 'main', 'thumb'] : ['main', 'thumb']) grids.push(await grid(`${base}${size}.jpg`));
       const box = boxOf(card);
-      const v = verdict(grids);
+      const v = verdict(grids.map((g) => g && g.data));
       if (v === 'same') {
         if (box) delete box.dataset.hold;
       } else {

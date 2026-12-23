@@ -17,7 +17,7 @@ import { ALERTS_JSON, alertsJson } from './alerts.ts';
 import { ACCOUNT_ACTION, accountAction, accountHtml } from './account.ts';
 import { callback, login, logout } from './auth.ts';
 import { apiCaller, canChooseMain } from './tokens.ts';
-import { submitPhoto, sweepStaging, uploadHtml, type PhotoEnv } from './photos.ts';
+import { submitPhoto, sweepIncoming, sweepStaging, uploadHtml, uploadLarge, type PhotoEnv } from './photos.ts';
 import { chooseMain, drainPurgeQueue } from './publish.ts';
 import { syncCredits } from './credit.ts';
 import { RETRY_AFTER, allowed, clientIp, type RateEnv } from './ratelimit.ts';
@@ -676,6 +676,7 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (request.method === 'POST' && pathname === BULK_ACTION) return approveMany(request, env);
     if (request.method === 'POST' && (pathname === ALIAS_ACTION || pathname === '/admin/alias' || pathname === '/admin/rekeys' || pathname === '/admin/aliases')) return rekey(request, env);
     if (request.method === 'POST' && pathname === '/api/v1/photos') return submitPhoto(request, env, ctx);
+    if (request.method === 'POST' && pathname === '/api/v1/photos/large') return uploadLarge(request, env);
     if (request.method === 'POST' && pathname === ADD_STATION_ACTION) return addStationAction(request, env);
     if (request.method === 'POST' && pathname === MANUAL_KEEP_ACTION) return keepManualStation(request, env);
     if (request.method === 'POST' && pathname === MANUAL_REJECT_ACTION) return rejectManualStation(request, env);
@@ -876,6 +877,7 @@ export default {
       ['purgeDeleted', () => purgeDeleted(env)],
       ['purgeDeletedCheckins', () => purgeDeletedCheckins(env)],
       ['sweepStaging', () => sweepStaging(env as unknown as PhotoEnv)],
+      ['sweepIncoming', () => sweepIncoming(env as unknown as PhotoEnv)],
       ['purgeOAuth', async () => { if (env.OAUTH_KV) await (await oauth()).purgeOAuth(env); }],
     ]));
   },

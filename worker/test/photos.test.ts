@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { checkImage, parseMeta, sameShape, submitPhoto, sweepStaging, uploadsOpen, type PhotoEnv } from '../src/photos.ts';
+import { checkImage, parseMeta, sameShape, submitPhoto, sweepIncoming, sweepStaging, uploadLarge, uploadsOpen, type PhotoEnv } from '../src/photos.ts';
 import { tokenHash } from '../src/auth.ts';
 import { d1 } from './d1.ts';
 import { callList, fakePanoramax, type FakePanoramax } from './pano.ts';
@@ -118,6 +118,7 @@ async function fakes(opts: { readOnly?: boolean; count?: number; role?: string; 
     db.sql.exec(`INSERT INTO photos (id, station_id, uploader_id, status, created_at) VALUES ('seed-${i}', 'EZC-AMD-00051', 'u1', 'pending', '${NOW.toISOString()}')`);
   }
   const r2 = new Map<string, Uint8Array>();
+  const r2meta = new Map<string, Record<string, string>>();
   const pano = fakePanoramax();
   const f: Fakes = {
     env: {} as PhotoEnv, db, r2, pano, waits: [], verified: [],
@@ -149,8 +150,10 @@ async function fakes(opts: { readOnly?: boolean; count?: number; role?: string; 
     PICTURES: { async put() {}, async delete() {} },
     STAGING: {
       async get(k: string) { const b = r2.get(k); return b ? { arrayBuffer: async () => b.buffer } : null; },
-      async put(k: string, v: Uint8Array) { r2.set(k, v); },
-      async delete(keys: string | string[]) { for (const k of [keys].flat()) r2.delete(k); },
+      async put(k: string, v: Uint8Array, o?: { customMetadata?: Record<string, string> }) { r2.set(k, v); r2meta.set(k, o?.customMetadata ?? {}); },
+      async delete(keys: string | string[]) { for (const k of [keys].flat()) { r2.delete(k); r2meta.delete(k); } },
+      async head(k: string) { return r2.has(k) ? { customMetadata: r2meta.get(k) } : null; },
+      async list({ prefix }: { prefix: string }) { return { objects: [...r2.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, uploaded: NOW })) }; },
     },
   } as unknown as PhotoEnv;
   return f;
@@ -421,7 +424,7 @@ test('sweepStaging: deletes the files of dead uploads, never of pending ones', a
   const deleted: string[] = [];
   const env = { DB: db, STAGING: { put: async () => {}, delete: async (k: string | string[]) => { deleted.push(...[k].flat()); } } };
   assert.equal(await sweepStaging(env as never, now), 2);
-  assert.deepEqual(deleted.map((k) => k.split('/')[0]).sort(), ['dead', 'dead', 'dead', 'fail', 'fail', 'fail']);
+  assert.deepEqual(deleted.map((k) => k.split('/')[0]).sort(), ['dead', 'dead', 'dead', 'dead', 'fail', 'fail', 'fail', 'fail']);
   const status = (id: string) => (db.sql.prepare('SELECT status FROM photos WHERE id = ?').get(id) as { status: string }).status;
   assert.equal(status('dead'), 'failed');
   assert.equal(status('live'), 'uploading');
@@ -517,6 +520,7 @@ test('submitPhoto with new_station: creates manual station + photo atomically, b
 test('submitPhoto with new_station: R2 failure leaves no active station and does not bump manual_changed', async () => {
   const f = await fakes();
   f.env.STAGING = {
+    ...f.env.STAGING!,
     put: async () => { throw new Error('r2 down'); },
     delete: async () => {},
   };
@@ -609,7 +613,7 @@ test('sweepStaging: keeps staged files when a photo commits to pending after ini
   };
   const env = { DB: wrappedDb, STAGING: { put: async () => {}, delete: async (k: string | string[]) => { deleted.push(...[k].flat()); } } };
   assert.equal(await sweepStaging(env as never, now), 1);
-  assert.deepEqual(deleted.map((k) => k.split('/')[0]).sort(), ['p-dead2', 'p-dead2', 'p-dead2']);
+  assert.deepEqual(deleted.map((k) => k.split('/')[0]).sort(), ['p-dead2', 'p-dead2', 'p-dead2', 'p-dead2']);
   assert.equal((db.sql.prepare(`SELECT status FROM photos WHERE id = 'p-raced'`).get() as { status: string }).status, 'pending');
   assert.equal((db.sql.prepare(`SELECT status FROM stations WHERE id = 'MAN-RACE000001'`).get() as { status: string }).status, 'active');
   assert.equal((db.sql.prepare(`SELECT status FROM photos WHERE id = 'p-dead2'`).get() as { status: string }).status, 'failed');
@@ -628,6 +632,7 @@ test('submitPhoto with new_station: in-flight uploading station counts toward th
   const gate = new Promise<void>((r) => { release = r; });
   let gated = false;
   f.env.STAGING = {
+    ...f.env.STAGING!,
     async put(k: string, v: Uint8Array) {
       if (!gated) {
         gated = true;
@@ -656,6 +661,7 @@ test('submitPhoto with new_station: never activates station if its photo was alr
   const f = await fakes();
   let failedPhoto = false;
   f.env.STAGING = {
+    ...f.env.STAGING!,
     async put(k: string, v: Uint8Array) {
       f.r2.set(k, v);
       if (!failedPhoto) {
@@ -770,4 +776,88 @@ test('submitPhoto with new_station: releases unstaged reservation if initial bat
     meta: { new_station: { name: 'ReservaPerdida', lat: 38.7, lon: -9.1 }, kind: 'photo', license: true, no_people: true },
   }), f.env, ctx, f.pano.fetch, NOW);
   assert.equal(retry.status, 201);
+});
+
+// --- The 4096 px file, sent on its own before the photo ---
+
+function largeRequest(bytes: Uint8Array, opts: { token?: string; origin?: string } = {}) {
+  return new Request('https://olhaoposto.ocarroeletrico.com/api/v1/photos/large', {
+    method: 'POST', body: bytes,
+    headers: opts.token
+      ? { authorization: `Bearer ${opts.token}`, 'content-type': 'image/jpeg' }
+      : { origin: opts.origin ?? 'https://olhaoposto.ocarroeletrico.com', cookie: '__Host-oop_session=abc', 'content-type': 'image/jpeg' },
+  });
+}
+const sendLarge = async (f: Fakes, req: Request) => {
+  const res = await uploadLarge(req, f.env, NOW);
+  return { status: res.status, body: await res.json() as Record<string, string> };
+};
+
+test('uploadLarge: the photo that names it keeps it, and it is what Panoramax gets', async () => {
+  const f = await fakes({ role: 'moderator' });
+  const big = jpeg(4096, 3072);
+  const { status, body } = await sendLarge(f, largeRequest(big));
+  assert.equal(status, 201);
+  assert.deepEqual([...f.r2.keys()], [`incoming/${body.large}.jpg`]);
+  const sent = await run(f, upload({ meta: { ...goodMeta, large: body.large } }));
+  assert.equal(sent.body.status, 'published');
+  const id = sent.body.id as string;
+  assert.deepEqual([...f.r2.keys()].sort(), [`${id}/full.jpg`, `${id}/large.jpg`, `${id}/main.jpg`, `${id}/thumb.jpg`]);
+  assert.deepEqual(f.r2.get(`${id}/large.jpg`), big);
+  assert.deepEqual([...f.pano.pictures.values()].map((p) => p.bytes), [Array.from(big).join(',')]);
+});
+
+test('submitPhoto: without a larger file, Panoramax gets the 2048 px one', async () => {
+  const f = await fakes({ role: 'moderator' });
+  assert.equal((await run(f, upload())).body.status, 'published');
+  assert.deepEqual([...f.pano.pictures.values()].map((p) => p.bytes), [Array.from(jpeg(2048, 1536)).join(',')]);
+});
+
+test('uploadLarge: the same doors as the photo, and only a clean JPEG larger than 2048 px', async () => {
+  const f = await fakes();
+  assert.equal((await sendLarge(f, largeRequest(jpeg(4096, 3072), { token: 'oop_abc' }))).status, 201);
+  assert.equal((await sendLarge(f, largeRequest(jpeg(4096, 3072), { origin: 'https://evil.example' }))).status, 403);
+  assert.equal((await sendLarge(f, largeRequest(jpeg(4096, 3072), { token: 'oop_nope' }))).status, 401);
+  for (const bad of [jpeg(4097, 3072), jpeg(2048, 1536), jpeg(4096, 3072, EXIF), new Uint8Array([1, 2, 3])]) {
+    assert.deepEqual(await sendLarge(f, largeRequest(bad)), { status: 400, body: { error: 'bad_photo' } });
+  }
+  assert.deepEqual(await sendLarge(f, largeRequest(new Uint8Array(6_000_001))), { status: 413, body: { error: 'too_large' } });
+  assert.equal(f.r2.size, 1);
+  const g = await fakes();
+  delete (g.env as unknown as Record<string, unknown>).PANORAMAX_TOKEN;
+  assert.equal((await sendLarge(g, largeRequest(jpeg(4096, 3072)))).status, 503);
+});
+
+test('uploadLarge: has a limit per minute of its own, not the photos\'', async () => {
+  const f = await fakes();
+  const keys: string[] = [];
+  f.env.UPLOAD_LIMIT = { async limit({ key }: { key: string }) { keys.push(key); return { success: !key.startsWith('large:') }; } } as never;
+  assert.deepEqual(await sendLarge(f, largeRequest(jpeg(4096, 3072))), { status: 429, body: { error: 'too_fast' } });
+  assert.equal((await run(f, upload())).status, 201);
+  assert.deepEqual(keys, ['large:u1', 'u1', 'ip:192.0.2.1']);
+});
+
+test('submitPhoto: a large file of someone else, of another shape or gone is refused, with nothing written', async () => {
+  const f = await fakes();
+  const send = async (large: string) => run(f, upload({ meta: { ...goodMeta, large } }));
+  const none = '00000000-0000-4000-8000-000000000000';
+  assert.deepEqual(await send(none), { status: 400, body: { error: 'bad_large' } });
+  assert.deepEqual(await send('../x'), { status: 400, body: { error: 'bad_large' } });
+  const square = (await sendLarge(f, largeRequest(jpeg(4096, 4096)))).body.large;
+  assert.deepEqual(await send(square), { status: 400, body: { error: 'bad_photo' } });
+  const mine = (await sendLarge(f, largeRequest(jpeg(4096, 3072)))).body.large;
+  f.db.sql.exec(`INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('u2', 2, 'Rui', 'contributor', 'x', 'x');
+    UPDATE sessions SET user_id = 'u2'`);
+  assert.deepEqual(await send(mine), { status: 400, body: { error: 'bad_large' } });
+  assert.equal(f.rows().size, 0);
+});
+
+test('sweepIncoming: deletes the large files whose photo never came, once an hour old', async () => {
+  const f = await fakes();
+  await sendLarge(f, largeRequest(jpeg(4096, 3072)));
+  f.r2.set('p1/large.jpg', jpeg(4096, 3072));
+  assert.equal(await sweepIncoming(f.env, new Date(NOW.getTime() + 59 * 60_000)), 0);
+  assert.equal(await sweepIncoming(f.env, new Date(NOW.getTime() + 61 * 60_000)), 1);
+  assert.deepEqual([...f.r2.keys()], ['p1/large.jpg']);
+  assert.equal(await sweepIncoming({}, NOW), 0);
 });

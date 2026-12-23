@@ -9,7 +9,7 @@
 //
 // - A photo reaches Panoramax only once approved (approvePhoto in
 //   src/moderation.ts), into the gallery of where it is: a «Local» photo into
-//   its location's, any other into its station's. Until then all three sizes
+//   its location's, any other into its station's. Until then all its sizes
 //   wait in pictures-staging, so a picture inside a public sequence never has
 //   to be hidden before anyone decided on it.
 // - Adding a file to a set that was completed opens it again; completing it
@@ -22,7 +22,7 @@
 // - Files are named <rank>-<photo id>.jpg and the set is sorted by file name,
 //   so the viewer shows the station photos first, then the sockets, then the
 //   plates (and in a location: overview, entrance, signs).
-import { isCleanJpeg, stripMetadata } from '../public/jpeg.js';
+import { isCleanJpeg, jpegSize, stripMetadata } from '../public/jpeg.js';
 import { PARTS, categoryOf, type Placement } from './categories.ts';
 import { PANORAMAX_URL } from './pages.ts';
 import { distanceM } from './types.ts';
@@ -53,9 +53,17 @@ export const KIND_TAG = 'OlhaOPosto|kind';
 export const LOCATION_TAG = 'OlhaOPosto|location';
 export const EVSE_TAG = 'osm|ref:EU:EVSE';
 
-// The private copy of the 2048 px file, next to main.jpg and thumb.jpg.
+// The longest side of `full`, the file behind the .full.jpg static links.
+export const FULL_PX = 2048;
+// The private copies of the 2048 px file and of the one up to 4096 px that only
+// Panoramax gets (a photo no larger than 2048 px has none), next to main.jpg
+// and thumb.jpg.
 export const fullKey = (photoId: string) => `${photoId}/full.jpg`;
-export const stagedKeys = (photoId: string) => [`${photoId}/main.jpg`, `${photoId}/thumb.jpg`, fullKey(photoId)];
+export const largeKey = (photoId: string) => `${photoId}/large.jpg`;
+export const stagedKeys = (photoId: string) => [`${photoId}/main.jpg`, `${photoId}/thumb.jpg`, fullKey(photoId), largeKey(photoId)];
+// Where that larger file waits for its photo (uploadLarge in src/photos.ts).
+export const INCOMING = 'incoming/';
+export const incomingKey = (token: string) => `${INCOMING}${token}.jpg`;
 
 export class PanoramaxError extends Error {
   readonly status: number;
@@ -109,6 +117,33 @@ export interface PictureFile {
   pictureId?: string;
 }
 
+// A multipart/form-data body, put together by hand. The runtime's own FormData
+// took about 2 ms of CPU per MB here, and the Free plan gives a request 10 ms:
+// too much for a 4096 px photo, more so in a request that also stores it or
+// approves several. This is one copy of the bytes. Names and file names are
+// ours, never someone's text, so nothing needs escaping.
+export function multipart(
+  parts: { name: string; value: string | Uint8Array; fileName?: string; type?: string }[],
+): { body: Uint8Array; contentType: string } {
+  const boundary = `olhaoposto-${crypto.randomUUID()}`;
+  const text = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  for (const p of parts) {
+    const file = p.fileName === undefined ? '' : `; filename="${p.fileName}"`;
+    const type = p.type === undefined ? '' : `content-type: ${p.type}\r\n`;
+    chunks.push(
+      text.encode(`--${boundary}\r\ncontent-disposition: form-data; name="${p.name}"${file}\r\n${type}\r\n`),
+      typeof p.value === 'string' ? text.encode(p.value) : p.value,
+      text.encode('\r\n'),
+    );
+  }
+  chunks.push(text.encode(`--${boundary}--\r\n`));
+  const body = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
+  let at = 0;
+  for (const c of chunks) { body.set(c, at); at += c.byteLength; }
+  return { body, contentType: `multipart/form-data; boundary=${boundary}` };
+}
+
 // One file into a set, then the set completed, which dispatches it: the
 // picture joins the set's sequence a few seconds later. Returns its id;
 // `existing` when the same file was already in this set (an approval tried
@@ -117,16 +152,17 @@ export interface PictureFile {
 export async function addPicture(
   env: GalleryEnv, fetcher: Fetch, setId: string, p: PictureFile,
 ): Promise<{ id: string; existing: boolean }> {
-  const form = new FormData();
-  // Panoramax only takes .jpg file names.
-  form.append('file', new Blob([p.bytes], { type: 'image/jpeg' }), p.fileName);
-  form.append('override_latitude', String(p.lat));
-  form.append('override_longitude', String(p.lon));
-  form.append('override_capture_time', p.takenAt);
-  form.append('isBlurred', 'true');
-  if (p.pictureId) form.append('picture_id', p.pictureId);
-  form.append('semantics', new Blob([JSON.stringify(p.semantics)], { type: 'application/json' }));
-  const r = await call(env, fetcher, `${set(setId)}/files`, { method: 'POST', body: form });
+  const { body: form, contentType } = multipart([
+    // Panoramax only takes .jpg file names.
+    { name: 'file', value: p.bytes, fileName: p.fileName, type: 'image/jpeg' },
+    { name: 'override_latitude', value: String(p.lat) },
+    { name: 'override_longitude', value: String(p.lon) },
+    { name: 'override_capture_time', value: p.takenAt },
+    { name: 'isBlurred', value: 'true' },
+    ...(p.pictureId ? [{ name: 'picture_id', value: p.pictureId }] : []),
+    { name: 'semantics', value: JSON.stringify(p.semantics), fileName: 'semantics.json', type: 'application/json' },
+  ]);
+  const r = await call(env, fetcher, `${set(setId)}/files`, { method: 'POST', body: form, headers: { 'content-type': contentType } });
   const body = await r.json().catch(() => ({})) as { picture_id?: unknown; existing_item?: { id?: unknown } };
   let out: { id: string; existing: boolean };
   if (r.ok) out = { id: String(body.picture_id ?? ''), existing: false };
@@ -174,7 +210,7 @@ export async function pictureGone(env: GalleryEnv, fetcher: Fetch, pictureId: st
   return r?.status === 404;
 }
 
-// The 2048 px file as Panoramax serves it, without the EXIF it writes into it
+// The file Panoramax was given, as it serves it, without the EXIF it writes into it
 // (the station's position, the capture time).
 export async function hdBytes(env: GalleryEnv, fetcher: Fetch, pictureId: string): Promise<Uint8Array> {
   const r = await call(env, fetcher, `/api/pictures/${encodeURIComponent(pictureId)}/hd.jpg`);
@@ -182,6 +218,15 @@ export async function hdBytes(env: GalleryEnv, fetcher: Fetch, pictureId: string
   const clean = stripMetadata(new Uint8Array(await r.arrayBuffer()));
   if (!clean || !isCleanJpeg(clean)) throw new Error('panoramax hd not clean');
   return clean;
+}
+
+// The file a photo's gallery gets: the one up to 4096 px, or `full` for a photo
+// that has none. durable as in fullBytes.
+export async function largestBytes(
+  env: GalleryEnv, fetcher: Fetch, p: { id: string; panoramax_id: string | null }, durable = false,
+): Promise<Uint8Array | null> {
+  const large = await (env.STAGING as Staging | undefined)?.get(largeKey(p.id));
+  return large ? new Uint8Array(await large.arrayBuffer()) : fullBytes(env, fetcher, p, durable);
 }
 
 // The 2048 px file of a photo: the private copy, else (a photo sent before the
@@ -197,6 +242,9 @@ export async function fullBytes(
   if (obj) return new Uint8Array(await obj.arrayBuffer());
   if (!p.panoramax_id) return null;
   const bytes = await hdBytes(env, fetcher, p.panoramax_id);
+  // Panoramax has the larger file of a photo sent since: not the one asked for.
+  const size = jpegSize(bytes);
+  if (size && Math.max(size.width, size.height) > FULL_PX) return null;
   try {
     if (!staging) throw new Error('no staging');
     await staging.put(fullKey(p.id), bytes, { httpMetadata: { contentType: 'image/jpeg' } });
@@ -333,14 +381,14 @@ export function captureTime(takenAt: string | null, fallback: string): string {
 // Sends one photo into its gallery (made if needed) and returns where it is.
 // The caller writes photos.panoramax_set and panoramax_id, and deletes the
 // picture again if it cannot. Requests: the gallery (first photo only), the
-// file and the completion; one more for a photo whose 2048 px file is only on
-// Panoramax (fullBytes).
+// file and the completion; one more for a photo whose file is only on Panoramax
+// (fullBytes).
 export async function sendToGallery(
   env: GalleryEnv, fetcher: Fetch, p: GalleryPhoto & { panoramax_id: string | null }, now = new Date(),
   opts: { pictureId?: string; bytes?: Uint8Array } = {},
 ): Promise<{ upload_set: string; picture_id: string; existing: boolean }> {
-  const bytes = opts.bytes ?? await fullBytes(env, fetcher, p);
-  if (!bytes) throw new PanoramaxError(404, 'no 2048 px file');
+  const bytes = opts.bytes ?? await largestBytes(env, fetcher, p);
+  if (!bytes) throw new PanoramaxError(404, 'no file');
   const gallery = await ensureGallery(env, fetcher, galleryOf(p), now);
   const { id, existing } = await addPicture(env, fetcher, gallery.upload_set, {
     bytes,

@@ -13,6 +13,7 @@ import { isHeic, readHeicExif } from './heif.js';
 import { groupCodes, locationPreset, offeredLocation, operatorCounts } from './codes.js';
 import { parseCoords } from './coords.js';
 import { findPlace, mayAsk } from './nominatim.js';
+import { GRID, lumaDiff } from './samepicture.js';
 import { addPhotos, anotherHref, nextUnsent, opensAdded, removePhoto, stationPageHref } from './queue.js';
 
 const MAX_BYTES = 40 * 1024 * 1024;
@@ -20,7 +21,16 @@ const MAX_BYTES = 40 * 1024 * 1024;
 const MAP_MIN_ZOOM = 13;
 const PT_CENTER = [39.6, -8.0];
 const SIZES = [2048, 1024, 400];
-const QUALITY = 0.85;
+// The first one may be what Panoramax gets, so it is compressed less.
+const QUALITY = [0.92, 0.85, 0.85];
+// The file only Panoramax gets, for a photo larger than SIZES[0]: its longest
+// side, the largest file the server takes (src/photos.ts), and the qualities
+// tried until it fits.
+const LARGE_SIDE = 4096;
+const LARGE_BYTES = 6_000_000;
+const LARGE_QUALITY = [0.92, 0.85, 0.75];
+// Mean difference (0–255) from the preview above which it came out wrong.
+const LARGE_DIFF = 8;
 // Longest side below this: most likely a copy a site or a chat app made
 // smaller. The page says so, but never refuses it: it may be all there is.
 const SMALL_SIDE = 1600;
@@ -175,8 +185,13 @@ function init(form, M) {
     photoStrip.hidden = false;
   }
 
-  /** The photo scaled to the largest size, with EXIF orientation applied. */
+  /** The photo scaled to SIZES[0], with EXIF orientation applied. */
   let base = null;
+  /** The longest side of the photo as picked. */
+  let sourceSide = 0;
+  // The large file already on the server for this photo and these areas: trying
+  // again after an error does not send it twice.
+  let largeSent = null;
   let meta = null;
   /** Areas to blur, as fractions of the image: { x, y, w, h, on }. */
   let zones = [];
@@ -417,6 +432,22 @@ function init(form, M) {
     return { image: await decode(file), meta: readExif(bytes) };
   }
 
+  // An opened photo on a new canvas, no larger than `px`. A transparent PNG
+  // gets a white background. Lets go of the photo.
+  function drawn(image, px) {
+    const scale = Math.min(1, px / Math.max(image.width, image.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(image.width * scale);
+    c.height = Math.round(image.height * scale);
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(image, 0, 0, c.width, c.height);
+    image.close?.();
+    return c;
+  }
+
   function fail(text) {
     failed = true;
     photoProgress.hidden = true;
@@ -439,18 +470,9 @@ function init(form, M) {
     const { image } = opened;
     if (mine !== openRun) return image.close?.();
     meta = opened.meta;
-    const long = Math.max(image.width, image.height);
-    say(photoSmall, long < SMALL_SIDE ? fill(M.smallPhoto, { w: image.width, h: image.height }) : '');
-    const scale = Math.min(1, SIZES[0] / long);
-    base = document.createElement('canvas');
-    base.width = Math.round(image.width * scale);
-    base.height = Math.round(image.height * scale);
-    const ctx = base.getContext('2d');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, base.width, base.height);
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(image, 0, 0, base.width, base.height);
-    image.close?.();
+    sourceSide = Math.max(image.width, image.height);
+    say(photoSmall, sourceSide < SMALL_SIDE ? fill(M.smallPhoto, { w: image.width, h: image.height }) : '');
+    base = drawn(image, SIZES[0]);
     setThumbFromCanvas(file, base);
     openFile = file;
     const kept = edits.get(file);
@@ -497,6 +519,7 @@ function init(form, M) {
     submitButton.hidden = false;
     sayPhoto('');
     base = null;
+    largeSent = null;
     meta = null;
     // «No people» and «I took this photo» are said about one photo: never
     // carried to the next.
@@ -950,10 +973,11 @@ function init(form, M) {
   const scratch = document.createElement('canvas');
 
   // A coarse mosaic, about 8 blocks across the longer side of the area: a
-  // number plate ends up with roughly one block per character.
+  // number plate ends up with roughly one block per character. Always made from
+  // `base`, also on the larger file: it hides exactly what the preview hides.
   function pixelate(ctx, z) {
-    const W = ctx.canvas.width;
-    const H = ctx.canvas.height;
+    const W = base.width;
+    const H = base.height;
     const x = Math.round(z.x * W);
     const y = Math.round(z.y * H);
     const w = Math.max(1, Math.round(z.w * W));
@@ -966,7 +990,12 @@ function init(form, M) {
     s.drawImage(base, x, y, w, h, 0, 0, scratch.width, scratch.height);
     ctx.save();
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(scratch, 0, 0, scratch.width, scratch.height, x, y, w, h);
+    // Outwards, so rounding never leaves an edge of the area uncovered.
+    const kx = ctx.canvas.width / W;
+    const ky = ctx.canvas.height / H;
+    const left = Math.floor(x * kx);
+    const top = Math.floor(y * ky);
+    ctx.drawImage(scratch, 0, 0, scratch.width, scratch.height, left, top, Math.ceil((x + w) * kx) - left, Math.ceil((y + h) * ky) - top);
     ctx.restore();
   }
 
@@ -1131,9 +1160,53 @@ function init(form, M) {
     return c;
   }
 
-  const toBlob = (c) => new Promise((ok, fail) => {
-    c.toBlob((b) => (b ? ok(b) : fail(new Error('encode'))), 'image/jpeg', QUALITY);
+  const toBlob = (c, quality) => new Promise((ok, fail) => {
+    c.toBlob((b) => (b ? ok(b) : fail(new Error('encode'))), 'image/jpeg', quality);
   });
+
+  // Canvas output carries no EXIF; strip anyway, then check, so a browser that
+  // adds a segment never gets one past this point.
+  async function cleanJpeg(c, quality) {
+    const clean = stripMetadata(new Uint8Array(await (await toBlob(c, quality)).arrayBuffer()));
+    if (!clean || !isCleanJpeg(clean)) throw new Error('metadata');
+    return new Blob([clean], { type: 'image/jpeg' });
+  }
+
+  const gridOf = (c) => {
+    const g = document.createElement('canvas');
+    g.width = g.height = GRID;
+    const ctx = g.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(c, 0, 0, GRID, GRID);
+    return ctx.getImageData(0, 0, GRID, GRID).data;
+  };
+
+  // The photo at up to LARGE_SIDE, for Panoramax, with the areas hidden as in
+  // `shot`. Opened again only now, and let go of right after: a phone may not
+  // have the memory to keep it around while the person works. Null when there
+  // is no larger photo, the person is saving data, or the device cannot make
+  // it: Panoramax then gets the 2048 px one.
+  async function makeLarge(file, shot, hidden) {
+    if (sourceSide <= SIZES[0] || navigator.connection?.saveData) return null;
+    let c = null;
+    try {
+      c = drawn((await open(file, -1)).image, LARGE_SIDE);
+      const ctx = c.getContext('2d');
+      for (const z of hidden) pixelate(ctx, z);
+      // Out of memory, a canvas can come out blank without an error.
+      if (lumaDiff(gridOf(c), gridOf(shot)) > LARGE_DIFF) return null;
+      for (const quality of LARGE_QUALITY) {
+        const blob = await cleanJpeg(c, quality);
+        if (blob.size <= LARGE_BYTES) return { px: Math.max(c.width, c.height), w: c.width, h: c.height, blob };
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      // Safari frees a canvas's memory late unless it is emptied.
+      if (c) c.width = c.height = 0;
+    }
+  }
 
   function clearResult() {
     for (const u of urls) URL.revokeObjectURL(u);
@@ -1188,7 +1261,8 @@ function init(form, M) {
     saySend(M.preparing);
     try {
       render();
-      // One copy for every size: the zones stay editable while it encodes.
+      // One copy for every size, and of the areas: they stay editable while it encodes.
+      const hidden = zones.filter((z) => z.on).map((z) => ({ ...z }));
       const shot = document.createElement('canvas');
       shot.width = preview.width;
       shot.height = preview.height;
@@ -1197,17 +1271,17 @@ function init(form, M) {
       for (let i = 0; i < SIZES.length; i++) {
         const px = SIZES[i];
         const c = scaled(shot, px);
-        // Canvas output carries no EXIF; strip anyway, then check, so a
-        // browser that adds a segment never gets one past this point.
-        const clean = stripMetadata(new Uint8Array(await (await toBlob(c)).arrayBuffer()));
-        if (!clean || !isCleanJpeg(clean)) throw new Error('metadata');
-        out.push({ px, w: c.width, h: c.height, blob: new Blob([clean], { type: 'image/jpeg' }) });
-        sendProgress.value = 25 + (i + 1) * 20;
+        out.push({ px, w: c.width, h: c.height, blob: await cleanJpeg(c, QUALITY[i]) });
+        sendProgress.value = 25 + (i + 1) * 15;
       }
+      const areas = JSON.stringify(hidden);
+      const already = largeSent?.file === openFile && largeSent.areas === areas;
+      const large = already ? largeSent.large : await makeLarge(openFile, shot, hidden);
       if (M.canSend) {
-        await send(out, asked);
+        if (!already) largeSent = { file: openFile, areas, large, token: null };
+        await send(out, asked, largeSent);
       } else {
-        showResult(out, asked.target ?? 'novo-posto');
+        showResult(out, large, asked.target ?? 'novo-posto');
         saySend(M.ready);
       }
     } catch (err) {
@@ -1222,9 +1296,21 @@ function init(form, M) {
     }
   });
 
-  async function send(out, asked) {
+  // The large file, on its own and before the photo. If it cannot be sent, the
+  // photo goes without it.
+  async function sendLarge(kept) {
+    if (!kept.large || kept.token) return;
+    const r = await fetch('/api/v1/photos/large', { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: kept.large.blob }).catch(() => null);
+    kept.token = r?.ok ? (await r.json().catch(() => null))?.large ?? null : null;
+  }
+
+  async function send(out, asked, kept) {
     sendProgress.removeAttribute('value');
     saySend(M.sending);
+    const turnstile = () => form.querySelector('[name="cf-turnstile-response"]')?.value ?? '';
+    // Before the large file: no use sending it without this.
+    if (!turnstile()) return saySendError(M.errors.turnstile);
+    await sendLarge(kept);
     const body = new FormData();
     out.forEach((o, i) => body.append(['full', 'main', 'thumb'][i], o.blob, `${o.px}.jpg`));
     // In the body, never the URL: the Worker logs keep URLs.
@@ -1233,10 +1319,12 @@ function init(form, M) {
       taken_at: meta?.takenAt ?? null,
       exif_lat: meta?.lat ?? null,
       exif_lon: meta?.lon ?? null,
+      large: kept.token,
     }));
     // Turnstile puts its token in a hidden input inside the form. Tokens are
-    // single use, so the widget is reset after every attempt.
-    const token = form.querySelector('[name="cf-turnstile-response"]')?.value ?? '';
+    // single use, so the widget is reset after every attempt. Read again: it
+    // lasts 5 minutes, and the large file may have taken some of them.
+    const token = turnstile();
     if (!token) return saySendError(M.errors.turnstile);
     body.append('turnstile', token);
     let r;
@@ -1249,6 +1337,7 @@ function init(form, M) {
     }
     if (r.ok) {
       sent = true;
+      largeSent = null;
       // Too late to swap it.
       say(photoSmall, '');
       sentFiles.add(queue[current]);
@@ -1285,20 +1374,25 @@ function init(form, M) {
       stationPageLink.href = stationHref ?? '#';
       stationPageLink.hidden = !stationHref;
       $('sent-links').hidden = false;
-      showResult(out);
+      showResult(out, kept.token ? kept.large : null);
       saySend(body.status === 'published' ? M.sentPublished : M.sent);
       return;
     }
     const code = await r.json().then((j) => j.error).catch(() => null);
+    // The server no longer has the large file: the next try sends it again.
+    if (code === 'bad_large') {
+      kept.token = null;
+      return saySendError(M.errors.upload_failed);
+    }
     saySendError(M.errors[code] ?? M.errors.other);
   }
 
   /** `download`: the name for saving the file, while sending is off. */
-  function showResult(out, download) {
+  function showResult(out, large, download) {
     const url = (b) => { const u = URL.createObjectURL(b); urls.push(u); return u; };
     const small = out[out.length - 1];
     const img = el('img', { src: url(small.blob), alt: M.resultAlt, width: small.w, height: small.h });
-    const list = el('ul', { className: 'plain-list' }, out.map((o) =>
+    const list = el('ul', { className: 'plain-list' }, (large ? [large, ...out] : out).map((o) =>
       el('li', {}, fill(M.size, { px: o.px, w: o.w, h: o.h, kb: metres.format(o.blob.size / 1024) }))));
     result.replaceChildren(img, list);
     if (download) {

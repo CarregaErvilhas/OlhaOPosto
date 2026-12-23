@@ -155,7 +155,7 @@ test('deletePhoto: the author removes their own published main photo end to end'
   ]);
   assert.ok(w.calls.some((c) => c.url.includes('purge_cache') && c.method === 'POST'));
   assert.ok(w.calls.some((c) => c.url === 'https://pano.test/api/upload_sets/set-1' && c.method === 'DELETE'));
-  assert.deepEqual(w.staged.flat(), [`${MAIN}/main.jpg`, `${MAIN}/thumb.jpg`, `${MAIN}/full.jpg`, `${MAIN}/large.jpg`]);
+  assert.deepEqual(w.staged.flat(), [`${MAIN}/main.jpg`, `${MAIN}/thumb.jpg`, `${MAIN}/full.jpg`, `large/${MAIN}.jpg`]);
   // The station is now without a main photo, for a moderator to choose.
   assert.deepEqual((await lostTargets(w.env as never)).map((l) => l.target), ['EZC-AMD-00051']);
   // Its points stop counting; Bea's stay.

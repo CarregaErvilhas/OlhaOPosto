@@ -6,9 +6,9 @@
 // location, or between «Local» and the station (src/move.ts), and when a
 // merge or a redrawn location finds the new id with a gallery of its own
 // (src/merge.ts, src/locationaliases.ts). Panoramax cannot move a picture
-// from one sequence to another, so the picture is sent again, from the
-// private copy of its largest file, into the right gallery, and the old one
-// deleted first (Panoramax refuses the same file twice). The new picture has
+// from one sequence to another, so the picture is sent again, from its
+// largest file (put back in pictures-staging first, when only Panoramax still
+// has it: largestBytes), into the right gallery, and the old one deleted first (Panoramax refuses the same file twice). The new picture has
 // a new id: a moved photo has left the targets it was the main photo of, so
 // no panoramax=<id> tag in OpenStreetMap should point at it any more.
 //
@@ -48,8 +48,8 @@ export const RELOCATE_PENDING_SQL =
   `INSERT INTO import_state (key, value) VALUES ('relocate_pending', '1')
      ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`;
 
-// About 5 external requests each: the old picture (its sequence, the delete),
-// the file and its completion, and the new gallery when it has none yet.
+// About 6 external requests each: the file from the old picture, the old
+// picture (its sequence, the delete), the file and its completion, and the new gallery when it has none yet.
 export const RELOCATE_BATCH = 2;
 // last_move: the photo's latest move when it was read, so a move made while
 // it is sent again stays for syncMoveTags (src/move.ts).

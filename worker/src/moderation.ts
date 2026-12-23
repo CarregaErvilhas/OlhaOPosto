@@ -22,7 +22,7 @@ import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
 import { BRAND, accountPath, esc, layout, stationPath, type Lang } from './pages.ts';
 import { STAGING_STALE_PREFIX, type PhotoEnv } from './photos.ts';
 import {
-  PanoramaxError, deletePicture, deleteSet, hdBytes, leftoversGone, pictureGone, removeFromPanoramax, sendToGallery, stagedKeys, type GalleryPhoto,
+  PanoramaxError, deletePicture, deleteSet, fullKey, hdBytes, largeKey, leftoversGone, pictureGone, removeFromPanoramax, sendToGallery, stagedKeys, type GalleryPhoto,
 } from './galleries.ts';
 import { FAR_M, unconfirmed, underConstruction } from './types.ts';
 import { publishMain } from './publish.ts';
@@ -585,8 +585,9 @@ export async function stagingImage(request: Request, env: PhotoEnv, rest: string
   if (!(await moderator(request, env))) return noStore('forbidden', 403);
   if (!env.STAGING) return noStore('not found', 404);
   const headers = { 'content-type': 'image/jpeg', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' };
-  const obj = await staging(env).get(`${m[1]}/${m[2]}.jpg`)
-    ?? (m[2] === 'large' ? await staging(env).get(`${m[1]}/full.jpg`) : null);
+  const obj = m[2] === 'large'
+    ? await staging(env).get(largeKey(m[1])) ?? await staging(env).get(fullKey(m[1]))
+    : await staging(env).get(`${m[1]}/${m[2]}.jpg`);
   if (obj) return new Response(obj.body, { headers: { ...headers, etag: obj.httpEtag } });
   // A pending photo sent before the galleries has no 2048 px copy here: it
   // went to Panoramax on upload. Served from there and never written back: a

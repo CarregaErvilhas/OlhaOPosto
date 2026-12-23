@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  GALLERY_GAP_M, GALLERY_STEP_M, ensureGallery, fileName, placeGallery, removeFromPanoramax, type GalleryEnv, type GalleryPhoto,
+  GALLERY_GAP_M, GALLERY_STEP_M, ensureGallery, fileName, fullBytes, multipart, placeGallery, removeFromPanoramax, type GalleryEnv, type GalleryPhoto,
 } from '../src/galleries.ts';
 import { MERGE_SQL, mergeBinds } from '../src/merge.ts';
 import { movePhoto, syncMoveTags } from '../src/move.ts';
@@ -491,4 +491,43 @@ test('relocatePhotos: bumps export_gen atomically and purges affected page memos
   assert.equal(genAfter, genBefore + 1);
   assert.ok(purged.some((u) => u.endsWith(`/__memo/credit%2F${P}`)), purged.join(', '));
   assert.ok(purged.some((u) => u.endsWith('/__memo/station%2FEZC-AMD-00052')), purged.join(', '));
+});
+
+test('relocatePhotos: a photo with a larger file goes into its new gallery with that one', async () => {
+  const w = world();
+  w.staging.set(`${P}/large.jpg`, new Uint8Array([7, 7, 7]));
+  await movePhoto(w.env, MOD, P, { category: 'local' }, w.pano.fetch, NOW);
+  assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 1);
+  assert.equal(w.pano.pictures.get(w.row().panoramax_id as string)?.bytes, '7,7,7');
+});
+
+test('fullBytes: the larger file Panoramax has is never taken for the 2048 px one', async () => {
+  const w = world();
+  w.staging.clear();
+  const sized = (width: number) => new Uint8Array([
+    0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0x04, 0, width >> 8, width & 0xff, 1, 1, 0x11, 0, 0xff, 0xda, 0, 2, 0xff, 0xd9,
+  ]);
+  w.pano.hd = () => sized(4096);
+  assert.equal(await fullBytes(w.env, w.pano.fetch, { id: P, panoramax_id: 'pic-old' }), null);
+  assert.equal(w.staging.size, 0);
+  w.pano.hd = () => sized(2048);
+  assert.deepEqual(await fullBytes(w.env, w.pano.fetch, { id: P, panoramax_id: 'pic-old' }), sized(2048));
+});
+
+test('multipart: a form parser reads back the same names, bytes and types', async () => {
+  const bytes = Uint8Array.from({ length: 70_000 }, (_, i) => (i * 31) % 256);
+  const { body, contentType } = multipart([
+    { name: 'file', value: bytes, fileName: '1-x.jpg', type: 'image/jpeg' },
+    { name: 'when', value: '2026-11-20T10:15:00Z' },
+    { name: 'semantics', value: '[{"value":"João"}]', fileName: 'semantics.json', type: 'application/json' },
+  ]);
+  const form = await new Response(body, { headers: { 'content-type': contentType } }).formData();
+  assert.deepEqual([...form.keys()], ['file', 'when', 'semantics']);
+  const file = form.get('file') as File;
+  assert.deepEqual([file.name, file.type], ['1-x.jpg', 'image/jpeg']);
+  assert.deepEqual(new Uint8Array(await file.arrayBuffer()), bytes);
+  assert.equal(form.get('when'), '2026-11-20T10:15:00Z');
+  const tags = form.get('semantics') as File;
+  assert.match(tags.type, /^application\/json/);
+  assert.equal(await tags.text(), '[{"value":"João"}]');
 });

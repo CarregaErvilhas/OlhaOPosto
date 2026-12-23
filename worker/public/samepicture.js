@@ -1,7 +1,8 @@
-// Are the three sizes of a staged photo the same picture? The upload page
-// makes thumb, main and full from one image, but the server only checks that
-// they have the same shape (src/photos.ts), and all three are published: main
-// and thumb as the static links, full on Panoramax. The moderation queue shows
+// Are the sizes of a staged photo the same picture? The upload page makes them
+// all from one image, but the server only checks that they have the same shape
+// (src/photos.ts), and all are published: thumb, main and full as the static
+// links, the largest on Panoramax. The upload page itself also compares the
+// largest with what the person saw (public/upload.js). The moderation queue shows
 // the thumb, so public/moderation.js draws each size on a small grid and
 // compares them here, to warn when one size is a different picture.
 // Apart from the page, so the tests read it without a browser.
@@ -35,7 +36,7 @@ export function samePicture(grids) {
   return grids.slice(1).every((g) => lumaDiff(grids[0], g) <= MAX_DIFF);
 }
 
-// What the queue does with one photo's three grids (null: that size did not
+// What the queue does with one photo's grids (null: that size did not
 // load in time): 'same' frees its bulk box, 'mismatch' shows the warning,
 // 'unverified' says the check could not run. Both keep it out of the bulk.
 /**

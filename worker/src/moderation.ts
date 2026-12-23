@@ -1,9 +1,9 @@
 // The moderation queue: moderators and admins see the pending photos and
 // approve or reject them (Docs/plan.md, *Fluxo de upload*, step 7).
 //
-// Approve: the 2048 px file goes from pictures-staging into the gallery of
+// Approve: the largest file goes from pictures-staging into the gallery of
 // the photo's station or location on Panoramax (src/galleries.ts), public
-// from then on, and the row turns `published`. The three sizes stay in
+// from then on, and the row turns `published`. The sizes stay in
 // pictures-staging: the main-photo step copies them to `pictures`.
 // Reject: the staging copies are deleted and the row turns `removed` (the
 // privacy policy promises it). A pending photo is never on Panoramax, except
@@ -104,9 +104,10 @@ const T = {
     all: 'Todas',
     moved: (name: string) => `Categoria mudada para ${name}.`,
     sentBy: 'Enviada por',
-    full: 'Ver a 2048 px (a que vai para o Panoramax)',
-    mismatch: 'Os três tamanhos desta foto não são a mesma imagem: abre cada um antes de decidir. Não entra na aprovação de várias.',
-    unverified: 'Não foi possível verificar se os três tamanhos desta foto são a mesma imagem (um não carregou): abre cada um antes de decidir. Não entra na aprovação de várias.',
+    full: 'Ver a maior (a que vai para o Panoramax)',
+    largest: 'a maior',
+    mismatch: 'Os tamanhos desta foto não são todos a mesma imagem: abre cada um antes de decidir. Não entra na aprovação de várias.',
+    unverified: 'Não foi possível verificar se os tamanhos desta foto são todos a mesma imagem (um não carregou): abre cada um antes de decidir. Não entra na aprovação de várias.',
     sentAt: 'Enviada em',
     takenAt: 'Tirada em',
     gps: 'GPS da foto',
@@ -190,9 +191,10 @@ const T = {
     all: 'All',
     moved: (name: string) => `Category changed to ${name}.`,
     sentBy: 'Sent by',
-    full: 'Open the 2048 px one (the one that goes to Panoramax)',
-    mismatch: 'The three sizes of this photo are not the same picture: open each one before deciding. It is left out of the bulk approval.',
-    unverified: 'Could not check that the three sizes of this photo are the same picture (one did not load): open each one before deciding. It is left out of the bulk approval.',
+    full: 'Open the largest one (the one that goes to Panoramax)',
+    largest: 'largest',
+    mismatch: 'The sizes of this photo are not all the same picture: open each one before deciding. It is left out of the bulk approval.',
+    unverified: 'Could not check that the sizes of this photo are all the same picture (one did not load): open each one before deciding. It is left out of the bulk approval.',
     sentAt: 'Sent on',
     takenAt: 'Taken on',
     gps: 'Photo GPS',
@@ -374,13 +376,13 @@ function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = [], siblings: Qu
   const img = `${STAGING_PREFIX}${encodeURIComponent(r.id)}/`;
   const cat = categoryOf(r);
   // tabindex: a click anywhere on the card gives it the focus the shortcuts act on.
-  // All three sizes are published (main and thumb as the static links, full on
-  // Panoramax), so the click opens the largest and public/moderation.js checks
-  // that the three are the same picture (data-staged, data-mismatch,
-  // data-unverified).
-  const sizeLinks = `<a href="${img}thumb.jpg" target="_blank" rel="noopener">400 px</a> · <a href="${img}main.jpg" target="_blank" rel="noopener">1024 px</a> · <a href="${img}full.jpg" target="_blank" rel="noopener">2048 px</a>`;
+  // Every size is published (main, thumb and full as the static links, the
+  // largest on Panoramax), so the click opens the largest and
+  // public/moderation.js checks that they are all the same picture
+  // (data-staged, data-mismatch, data-unverified).
+  const sizeLinks = `<a href="${img}thumb.jpg" target="_blank" rel="noopener">400 px</a> · <a href="${img}main.jpg" target="_blank" rel="noopener">1024 px</a> · <a href="${img}full.jpg" target="_blank" rel="noopener">2048 px</a> · <a href="${img}large.jpg" target="_blank" rel="noopener">${t.largest}</a>`;
   return `<article class="queue-item" tabindex="-1" data-staged="${img}" data-photo="${esc(r.id)}">
-<a href="${img}full.jpg" target="_blank" rel="noopener" title="${t.full}"><img src="${img}thumb.jpg" alt="" loading="lazy"></a>
+<a href="${img}large.jpg" target="_blank" rel="noopener" title="${t.full}"><img src="${img}thumb.jpg" alt="" loading="lazy"></a>
 <div>
 ${why}${(['mismatch', 'unverified'] as const).map((k) => `<p class="notice" role="alert" data-${k} hidden>${t[k]} ${sizeLinks}</p>`).join('\n')}
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.station_id)}" target="_blank" rel="noopener">${esc(r.station_name ?? r.station_id)}</a> <span class="muted">${esc(r.station_id)}${r.operator ? ` · ${esc(r.operator)}` : ''}</span> · <a href="${lang === 'pt' ? '/admin/fotos' : '/en/admin/photos'}?${r.st_location ? `local=${encodeURIComponent(r.st_location)}` : `posto=${encodeURIComponent(r.station_id)}`}" target="_blank" rel="noopener">${t.allPhotos}</a></p>
@@ -574,20 +576,22 @@ export async function loadQueue(env: PhotoEnv, filter: Movable | null = null, ca
 // A small count from the query string; anything else is 0.
 const count = (v: string | null) => (/^\d{1,2}$/.test(v ?? '') ? Number(v) : 0);
 
-// GET /admin/staging/{photo id}/{main|thumb|full}.jpg, moderators only: the
-// queue must show every size that gets published.
+// GET /admin/staging/{photo id}/{main|thumb|full|large}.jpg, moderators only:
+// the queue must show every size that gets published. `large` is what goes to
+// Panoramax: the 2048 px file for a photo that has no larger one.
 export async function stagingImage(request: Request, env: PhotoEnv, rest: string, fetcher: Fetch = fetch): Promise<Response> {
-  const m = rest.match(/^([0-9a-f-]{36})\/(main|thumb|full)\.jpg$/);
+  const m = rest.match(/^([0-9a-f-]{36})\/(main|thumb|full|large)\.jpg$/);
   if (!m) return noStore('not found', 404);
   if (!(await moderator(request, env))) return noStore('forbidden', 403);
   if (!env.STAGING) return noStore('not found', 404);
   const headers = { 'content-type': 'image/jpeg', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' };
-  const obj = await staging(env).get(`${m[1]}/${m[2]}.jpg`);
+  const obj = await staging(env).get(`${m[1]}/${m[2]}.jpg`)
+    ?? (m[2] === 'large' ? await staging(env).get(`${m[1]}/full.jpg`) : null);
   if (obj) return new Response(obj.body, { headers: { ...headers, etag: obj.httpEtag } });
   // A pending photo sent before the galleries has no 2048 px copy here: it
   // went to Panoramax on upload. Served from there and never written back: a
   // refusal landing while it downloads would find its copy restored.
-  if (m[2] !== 'full') return noStore('not found', 404);
+  if (m[2] !== 'full' && m[2] !== 'large') return noStore('not found', 404);
   const row = await (env.DB as unknown as { prepare(q: string): { bind(...v: unknown[]): { first<T>(): Promise<T | null> } } })
     .prepare(`SELECT panoramax_id FROM photos WHERE id = ? AND status = 'pending'`).bind(m[1]).first<{ panoramax_id: string | null }>();
   const bytes = row?.panoramax_id ? await hdBytes(env, fetcher, row.panoramax_id).catch(() => null) : null;

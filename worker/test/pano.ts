@@ -62,7 +62,8 @@ export function fakePanoramax(base = 'https://pano.test'): FakePanoramax {
         if (method === 'GET') {
           return json({ files: s.files.map((id) => ({ file_name: p.pictures.get(id)?.name, picture_id: id })).filter((f) => f.file_name) });
         }
-        const form = init?.body as FormData;
+        // Put together by hand (multipart in src/galleries.ts): read with a real parser.
+        const form = await new Response(init?.body, { headers: init?.headers }).formData();
         const file = form.get('file') as File;
         const bytes = key(new Uint8Array(await file.arrayBuffer()));
         const same = [...p.pictures.values()].find((x) => x.bytes === bytes);

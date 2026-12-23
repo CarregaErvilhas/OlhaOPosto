@@ -7,7 +7,7 @@
 // merge or a redrawn location finds the new id with a gallery of its own
 // (src/merge.ts, src/locationaliases.ts). Panoramax cannot move a picture
 // from one sequence to another, so the picture is sent again, from the
-// private copy of its 2048 px file, into the right gallery, and the old one
+// private copy of its largest file, into the right gallery, and the old one
 // deleted first (Panoramax refuses the same file twice). The new picture has
 // a new id: a moved photo has left the targets it was the main photo of, so
 // no panoramax=<id> tag in OpenStreetMap should point at it any more.
@@ -22,7 +22,7 @@
 // Panoramax will not delete it, the row takes the new picture, hidden. Small
 // batches: the cron shares the 50 external requests of the Free plan.
 import {
-  deletePicture, fullBytes, sendToGallery, type GalleryEnv, type GalleryPhoto,
+  deletePicture, largestBytes, sendToGallery, type GalleryEnv, type GalleryPhoto,
 } from './galleries.ts';
 import { REPORTS_LIMIT, hideCopies, openReports } from './takedown.ts';
 import type { TakedownEnv } from './takedown.ts';
@@ -107,7 +107,7 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
     try {
       // The file first, in staging: once the old picture is gone, that is the
       // only copy (a photo whose copy cannot be stored there waits).
-      const bytes = await fullBytes(env, fetcher, p, true);
+      const bytes = await largestBytes(env, fetcher, p, true);
       if (!bytes) continue;
       if (p.panoramax_id) {
         // Asked again just before the delete: a report filed since the read

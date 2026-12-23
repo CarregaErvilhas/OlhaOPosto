@@ -333,7 +333,7 @@ export function openApiSpec() {
                     full: { type: 'string', format: 'binary', description: 'JPEG, longest side up to 2048 px.' },
                     main: { type: 'string', format: 'binary', description: 'JPEG, longest side up to 1024 px.' },
                     thumb: { type: 'string', format: 'binary', description: 'JPEG, longest side up to 400 px.' },
-                    meta: { type: 'string', description: 'JSON: `{"station", "target", "kind", "location", "part", "taken_at", "exif_lat", "exif_lon", "license": true, "no_people": true}`. `target` is the station id or a compact EVSE code. `kind` is `photo` (default) or `plate`, a charger\'s rating plate, with `target` = the station id. For a photo of the location as a whole (`local`): `location` = the station\'s hub or station area, `part` = `overview`, `entrance` or `signs`, `target` = the station id.' },
+                    meta: { type: 'string', description: 'JSON: `{"station", "target", "kind", "location", "part", "taken_at", "exif_lat", "exif_lon", "license": true, "no_people": true, "large"}`. `large` (optional) is what `POST /photos/large` answered for this photo. `target` is the station id or a compact EVSE code. `kind` is `photo` (default) or `plate`, a charger\'s rating plate, with `target` = the station id. For a photo of the location as a whole (`local`): `location` = the station\'s hub or station area, `part` = `overview`, `entrance` or `signs`, `target` = the station id.' },
                     turnstile: { type: 'string', description: 'Only from the site, with a session.' },
                   },
                 },
@@ -342,10 +342,30 @@ export function openApiSpec() {
           },
           responses: {
             201: json({ type: 'object', properties: { id: str, status: { enum: ['pending', 'published'] } } }, 'Received.'),
-            400: err('`bad_photo`, `bad_target` or `consent_required`.'),
+            400: err('`bad_photo`, `bad_target`, `bad_large` (unknown, someone else\'s or more than about an hour old) or `consent_required`.'),
             409: err('`duplicate`.'),
             429: err('`daily_limit` or `too_fast`.'),
             503: err('`unavailable`: the database refuses writes for now; nothing was stored.'),
+            ...FORBIDDEN_TOKEN,
+          },
+        },
+      },
+      '/photos/large': {
+        post: {
+          tags: ['Write'],
+          operationId: 'uploadLargePhoto',
+          summary: 'Upload the larger file of a photo, before the photo',
+          description:
+            'Optional, for a photo larger than 2048 px: the same picture as `full`, up to 4096 px, blurred and with no metadata, as the whole body. It is the file Panoramax gets instead of `full`; the static links stay at 2048, 1024 and 400 px. ' +
+            'Put the answer\'s `large` in the `meta` of `POST /photos`, sent right after: a file whose photo does not come within about an hour is deleted. Scope `photos:write`.',
+          security: AUTH,
+          requestBody: { required: true, content: { 'image/jpeg': { schema: { type: 'string', format: 'binary', description: 'JPEG, longest side from 2049 to 4096 px, up to 6 MB.' } } } },
+          responses: {
+            201: json({ type: 'object', properties: { large: str } }, 'Received: send the photo next.'),
+            400: err('`bad_photo`.'),
+            413: err('`too_large`.'),
+            429: err('`too_fast`.'),
+            502: err('`upload_failed`: could not be stored; nothing was kept.'),
             ...FORBIDDEN_TOKEN,
           },
         },

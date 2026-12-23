@@ -21,6 +21,9 @@ const MAP_MIN_ZOOM = 13;
 const PT_CENTER = [39.6, -8.0];
 const SIZES = [2048, 1024, 400];
 const QUALITY = 0.85;
+// Longest side below this: most likely a copy a site or a chat app made
+// smaller. The page says so, but never refuses it: it may be all there is.
+const SMALL_SIDE = 1600;
 const RADIUS = 500;
 const STEP = 0.01;
 const MIN_ZONE = 0.02;
@@ -40,6 +43,7 @@ function init(form, M) {
   const photoError = $('photo-error');
   const photoProgress = $('photo-progress');
   const photoStrip = $('photo-strip');
+  const photoSmall = $('photo-small');
   const stripThumb = $('strip-thumb');
   const stripName = $('strip-name');
   const stripGps = $('strip-gps');
@@ -435,7 +439,9 @@ function init(form, M) {
     const { image } = opened;
     if (mine !== openRun) return image.close?.();
     meta = opened.meta;
-    const scale = Math.min(1, SIZES[0] / Math.max(image.width, image.height));
+    const long = Math.max(image.width, image.height);
+    say(photoSmall, long < SMALL_SIDE ? fill(M.smallPhoto, { w: image.width, h: image.height }) : '');
+    const scale = Math.min(1, SIZES[0] / long);
     base = document.createElement('canvas');
     base.width = Math.round(image.width * scale);
     base.height = Math.round(image.height * scale);
@@ -484,6 +490,7 @@ function init(form, M) {
     detectProgress.hidden = true;
     sendProgress.hidden = true;
     photoStrip.hidden = true;
+    say(photoSmall, '');
     nearActions.hidden = true;
     nearMeButton.disabled = false;
     detectButton.disabled = false;
@@ -1242,6 +1249,8 @@ function init(form, M) {
     }
     if (r.ok) {
       sent = true;
+      // Too late to swap it.
+      say(photoSmall, '');
       sentFiles.add(queue[current]);
       const body = await r.json().catch(() => ({}));
       const finalStation = body.station ?? asked.station;

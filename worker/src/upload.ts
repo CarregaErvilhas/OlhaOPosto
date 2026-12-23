@@ -144,6 +144,7 @@ const T = {
       placeFailed: 'Não foi possível procurar o local. Tenta outra vez.',
       placeFound: 'Mapa em: {name}.',
       tooBig: 'A foto tem mais de 40 MB. Escolhe outra.',
+      smallPhoto: 'Esta foto é pequena ({w} × {h} px) e vai ficar com pouca definição. Se for uma cópia reduzida, junta o original em «Escolher a foto» e remove esta da lista.',
       gps: 'GPS lido da foto e arredondado a cerca de 100 m. Postos num raio de 500 m:',
       preset: 'Posto do link que abriste:',
       presetHub: 'Local do link que abriste: hub {name}. O posto só diz junto a qual foi tirada a foto.',
@@ -348,6 +349,7 @@ const T = {
       placeFailed: 'Couldn’t look up the place. Try again.',
       placeFound: 'Map at: {name}.',
       tooBig: 'The photo is over 40 MB. Choose another.',
+      smallPhoto: 'This photo is small ({w} × {h} px) and will look soft. If it is a reduced copy, add the original with “Choose the photo” and remove this one from the list.',
       gps: 'GPS read from the photo and rounded to about 100 m. Stations within 500 m:',
       preset: 'Station from the link you opened:',
       presetHub: 'Location from the link you opened: hub {name}. The station only says which one the photo was taken next to.',
@@ -527,6 +529,7 @@ function form(
     </div>
   </div>
 </div>
+<p id="photo-small" class="photo-small" role="status"></p>
 <section class="card" id="step-category" aria-labelledby="h-category" hidden>
   <h2 id="h-category" tabindex="-1">${t.stepCategory}</h2>
   <fieldset id="categories">

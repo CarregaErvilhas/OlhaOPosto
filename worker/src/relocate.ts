@@ -41,15 +41,11 @@ const db = (env: GalleryEnv) => env.DB as unknown as {
   batch(stmts: Stmt[]): Promise<{ meta: { changes: number } }[]>;
 };
 
-// Bumped inside the same transaction as any move, merge or location alias that
-// may leave a published photo in the wrong Panoramax gallery. The 6-hour cron
-// reads this 1-row key first and skips the photos scan when it is '0'.
-export const RELOCATE_PENDING_SQL =
-  `INSERT INTO import_state (key, value) VALUES ('relocate_pending', '1')
-     ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`;
+export { RELOCATE_PENDING_SQL } from './galleries.ts';
 
-// About 6 external requests each: the file from the old picture, the old
-// picture (its sequence, the delete), the file and its completion, and the new gallery when it has none yet.
+// At most 6 external requests each: the old picture (its larger file, if it had
+// one; its sequence; the delete), the file and its completion, and the new
+// gallery when it has none yet.
 export const RELOCATE_BATCH = 2;
 // last_move: the photo's latest move when it was read, so a move made while
 // it is sent again stays for syncMoveTags (src/move.ts).
@@ -64,7 +60,7 @@ export async function misplacedPhotos(env: GalleryEnv, limit: number, reported: 
   const { results } = await db(env).prepare(
     `WITH found AS (
        SELECT p.id, p.station_id, p.evse_compact, p.kind, p.location_id, p.part, p.credit, p.taken_at, p.created_at,
-              p.panoramax_set, p.panoramax_id, p.approved_at
+              p.panoramax_set, p.panoramax_id, p.large_sha256, p.approved_at
          FROM photos p
          JOIN galleries o ON o.upload_set = p.panoramax_set
          LEFT JOIN galleries g ON g.kind = CASE WHEN p.location_id IS NULL THEN 'station' ELSE 'location' END
@@ -75,7 +71,7 @@ export async function misplacedPhotos(env: GalleryEnv, limit: number, reported: 
         ORDER BY p.approved_at, p.id LIMIT ?1
      )
      SELECT f.id, f.station_id, f.evse_compact, f.kind, f.location_id, f.part, f.credit, f.taken_at, f.created_at,
-            f.panoramax_set, f.panoramax_id,
+            f.panoramax_set, f.panoramax_id, f.large_sha256,
             (SELECT MAX(m.id) FROM photo_moves m WHERE m.photo_id = f.id) AS last_move
        FROM found f
       ORDER BY f.approved_at, f.id`,

@@ -49,7 +49,7 @@ test('fileName: the gallery shows station photos, then sockets, then plates; ove
 
 // A hub with two stations at the same point. A published photo of the first
 // station, in that station's gallery (set-g1).
-function world() {
+function world(opts: { large?: boolean } = {}) {
   const db = d1();
   db.sql.exec(`
     INSERT INTO locations (id, level, name, lat, lon, status, updated_at) VALUES ('HUB-w1', 'hub', 'Centro', 38.5, -9.25, 'active', 'x');
@@ -61,6 +61,8 @@ function world() {
     INSERT INTO galleries (kind, ref, upload_set, lat, lon, created_at) VALUES ('station', 'EZC-AMD-00051', 'set-g1', 38.5, -9.25, 'x');
     INSERT INTO photos (id, station_id, uploader_id, credit, status, created_at, approved_at, panoramax_set, panoramax_id) VALUES
       ('${P}', 'EZC-AMD-00051', 'ana', 'Ana', 'published', '2026-11-01T10:00:00Z', '2026-11-01T11:00:00Z', 'set-g1', 'pic-old');`);
+  // It has a file larger than 2048 px, by now only on Panoramax.
+  if (opts.large) db.sql.exec(`UPDATE photos SET large_sha256 = 'x'`);
   const pano = fakePanoramax();
   pano.sets.set('set-g1', { title: 'g1', visibility: 'anyone', files: ['pic-old'], completed: 1, deleted: false });
   pano.pictures.set('pic-old', { id: 'pic-old', set: 'set-g1', name: `1-${P}.jpg`, lat: 38.5, lon: -9.25, takenAt: '', semantics: [], visibility: null, bytes: 'old' });
@@ -111,7 +113,6 @@ test('relocatePhotos: a photo moved to another station of the hub goes into that
   assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 1);
   assert.deepEqual(callList(w.pano), [
     'GET /api/users/me/reports',
-    'GET /api/pictures/pic-old/hd.jpg',   // its larger file, if it had one
     'GET /api/users/me/reports',   // again, just before the delete
     'GET /api/pictures/pic-old', 'DELETE /api/collections/seq-set-g1/items/pic-old',
     'POST /api/upload_sets', 'POST /api/upload_sets/set-1/files', 'POST /api/upload_sets/set-1/complete',
@@ -501,7 +502,7 @@ const sized = (width: number) => new Uint8Array([
 ]);
 
 test('relocatePhotos: the 4096 px file only Panoramax still has comes back before the old picture goes', async () => {
-  const w = world();
+  const w = world({ large: true });
   w.pano.hd = (id) => (id === 'pic-old' ? sized(4096) : null);
   await movePhoto(w.env, MOD, P, { category: 'local' }, w.pano.fetch, NOW);
   // Panoramax fails right after the old picture is deleted: ours is the only copy.
@@ -517,7 +518,7 @@ test('relocatePhotos: the 4096 px file only Panoramax still has comes back befor
 });
 
 test('relocatePhotos: a move that failed halfway and was then undone keeps the 4096 px copy, and the photo goes back in', async () => {
-  const w = world();
+  const w = world({ large: true });
   w.pano.hd = (id) => (id === 'pic-old' ? sized(4096) : null);
   await movePhoto(w.env, MOD, P, { category: 'local' }, w.pano.fetch, NOW);
   w.pano.fail = (method, path) => (method === 'POST' && path.endsWith('/files') ? 500 : null);
@@ -531,7 +532,7 @@ test('relocatePhotos: a move that failed halfway and was then undone keeps the 4
     async list() { return { objects: [...w.staging.keys()].filter((k) => k.startsWith('large/')).map((key) => ({ key, uploaded: NOW })), truncated: false }; },
     async delete(keys: string[]) { for (const k of keys) w.staging.delete(k); },
   });
-  const sweep = () => sweepLarge({ DB: w.db, STAGING: bucket } as never, new Date(NOW.getTime() + 7 * 3600_000));
+  const sweep = () => sweepLarge({ ...w.env, STAGING: bucket } as never, w.pano.fetch, new Date(NOW.getTime() + 7 * 3600_000));
   assert.equal(await sweep(), 0);
   assert.ok(w.staging.has(`large/${P}.jpg`));
   assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 1);
@@ -543,7 +544,7 @@ test('relocatePhotos: a move that failed halfway and was then undone keeps the 4
 });
 
 test('relocatePhotos: without an answer about the 4096 px file, nothing is deleted nor sent smaller', async () => {
-  const w = world();
+  const w = world({ large: true });
   await movePhoto(w.env, MOD, P, { category: 'local' }, w.pano.fetch, NOW);
   w.pano.fail = (_, path) => (path.endsWith('/hd.jpg') ? 502 : null);
   assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 0);
@@ -555,6 +556,34 @@ test('relocatePhotos: without an answer about the 4096 px file, nothing is delet
   (w.env.STAGING as { put: unknown }).put = async () => { throw new Error('R2 down'); };
   assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 0);
   assert.ok(w.pano.pictures.has('pic-old'));
+});
+
+test('relocatePhotos: a photo removed while its larger file comes back leaves no copy for good', async () => {
+  const w = world({ large: true });
+  await movePhoto(w.env, MOD, P, { category: 'local' }, w.pano.fetch, NOW);
+  w.pano.hd = () => {
+    // The removal finishes, staging included, while the file downloads.
+    w.db.sql.exec(`UPDATE photos SET status = 'removed'`);
+    w.staging.clear();
+    return sized(4096);
+  };
+  assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 0);
+  assert.equal(w.pano.pictures.size, 0);
+  assert.deepEqual([...w.staging.keys()], [`large/${P}.jpg`]);
+  const bucket = Object.assign(w.env.STAGING as object, {
+    async list() { return { objects: [{ key: `large/${P}.jpg`, uploaded: NOW }], truncated: false }; },
+    async delete(keys: string[]) { for (const k of keys) w.staging.delete(k); },
+  });
+  assert.equal(await sweepLarge({ ...w.env, STAGING: bucket } as never, w.pano.fetch, new Date(NOW.getTime() + 7 * 3600_000)), 1);
+  assert.equal(w.staging.size, 0);
+});
+
+test('relocatePhotos: a photo with no larger file moves even when Panoramax cannot serve the old one', async () => {
+  const w = world();
+  await movePhoto(w.env, MOD, P, { category: 'local' }, w.pano.fetch, NOW);
+  w.pano.fail = (_, path) => (path.endsWith('/hd.jpg') ? 502 : null);
+  assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 1);
+  assert.equal(w.pano.pictures.get(w.row().panoramax_id as string)?.bytes, '9,9');
 });
 
 test('fullBytes: the larger file Panoramax has is never taken for the 2048 px one', async () => {

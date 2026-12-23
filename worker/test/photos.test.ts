@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { checkImage, parseMeta, sameShape, submitPhoto, sweepIncoming, sweepLarge, sweepStaging, uploadLarge, uploadsOpen, type PhotoEnv } from '../src/photos.ts';
 import { tokenHash } from '../src/auth.ts';
+import { relocatePhotos } from '../src/relocate.ts';
 import { d1 } from './d1.ts';
 import { callList, fakePanoramax, type FakePanoramax } from './pano.ts';
 
@@ -862,45 +863,94 @@ test('sweepIncoming: deletes the large files whose photo never came, once an hou
   assert.equal(await sweepIncoming({}, NOW), 0);
 });
 
-test('sweepLarge: once Panoramax has the photo, our 4096 px copy goes, and only that one', async () => {
+// A published photo with its 4096 px file, a moderator's own.
+async function publishedLarge() {
   const f = await fakes({ role: 'moderator' });
   const { body } = await sendLarge(f, largeRequest(jpeg(4096, 3072)));
   const id = (await run(f, upload({ meta: { ...goodMeta, large: body.large } }))).body.id as string;
-  const at = (min: number) => new Date(NOW.getTime() + min * 60_000);
-  assert.equal(await sweepLarge(f.env, at(59)), 0);
-  assert.equal(await sweepLarge(f.env, at(61)), 1);
+  f.pano.calls.length = 0;
+  const sweep = (min: number) => sweepLarge(f.env, f.pano.fetch, new Date(NOW.getTime() + min * 60_000));
+  return { f, id, sweep, has: () => f.r2.has(`large/${id}.jpg`) };
+}
+
+test('sweepLarge: once Panoramax says it has the photo, our 4096 px copy goes, and only that one', async () => {
+  const { f, id, sweep } = await publishedLarge();
+  assert.equal(await sweep(59), 0);
+  assert.deepEqual(panoCalls(f), []);
+  assert.equal(await sweep(61), 1);
+  assert.equal(panoCalls(f).length, 1);
   assert.deepEqual([...f.r2.keys()].sort(), [`${id}/full.jpg`, `${id}/main.jpg`, `${id}/thumb.jpg`]);
   assert.equal(f.pano.pictures.size, 1);
-  assert.equal(await sweepLarge(f.env, at(61)), 0);
-  assert.equal(await sweepLarge({ DB: f.env.DB }, NOW), 0);
+  assert.equal(await sweep(61), 0);
+  assert.equal(await sweepLarge({ DB: f.env.DB }, f.pano.fetch, NOW), 0);
 });
 
-test('sweepLarge: a photo still waiting for a moderator, hidden, or on its way to another gallery keeps its copy', async () => {
-  const f = await fakes({ role: 'moderator' });
-  const { body } = await sendLarge(f, largeRequest(jpeg(4096, 3072)));
-  const id = (await run(f, upload({ meta: { ...goodMeta, large: body.large } }))).body.id as string;
-  const later = new Date(NOW.getTime() + 3 * 3600_000);
+test('sweepLarge: a photo Panoramax does not have keeps its copy, and is sent again', async () => {
+  const { f, id, sweep, has } = await publishedLarge();
+  // It cannot say: nothing changes.
+  f.pano.fail = () => 502;
+  assert.equal(await sweep(61), 0);
+  const marks = () => (f.db.sql.prepare(`SELECT key FROM import_state WHERE key LIKE 'relocating:%'`).all() as { key: string }[]).map((r) => r.key);
+  assert.deepEqual(marks(), []);
+  f.pano.fail = () => null;
+  f.pano.pictures.clear();
+  assert.equal(await sweep(61), 0);
+  assert.ok(has());
+  assert.deepEqual(marks(), [`relocating:${id}`]);
+  assert.equal(await relocatePhotos(f.env as never, f.pano.fetch, NOW), 1);
+  assert.deepEqual([...f.pano.pictures.values()].map((x) => x.bytes), [Array.from(jpeg(4096, 3072)).join(',')]);
+  assert.deepEqual(marks(), []);
+  assert.equal(await sweep(61), 1);
+});
+
+test('sweepLarge: a photo waiting for a moderator, hidden, just approved or on its way to another gallery keeps its copy', async () => {
+  const { f, sweep, has } = await publishedLarge();
   for (const status of ['pending', 'hidden']) {
     f.db.sql.exec(`UPDATE photos SET status = '${status}'`);
-    assert.equal(await sweepLarge(f.env, later), 0, status);
+    assert.equal(await sweep(180), 0, status);
   }
+  // Its file is hours old, but it was approved a moment ago: another approval may still be failing.
+  f.db.sql.exec(`UPDATE photos SET status = 'published', approved_at = '${new Date(NOW.getTime() + 170 * 60_000).toISOString()}'`);
+  assert.equal(await sweep(180), 0);
   // Its row names a set that is not the gallery of its station any more.
-  f.db.sql.exec(`UPDATE photos SET status = 'published', panoramax_set = 'another'`);
-  assert.equal(await sweepLarge(f.env, later), 0);
-  assert.ok(f.r2.has(`large/${id}.jpg`));
+  f.db.sql.exec(`UPDATE photos SET approved_at = '${NOW.toISOString()}', panoramax_set = 'another'`);
+  assert.equal(await sweep(180), 0);
+  assert.ok(has());
+  assert.deepEqual(panoCalls(f), []);
+});
+
+test('sweepLarge: what is left of a removed photo goes, without asking Panoramax', async () => {
+  const { f, sweep, has } = await publishedLarge();
+  f.db.sql.exec(`UPDATE photos SET status = 'removed'`);
+  assert.equal(await sweep(61), 1);
+  assert.ok(!has());
+  assert.deepEqual(panoCalls(f), []);
 });
 
 test('sweepLarge: goes through every page of the listing, past copies that have to stay', async () => {
-  const f = await fakes({ role: 'moderator' });
-  const { body } = await sendLarge(f, largeRequest(jpeg(4096, 3072)));
-  const id = (await run(f, upload({ meta: { ...goodMeta, large: body.large } }))).body.id as string;
+  const { f, id, sweep, has } = await publishedLarge();
   const asked: (string | undefined)[] = [];
   f.env.STAGING!.list = async ({ cursor }) => {
     asked.push(cursor);
     return cursor ? { objects: [{ key: `large/${id}.jpg`, uploaded: NOW }], truncated: false }
       : { objects: [{ key: 'large/waiting.jpg', uploaded: NOW }], truncated: true, cursor: 'c1' };
   };
-  assert.equal(await sweepLarge(f.env, new Date(NOW.getTime() + 3 * 3600_000)), 1);
+  assert.equal(await sweep(61), 1);
   assert.deepEqual(asked, [undefined, 'c1']);
-  assert.ok(!f.r2.has(`large/${id}.jpg`));
+  assert.ok(!has());
+});
+
+test('submitPhoto: the same larger file is refused as a duplicate, even with another 2048 px one', async () => {
+  const f = await fakes();
+  const send = async (full: Uint8Array) => {
+    const { body } = await sendLarge(f, largeRequest(jpeg(4096, 3072)));
+    return run(f, upload({ full, meta: { ...goodMeta, large: body.large } }));
+  };
+  const first = await send(jpeg(2048, 1536));
+  assert.equal(first.status, 201);
+  assert.match(f.rows().get(first.body.id as string)!.large_sha256 as string, /^[0-9a-f]{64}$/);
+  assert.deepEqual(await send(jpeg(2048, 1535)), { status: 409, body: { error: 'duplicate' } });
+  // Once the first is gone, it can be sent again.
+  f.db.sql.exec(`UPDATE photos SET status = 'removed'`);
+  assert.equal((await send(jpeg(2048, 1535))).status, 201);
 });

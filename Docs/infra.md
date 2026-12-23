@@ -167,7 +167,10 @@ Variáveis no `zerops.yml` (não secretas) e no Zerops (secretas). As do Panoram
 | `API_DEFAULT_PICTURE_VISIBILITY` | `owner-only` | Só fica público o que o olh'o'posto torna público: as galerias são criadas públicas, e uma foto só chega lá depois de aprovada |
 | `PICTURE_PROCESS_THREADS_LIMIT` | `0` | O processamento é do `worker` |
 | `PICTURE_PROCESS_DERIVATES_STRATEGY` | `PREPROCESS` | Gera os tamanhos logo ao receber (são poucas fotos e evita latência na primeira visualização) |
+| `PICTURE_PROCESS_DEFAULT_DERIVATIVES_JPEG_QUALITY` | `90` | Qualidade do `sd.jpg` (2048 px de largura), que o visualizador mostra em ligações lentas. A omissão do Panoramax é 75. O `thumb.jpg` fica sempre em 75, fixo no código. Só vale para as fotos processadas a seguir (abaixo) |
 | `INFRA_NB_PROXIES` | Não definida | A confiança nos proxies é do `panoramax/wsgi.py` (secção 7, «Proxies») |
+
+**Refazer os tamanhos das fotos que já lá estão.** Mudar a qualidade não mexe nos ficheiros já gerados. `POST /api/collections/<id da sequência>/prepare`, com o token da conta de serviço, põe na fila do `worker` todas as fotos dessa galeria: volta a gerar o `sd.jpg` e o `thumb.jpg` a partir do original, com os mesmos ids e URLs, e as fotos continuam visíveis entretanto. A cache da Cloudflare serve o ficheiro antigo até expirar.
 
 ### Configuração gravada na BD
 

@@ -171,3 +171,15 @@ test('uploadPage: mobile upload controls, progress bars, near-me GPS button and 
     assert.ok(out.includes('PNG'));
   }
 });
+
+test('uploadPage: the small photo warning starts empty, before the steps it is about, and names the button it sends to', () => {
+  for (const [lang, button] of [['pt', '«Escolher a foto»'], ['en', '“Choose the photo”']] as const) {
+    const out = uploadPage(lang, { user, enabled: true });
+    const at = out.indexOf('<p id="photo-small" class="photo-small" role="status"></p>');
+    assert.ok(at > out.indexOf('id="photo-strip"') && at < out.indexOf('id="step-category"'), lang);
+    const { smallPhoto } = JSON.parse(out.match(/id="upload-msg">(.*?)<\/script>/s)![1]);
+    assert.ok(smallPhoto.includes('{w} × {h} px') && smallPhoto.includes(button), lang);
+    // The label the message quotes is the one on the page.
+    assert.ok(out.includes(`<label for="photo">${button.slice(1, -1)}</label>`), lang);
+  }
+});

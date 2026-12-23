@@ -34,7 +34,7 @@ interface Stmt {
   all<T>(): Promise<{ results: T[] }>;
   run(): Promise<{ meta: { changes: number } }>;
 }
-interface Db { prepare(sql: string): Stmt }
+interface Db { prepare(sql: string): Stmt; batch(stmts: Stmt[]): Promise<unknown> }
 export interface GalleryEnv {
   DB: unknown;
   PANORAMAX_TOKEN?: string;
@@ -207,11 +207,14 @@ export async function hidePicture(env: GalleryEnv, fetcher: Fetch, pictureId: st
   return Boolean(r && (r.ok || r.status === 404));
 }
 
-// true only when Panoramax says the picture is not there (a 404).
-export async function pictureGone(env: GalleryEnv, fetcher: Fetch, pictureId: string): Promise<boolean> {
+// Whether Panoramax has the picture; null when it cannot say (anything but a
+// 200 or a 404).
+export async function pictureThere(env: GalleryEnv, fetcher: Fetch, pictureId: string): Promise<boolean | null> {
   const r = await call(env, fetcher, `/api/pictures/${encodeURIComponent(pictureId)}`).catch(() => null);
-  return r?.status === 404;
+  return r?.ok ? true : r?.status === 404 ? false : null;
 }
+export const pictureGone = async (env: GalleryEnv, fetcher: Fetch, pictureId: string): Promise<boolean> =>
+  (await pictureThere(env, fetcher, pictureId)) === false;
 
 // The file Panoramax was given, as it serves it, without the EXIF it writes into it
 // (the station's position, the capture time).
@@ -229,12 +232,14 @@ const longSide = (bytes: Uint8Array) => {
 };
 
 // The file a photo's gallery gets: the one up to 4096 px, or `full` for a photo
-// that has none. Once approved, the larger one is only on Panoramax: it comes
-// back from there. When Panoramax cannot say (anything but a 404), this throws
-// rather than settle for the smaller file. durable as in fullBytes.
+// that has none (large_sha256). Once approved, the larger one is only on
+// Panoramax: it comes back from there. When Panoramax cannot say (anything but
+// a 404), this throws rather than settle for the smaller file. durable as in
+// fullBytes.
 export async function largestBytes(
-  env: GalleryEnv, fetcher: Fetch, p: { id: string; panoramax_id: string | null }, durable = false,
+  env: GalleryEnv, fetcher: Fetch, p: { id: string; panoramax_id: string | null; large_sha256?: string | null }, durable = false,
 ): Promise<Uint8Array | null> {
+  if (!p.large_sha256) return fullBytes(env, fetcher, p, durable);
   const staging = env.STAGING as Staging | undefined;
   const large = await staging?.get(largeKey(p.id));
   if (large) return new Uint8Array(await large.arrayBuffer());
@@ -244,9 +249,6 @@ export async function largestBytes(
       throw err;
     });
     if (hd && longSide(hd) > FULL_PX) return keepCopy(staging, largeKey(p.id), hd, durable);
-    const full = await staging?.get(fullKey(p.id));
-    if (full) return new Uint8Array(await full.arrayBuffer());
-    return hd && keepCopy(staging, fullKey(p.id), hd, durable);
   }
   return fullBytes(env, fetcher, p, durable);
 }
@@ -293,8 +295,18 @@ export async function fullBytes(
 export const RELOCATING = 'relocating:';
 export const RELOCATING_IDS_SQL =
   `SELECT substr(key, ${RELOCATING.length + 1}) FROM import_state WHERE key >= '${RELOCATING}' AND key < 'relocating;'`;
-export const markRelocating = (env: GalleryEnv, photoId: string) =>
-  db(env).prepare(`INSERT INTO import_state (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING`).bind(RELOCATING + photoId).run();
+// Written together with the counter that wakes the cron up.
+export const markRelocating = (env: GalleryEnv, photoId: string) => db(env).batch([
+  db(env).prepare(`INSERT INTO import_state (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING`).bind(RELOCATING + photoId),
+  db(env).prepare(RELOCATE_PENDING_SQL),
+]);
+
+// Bumped inside the same transaction as any move, merge or location alias that
+// may leave a published photo in the wrong gallery. The 6-hour cron reads this
+// 1-row key first and skips the photos scan when it is '0' (src/relocate.ts).
+export const RELOCATE_PENDING_SQL =
+  `INSERT INTO import_state (key, value) VALUES ('relocate_pending', '1')
+     ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`;
 
 // --- Where a gallery goes ----------------------------------------------------
 
@@ -381,6 +393,8 @@ export interface GalleryPhoto extends Placement {
   credit: string | null;
   taken_at: string | null;
   created_at: string;
+  // Set when the photo has a file larger than 2048 px (largestBytes).
+  large_sha256?: string | null;
 }
 
 // The file name sorts the gallery: station photos, sockets, plates; and in a

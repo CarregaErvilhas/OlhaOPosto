@@ -20,7 +20,9 @@ import { PANORAMAX_URL, type Lang } from './pages.ts';
 import { distanceM, FAR_M, PUBLIC_SQL, STATION_ID } from './types.ts';
 import { TURNSTILE_ACTION, presetLocation, presetSocket, presetStation, uploadPage } from './upload.ts';
 import { allowed, type RateEnv } from './ratelimit.ts';
-import { INCOMING, LARGE, RELOCATING_IDS_SQL, incomingKey, largeKey, stagedKeys } from './galleries.ts';
+import {
+  INCOMING, LARGE, RELOCATING_IDS_SQL, incomingKey, largeKey, markRelocating, pictureThere, stagedKeys,
+} from './galleries.ts';
 import { isPart, type Part } from './categories.ts';
 import { LOCATION_ID } from './locations.ts';
 import { warn } from './tasks.ts';
@@ -145,6 +147,7 @@ export interface PhotoMeta {
   large?: string;
 }
 
+const SAME_FILE = /UNIQUE constraint failed: photos\.(full|large)_sha256/;
 const LARGE_TOKEN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 // The Panoramax tag of a location photo, next to OlhaOPosto|site (which the
@@ -312,7 +315,7 @@ export async function uploadLarge(request: Request, env: PhotoEnv, now = new Dat
   try {
     await env.STAGING!.put(incomingKey(large), bytes, {
       httpMetadata: { contentType: 'image/jpeg' },
-      customMetadata: { user: caller.user.id, width: String(shape.width), height: String(shape.height) },
+      customMetadata: { user: caller.user.id, width: String(shape.width), height: String(shape.height), sha256: await sha256(bytes) },
     });
   } catch {
     return reply(502, { error: 'upload_failed' });
@@ -378,6 +381,7 @@ export async function submitPhoto(
   if (!sameShape(shapes.full, shapes.main) || !sameShape(shapes.full, shapes.thumb)) {
     return reply(400, { error: 'bad_photo' });
   }
+  let largeSha: string | null = null;
   // Sent by the same person, and the same picture as far as can be told here
   // (public/moderation.js compares what they show).
   if (meta.large) {
@@ -386,6 +390,7 @@ export async function submitPhoto(
     const sent = found?.customMetadata;
     if (!sent || sent.user !== user.id) return reply(400, { error: 'bad_large' });
     if (!sameShape({ width: Number(sent.width), height: Number(sent.height) }, shapes.full)) return reply(400, { error: 'bad_photo' });
+    largeSha = sent.sha256;
   }
 
   const target: StationTarget | null = meta.new_station
@@ -442,11 +447,11 @@ export async function submitPhoto(
           ).bind(sid, ns.name, ns.lat, ns.lon, ns.ref, user.id, createdAt, dayStart, DAILY_MANUAL_LIMIT),
           env.DB.prepare(
             `INSERT INTO photos (id, station_id, evse_compact, kind, location_id, part, uploader_id, taken_at, exif_lat, exif_lon, distance_m,
-               credit, status, created_at, full_sha256)
-             SELECT ?, ?, NULL, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?
+               credit, status, created_at, full_sha256, large_sha256)
+             SELECT ?, ?, NULL, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?
               WHERE changes() = 1 AND EXISTS (SELECT 1 FROM stations WHERE id = ? AND status = 'uploading')`,
           ).bind(id, sid, meta.kind, user.id, meta.taken_at, meta.exif_lat, meta.exif_lon,
-            distance, user.name, createdAt, sha, sid),
+            distance, user.name, createdAt, sha, largeSha, sid),
         ]) as { meta?: { changes?: number } }[];
         if ((stIns?.meta?.changes ?? 0) === 0) return reply(429, { error: 'station_daily_limit' });
         if ((phIns?.meta?.changes ?? 0) < 1) return reply(503, { error: 'unavailable' });
@@ -454,7 +459,7 @@ export async function submitPhoto(
         break;
       } catch (err) {
         if (/UNIQUE constraint failed: stations\.id/.test(String(err))) continue;
-        if (/UNIQUE constraint failed: photos\.full_sha256/.test(String(err))) return reply(409, { error: 'duplicate' });
+        if (SAME_FILE.test(String(err))) return reply(409, { error: 'duplicate' });
         // D1 can reject after the batch commits: release any unstaged
         // reservation so the user can retry without 409 duplicate or a lost cap slot.
         ctx.waitUntil(releaseReservation(env, id, sid));
@@ -469,15 +474,16 @@ export async function submitPhoto(
       // statement. Otherwise the photo would hang off a merged or rejected id.
       const ins = await env.DB.prepare(
         `INSERT INTO photos (id, station_id, evse_compact, kind, location_id, part, uploader_id, taken_at, exif_lat, exif_lon, distance_m,
-           credit, status, created_at, full_sha256)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?
+           credit, status, created_at, full_sha256, large_sha256)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?
           WHERE EXISTS (SELECT 1 FROM stations WHERE id = ? AND status IN ${PUBLIC_SQL})`,
       ).bind(id, meta.station, evse, meta.kind, meta.location, meta.part, user.id, meta.taken_at, meta.exif_lat, meta.exif_lon,
-        distance, user.name, createdAt, sha, meta.station).run() as { meta?: { changes?: number } };
+        distance, user.name, createdAt, sha, largeSha, meta.station).run() as { meta?: { changes?: number } };
       if ((ins.meta?.changes ?? 0) < 1) return reply(400, { error: 'bad_target' });
     } catch (err) {
-      // The same file got in a moment ago (photos_full_sha256 is unique).
-      if (/UNIQUE constraint failed: photos\.full_sha256/.test(String(err))) return reply(409, { error: 'duplicate' });
+      // The same file got in a moment ago, or the same larger one with another
+      // 2048 px file (photos_full_sha256 and photos_large_sha256 are unique).
+      if (SAME_FILE.test(String(err))) return reply(409, { error: 'duplicate' });
       return reply(503, { error: 'unavailable' });
     }
   }
@@ -664,26 +670,46 @@ export async function sweepIncoming(env: Pick<PhotoEnv, 'STAGING'>, now = new Da
 }
 
 // The 4096 px copies of photos Panoramax already has: it keeps the file, so ours
-// goes and it is stored once. Not in the approval itself, where another one
-// failing at the same moment may still need it to put the picture back
-// (approvePhoto), but an hour after the copy was written. Only for a photo in
-// the gallery of where it is now, with no move left halfway: until that is
-// done, this may be its only copy (RELOCATING in src/galleries.ts).
-export async function sweepLarge(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = new Date()): Promise<number> {
+// goes and it is stored once. Never on our word alone: Panoramax is asked, and
+// a photo it does not have (an approval or a move that failed halfway) is sent
+// again from this very copy (markRelocating). Only an hour after the approval,
+// when no other one of the same photo can still be taking the picture out
+// (approvePhoto), and only in the gallery of where the photo is now, with no
+// move left halfway. Also whatever is left of a photo that was removed: a move
+// running at that moment may have written its copy back.
+export const SWEEP_LARGE_BATCH = 10; // One request each, of the 50 of the Free plan the cron shares.
+export async function sweepLarge(
+  env: Pick<PhotoEnv, 'DB' | 'STAGING' | 'PANORAMAX_TOKEN' | 'PANORAMAX_URL'>, fetcher: Fetch = fetch, now = new Date(),
+): Promise<number> {
   if (!env.STAGING) return 0;
   const d = env.DB as unknown as { prepare(sql: string): { bind(...v: unknown[]): { all<T>(): Promise<{ results: T[] }> } } };
+  const before = new Date(now.getTime() - SWEEP_AFTER_MS).toISOString();
   let swept = 0;
+  let asked = 0;
   for await (const old of oldFiles(env.STAGING, LARGE, now)) {
     const { results } = await d.prepare(
-      `SELECT p.id FROM photos p
-         JOIN galleries g ON g.kind = CASE WHEN p.location_id IS NULL THEN 'station' ELSE 'location' END
-                         AND g.ref = COALESCE(p.location_id, p.station_id)
-        WHERE p.id IN (SELECT value FROM json_each(?)) AND p.status = 'published'
-          AND p.panoramax_id IS NOT NULL AND p.panoramax_set = g.upload_set
-          AND p.id NOT IN (${RELOCATING_IDS_SQL})`,
-    ).bind(JSON.stringify(old.map((k) => k.slice(LARGE.length, -'.jpg'.length)))).all<{ id: string }>();
-    if (results.length) await env.STAGING.delete(results.map((r) => largeKey(r.id)));
-    swept += results.length;
+      `SELECT p.id, p.status, p.panoramax_id FROM photos p
+         LEFT JOIN galleries g ON g.kind = CASE WHEN p.location_id IS NULL THEN 'station' ELSE 'location' END
+                              AND g.ref = COALESCE(p.location_id, p.station_id)
+        WHERE p.id IN (SELECT value FROM json_each(?1))
+          AND (p.status IN ('removed', 'failed')
+               OR (p.status = 'published' AND p.approved_at < ?2 AND p.panoramax_id IS NOT NULL
+                   AND p.panoramax_set = g.upload_set AND p.id NOT IN (${RELOCATING_IDS_SQL})))`,
+    ).bind(JSON.stringify(old.map((k) => k.slice(LARGE.length, -'.jpg'.length))), before)
+      .all<{ id: string; status: string; panoramax_id: string }>();
+    const done: string[] = [];
+    for (const p of results) {
+      if (p.status === 'published') {
+        if (asked >= SWEEP_LARGE_BATCH) continue;
+        asked++;
+        const there = await pictureThere(env, fetcher, p.panoramax_id);
+        if (there === false) await markRelocating(env, p.id);
+        if (!there) continue;
+      }
+      done.push(largeKey(p.id));
+    }
+    if (done.length) await env.STAGING.delete(done);
+    swept += done.length;
   }
   return swept;
 }

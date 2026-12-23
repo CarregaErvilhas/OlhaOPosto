@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { checkImage, parseMeta, sameShape, submitPhoto, sweepIncoming, sweepStaging, uploadLarge, uploadsOpen, type PhotoEnv } from '../src/photos.ts';
+import { checkImage, parseMeta, sameShape, submitPhoto, sweepIncoming, sweepLarge, sweepStaging, uploadLarge, uploadsOpen, type PhotoEnv } from '../src/photos.ts';
 import { tokenHash } from '../src/auth.ts';
 import { d1 } from './d1.ts';
 import { callList, fakePanoramax, type FakePanoramax } from './pano.ts';
@@ -424,7 +424,7 @@ test('sweepStaging: deletes the files of dead uploads, never of pending ones', a
   const deleted: string[] = [];
   const env = { DB: db, STAGING: { put: async () => {}, delete: async (k: string | string[]) => { deleted.push(...[k].flat()); } } };
   assert.equal(await sweepStaging(env as never, now), 2);
-  assert.deepEqual(deleted.map((k) => k.split('/')[0]).sort(), ['dead', 'dead', 'dead', 'dead', 'fail', 'fail', 'fail', 'fail']);
+  assert.deepEqual([...deleted].sort(), ['dead', 'fail'].flatMap((id) => [`${id}/full.jpg`, `${id}/main.jpg`, `${id}/thumb.jpg`, `large/${id}.jpg`]).sort());
   const status = (id: string) => (db.sql.prepare('SELECT status FROM photos WHERE id = ?').get(id) as { status: string }).status;
   assert.equal(status('dead'), 'failed');
   assert.equal(status('live'), 'uploading');
@@ -448,7 +448,7 @@ test('sweepStaging: a cursor walks past cleaned rows; a failed delete is tried a
   let down = false;
   const env = { DB: db, STAGING: { delete: async (k: string[]) => {
     if (down) throw new Error('r2 down');
-    seen.push(...new Set(k.map((x) => x.split('/')[0])));
+    seen.push(...new Set(k.map((x) => x.replace(/^large\//, '').replace(/[/.].*/, ''))));
   } } };
   // 21 rows share one created_at: the id breaks the tie across batches.
   assert.equal(await sweepStaging(env as never, now), 20);
@@ -613,7 +613,7 @@ test('sweepStaging: keeps staged files when a photo commits to pending after ini
   };
   const env = { DB: wrappedDb, STAGING: { put: async () => {}, delete: async (k: string | string[]) => { deleted.push(...[k].flat()); } } };
   assert.equal(await sweepStaging(env as never, now), 1);
-  assert.deepEqual(deleted.map((k) => k.split('/')[0]).sort(), ['p-dead2', 'p-dead2', 'p-dead2', 'p-dead2']);
+  assert.deepEqual([...deleted].sort(), ['large/p-dead2.jpg', 'p-dead2/full.jpg', 'p-dead2/main.jpg', 'p-dead2/thumb.jpg']);
   assert.equal((db.sql.prepare(`SELECT status FROM photos WHERE id = 'p-raced'`).get() as { status: string }).status, 'pending');
   assert.equal((db.sql.prepare(`SELECT status FROM stations WHERE id = 'MAN-RACE000001'`).get() as { status: string }).status, 'active');
   assert.equal((db.sql.prepare(`SELECT status FROM photos WHERE id = 'p-dead2'`).get() as { status: string }).status, 'failed');
@@ -802,8 +802,8 @@ test('uploadLarge: the photo that names it keeps it, and it is what Panoramax ge
   const sent = await run(f, upload({ meta: { ...goodMeta, large: body.large } }));
   assert.equal(sent.body.status, 'published');
   const id = sent.body.id as string;
-  assert.deepEqual([...f.r2.keys()].sort(), [`${id}/full.jpg`, `${id}/large.jpg`, `${id}/main.jpg`, `${id}/thumb.jpg`]);
-  assert.deepEqual(f.r2.get(`${id}/large.jpg`), big);
+  assert.deepEqual([...f.r2.keys()].sort(), [`${id}/full.jpg`, `${id}/main.jpg`, `${id}/thumb.jpg`, `large/${id}.jpg`].sort());
+  assert.deepEqual(f.r2.get(`large/${id}.jpg`), big);
   assert.deepEqual([...f.pano.pictures.values()].map((p) => p.bytes), [Array.from(big).join(',')]);
 });
 
@@ -855,9 +855,37 @@ test('submitPhoto: a large file of someone else, of another shape or gone is ref
 test('sweepIncoming: deletes the large files whose photo never came, once an hour old', async () => {
   const f = await fakes();
   await sendLarge(f, largeRequest(jpeg(4096, 3072)));
-  f.r2.set('p1/large.jpg', jpeg(4096, 3072));
+  f.r2.set('large/p1.jpg', jpeg(4096, 3072));
   assert.equal(await sweepIncoming(f.env, new Date(NOW.getTime() + 59 * 60_000)), 0);
   assert.equal(await sweepIncoming(f.env, new Date(NOW.getTime() + 61 * 60_000)), 1);
-  assert.deepEqual([...f.r2.keys()], ['p1/large.jpg']);
+  assert.deepEqual([...f.r2.keys()], ['large/p1.jpg']);
   assert.equal(await sweepIncoming({}, NOW), 0);
+});
+
+test('sweepLarge: once Panoramax has the photo, our 4096 px copy goes, and only that one', async () => {
+  const f = await fakes({ role: 'moderator' });
+  const { body } = await sendLarge(f, largeRequest(jpeg(4096, 3072)));
+  const id = (await run(f, upload({ meta: { ...goodMeta, large: body.large } }))).body.id as string;
+  const at = (min: number) => new Date(NOW.getTime() + min * 60_000);
+  assert.equal(await sweepLarge(f.env, at(59)), 0);
+  assert.equal(await sweepLarge(f.env, at(61)), 1);
+  assert.deepEqual([...f.r2.keys()].sort(), [`${id}/full.jpg`, `${id}/main.jpg`, `${id}/thumb.jpg`]);
+  assert.equal(f.pano.pictures.size, 1);
+  assert.equal(await sweepLarge(f.env, at(61)), 0);
+  assert.equal(await sweepLarge({ DB: f.env.DB }, NOW), 0);
+});
+
+test('sweepLarge: a photo still waiting for a moderator, hidden, or on its way to another gallery keeps its copy', async () => {
+  const f = await fakes({ role: 'moderator' });
+  const { body } = await sendLarge(f, largeRequest(jpeg(4096, 3072)));
+  const id = (await run(f, upload({ meta: { ...goodMeta, large: body.large } }))).body.id as string;
+  const later = new Date(NOW.getTime() + 3 * 3600_000);
+  for (const status of ['pending', 'hidden']) {
+    f.db.sql.exec(`UPDATE photos SET status = '${status}'`);
+    assert.equal(await sweepLarge(f.env, later), 0, status);
+  }
+  // Its row names a set that is not the gallery of its station any more.
+  f.db.sql.exec(`UPDATE photos SET status = 'published', panoramax_set = 'another'`);
+  assert.equal(await sweepLarge(f.env, later), 0);
+  assert.ok(f.r2.has(`large/${id}.jpg`));
 });

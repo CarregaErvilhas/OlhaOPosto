@@ -110,6 +110,7 @@ test('relocatePhotos: a photo moved to another station of the hub goes into that
   assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 1);
   assert.deepEqual(callList(w.pano), [
     'GET /api/users/me/reports',
+    'GET /api/pictures/pic-old/hd.jpg',   // its larger file, if it had one
     'GET /api/users/me/reports',   // again, just before the delete
     'GET /api/pictures/pic-old', 'DELETE /api/collections/seq-set-g1/items/pic-old',
     'POST /api/upload_sets', 'POST /api/upload_sets/set-1/files', 'POST /api/upload_sets/set-1/complete',
@@ -493,20 +494,45 @@ test('relocatePhotos: bumps export_gen atomically and purges affected page memos
   assert.ok(purged.some((u) => u.endsWith('/__memo/station%2FEZC-AMD-00052')), purged.join(', '));
 });
 
-test('relocatePhotos: a photo with a larger file goes into its new gallery with that one', async () => {
+// A clean JPEG this wide, as far as jpegSize and isCleanJpeg read it.
+const sized = (width: number) => new Uint8Array([
+  0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0x04, 0, width >> 8, width & 0xff, 1, 1, 0x11, 0, 0xff, 0xda, 0, 2, 0xff, 0xd9,
+]);
+
+test('relocatePhotos: the 4096 px file only Panoramax still has comes back before the old picture goes', async () => {
   const w = world();
-  w.staging.set(`${P}/large.jpg`, new Uint8Array([7, 7, 7]));
+  w.pano.hd = (id) => (id === 'pic-old' ? sized(4096) : null);
   await movePhoto(w.env, MOD, P, { category: 'local' }, w.pano.fetch, NOW);
+  // Panoramax fails right after the old picture is deleted: ours is the only copy.
+  w.pano.fail = (method, path) => (method === 'POST' && path.endsWith('/files') ? 500 : null);
+  assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 0);
+  assert.ok(!w.pano.pictures.has('pic-old'));
+  assert.deepEqual(w.staging.get(`large/${P}.jpg`), sized(4096));
+  // The next run sends that one.
+  w.pano.fail = () => null;
+  w.pano.hd = () => null;
   assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 1);
-  assert.equal(w.pano.pictures.get(w.row().panoramax_id as string)?.bytes, '7,7,7');
+  assert.equal(w.pano.pictures.get(w.row().panoramax_id as string)?.bytes, [...sized(4096)].join(','));
+});
+
+test('relocatePhotos: without an answer about the 4096 px file, nothing is deleted nor sent smaller', async () => {
+  const w = world();
+  await movePhoto(w.env, MOD, P, { category: 'local' }, w.pano.fetch, NOW);
+  w.pano.fail = (_, path) => (path.endsWith('/hd.jpg') ? 502 : null);
+  assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 0);
+  assert.equal(w.row().panoramax_id, 'pic-old');
+  assert.ok(w.pano.pictures.has('pic-old'));
+  // Nor when it cannot be put back in staging.
+  w.pano.fail = () => null;
+  w.pano.hd = () => sized(4096);
+  (w.env.STAGING as { put: unknown }).put = async () => { throw new Error('R2 down'); };
+  assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 0);
+  assert.ok(w.pano.pictures.has('pic-old'));
 });
 
 test('fullBytes: the larger file Panoramax has is never taken for the 2048 px one', async () => {
   const w = world();
   w.staging.clear();
-  const sized = (width: number) => new Uint8Array([
-    0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0x04, 0, width >> 8, width & 0xff, 1, 1, 0x11, 0, 0xff, 0xda, 0, 2, 0xff, 0xd9,
-  ]);
   w.pano.hd = () => sized(4096);
   assert.equal(await fullBytes(w.env, w.pano.fetch, { id: P, panoramax_id: 'pic-old' }), null);
   assert.equal(w.staging.size, 0);

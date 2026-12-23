@@ -396,7 +396,7 @@ cd /var/www
 ## 10. Backups
 
 - **`db`:** backups automáticos do Zerops (5 GB incluídos no *Lightweight*). Sem a BD, as imagens no R2 ficam sem metadados e sem ligação aos postos.
-- **R2 `panoramax`:** a Cloudflare não faz backups do R2. A federação não serve de cópia das imagens: o *harvester* só recolhe os metadados STAC e aponta os URLs das imagens para `panoramax.ocarroeletrico.com`. Fica por resolver: ver *Questões em aberto*.
+- **R2 `panoramax`:** a Cloudflare não faz backups do R2. O ficheiro até 4096 px de cada foto só existe aqui; se este bucket se perder, resta a cópia de 2048 px no `pictures-staging`. A federação não serve de cópia das imagens: o *harvester* só recolhe os metadados STAC e aponta os URLs das imagens para `panoramax.ocarroeletrico.com`. Fica por resolver: ver *Questões em aberto*.
 - A D1 do olh'o'posto guarda o `panoramax_id` de cada foto. Com isso e o bucket, dá para reconstruir a ligação foto → posto.
 
 ---

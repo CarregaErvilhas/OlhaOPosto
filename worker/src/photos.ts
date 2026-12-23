@@ -20,7 +20,7 @@ import { PANORAMAX_URL, type Lang } from './pages.ts';
 import { distanceM, FAR_M, PUBLIC_SQL, STATION_ID } from './types.ts';
 import { TURNSTILE_ACTION, presetLocation, presetSocket, presetStation, uploadPage } from './upload.ts';
 import { allowed, type RateEnv } from './ratelimit.ts';
-import { INCOMING, incomingKey, largeKey, stagedKeys } from './galleries.ts';
+import { INCOMING, LARGE, incomingKey, largeKey, stagedKeys } from './galleries.ts';
 import { isPart, type Part } from './categories.ts';
 import { LOCATION_ID } from './locations.ts';
 import { warn } from './tasks.ts';
@@ -644,6 +644,30 @@ export async function sweepIncoming(env: Pick<PhotoEnv, 'STAGING'>, now = new Da
   const dead = objects.filter((o) => o.uploaded.getTime() < now.getTime() - SWEEP_AFTER_MS).map((o) => o.key);
   if (dead.length) await env.STAGING.delete(dead);
   return dead.length;
+}
+
+// The 4096 px copies of photos Panoramax already has: it keeps the file, so ours
+// goes and it is stored once. Not in the approval itself, where another one
+// failing at the same moment may still need it to put the picture back
+// (approvePhoto), but an hour after the copy was written. Only for a photo in
+// the gallery of where it is now: one waiting to be moved, or whose move
+// stopped halfway, may have its only copy here (src/relocate.ts).
+export async function sweepLarge(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = new Date()): Promise<number> {
+  if (!env.STAGING) return 0;
+  const { objects } = await env.STAGING.list({ prefix: LARGE });
+  const ids = objects.filter((o) => o.uploaded.getTime() < now.getTime() - SWEEP_AFTER_MS)
+    .map((o) => o.key.slice(LARGE.length, -'.jpg'.length));
+  if (!ids.length) return 0;
+  const { results } = await (env.DB as unknown as { prepare(sql: string): { bind(...v: unknown[]): {
+    all<T>(): Promise<{ results: T[] }> } } }).prepare(
+    `SELECT p.id FROM photos p
+       JOIN galleries g ON g.kind = CASE WHEN p.location_id IS NULL THEN 'station' ELSE 'location' END
+                       AND g.ref = COALESCE(p.location_id, p.station_id)
+      WHERE p.id IN (SELECT value FROM json_each(?)) AND p.status = 'published'
+        AND p.panoramax_id IS NOT NULL AND p.panoramax_set = g.upload_set`,
+  ).bind(JSON.stringify(ids)).all<{ id: string }>();
+  if (results.length) await env.STAGING.delete(results.map((r) => largeKey(r.id)));
+  return results.length;
 }
 
 async function releaseReservation(env: PhotoEnv, photoId: string, stationId: string) {

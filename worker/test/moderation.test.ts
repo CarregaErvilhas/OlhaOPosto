@@ -252,11 +252,11 @@ test('staging images: moderators only, strict paths', async () => {
   const get = (both.env.STAGING as unknown as { get(k: string): Promise<unknown> }).get;
   (both.env.STAGING as unknown as { get: unknown }).get = async (k: string) => { asked.push(k); return get(k); };
   assert.equal((await stagingImage(req, both.env, `${ID}/large.jpg`)).status, 200);
-  assert.deepEqual(asked, [`${ID}/large.jpg`, `${ID}/full.jpg`]);
-  both.r2.add(`${ID}/large.jpg`);
+  assert.deepEqual(asked, [`large/${ID}.jpg`, `${ID}/full.jpg`]);
+  both.r2.add(`large/${ID}.jpg`);
   asked.length = 0;
   assert.equal((await stagingImage(req, both.env, `${ID}/large.jpg`)).status, 200);
-  assert.deepEqual(asked, [`${ID}/large.jpg`]);
+  assert.deepEqual(asked, [`large/${ID}.jpg`]);
   assert.equal((await stagingImage(req, world({ role: 'contributor' }).env, `${ID}/large.jpg`)).status, 403);
   assert.equal((await stagingImage(req, world().env, `../${ID}/main.jpg`)).status, 404);
 });

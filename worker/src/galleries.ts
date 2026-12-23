@@ -55,11 +55,14 @@ export const EVSE_TAG = 'osm|ref:EU:EVSE';
 
 // The longest side of `full`, the file behind the .full.jpg static links.
 export const FULL_PX = 2048;
-// The private copies of the 2048 px file and of the one up to 4096 px that only
-// Panoramax gets (a photo no larger than 2048 px has none), next to main.jpg
-// and thumb.jpg.
+// The private copy of the 2048 px file, next to main.jpg and thumb.jpg.
 export const fullKey = (photoId: string) => `${photoId}/full.jpg`;
-export const largeKey = (photoId: string) => `${photoId}/large.jpg`;
+// The one up to 4096 px that only Panoramax gets (a photo no larger than 2048 px
+// has none). Only until Panoramax has it: then ours goes (sweepLarge in
+// src/photos.ts) and its copy is the only one. Under a prefix of its own, so
+// the sweep lists just these.
+export const LARGE = 'large/';
+export const largeKey = (photoId: string) => `${LARGE}${photoId}.jpg`;
 export const stagedKeys = (photoId: string) => [`${photoId}/main.jpg`, `${photoId}/thumb.jpg`, fullKey(photoId), largeKey(photoId)];
 // Where that larger file waits for its photo (uploadLarge in src/photos.ts).
 export const INCOMING = 'incoming/';
@@ -220,13 +223,45 @@ export async function hdBytes(env: GalleryEnv, fetcher: Fetch, pictureId: string
   return clean;
 }
 
+const longSide = (bytes: Uint8Array) => {
+  const s = jpegSize(bytes);
+  return s ? Math.max(s.width, s.height) : 0;
+};
+
 // The file a photo's gallery gets: the one up to 4096 px, or `full` for a photo
-// that has none. durable as in fullBytes.
+// that has none. Once approved, the larger one is only on Panoramax: it comes
+// back from there. When Panoramax cannot say (anything but a 404), this throws
+// rather than settle for the smaller file. durable as in fullBytes.
 export async function largestBytes(
   env: GalleryEnv, fetcher: Fetch, p: { id: string; panoramax_id: string | null }, durable = false,
 ): Promise<Uint8Array | null> {
-  const large = await (env.STAGING as Staging | undefined)?.get(largeKey(p.id));
-  return large ? new Uint8Array(await large.arrayBuffer()) : fullBytes(env, fetcher, p, durable);
+  const staging = env.STAGING as Staging | undefined;
+  const large = await staging?.get(largeKey(p.id));
+  if (large) return new Uint8Array(await large.arrayBuffer());
+  if (p.panoramax_id) {
+    const hd = await hdBytes(env, fetcher, p.panoramax_id).catch((err) => {
+      if (err instanceof PanoramaxError && err.status === 404) return null;
+      throw err;
+    });
+    if (hd && longSide(hd) > FULL_PX) return keepCopy(staging, largeKey(p.id), hd, durable);
+    const full = await staging?.get(fullKey(p.id));
+    if (full) return new Uint8Array(await full.arrayBuffer());
+    return hd && keepCopy(staging, fullKey(p.id), hd, durable);
+  }
+  return fullBytes(env, fetcher, p, durable);
+}
+
+// A file that came from Panoramax, kept in pictures-staging. If it cannot be,
+// Panoramax still has it and the next call fetches it again: null with
+// `durable`, whose caller is about to delete it there.
+async function keepCopy(staging: Staging | undefined, key: string, bytes: Uint8Array, durable: boolean): Promise<Uint8Array | null> {
+  try {
+    if (!staging) throw new Error('no staging');
+    await staging.put(key, bytes, { httpMetadata: { contentType: 'image/jpeg' } });
+  } catch {
+    if (durable) return null;
+  }
+  return bytes;
 }
 
 // The 2048 px file of a photo: the private copy, else (a photo sent before the
@@ -243,16 +278,8 @@ export async function fullBytes(
   if (!p.panoramax_id) return null;
   const bytes = await hdBytes(env, fetcher, p.panoramax_id);
   // Panoramax has the larger file of a photo sent since: not the one asked for.
-  const size = jpegSize(bytes);
-  if (size && Math.max(size.width, size.height) > FULL_PX) return null;
-  try {
-    if (!staging) throw new Error('no staging');
-    await staging.put(fullKey(p.id), bytes, { httpMetadata: { contentType: 'image/jpeg' } });
-  } catch {
-    // Panoramax still has it: the next call fetches it again.
-    if (durable) return null;
-  }
-  return bytes;
+  if (longSide(bytes) > FULL_PX) return null;
+  return keepCopy(staging, fullKey(p.id), bytes, durable);
 }
 
 // --- Where a gallery goes ----------------------------------------------------

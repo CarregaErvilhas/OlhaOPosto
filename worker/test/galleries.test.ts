@@ -9,6 +9,7 @@ import {
 import { MERGE_SQL, mergeBinds } from '../src/merge.ts';
 import { movePhoto, syncMoveTags } from '../src/move.ts';
 import { approvePhoto } from '../src/moderation.ts';
+import { sweepLarge } from '../src/photos.ts';
 import { relocatePhotos } from '../src/relocate.ts';
 import type { PublishEnv } from '../src/publish.ts';
 import { distanceM } from '../src/types.ts';
@@ -513,6 +514,32 @@ test('relocatePhotos: the 4096 px file only Panoramax still has comes back befor
   w.pano.hd = () => null;
   assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 1);
   assert.equal(w.pano.pictures.get(w.row().panoramax_id as string)?.bytes, [...sized(4096)].join(','));
+});
+
+test('relocatePhotos: a move that failed halfway and was then undone keeps the 4096 px copy, and the photo goes back in', async () => {
+  const w = world();
+  w.pano.hd = (id) => (id === 'pic-old' ? sized(4096) : null);
+  await movePhoto(w.env, MOD, P, { category: 'local' }, w.pano.fetch, NOW);
+  w.pano.fail = (method, path) => (method === 'POST' && path.endsWith('/files') ? 500 : null);
+  assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 0);
+  w.pano.fail = () => null;
+  w.pano.hd = () => null;
+  // Back where it was: its row names the right gallery, and a picture that is gone.
+  await movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00051' }, w.pano.fetch, NOW);
+  assert.equal(w.row().panoramax_id, 'pic-old');
+  const bucket = Object.assign(w.env.STAGING as object, {
+    async list() { return { objects: [...w.staging.keys()].filter((k) => k.startsWith('large/')).map((key) => ({ key, uploaded: NOW })), truncated: false }; },
+    async delete(keys: string[]) { for (const k of keys) w.staging.delete(k); },
+  });
+  const sweep = () => sweepLarge({ DB: w.db, STAGING: bucket } as never, new Date(NOW.getTime() + 7 * 3600_000));
+  assert.equal(await sweep(), 0);
+  assert.ok(w.staging.has(`large/${P}.jpg`));
+  assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 1);
+  assert.equal(w.pano.pictures.get(w.row().panoramax_id as string)?.bytes, [...sized(4096)].join(','));
+  assert.equal(w.row().panoramax_set, 'set-g1');
+  // Done: nothing more to send, and now the copy can go.
+  assert.equal(await relocatePhotos(w.env, w.pano.fetch, NOW), 0);
+  assert.equal(await sweep(), 1);
 });
 
 test('relocatePhotos: without an answer about the 4096 px file, nothing is deleted nor sent smaller', async () => {

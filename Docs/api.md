@@ -265,7 +265,7 @@ curl -X POST 'https://olhaoposto.ocarroeletrico.com/api/v1/photos/large' \
   -H 'authorization: Bearer oop_...' -H 'content-type: image/jpeg' --data-binary @4096.jpg
 ```
 
-Responde `201 { "large" }`: põe esse valor no `large` do `meta` e envia a foto logo a seguir. Um ficheiro cuja foto não chegue em cerca de uma hora é apagado. Erros: `400 bad_photo` (metadados, ou lado maior fora de 2049 a 4096 px), `413 too_large`, `429 too_fast`, `502 upload_failed`.
+Responde `201 { "large" }`: põe esse valor no `large` do `meta` e envia a foto logo a seguir. Um ficheiro cuja foto não chegue numa hora é apagado na limpeza seguinte, que corre de 6 em 6 horas. Erros: `400 bad_photo` (metadados, ou lado maior fora de 2049 a 4096 px), `413 too_large`, `429 too_fast`, `502 upload_failed`.
 
 ### `DELETE /photos/{id}`
 

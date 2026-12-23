@@ -153,7 +153,7 @@ async function fakes(opts: { readOnly?: boolean; count?: number; role?: string; 
       async put(k: string, v: Uint8Array, o?: { customMetadata?: Record<string, string> }) { r2.set(k, v); r2meta.set(k, o?.customMetadata ?? {}); },
       async delete(keys: string | string[]) { for (const k of [keys].flat()) { r2.delete(k); r2meta.delete(k); } },
       async head(k: string) { return r2.has(k) ? { customMetadata: r2meta.get(k) } : null; },
-      async list({ prefix }: { prefix: string }) { return { objects: [...r2.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, uploaded: NOW })) }; },
+      async list({ prefix }: { prefix: string }) { return { objects: [...r2.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, uploaded: NOW })), truncated: false }; },
     },
   } as unknown as PhotoEnv;
   return f;
@@ -888,4 +888,19 @@ test('sweepLarge: a photo still waiting for a moderator, hidden, or on its way t
   f.db.sql.exec(`UPDATE photos SET status = 'published', panoramax_set = 'another'`);
   assert.equal(await sweepLarge(f.env, later), 0);
   assert.ok(f.r2.has(`large/${id}.jpg`));
+});
+
+test('sweepLarge: goes through every page of the listing, past copies that have to stay', async () => {
+  const f = await fakes({ role: 'moderator' });
+  const { body } = await sendLarge(f, largeRequest(jpeg(4096, 3072)));
+  const id = (await run(f, upload({ meta: { ...goodMeta, large: body.large } }))).body.id as string;
+  const asked: (string | undefined)[] = [];
+  f.env.STAGING!.list = async ({ cursor }) => {
+    asked.push(cursor);
+    return cursor ? { objects: [{ key: `large/${id}.jpg`, uploaded: NOW }], truncated: false }
+      : { objects: [{ key: 'large/waiting.jpg', uploaded: NOW }], truncated: true, cursor: 'c1' };
+  };
+  assert.equal(await sweepLarge(f.env, new Date(NOW.getTime() + 3 * 3600_000)), 1);
+  assert.deepEqual(asked, [undefined, 'c1']);
+  assert.ok(!f.r2.has(`large/${id}.jpg`));
 });

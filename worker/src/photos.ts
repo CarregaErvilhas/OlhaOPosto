@@ -20,7 +20,7 @@ import { PANORAMAX_URL, type Lang } from './pages.ts';
 import { distanceM, FAR_M, PUBLIC_SQL, STATION_ID } from './types.ts';
 import { TURNSTILE_ACTION, presetLocation, presetSocket, presetStation, uploadPage } from './upload.ts';
 import { allowed, type RateEnv } from './ratelimit.ts';
-import { INCOMING, LARGE, incomingKey, largeKey, stagedKeys } from './galleries.ts';
+import { INCOMING, LARGE, RELOCATING_IDS_SQL, incomingKey, largeKey, stagedKeys } from './galleries.ts';
 import { isPart, type Part } from './categories.ts';
 import { LOCATION_ID } from './locations.ts';
 import { warn } from './tasks.ts';
@@ -37,7 +37,9 @@ export interface Bucket {
   delete(keys: string | string[]): Promise<void>;
   head(key: string): Promise<{ customMetadata?: Record<string, string> } | null>;
   get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
-  list(options: { prefix: string }): Promise<{ objects: { key: string; uploaded: Date }[] }>;
+  list(options: { prefix: string; cursor?: string }): Promise<{
+    objects: { key: string; uploaded: Date }[]; truncated: boolean; cursor?: string;
+  }>;
 }
 
 export interface PhotoEnv extends AuthEnv, RateEnv {
@@ -636,38 +638,54 @@ export async function sweepStaging(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = 
   return swept + gone.length;
 }
 
+// The files under a prefix that are over an hour old, a page of the listing (up
+// to 1000, as many as one delete takes) at a time: every page, so files that
+// have to stay never hide the ones after them.
+async function* oldFiles(bucket: Bucket, prefix: string, now: Date): AsyncGenerator<string[]> {
+  for (let cursor: string | undefined, more = true; more;) {
+    const page = await bucket.list({ prefix, cursor });
+    const old = page.objects.filter((o) => o.uploaded.getTime() < now.getTime() - SWEEP_AFTER_MS).map((o) => o.key);
+    if (old.length) yield old;
+    cursor = page.cursor;
+    more = page.truncated && Boolean(cursor);
+  }
+}
+
 // 4096 px files whose photo never came (uploadLarge): a send that failed after
 // it, or a closed tab. The photo follows within seconds, so an hour is dead.
 export async function sweepIncoming(env: Pick<PhotoEnv, 'STAGING'>, now = new Date()): Promise<number> {
   if (!env.STAGING) return 0;
-  const { objects } = await env.STAGING.list({ prefix: INCOMING });
-  const dead = objects.filter((o) => o.uploaded.getTime() < now.getTime() - SWEEP_AFTER_MS).map((o) => o.key);
-  if (dead.length) await env.STAGING.delete(dead);
-  return dead.length;
+  let swept = 0;
+  for await (const dead of oldFiles(env.STAGING, INCOMING, now)) {
+    await env.STAGING.delete(dead);
+    swept += dead.length;
+  }
+  return swept;
 }
 
 // The 4096 px copies of photos Panoramax already has: it keeps the file, so ours
 // goes and it is stored once. Not in the approval itself, where another one
 // failing at the same moment may still need it to put the picture back
 // (approvePhoto), but an hour after the copy was written. Only for a photo in
-// the gallery of where it is now: one waiting to be moved, or whose move
-// stopped halfway, may have its only copy here (src/relocate.ts).
+// the gallery of where it is now, with no move left halfway: until that is
+// done, this may be its only copy (RELOCATING in src/galleries.ts).
 export async function sweepLarge(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = new Date()): Promise<number> {
   if (!env.STAGING) return 0;
-  const { objects } = await env.STAGING.list({ prefix: LARGE });
-  const ids = objects.filter((o) => o.uploaded.getTime() < now.getTime() - SWEEP_AFTER_MS)
-    .map((o) => o.key.slice(LARGE.length, -'.jpg'.length));
-  if (!ids.length) return 0;
-  const { results } = await (env.DB as unknown as { prepare(sql: string): { bind(...v: unknown[]): {
-    all<T>(): Promise<{ results: T[] }> } } }).prepare(
-    `SELECT p.id FROM photos p
-       JOIN galleries g ON g.kind = CASE WHEN p.location_id IS NULL THEN 'station' ELSE 'location' END
-                       AND g.ref = COALESCE(p.location_id, p.station_id)
-      WHERE p.id IN (SELECT value FROM json_each(?)) AND p.status = 'published'
-        AND p.panoramax_id IS NOT NULL AND p.panoramax_set = g.upload_set`,
-  ).bind(JSON.stringify(ids)).all<{ id: string }>();
-  if (results.length) await env.STAGING.delete(results.map((r) => largeKey(r.id)));
-  return results.length;
+  const d = env.DB as unknown as { prepare(sql: string): { bind(...v: unknown[]): { all<T>(): Promise<{ results: T[] }> } } };
+  let swept = 0;
+  for await (const old of oldFiles(env.STAGING, LARGE, now)) {
+    const { results } = await d.prepare(
+      `SELECT p.id FROM photos p
+         JOIN galleries g ON g.kind = CASE WHEN p.location_id IS NULL THEN 'station' ELSE 'location' END
+                         AND g.ref = COALESCE(p.location_id, p.station_id)
+        WHERE p.id IN (SELECT value FROM json_each(?)) AND p.status = 'published'
+          AND p.panoramax_id IS NOT NULL AND p.panoramax_set = g.upload_set
+          AND p.id NOT IN (${RELOCATING_IDS_SQL})`,
+    ).bind(JSON.stringify(old.map((k) => k.slice(LARGE.length, -'.jpg'.length)))).all<{ id: string }>();
+    if (results.length) await env.STAGING.delete(results.map((r) => largeKey(r.id)));
+    swept += results.length;
+  }
+  return swept;
 }
 
 async function releaseReservation(env: PhotoEnv, photoId: string, stationId: string) {

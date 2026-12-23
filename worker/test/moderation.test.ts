@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { decide, putBack, stagingImage, type QueueRow } from '../src/moderation.ts';
+import { approvePhoto, decide, putBack, stagingImage, type QueueRow } from '../src/moderation.ts';
 import { photosView } from './inbox.ts';
 import type { PhotoEnv } from '../src/photos.ts';
 import { tokenHash } from '../src/auth.ts';
@@ -339,6 +339,34 @@ test('approve: a picture found in the gallery that a failed approval deletes bef
   assert.equal(row.status, 'published');
   assert.notEqual(row.panoramax_id, 'left');
   assert.ok(w.pano.pictures.has(row.panoramax_id!));
+});
+
+test('approve: the same file approved at the same moment in another photo stays that one\'s; this one waits as a duplicate', async () => {
+  const w = await real();
+  w.db.sql.exec(`INSERT INTO galleries (kind, ref, upload_set, lat, lon, created_at) VALUES ('station', 'EZC-AMD-00051', 'set-9', 38.5, -9.25, 'x');
+    INSERT INTO photos (id, station_id, uploader_id, status, created_at) SELECT 'twin', station_id, uploader_id, 'pending', 'x' FROM photos LIMIT 1`);
+  w.pano.sets.set('set-9', { title: 't', visibility: 'anyone', files: ['theirs'], completed: 1, deleted: false });
+  w.pano.pictures.set('theirs', { id: 'theirs', set: 'set-9', name: '1-twin.jpg', lat: 0, lon: 0, takenAt: '', semantics: [], visibility: null, bytes: Array.from(J(2048, 1536)).join(',') });
+  // The other approval writes its row after this one looked for an owner.
+  const prepare = w.db.prepare.bind(w.db);
+  (w.env as { DB: unknown }).DB = { ...w.db, prepare: (sql: string) => {
+    if (sql.includes("SET status = 'published', approved_by")) w.db.sql.exec(`UPDATE photos SET status = 'published', panoramax_set = 'set-9', panoramax_id = 'theirs' WHERE id = 'twin'`);
+    return prepare(sql);
+  } };
+  assert.equal(await approvePhoto(w.env, w.pano.fetch, ID, 'mod', NOW), 'duplicate');
+  const mine = w.db.sql.prepare('SELECT status, panoramax_id FROM photos WHERE id = ?').get(ID) as object;
+  assert.deepEqual({ ...mine }, { status: 'pending', panoramax_id: null });
+  assert.ok(w.pano.pictures.has('theirs'));
+});
+
+test('putBack: when it cannot, the cron is told to send the photo again', async () => {
+  const w = await real();
+  w.db.sql.exec(`UPDATE photos SET status = 'published', panoramax_set = 'set-9', panoramax_id = 'gone'`);
+  w.pano.fail = () => 500;
+  const photo = { ...(w.db.sql.prepare('SELECT * FROM photos').get() as object) } as Parameters<typeof putBack>[2];
+  await putBack(w.env, w.pano.fetch, { ...photo, panoramax_id: null }, 'gone', NOW);
+  const keys = w.db.sql.prepare(`SELECT key FROM import_state WHERE key LIKE 'reloc%' ORDER BY key`).all() as { key: string }[];
+  assert.deepEqual(keys.map((k) => k.key), ['relocate_pending', `relocating:${ID}`]);
 });
 
 test('putBack: when another putBack wrote the same picture on the row first, it stays', async () => {

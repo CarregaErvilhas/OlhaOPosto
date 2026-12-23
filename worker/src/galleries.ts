@@ -282,6 +282,20 @@ export async function fullBytes(
   return keepCopy(staging, fullKey(p.id), bytes, durable);
 }
 
+// --- A picture on its way to another gallery ---------------------------------
+
+// One row in import_state per photo whose picture may be gone from Panoramax
+// while its row still names it: written before the old picture is deleted,
+// removed once the row names the new one. Until then the photo is moved again
+// even if a moderator put it back where it was (its row then names the right
+// gallery, but a picture that is not there), and our copy of its file, maybe
+// the only one, is not swept (sweepLarge in src/photos.ts).
+export const RELOCATING = 'relocating:';
+export const RELOCATING_IDS_SQL =
+  `SELECT substr(key, ${RELOCATING.length + 1}) FROM import_state WHERE key >= '${RELOCATING}' AND key < 'relocating;'`;
+export const markRelocating = (env: GalleryEnv, photoId: string) =>
+  db(env).prepare(`INSERT INTO import_state (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING`).bind(RELOCATING + photoId).run();
+
 // --- Where a gallery goes ----------------------------------------------------
 
 export type GalleryKind = 'station' | 'location';

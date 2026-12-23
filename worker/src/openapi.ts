@@ -342,7 +342,7 @@ export function openApiSpec() {
           },
           responses: {
             201: json({ type: 'object', properties: { id: str, status: { enum: ['pending', 'published'] } } }, 'Received.'),
-            400: err('`bad_photo`, `bad_target`, `bad_large` (unknown, someone else\'s or more than about an hour old) or `consent_required`.'),
+            400: err('`bad_photo`, `bad_target`, `bad_large` (unknown, someone else\'s or already deleted) or `consent_required`.'),
             409: err('`duplicate`.'),
             429: err('`daily_limit` or `too_fast`.'),
             503: err('`unavailable`: the database refuses writes for now; nothing was stored.'),
@@ -357,7 +357,7 @@ export function openApiSpec() {
           summary: 'Upload the larger file of a photo, before the photo',
           description:
             'Optional, for a photo larger than 2048 px: the same picture as `full`, up to 4096 px, blurred and with no metadata, as the whole body. It is the file Panoramax gets instead of `full`; the static links stay at 2048, 1024 and 400 px. ' +
-            'Put the answer\'s `large` in the `meta` of `POST /photos`, sent right after: a file whose photo does not come within about an hour is deleted. Scope `photos:write`.',
+            'Put the answer\'s `large` in the `meta` of `POST /photos`, sent right after: a file whose photo does not come within an hour is deleted in the next clean-up, every 6 hours. Scope `photos:write`.',
           security: AUTH,
           requestBody: { required: true, content: { 'image/jpeg': { schema: { type: 'string', format: 'binary', description: 'JPEG, longest side from 2049 to 4096 px, up to 6 MB.' } } } },
           responses: {

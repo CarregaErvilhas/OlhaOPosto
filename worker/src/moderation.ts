@@ -22,7 +22,7 @@ import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
 import { BRAND, accountPath, esc, layout, stationPath, type Lang } from './pages.ts';
 import { STAGING_STALE_PREFIX, type PhotoEnv } from './photos.ts';
 import {
-  PanoramaxError, deletePicture, deleteSet, fullKey, hdBytes, largeKey, leftoversGone, pictureGone, removeFromPanoramax, sendToGallery, stagedKeys, type GalleryPhoto,
+  PanoramaxError, deletePicture, deleteSet, fullKey, hdBytes, largeKey, leftoversGone, markRelocating, pictureGone, removeFromPanoramax, sendToGallery, stagedKeys, type GalleryPhoto,
 } from './galleries.ts';
 import { FAR_M, unconfirmed, underConstruction } from './types.ts';
 import { publishMain } from './publish.ts';
@@ -33,6 +33,7 @@ import { locationPath } from './locations.ts';
 import { EXPORT_GEN_IF_CHANGED_SQL } from './exports.ts';
 import { inboxPath, modLabels, type InboxRow } from './modnav.ts';
 import { movePhoto } from './move.ts';
+import { RELOCATE_PENDING_SQL } from './relocate.ts';
 import { warn } from './tasks.ts';
 
 export const queuePath = inboxPath;
@@ -791,11 +792,9 @@ export async function approvePhoto(
   // The same file was already in the gallery: this photo's own picture from
   // an approval that failed halfway, or (the same file sent twice before
   // uploads checked it) another photo's, which stays as it is.
-  if (sent.existing) {
-    const other = await db(env).prepare('SELECT 1 AS x FROM photos WHERE panoramax_id = ? AND panoramax_id IS NOT NULL AND id <> ?')
-      .bind(sent.picture_id, id).first();
-    if (other) return 'duplicate';
-  }
+  const another = () => db(env).prepare('SELECT 1 AS x FROM photos WHERE panoramax_id = ? AND panoramax_id IS NOT NULL AND id <> ?')
+    .bind(sent.picture_id, id).first();
+  if (sent.existing && await another()) return 'duplicate';
   // A rejection may have finished while the picture was being sent: it could
   // not see it, so taking it out is the last chance. One retry, and the id in
   // the logs if Panoramax keeps refusing (nothing else records it).
@@ -815,12 +814,14 @@ export async function approvePhoto(
     // Only where the picture was sent for: a photo moved meanwhile belongs
     // to another gallery now, and the approval there clears this one. And not
     // on a station rejected meanwhile (no public page): the picture goes out
-    // again below, like a stale one.
+    // again below, like a stale one. Nor with a picture another photo was
+    // published with meanwhile (the same file, approved at the same moment).
     res = await db(env).prepare(
       `UPDATE photos SET status = 'published', approved_by = ?, approved_at = ?, panoramax_set = ?, panoramax_id = ?
         WHERE id = ? AND status = 'pending' AND station_id = ? AND location_id IS ?
-          AND NOT EXISTS (SELECT 1 FROM stations s WHERE s.id = photos.station_id AND s.status = 'rejected')`,
-    ).bind(moderatorId, now.toISOString(), sent.upload_set, sent.picture_id, id, photo.station_id, photo.location_id ?? null).run();
+          AND NOT EXISTS (SELECT 1 FROM stations s WHERE s.id = photos.station_id AND s.status = 'rejected')
+          AND NOT EXISTS (SELECT 1 FROM photos o WHERE o.panoramax_id = ? AND o.panoramax_id IS NOT NULL AND o.id <> photos.id)`,
+    ).bind(moderatorId, now.toISOString(), sent.upload_set, sent.picture_id, id, photo.station_id, photo.location_id ?? null, sent.picture_id).run();
   } catch (err) {
     // D1 refused the write (its daily limit lets reads through): the picture
     // comes out of the gallery again, so the photo is not public while the
@@ -847,6 +848,8 @@ export async function approvePhoto(
   // 0039), so a successful approval reports 2. One photo by id: > 0 is "it
   // changed".
   if (!(res.meta.changes > 0)) {
+    // The picture is that other photo's: it stays.
+    if (sent.existing && await another()) return 'duplicate';
     const row = await db(env).prepare('SELECT panoramax_id FROM photos WHERE id = ?').bind(id)
       .first<{ panoramax_id: string | null }>().catch(() => null);
     if (row?.panoramax_id !== sent.picture_id) {
@@ -908,7 +911,9 @@ export async function putBack(env: PhotoEnv, fetcher: Fetch, photo: Parameters<t
       if (row && row.panoramax_set !== sent.upload_set) await deletePicture(env, fetcher, sent.picture_id);
     }
   } catch {
-    // Nothing more to do here.
+    // The row names a picture that is gone: the cron sends the photo again,
+    // and keeps our copy of its file until then (src/relocate.ts).
+    await markRelocating(env, photo.id).then(() => db(env).prepare(RELOCATE_PENDING_SQL).run()).catch(warn(`putBack ${photo.id}`));
   }
 }
 

@@ -29,6 +29,8 @@ const QUALITY = [0.92, 0.85, 0.85];
 const LARGE_SIDE = 4096;
 const LARGE_BYTES = 6_000_000;
 const LARGE_QUALITY = [0.92, 0.85, 0.75];
+// On a connection slower than this allows, the photo goes without it.
+const LARGE_TIMEOUT_MS = 60_000;
 // Mean difference (0–255) from the preview above which it came out wrong.
 const LARGE_DIFF = 8;
 // Longest side below this: most likely a copy a site or a chat app made
@@ -1300,7 +1302,7 @@ function init(form, M) {
   // photo goes without it.
   async function sendLarge(kept) {
     if (!kept.large || kept.token) return;
-    const r = await fetch('/api/v1/photos/large', { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: kept.large.blob }).catch(() => null);
+    const r = await fetch('/api/v1/photos/large', { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: kept.large.blob, signal: AbortSignal.timeout(LARGE_TIMEOUT_MS) }).catch(() => null);
     kept.token = r?.ok ? (await r.json().catch(() => null))?.large ?? null : null;
   }
 

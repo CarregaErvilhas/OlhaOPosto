@@ -6,22 +6,23 @@ an unknown variable is ignored in silence: the photos would just look worse.
 """
 
 import io
-import re
 from pathlib import Path
 
 import geovisio.utils.pictures as pnx_pictures
+import yaml
 from geovisio import config_app
 from PIL import Image
 
 SETTING = "PICTURE_PROCESS_DEFAULT_DERIVATIVES_JPEG_QUALITY"
-DOC = "Docs/infra.md, secção 3"
+DOC = "Docs/infra.md, secção 4"
 
 
 def quality_in_zerops():
-    text = (Path(__file__).resolve().parents[2] / "zerops.yml").read_text(encoding="utf-8")
-    found = re.search(rf'^\s+{SETTING}: "(\d+)"$', text, re.M)
-    assert found, f"O zerops.yml já não define {SETTING}. Mais em {DOC}."
-    return found.group(1)
+    config = yaml.safe_load((Path(__file__).resolve().parents[2] / "zerops.yml").read_text(encoding="utf-8"))
+    pano = next(s for s in config["zerops"] if s["setup"] == "pano")
+    quality = pano["run"]["envVariables"].get(SETTING)
+    assert quality, f"O zerops.yml já não define {SETTING}. Mais em {DOC}."
+    return str(quality)
 
 
 class Files:

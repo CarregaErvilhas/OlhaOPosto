@@ -1405,7 +1405,9 @@ function init(form, M) {
     const rows = body?.results ?? [];
     for (const s of rows) {
       const m = L.circleMarker([s.lat, s.lon], { radius: 9, weight: 2, color: '#1F3650', fillColor: '#F2B33D', fillOpacity: 0.9 });
-      m.bindTooltip([s.id, s.name].filter(Boolean).join(' · '));
+      // An element, not a string: Leaflet inserts a string as HTML, and anyone
+      // who adds a station chooses its name.
+      m.bindTooltip(el('span', null, [s.id, s.name].filter(Boolean).join(' · ')));
       m.on('click', () => preset(s.id, M.preset));
       markers.addLayer(m);
     }

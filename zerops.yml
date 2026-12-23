@@ -136,6 +136,9 @@ zerops:
         # --- Processamento ---
         PICTURE_PROCESS_THREADS_LIMIT: "0"
         PICTURE_PROCESS_DERIVATES_STRATEGY: PREPROCESS
+        # O `sd.jpg`: o que o visualizador mostra em ligações lentas e a página
+        # de cada foto que não é principal. A omissão do Panoramax, 75, nota-se.
+        PICTURE_PROCESS_DEFAULT_DERIVATIVES_JPEG_QUALITY: "90"
         # --- Rede: sem INFRA_NB_PROXIES de propósito. Aplicava a mesma
         # contagem aos cinco X-Forwarded-*; quem confia nos proxies é o
         # panoramax/wsgi.py (Docs/infra.md, «Proxies»). ---

@@ -15,7 +15,7 @@
 // The total is the number on the bell and on the menu (src/alerts.ts): what is
 // still waiting, for everyone, not what is new for one person.
 import { currentUser, page, sameOrigin, type AuthEnv } from './auth.ts';
-import { missingNotes, missingRows, missingStationsWithPhotos, type MissingStation } from './aliases.ts';
+import { missingNotes, missingRows, missingStationsWithPhotos, placeChoice, placeNote, type MissingStation, type PlaceChoice } from './aliases.ts';
 import { isMovable, type Movable } from './categories.ts';
 import { ADMIN_ROWS, commentNotes, commentRows, openComments, type OpenRow } from './comments.ts';
 import { DISSOLVED_LIMIT, dissolvedNotes, dissolvedPhotos, dissolvedRows, type DissolvedPhoto } from './dissolved.ts';
@@ -210,6 +210,8 @@ export interface InboxView {
   q?: URLSearchParams;
   // At the foot of the «Foto principal» filter.
   foot?: string;
+  // A location's code typed where a station's goes (src/aliases.ts).
+  choice?: PlaceChoice | null;
 }
 
 export function inboxPage(lang: Lang, d: Inbox, v: InboxView, now = new Date()): string {
@@ -222,7 +224,10 @@ export function inboxPage(lang: Lang, d: Inbox, v: InboxView, now = new Date()):
   const rows = inboxRows(lang, d, now, failed).filter((r) => !v.kind || r.kind === v.kind);
   const bulk = v.kind === 'fotos';
   const from = q.get('de') ?? 'fila';
+  // Where to come back to (inboxReturn).
+  const returning = (html: string) => html.replace(/action="(\/admin\/[^"?]+)"/g, `action="$1?v=${v.kind ?? 'tudo'}"`);
   const notes = [
+    v.choice ? returning(placeNote(lang, v.choice)) : '',
     ...(from === 'remocoes' ? takedownNotes(lang, q) : from === 'nap' ? missingNotes(lang, q) : from === 'manual' ? manualNotes(lang, q)
       : queueNotes(lang, q, new Set(d.queue.rows.map((r) => r.id)))),
     ...commentNotes(lang, q), ...lostNotes(lang, q), ...flagNotes(lang, q), ...dissolvedNotes(lang, q), ...redrawnNotes(lang, q),
@@ -234,15 +239,13 @@ export function inboxPage(lang: Lang, d: Inbox, v: InboxView, now = new Date()):
   const unknown = d.takedowns === null;
   const anyMore = unknown || INBOX_KINDS.some((k) => capped[k]);
   const fmt = (k: InboxKind) => (k === 'remocoes' && unknown ? '?' : `${counts[k]}${capped[k] ? '+' : ''}`);
-  const list = [
+  const list = returning([
     bulk ? queueTools(lang, v.category ?? null, d.queue) : '',
     // The first line open: after a decision the next one is ready.
     rows.length ? `<ul class="inbox" role="list" aria-label="${title}">\n${rows.map((r, i) => line(lang, r, i === 0, bulk, now)).join('\n')}\n</ul>`
       : unknown && (!v.kind || v.kind === 'remocoes') ? '' : `<div class="inbox-empty"><h2>${v.kind ? t.emptyKind : t.empty}</h2><p class="muted">${t.emptyHint}</p></div>`,
     v.foot ?? '',
-  ].filter(Boolean).join('\n')
-    // Where to come back to (inboxReturn).
-    .replace(/action="(\/admin\/[^"?]+)"/g, `action="$1?v=${v.kind ?? 'tudo'}"`);
+  ].filter(Boolean).join('\n'));
   const waiting = d.queue.rows.length > 0 && (!v.kind || v.kind === 'fotos');
   return layout({
     lang,
@@ -296,7 +299,8 @@ export async function inboxHtml(
       missingSection(lang, await missingTargets(env as unknown as PhotoEnv, now), Number(url.searchParams.get('pular') ?? 0) || 0),
     ].filter(Boolean).join('\n')
     : '';
-  return page(lang, inboxPage(lang, d, { kind, category, q: url.searchParams, foot }, now), 200, headers);
+  const choice = await placeChoice(env, url.searchParams);
+  return page(lang, inboxPage(lang, d, { kind, category, q: url.searchParams, foot, choice }, now), 200, headers);
 }
 
 // POST /admin/nao-e-o-mesmo: a suggested pair is not the same place, or a

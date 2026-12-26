@@ -329,6 +329,55 @@ test('a lead takes a comment, is suggested to moderators, and merges by hand wit
   assert.equal((await w.get(`/postos/${LEAD}`)).headers.get('location'), '/postos/EDP-AVR-00001');
 });
 
+test("a location's code in the merge form shows its stations to choose from", async () => {
+  const w = await world();
+  w.db.sql.exec(`INSERT INTO locations (id, level, name, lat, lon, updated_at) VALUES ('EST-w5', 'estacao', 'Loja', 40.65, -8.61, 'x'), ('EST-w6', 'estacao', 'Vazio', 40.65, -8.61, 'x');
+    INSERT INTO stations (id, name, source, lat, lon, status, reviewed_at, area_id, location_id, updated_at) VALUES
+      ('CNT-DC', 'Loja <b>', 'nap', 40.65, -8.61, 'active', NULL, 'EST-w5', 'EST-w5', 'x'),
+      ('CNT-AC', 'Loja', 'nap', 40.65, -8.61, 'active', NULL, 'EST-w5', 'EST-w5', 'x'),
+      ('MAN-AAAAAAAAAA', 'Loja', 'manual', 40.65, -8.61, 'active', NULL, 'EST-w5', 'EST-w5', 'x');
+    INSERT INTO evses (station_id, point_id, max_kw, dc, updated_at) VALUES
+      ('CNT-DC', '1', 50, 1, 'x'), ('CNT-DC', '2', 50, 1, 'x'), ('CNT-AC', '1', 22, 0, 'x')`);
+  const post = async (fields: Record<string, string>, v = 'postos') =>
+    (await worker.fetch(w.req(`/admin/rekey?v=${v}`, 'm', fields), w.env, { waitUntil() {} } as never)).headers.get('location') ?? '';
+  const view = async (path: string) =>
+    (await worker.fetch(new Request(SITE + path, { headers: { cookie: '__Host-oop_session=m' } }), w.env, { waitUntil() {} } as never)).text();
+  const notice = (html: string) => /<div class="notice merge-choice"[\s\S]*?<\/div>/.exec(html)?.[0] ?? '';
+
+  // Typed in any case. Nothing merges.
+  const to = await post({ old: LEAD, new: ' est-W5 ' });
+  assert.match(to, /^\/admin\/fila\?tipo=postos&/);
+  assert.equal(state(w.db, LEAD).status, 'active');
+  const box = notice(await view(to));
+  assert.match(box, /EST-w5<\/a> é um local, não um posto/);
+  assert.match(box, /2 tomadas · até 50 kW · DC/);
+  assert.match(box, /1 tomada · até 22 kW · AC/);
+  assert.ok(box.includes('Loja &lt;b&gt;') && !box.includes('<b>'));
+  // Only what the merge would accept: not a manual station still waiting.
+  assert.deepEqual([...box.matchAll(/name="new" value="([^"]+)"/g)].map((m) => m[1]), ['CNT-AC', 'CNT-DC']);
+  assert.ok(box.includes('action="/admin/rekey?v=postos"') && !box.includes('name="back"'));
+
+  // The manual-stations form gets its own answer back.
+  const manual = notice(await view(await post({ old: 'MAN-AAAAAAAAAA', new: 'EST-w5', back: 'manual' }, 'tudo')));
+  assert.ok(manual.includes('name="back" value="manual"') && manual.includes('action="/admin/rekey?v=tudo"'));
+  assert.deepEqual([...manual.matchAll(/name="new" value="([^"]+)"/g)].map((m) => m[1]), ['CNT-AC', 'CNT-DC']);
+
+  // A location with nothing to offer, or that does not exist.
+  for (const id of ['EST-w6', 'HUB-w404']) assert.match(await view(await post({ old: LEAD, new: id })), new RegExp(`${id}</a> é um local, não um posto, e não tem`));
+  // An address made by hand.
+  assert.equal(notice(await view('/admin/fila?erro=local&juntar=NOPE&local=EST-w5')), '');
+
+  // Already has an alias: no choice that the merge would then refuse.
+  w.db.sql.exec(`INSERT INTO stations (id, lat, lon, status, updated_at) VALUES ('OLD-1', 40.65, -8.61, 'missing_from_nap', 'x');
+    INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('OLD-1', 'CNT-AC', 'x')`);
+  assert.match(await post({ old: 'OLD-1', new: 'EST-w5' }), /erro=stale/);
+  assert.equal(notice(await view('/admin/fila?erro=local&juntar=OLD-1&local=EST-w5')), '');
+
+  // The button merges.
+  assert.match(await post({ old: LEAD, new: 'CNT-DC' }), /ok=merged/);
+  assert.equal(state(w.db, LEAD).status, 'merged');
+});
+
 // One charge_point mapped alone, then its whole station mapped with another id.
 test('a charge_point to confirm goes into the station that now has it, with its photos and comments', async () => {
   const whole = (id: string, stalls: string[], extra: Partial<FeedPlanned> = {}) =>

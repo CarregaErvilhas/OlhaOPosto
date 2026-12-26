@@ -838,6 +838,11 @@ ul.uploads > .queue-item { list-style: none; }
 .chips ~ .chips { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .notice.ok { background: var(--accent-soft); color: var(--accent-strong); }
 .photo-drawer .drawer-body p { margin: 0; }
+/* The stations of a location whose code was typed as a station's (src/aliases.ts). */
+.merge-choice p { margin: 0; }
+.merge-choice ul { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 12px; }
+.merge-choice li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.merge-choice li > span { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
 
 /* «Por tratar» (src/inbox.ts): a line per case, that opens in place. */
 .inbox { list-style: none; margin: 20px 0 24px; padding: 0; display: grid; gap: 8px; }

@@ -39,8 +39,9 @@ async function world() {
       ('ana', '${MAIN}', 1, 'approved', '2026-01', 'x'), ('ana', '${MAIN}', 3, 'first_photo', '2026-01', 'x'),
       ('bea', '${GALLERY}', 1, 'approved', '2026-02', 'x');
   `);
-  const ana = await createToken(db, 'ana', { name: 'a', scopes: ['photos:write'], days: 30 }, NOW);
-  const bea = await createToken(db, 'bea', { name: 'b', scopes: ['photos:write'], days: 30 }, NOW);
+  // From today, not NOW: the requests through the Worker check the expiry against the real clock.
+  const ana = await createToken(db, 'ana', { name: 'a', scopes: ['photos:write'], days: 30 }, new Date());
+  const bea = await createToken(db, 'bea', { name: 'b', scopes: ['photos:write'], days: 30 }, new Date());
   if (typeof ana === 'string' || typeof bea === 'string') throw new Error('token');
   const deleted: string[][] = [];
   const staged: string[][] = [];

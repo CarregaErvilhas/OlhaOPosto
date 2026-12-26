@@ -367,6 +367,12 @@ test("a location's code in the merge form shows its stations to choose from", as
   // An address made by hand.
   assert.equal(notice(await view('/admin/fila?erro=local&juntar=NOPE&local=EST-w5')), '');
 
+  // Already has an alias: no choice that the merge would then refuse.
+  w.db.sql.exec(`INSERT INTO stations (id, lat, lon, status, updated_at) VALUES ('OLD-1', 40.65, -8.61, 'missing_from_nap', 'x');
+    INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('OLD-1', 'CNT-AC', 'x')`);
+  assert.match(await post({ old: 'OLD-1', new: 'EST-w5' }), /erro=stale/);
+  assert.equal(notice(await view('/admin/fila?erro=local&juntar=OLD-1&local=EST-w5')), '');
+
   // The button merges.
   assert.match(await post({ old: LEAD, new: 'CNT-DC' }), /ok=merged/);
   assert.equal(state(w.db, LEAD).status, 'merged');

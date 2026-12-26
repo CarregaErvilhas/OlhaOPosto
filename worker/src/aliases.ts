@@ -335,7 +335,10 @@ export async function placeChoice(env: { DB: unknown }, q: URLSearchParams): Pro
   if (q.get('erro') !== 'local' || !STATION_ID.test(old) || !LOCATION_ID.test(place)) return null;
   const D = env.DB as D1Database;
   const [was, there] = await D.batch([
-    D.prepare(`SELECT source, status, reviewed_at FROM stations WHERE id = ?`).bind(old),
+    D.prepare(
+      `SELECT source, status, reviewed_at FROM stations
+        WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ?1)`,
+    ).bind(old),
     D.prepare(
       `SELECT s.id, s.name, s.operator, s.source, s.status, s.reviewed_at, s.lifecycle,
               COUNT(e.point_id) AS sockets, MAX(e.max_kw) AS kw, COALESCE(MAX(e.dc = 0), 0) AS ac, COALESCE(MAX(e.dc), 0) AS dc
@@ -406,9 +409,10 @@ export async function rekey(
   if (kind?.manual && manualBack && oldRow?.reviewed_at) return back('erro=stale');
   if (!kind) return back('erro=bad');
 
-  // A location's code: the page answers with the stations there (placeChoice).
+  // A location's code: the page answers with the stations there (placeChoice),
+  // unless the old one already has an alias and could not merge into any.
   const place = locationIdOf(nw);
-  if (place) return back(`erro=local&${new URLSearchParams({ juntar: old, local: place })}`);
+  if (place) return back((await getStationAlias(env, old)) ? 'erro=stale' : `erro=local&${new URLSearchParams({ juntar: old, local: place })}`);
 
   const newRow = await db(env).prepare(`SELECT source, status, reviewed_at, lifecycle FROM stations WHERE id = ?`)
     .bind(nw).first<NewRow>();

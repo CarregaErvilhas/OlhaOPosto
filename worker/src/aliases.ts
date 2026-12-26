@@ -10,8 +10,9 @@ import { esc, stationPath, type Lang } from './pages.ts';
 interface Env { DB: D1Database; }
 import { canModerate } from './moderation.ts';
 import type { InboxRow } from './modnav.ts';
+import { LOCATION_ID, locationIdOf, locationPath } from './locations.ts';
 import { MERGE_SQL, mergeBinds, osmElements } from './merge.ts';
-import { distanceM, removedOnOsm, unconfirmed } from './types.ts';
+import { STATION_ID, distanceM, removedOnOsm, unconfirmed } from './types.ts';
 import { commentUrls } from './comments.ts';
 import { feedbackUrls } from './feedback.ts';
 import { placeUrls } from './placecache.ts';
@@ -200,6 +201,11 @@ const T = {
     alias: 'Alias atual',
     newCode: 'Código novo',
     save: 'Criar alias',
+    place: (link: string) => `${link} é um local, não um posto. Escolhe o posto desse local que a foto mostra:`,
+    placeEmpty: (link: string) => `${link} é um local, não um posto, e não tem nenhum posto que possa receber esta fusão. Escreve o código de um posto.`,
+    placeInto: (id: string) => `Juntar a ${id}`,
+    sockets: (n: number) => (n === 1 ? '1 tomada' : `${n} tomadas`),
+    upTo: 'até',
     ok: 'Alias criado.',
     merged: 'Posto juntado: o link antigo responde 301 e as fotos, os comentários e as avaliações passaram para o posto novo.',
     errors: { forbidden: 'Não podes criar aliases.', bad: 'Pedido inválido.', missing: 'Posto novo não encontrado ou não está ativo.', stale: 'Já existe um alias para este posto.', chain: 'O posto novo também já tem um alias: usa o código de destino dele.', self: 'O código novo tem de ser diferente.' } as Record<string, string>,
@@ -228,6 +234,11 @@ const T = {
     alias: 'Current alias',
     newCode: 'New code',
     save: 'Create alias',
+    place: (link: string) => `${link} is a location, not a station. Choose the station there that the photo shows:`,
+    placeEmpty: (link: string) => `${link} is a location, not a station, and has no station that can take this merge. Write a station’s code.`,
+    placeInto: (id: string) => `Merge into ${id}`,
+    sockets: (n: number) => (n === 1 ? '1 socket' : `${n} sockets`),
+    upTo: 'up to',
     ok: 'Alias created.',
     merged: 'Station merged: the old link answers 301 and the photos, comments and ratings moved to the new station.',
     errors: { forbidden: 'You cannot create aliases.', bad: 'Invalid request.', missing: 'New station not found or not active.', stale: 'An alias already exists for this station.', chain: 'The new station already has an alias too: use its destination code.', self: 'The new code must be different.' } as Record<string, string>,
@@ -274,6 +285,96 @@ export function missingNotes(lang: Lang, q: URLSearchParams): string[] {
   ].filter(Boolean);
 }
 
+type OldRow = { source: string; status: string; reviewed_at: string | null };
+type NewRow = OldRow & { lifecycle: string | null };
+
+// What the old station is, or null when it cannot be merged from here: it must
+// be missing from the NAP, come from OSM or from the map of leads, or have been
+// added by hand.
+function mergeKind(r: OldRow | null) {
+  if (!r) return null;
+  const building = r.source === 'osm' && (r.status === 'active' || r.status === 'missing_from_osm');
+  const manual = r.source === 'manual' && r.status === 'active';
+  const lead = r.source === 'lead' && (r.status === 'active' || r.status === 'missing_from_list');
+  return r.status === 'missing_from_nap' || building || manual || lead ? { building, manual, lead } : null;
+}
+
+// Whether that station may merge into this one.
+function canTake({ building, manual, lead }: NonNullable<ReturnType<typeof mergeKind>>, n: NewRow): boolean {
+  // Nor into a place to confirm, whatever its source: there may be nothing there.
+  if (unconfirmed(n)) return false;
+  // One from OSM merges into an active NAP station, or into another from OSM
+  // (the same place mapped again).
+  if (building) return (n.source === 'nap' || n.source === 'osm') && n.status === 'active';
+  // A manual station merges into whatever replaced it: an active NAP
+  // station, or one from OSM (under construction, in service, or gone from
+  // OSM too). Never another manual one.
+  if (manual) {
+    return (n.source === 'nap' && n.status === 'active')
+      || (n.source === 'osm' && (n.status === 'active' || n.status === 'missing_from_osm'));
+  }
+  // A NAP re-key (or a missing one), or a lead: never into an unreviewed
+  // manual station, which can still be rejected and leave the redirect at a
+  // 404. A lead may also be one from OSM that left it.
+  return (n.status === 'active' || n.status === 'missing_from_nap' || (lead && n.status === 'missing_from_osm')) && !(n.source === 'manual' && !n.reviewed_at);
+}
+
+export interface PlaceChoice {
+  old: string;
+  place: string;
+  manual: boolean;   // from the manual-stations form: the answer goes back there
+  stations: { id: string; name: string | null; operator: string | null; sockets: number; kw: number | null; ac: number; dc: number }[];
+}
+
+// Someone typed the code of a location (EST-…, HUB-…) where a station's goes:
+// the stations there that the old one may merge into (?erro=local, from
+// rekey). Null when the address does not ask for it or names no such pair.
+export async function placeChoice(env: { DB: unknown }, q: URLSearchParams): Promise<PlaceChoice | null> {
+  const old = q.get('juntar') ?? '';
+  const place = q.get('local') ?? '';
+  if (q.get('erro') !== 'local' || !STATION_ID.test(old) || !LOCATION_ID.test(place)) return null;
+  const D = env.DB as D1Database;
+  const [was, there] = await D.batch([
+    D.prepare(`SELECT source, status, reviewed_at FROM stations WHERE id = ?`).bind(old),
+    D.prepare(
+      `SELECT s.id, s.name, s.operator, s.source, s.status, s.reviewed_at, s.lifecycle,
+              COUNT(e.point_id) AS sockets, MAX(e.max_kw) AS kw, COALESCE(MAX(e.dc = 0), 0) AS ac, COALESCE(MAX(e.dc), 0) AS dc
+         FROM stations s LEFT JOIN evses e ON e.station_id = s.id AND e.status = 'active'
+        WHERE (s.location_id = ?1 OR s.area_id = ?1)
+          AND NOT EXISTS (SELECT 1 FROM station_aliases a WHERE a.old_id = s.id)
+        GROUP BY s.id ORDER BY s.operator, s.id`,
+    ).bind(place),
+  ]);
+  const kind = mergeKind((was.results as unknown as OldRow[])[0] ?? null);
+  if (!kind) return null;
+  const stations = (there.results as unknown as (PlaceChoice['stations'][number] & NewRow)[])
+    .filter((n) => n.id !== old && canTake(kind, n));
+  return { old, place, manual: q.get('de') === 'manual', stations };
+}
+
+export function placeNote(lang: Lang, c: PlaceChoice): string {
+  const t = T[lang];
+  const link = `<a href="${locationPath(lang, c.place)}">${esc(c.place)}</a>`;
+  if (c.stations.length === 0) return `<p class="notice" role="alert">${t.placeEmpty(link)}</p>`;
+  const kw = (v: number) => `${t.upTo} ${v.toLocaleString(lang === 'pt' ? 'pt-PT' : 'en-GB', { maximumFractionDigits: 1 })} kW`;
+  const items = c.stations.map((s) => {
+    const what = [s.name, s.operator, s.sockets ? t.sockets(s.sockets) : null, s.kw ? kw(s.kw) : null, [s.ac ? 'AC' : '', s.dc ? 'DC' : ''].filter(Boolean).join(' + ')]
+      .filter((x): x is string => Boolean(x)).map(esc).join(' · ');
+    return `<li><span><a href="${stationPath(lang, s.id)}">${esc(s.id)}</a>${what ? ` · ${what}` : ''}</span>
+<form method="post" action="${ALIAS_ACTION}">
+<input type="hidden" name="old" value="${esc(c.old)}"><input type="hidden" name="new" value="${esc(s.id)}">
+<input type="hidden" name="lang" value="${lang}">${c.manual ? '<input type="hidden" name="back" value="manual">' : ''}
+<button type="submit" class="button secondary">${t.placeInto(esc(s.id))}</button>
+</form></li>`;
+  });
+  return `<div class="notice merge-choice" role="alert">
+<p><strong>${esc(c.old)}:</strong> ${t.place(link)}</p>
+<ul role="list">
+${items.join('\n')}
+</ul>
+</div>`;
+}
+
 export async function rekey(
   request: Request, env: Env & AuthEnv & Pick<PublishEnv, 'CF_ZONE_ID' | 'CF_CACHE_PURGE_TOKEN'>, now = new Date(), fetcher: Fetch = fetch,
 ): Promise<Response> {
@@ -297,37 +398,21 @@ export async function rekey(
   if (!old || !nw) return back('erro=bad');
   if (old === nw) return back('erro=self');
 
-  // old must exist and be missing from the NAP, come from OSM or from the map
-  // of leads, or have been added by hand.
   const oldRow = await db(env).prepare(`SELECT source, status, reviewed_at FROM stations WHERE id = ?`)
-    .bind(old).first<{ source: string; status: string; reviewed_at: string | null }>();
-  const building = oldRow?.source === 'osm' && (oldRow.status === 'active' || oldRow.status === 'missing_from_osm');
+    .bind(old).first<OldRow>();
+  const kind = mergeKind(oldRow);
   // A kept manual station left its queue: a stale merge form there must not
   // undo that decision. From this page it merges like any other.
-  const manual = oldRow?.source === 'manual' && oldRow.status === 'active';
-  if (manual && manualBack && oldRow.reviewed_at) return back('erro=stale');
-  const lead = oldRow?.source === 'lead' && (oldRow.status === 'active' || oldRow.status === 'missing_from_list');
-  if (!oldRow || (oldRow.status !== 'missing_from_nap' && !building && !manual && !lead)) return back('erro=bad');
+  if (kind?.manual && manualBack && oldRow?.reviewed_at) return back('erro=stale');
+  if (!kind) return back('erro=bad');
+
+  // A location's code: the page answers with the stations there (placeChoice).
+  const place = locationIdOf(nw);
+  if (place) return back(`erro=local&${new URLSearchParams({ juntar: old, local: place })}`);
 
   const newRow = await db(env).prepare(`SELECT source, status, reviewed_at, lifecycle FROM stations WHERE id = ?`)
-    .bind(nw).first<{ source: string; status: string; reviewed_at: string | null; lifecycle: string | null }>();
-  // Nor into a place to confirm, whatever its source: there may be nothing there.
-  if (!newRow || unconfirmed(newRow)) return back('erro=missing');
-  const usable = (source: string, status: string, reviewed: string | null) => building
-    // One from OSM merges into an active NAP station, or into another from OSM
-    // (the same place mapped again).
-    ? (source === 'nap' || source === 'osm') && status === 'active'
-    // A manual station merges into whatever replaced it: an active NAP
-    // station, or one from OSM (under construction, in service, or gone from
-    // OSM too). Never another manual one.
-    : manual
-      ? (source === 'nap' && status === 'active')
-        || (source === 'osm' && (status === 'active' || status === 'missing_from_osm'))
-      // A NAP re-key (or a missing one), or a lead: never into an unreviewed
-      // manual station, which can still be rejected and leave the redirect at a
-      // 404. A lead may also be one from OSM that left it.
-      : (status === 'active' || status === 'missing_from_nap' || (lead && status === 'missing_from_osm')) && !(source === 'manual' && !reviewed);
-  if (!usable(newRow.source, newRow.status, newRow.reviewed_at)) return back('erro=missing');
+    .bind(nw).first<NewRow>();
+  if (!newRow || !canTake(kind, newRow)) return back('erro=missing');
 
   const existing = await getStationAlias(env, old);
   if (existing) return back('erro=stale');
@@ -367,7 +452,7 @@ export async function rekey(
     return back('erro=stale');
   }
   await purgeUrls(env as PublishEnv, [...placeUrls({ stations: [old, nw] }), ...commentUrls({ kind: 'station', id: old }, { kind: 'station', id: nw }), ...feedbackUrls(old, nw)], fetcher).catch(() => false);
-  return back(building || manual || lead ? 'ok=merged' : 'ok=1');
+  return back(kind.building || kind.manual || kind.lead ? 'ok=merged' : 'ok=1');
 }
 
 // Compatibility aliases.

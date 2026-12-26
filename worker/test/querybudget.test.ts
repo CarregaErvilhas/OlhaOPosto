@@ -281,7 +281,7 @@ test('hot-path and admin queries use their indexes on a 2,000-station analyzed D
     .run(await tokenHash(modTok));
   db.prepare(`INSERT INTO stations (id, name, codes, lat, lon, source, status, added_by, added_at, updated_at)
     VALUES ('MAN-QB00000001', 'Manual QB', 'LSB-00001', 38.7, -9.1, 'manual', 'active', 'u-0', '2026-12-06T00:00:00Z', '2026-12-06T00:00:00Z')`).run();
-  for (const q of ['', '?tipo=remocoes', '?tipo=fotos', '?tipo=comentarios', '?tipo=principal', '?tipo=postos']) {
+  for (const q of ['', '?tipo=remocoes', '?tipo=fotos', '?tipo=comentarios', '?tipo=principal', '?tipo=postos', '?tipo=postos&erro=local&juntar=MAN-QB00000001&local=EST-w1']) {
     traced.ran.length = 0;
     const view = await inboxHtml('pt', new Request(`${SITE}/admin/fila${q}`, { headers: { cookie: `${SESSION_COOKIE}=${modTok}` } }), env, {},
       async () => Response.json({ reports: [] }), new Date('2026-12-06T00:00:00Z'));

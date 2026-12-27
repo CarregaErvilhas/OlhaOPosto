@@ -140,7 +140,8 @@ const site = (r: Row, stations: number, photo: boolean, label: string | null): S
 
 // One site per active location that is some station's location_id, and one per
 // station in none (or whose location is not active, so it never drops off the
-// map), except those that left their source with no main photo (standing). photo: one of the site's stations, the location or one of its station
+// map), except those that left their source with no main photo (standing).
+// photo: one of the site's stations, the location or one of its station
 // areas has a main photo. An unnamed location takes the first of its stations'
 // names.
 export async function buildSites(

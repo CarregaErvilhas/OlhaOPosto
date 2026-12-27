@@ -91,7 +91,8 @@ test('plan_photo_trip skip ids allow 64 characters, like ohmigo', async () => {
 });
 
 test('search_stations: words, place, filters, and never a hidden station', async () => {
-  const { call } = await connect(world());
+  const db = world();
+  const { call } = await connect(db);
   const words = await call('search_stations', { q: 'sintra' });
   assert.deepEqual(words.data.results.map((r: { id: string }) => r.id).sort(), ['EZC-SNT-00001', 'MOB-SNT-00002']);
   const byOperator = await call('search_stations', { q: 'sintra', operator: 'EZC3' });
@@ -105,6 +106,15 @@ test('search_stations: words, place, filters, and never a hidden station', async
   assert.deepEqual(withPhoto.data.results.map((r: { id: string }) => r.id), ['EZC-AMD-00051']);
   const direct = await call('search_stations', { q: 'PT*EZC*E*AMD*00051*2' });
   assert.equal(direct.data.results[0].id, 'EZC-AMD-00051');
+  // By its exact id too, has_photo decides, and a gone station needs no photo.
+  const byId = async (q: string, has_photo?: boolean) =>
+    (await call('search_stations', { q, has_photo })).data.results.map((r: { id: string }) => r.id);
+  assert.deepEqual(await byId('EZC-AMD-00051', false), []);
+  assert.deepEqual(await byId('EZC-SNT-00001', false), ['EZC-SNT-00001']);
+  assert.deepEqual(await byId('EZC-SNT-00001', true), []);
+  db.sql.exec(`UPDATE stations SET status = 'missing_from_nap' WHERE id = 'EZC-SNT-00001'`);
+  assert.deepEqual(await byId('EZC-SNT-00001', false), []);
+  assert.deepEqual(await byId('EZC-SNT-00001'), ['EZC-SNT-00001']);
   assert.equal((await call('search_stations', {})).data.error, 'filter_required');
   assert.equal((await call('search_stations', { q: 'x', lat: 1, lon: 1 })).data.error, 'q_or_coordinates');
 });

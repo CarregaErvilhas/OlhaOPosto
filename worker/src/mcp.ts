@@ -37,7 +37,7 @@ import { chooseMain, type PublishEnv } from './publish.ts';
 import { canChooseMain, type Scope } from './tokens.ts';
 import { LIMITS } from '../../cabosolto/volta.js';
 import { planPhotoTrip } from './trip.ts';
-import { type StationFilters, compactCode, ftsQuery, MAX_OPERATOR, MAX_QUERY, NEAR_MAX_M, STATION_ID } from './types.ts';
+import { type StationFilters, compactCode, ftsQuery, MAX_OPERATOR, MAX_QUERY, NEAR_MAX_M, STATION_ID, standing } from './types.ts';
 
 export const MCP_NAME = 'OlhaOPosto';
 export const MCP_VERSION = '1.0.0';
@@ -273,7 +273,7 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
     if (a.q) {
       if (!ftsQuery(a.q)) return fail('q_required', 'q needs a word of at least two letters or digits.');
       // A station id or socket code goes straight to its station, as on the site.
-      const direct = await directHit(env, a.q.trim());
+      const direct = await directHit(env, a.q.trim(), filter.hasPhoto);
       if (direct) return ok({ q: a.q, results: [direct] });
       const rows = await searchStations(env, a.q, limit, filter);
       return ok({ q: a.q, results: rows.map(searchBody) });
@@ -653,12 +653,16 @@ async function stationOrSocket(env: McpEnv, id: string): Promise<Found> {
   return { error: 'not_found', detail: 'No public station or socket with this id.' };
 }
 
-async function directHit(env: McpEnv, q: string) {
+// With has_photo, only a station the filter would keep (filterSql).
+async function directHit(env: McpEnv, q: string, hasPhoto?: boolean) {
   // Ids and codes have digits and no spaces; plain words skip the lookups.
   if (!/\d/.test(q) || /\s/.test(q)) return null;
   const found = await stationOrSocket(env, q);
   if ('error' in found) return null;
   const s = found.station.station;
+  const main = !!found.station.mains[s.id];
+  if (hasPhoto === true && !main) return null;
+  if (hasPhoto === false && (main || !standing(s))) return null;
   return searchBody({
     id: s.id, name: s.name, opc: s.opc, operator: s.operator, address: s.address,
     municipality: s.municipality, region: s.region, lat: s.lat, lon: s.lon, status: s.status, source: s.source, lifecycle: s.lifecycle, removed_on_osm: s.removed_on_osm,

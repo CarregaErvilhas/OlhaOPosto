@@ -296,6 +296,8 @@ test('a hub without station areas lists its stations under «Postos», each with
   const page = await (await get(db, '/locais/HUB-w100')).text();
   assert.doesNotMatch(page, /<h2>Zonas<\/h2>/);
   assert.doesNotMatch(page, /Outros postos no local/);
+  // One of its stations has a photo: the title says so.
+  assert.match(page, /<title>[^<]+: fotos dos postos de carregamento · /);
   assert.match(page, /<h2>Postos<\/h2>/);
   // The station's static thumbnail, linked to the station, with its credit.
   assert.match(page, /<a href="\/postos\/EDP-LSB-00001"><img src="https:\/\/pictures\.ocarroeletrico\.com\/EDP-LSB-00001\.thumb\.jpg\?v=00000000"/);
@@ -336,6 +338,9 @@ test('a hub brings its station areas\' photos; a location page previews its over
       ('EST-w200', 'EDP-LSB-00001', '00000000-0000-4000-8000-000000000004', 'x', 'x');`);
   const hubBody = await (await get(db, '/api/v1/locations/HUB-w100')).json() as Record<string, any>;
   const zone = hubBody.stationAreas[0];
+  // The hub's page does not show its zone's photos, so its title does not promise any.
+  assert.match(await (await get(db, '/locais/HUB-w100')).text(), /<title>[^<:]+: postos de carregamento · /);
+  assert.match(await (await get(db, '/locais/EST-w200')).text(), /<title>[^<:]+: fotos dos postos de carregamento · /);
   assert.equal(zone.photo.target, 'EST-w200');
   assert.equal(zone.photo.photoId, '00000000-0000-4000-8000-000000000004');
   assert.equal(zone.photo.sizes.thumb.url, 'https://pictures.ocarroeletrico.com/EST-w200.thumb.jpg');

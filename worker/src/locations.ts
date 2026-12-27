@@ -292,6 +292,7 @@ const L = {
     about: 'Os locais vêm do OpenStreetMap: uma estação é a área à volta dos carregadores, um hub é o lugar (centro comercial, área de serviço…) com várias estações ou postos. Quem os decide é o postos, no modelo da rede.',
     osmTitle: 'No OpenStreetMap', osmView: 'Ver no OpenStreetMap', alsoNap: 'Ver no postos (estado e preços)', alsoPano: 'A foto principal no mapa do Panoramax',
     dataTitle: 'Dados', dataJson: 'JSON deste local', unnamed: 'Local sem nome',
+    heading: (n: string, photos: boolean) => `${n}: ${photos ? 'fotos dos ' : ''}postos de carregamento`,
     desc: (n: string, k: number) => `${n}: ${k} postos de carregamento juntos. Fotos e links estáticos no ${BRAND}.`,
     noLocation: (id: string) => `Não há nenhum local com o código ${id}.`,
     photos: 'Fotos do local', photoBy: 'Foto de', mainAlt: (n: string) => `Vista geral de ${n}`,
@@ -317,6 +318,7 @@ const L = {
     about: 'Locations come from OpenStreetMap: a charging station is the area around the chargers, a hub is the place (shopping centre, service area…) with several stations or chargers. The postos site decides them, in the network model.',
     osmTitle: 'On OpenStreetMap', osmView: 'View on OpenStreetMap', alsoNap: 'See it on postos (status and prices)', alsoPano: 'The main photo on the Panoramax map',
     dataTitle: 'Data', dataJson: 'JSON for this location', unnamed: 'Unnamed location',
+    heading: (n: string, photos: boolean) => `${n}: ${photos ? 'photos of the ' : ''}EV chargers`,
     desc: (n: string, k: number) => `${n}: ${k} charging stations together. Photos and static links on ${BRAND}.`,
     noLocation: (id: string) => `There is no location with the code ${id}.`,
     photos: 'Photos of the location', photoBy: 'Photo by', mainAlt: (n: string) => `Overview of ${n}`,
@@ -506,9 +508,11 @@ ${l.status === 'dissolved' ? dissolvedNotice(lang, f) : ''}<div class="columns">
   </div>
 </div>${comments ? `\n${comments}` : ''}
 ${lightboxMarkup(lang)}`;
+  // Only the photos this page shows: a zone's own are on the zone's page.
+  const hasPhotos = !!f.main || f.photos.length > 0 || f.stations.some((s) => s.photo_id);
   return layout({
     lang,
-    title: `${name} · ${BRAND}`,
+    title: `${t.heading(name, hasPhotos)} · ${BRAND}`,
     description: t.desc(name, f.stations.length),
     path: locationPath(lang, l.id),
     alternates: { pt: locationPath('pt', l.id), en: locationPath('en', l.id) },

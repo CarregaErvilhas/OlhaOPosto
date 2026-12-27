@@ -373,11 +373,13 @@ export function evseStations(body) {
   return [...found.values()];
 }
 
-/** A result with where GET /api/v1/stations/{id} says it is.
+/** A result with where GET /api/v1/stations/{id} says it is, and its state.
  * @template {object} R
  * @param {R} row
- * @param {{ municipality: string | null, lat: number, lon: number }} station */
-export const placed = (row, { municipality, lat, lon }) => ({ ...row, municipality, lat, lon });
+ * @param {{ municipality: string | null, lat: number, lon: number, status?: string,
+ *   lifecycle?: string | null, inServiceOnOsm?: boolean, removedOnOsm?: boolean }} station */
+export const placed = (row, { municipality, lat, lon, status, lifecycle, inServiceOnOsm, removedOnOsm }) =>
+  ({ ...row, municipality, lat, lon, status, lifecycle, inServiceOnOsm, removedOnOsm });
 
 /**
  * The box around the results, as MapLibre takes it ([[west, south], [east,

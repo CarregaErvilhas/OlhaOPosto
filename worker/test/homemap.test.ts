@@ -223,6 +223,9 @@ test('home search: the exact station, a socket’s stations and the box to fit',
   assert.equal(fitBox([{}]), null);
   // A socket code's stations come without coordinates until each is asked.
   assert.deepEqual(fitBox([placed({ id: 'A' }, { municipality: 'Lisboa', lat: 38.7, lon: -9.1 })]), [[-9.1, 38.7], [-9.1, 38.7]]);
+  // And with their state, for the label of one that left its source.
+  const gone = placed({ id: 'A' }, { municipality: null, lat: 1, lon: 1, status: 'missing_from_nap', inServiceOnOsm: true });
+  assert.deepEqual([gone.status, gone.inServiceOnOsm], ['missing_from_nap', true]);
   assert.deepEqual([1, 19, 20].map((n) => foundText(mapConfig('pt').t, n)),
     ['1 posto encontrado', '19 postos encontrados', 'Primeiros 20 postos encontrados']);
 });

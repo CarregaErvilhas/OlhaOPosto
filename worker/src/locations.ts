@@ -508,9 +508,8 @@ ${l.status === 'dissolved' ? dissolvedNotice(lang, f) : ''}<div class="columns">
   </div>
 </div>${comments ? `\n${comments}` : ''}
 ${lightboxMarkup(lang)}`;
-  // Its own photos, its zones' or its stations'.
-  const hasPhotos = !!f.main || f.photos.length > 0 || Object.values(f.areaPhotos).some((a) => a.main || a.photos.length > 0)
-    || f.stations.some((s) => s.photo_id);
+  // Only the photos this page shows: a zone's own are on the zone's page.
+  const hasPhotos = !!f.main || f.photos.length > 0 || f.stations.some((s) => s.photo_id);
   return layout({
     lang,
     title: `${t.heading(name, hasPhotos)} · ${BRAND}`,

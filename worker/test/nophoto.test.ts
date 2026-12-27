@@ -13,13 +13,16 @@ function world() {
     ['EZC-AMD-00001', 'EZC3', 'EZ Charge', 'Amadora', 38.7, -9.2, 'active'],
     ['EZC-AMD-00002', 'EZC3', 'EZ Charge', 'Amadora', 38.7001, -9.2001, 'active'],
     ['EDP-LSB-00003', 'EDP', 'EDP Comercial', 'Lisboa', 38.72, -9.14, 'active'],
-    ['EDP-LSB-00004', 'EDP', 'EDP Comercial', 'Lisboa', 38.73, -9.15, 'missing_from_nap'],
+    // Gone from the NAP, but OSM maps it as in service.
+    ['EDP-LSB-00004', 'EDP', 'EDP Comercial', 'Lisboa', 38.73, -9.15, 'missing_from_nap', 'operating'],
+    // Gone from the NAP: nobody is sent to photograph it.
+    ['EDP-LSB-00005', 'EDP', 'EDP Comercial', 'Lisboa', 38.73, -9.15, 'missing_from_nap'],
     ['OOP-NEW', 'EDP', 'EDP Comercial', 'Lisboa', 38.74, -9.16, 'merged'],
     ['GONE-1', 'EDP', 'EDP Comercial', 'Lisboa', 38.75, -9.17, 'merged'],
   ];
-  for (const [id, opc, operator, town, lat, lon, status] of rows) {
-    db.sql.prepare(`INSERT INTO stations (id, opc, operator, name, municipality, lat, lon, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'x')`)
-      .run(id, opc, operator, `Posto ${id}`, town, lat, lon, status);
+  for (const [id, opc, operator, town, lat, lon, status, lifecycle = null] of rows) {
+    db.sql.prepare(`INSERT INTO stations (id, opc, operator, name, municipality, lat, lon, status, lifecycle, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'x')`)
+      .run(id, opc, operator, `Posto ${id}`, town, lat, lon, status, lifecycle);
   }
   db.sql.exec(`
     INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('ana', 1, 'Ana', 'contributor', 'x', 'x');
@@ -50,7 +53,7 @@ test('parseFilters: opc, municipality and has_photo; junk is refused', () => {
   assert.equal(p(`municipality=${'x'.repeat(81)}`), 'bad');
 });
 
-test('API: has_photo=false lists public stations whose link would answer 404', async () => {
+test('API: has_photo=false lists the stations still there whose link would answer 404', async () => {
   const env = world();
   // 00001 has a main photo; 00002 lost it; 00003 never went public (published_at null).
   assert.deepEqual(await ids(env, '/api/v1/stations?has_photo=false'), ['EDP-LSB-00003', 'EDP-LSB-00004', 'EZC-AMD-00002']);

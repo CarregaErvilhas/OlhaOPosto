@@ -37,7 +37,7 @@ Juntam-se à pesquisa por texto e por proximidade, ou usam-se sozinhos:
 | `opc` | Só os postos deste operador (o `operator.id`, por exemplo `EZC3`; sem distinguir maiúsculas) |
 | `operator` | Só os postos com este nome de operador (o `operator.name` exato, sem distinguir maiúsculas), para os que não têm `operator.id` |
 | `municipality` | Só os postos deste concelho (o nome exato, sem distinguir maiúsculas) |
-| `has_photo` | `true`: só postos com foto principal; `false`: só os sem foto (o link estático do posto dá `404`). Aceita também `1` e `0` |
+| `has_photo` | `true`: só postos com foto principal; `false`: só os sem foto (o link estático do posto dá `404`) que ainda se podem fotografar: ficam de fora os que saíram da fonte, menos os que o OSM ainda dá como ao serviço. Aceita também `1` e `0` |
 
 ```bash
 # os postos EZC sem foto
@@ -116,7 +116,7 @@ Um local: um hub (`HUB-w…`, `HUB-r…`) ou uma estação de carregamento (`EST
 
 ### `GET /sites`
 
-Todos os pontos do mapa, num só pedido: um por local (`HUB-…` ou `EST-…`, o nível de cima onde os postos estão) e um por posto público fora de um local, incluindo os postos em construção e os por confirmar (onde pode não haver nenhum posto).
+Todos os pontos do mapa, num só pedido: um por local (`HUB-…` ou `EST-…`, o nível de cima onde os postos estão) e um por posto público fora de um local, incluindo os postos em construção e os por confirmar (onde pode não haver nenhum posto). Um posto que saiu da fonte (`status` diferente de `active`) só cá está se tiver foto principal ou se o OSM ainda o der como ao serviço; a página e a API dele continuam a responder.
 
 ```json
 {"generatedAt":"<ISO 8601>","sites":[["HUB-w100",38.75,-9.19,3,1,"Centro Comercial X"],["EZC-AMD-00051",38.7536,-9.2302,1,0,null]]}

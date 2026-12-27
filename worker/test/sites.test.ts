@@ -86,6 +86,29 @@ test('one site per location and per station in none; construction included and m
   assert.ok(body.includes('"sites":[["EDP-PRT-00001",41.12346,'));
 });
 
+test('a station that left its source stays on the map only with a main photo, or in service on OSM', async () => {
+  const db = world();
+  db.sql.exec(`
+    INSERT INTO stations (id, lat, lon, status, source, lifecycle, updated_at) VALUES
+      ('EDP-FAR-00001', 37.01, -7.9, 'missing_from_nap', 'nap', NULL, 'x'),
+      ('EDP-FAR-00002', 37.02, -7.9, 'missing_from_nap', 'nap', 'operating', 'x'),
+      ('EDP-FAR-00003', 37.03, -7.9, 'missing_from_nap', 'nap', NULL, 'x'),
+      ('OSM-n1', 37.04, -7.9, 'missing_from_osm', 'osm', 'construction', 'x'),
+      ('OSM-n2', 37.05, -7.9, 'missing_from_osm', 'osm', 'operating', 'x'),
+      ('OSM-n3', 37.06, -7.9, 'missing_from_osm', 'osm', 'operating', 'x'),
+      ('CNF-0000000001', 37.07, -7.9, 'missing_from_list', 'lead', 'unconfirmed', 'x');
+  `);
+  const before = (await buildSites({ DB: world() } as never, NOW)).stats.totalSites;
+  main(db, 'EDP-FAR-00003', 'EDP-FAR-00003');
+  main(db, 'OSM-n3', 'OSM-n3');
+  const { body, facetsBody, stats } = await buildSites({ DB: db } as never, NOW);
+  const ids = (JSON.parse(body) as { sites: Site[] }).sites.map((s) => s[0]);
+  assert.deepEqual(ids.filter((id) => /^(EDP-FAR|OSM-n|CNF)-?/.test(id)), ['EDP-FAR-00002', 'EDP-FAR-00003', 'OSM-n3']);
+  assert.equal(stats.totalSites, before + 3);
+  // The stations without a photo: 10 of world() that are active, and the one in service.
+  assert.equal((JSON.parse(facetsBody) as { total: number }).total, 11);
+});
+
 test('a station in no location takes the name of the location on the same OSM element', async () => {
   const db = world();
   db.sql.exec(`
@@ -340,7 +363,7 @@ test('the hourly cron writes the map, facets and export snapshots to R2', async 
   assert.equal(r2.puts(), 2);
   assert.equal(staging.puts(), 2);
   assert.equal((JSON.parse(r2.objects.get(SITES_KEY)!.body) as { sites: Site[] }).sites.length, 7);
-  assert.equal((JSON.parse(r2.objects.get(FACETS_KEY)!.body) as { total: number }).total, 11);
+  assert.equal((JSON.parse(r2.objects.get(FACETS_KEY)!.body) as { total: number }).total, 10);
   assert.ok([...staging.objects.keys()].some((k) => k.startsWith(photosExportPrefix('1', '1'))));
   assert.ok([...staging.objects.keys()].some((k) => k.startsWith(sitemapPrefix('1', '1'))));
 });

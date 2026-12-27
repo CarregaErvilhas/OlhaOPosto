@@ -59,7 +59,7 @@ export function openApiSpec() {
             { name: 'opc', in: 'query', schema: str, description: 'Operator id (as in `operator.id`), e.g. `EZC3`.' },
             { name: 'operator', in: 'query', schema: str, description: 'Exact operator name (as in `operator.name`), case-insensitive: for stations with no operator id.' },
             { name: 'municipality', in: 'query', schema: str, description: 'Exact municipality name (concelho), case-insensitive.' },
-            { name: 'has_photo', in: 'query', schema: { type: 'boolean' }, description: '`true`: only stations with a main photo; `false`: only those without.' },
+            { name: 'has_photo', in: 'query', schema: { type: 'boolean' }, description: '`true`: only stations with a main photo; `false`: only those without, leaving out the ones that left their source (unless OpenStreetMap maps them as in service).' },
             { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: API_MAX_RESULTS, default: 20 } },
             { name: 'after', in: 'query', schema: str, description: 'Filters-only listing: the `next` of the previous page.' },
           ],
@@ -226,7 +226,7 @@ export function openApiSpec() {
           operationId: 'listSites',
           summary: 'Every site of the map',
           description:
-            'One point per location (`HUB-…` or `EST-…`, the top level its stations sit in) and one per public station in no location, including stations under construction and those to confirm (there may be no charger there). Checked hourly and rebuilt when something changed (at least once a day): `generatedAt` is the last build. Cached 5 minutes, with an `ETag` (`If-None-Match` answers 304).',
+            'One point per location (`HUB-…` or `EST-…`, the top level its stations sit in) and one per public station in no location, including stations under construction and those to confirm (there may be no charger there). A station that left its source with no main photo is left out, unless OpenStreetMap maps it as in service. Checked hourly and rebuilt when something changed (at least once a day): `generatedAt` is the last build. Cached 5 minutes, with an `ETag` (`If-None-Match` answers 304).',
           responses: { 200: json(ref('Sites'), 'Sites, by id.'), 304: { description: 'Unchanged.' }, 503: err('`not_ready`: just after the first deploy, the file is still being built; retry after `Retry-After`.') },
         },
       },

@@ -254,7 +254,7 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
       operator: operatorArg,
       operator_name: operatorNameArg,
       municipality: municipalityArg,
-      has_photo: z.boolean().optional().describe('true: only stations with a main photo; false: only stations without one.'),
+      has_photo: z.boolean().optional().describe('true: only stations with a main photo; false: only stations without one that are still there to photograph.'),
       limit: limitArg,
       after: afterArg.describe('Only when searching by filters alone: the "next" value of the previous page.'),
     }),

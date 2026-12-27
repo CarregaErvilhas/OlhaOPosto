@@ -95,6 +95,13 @@ export function compactCode(raw: string): string | null {
 export const PUBLIC_STATUSES = ['active', 'missing_from_nap', 'missing_from_osm', 'missing_from_list'] as const;
 export const PUBLIC_SQL = `(${PUBLIC_STATUSES.map((s) => `'${s}'`).join(', ')})`;
 export const isPublic = (s: { status: string }) => (PUBLIC_STATUSES as readonly string[]).includes(s.status);
+// Still a place to send someone to photograph: in its source, or gone from the
+// NAP while OSM maps it as in service (lifecycle 'operating', set by the
+// import). Any other one may not exist any more: with no main photo it is on
+// neither the map nor the lists of stations without a photo. Its page stays.
+export const standing = (s: { status: string; lifecycle?: string | null }) =>
+  s.status === 'active' || (s.status === 'missing_from_nap' && s.lifecycle === 'operating');
+export const STANDING_SQL = `(s.status = 'active' OR (s.status = 'missing_from_nap' AND s.lifecycle = 'operating'))`;
 // Where a station's data comes from. Only for what says it (the source line,
 // the API's fields) and for who updates the row (the import, the merges):
 // never to decide what people can see or do on a station.

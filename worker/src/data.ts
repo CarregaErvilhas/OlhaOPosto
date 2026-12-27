@@ -2,7 +2,7 @@
 // both read through here, so visibility rules live in one place.
 import { notLocationTarget } from './categories.ts';
 import {
-  boundingBox, compactCode, distanceM, ftsQuery, isPublic, PUBLIC_SQL, STATION_ID,
+  boundingBox, compactCode, distanceM, ftsQuery, isPublic, PUBLIC_SQL, STANDING_SQL, STATION_ID,
   type EvseMatch, type NearQuery, type PointRow, type SearchRow, type StationFilters, type StationRow,
   type MainPhotoRow, type MainPhotos, type OwnPhoto, type RecentStation,
 } from './types.ts';
@@ -238,8 +238,9 @@ export function filterSql(f: StationFilters): { sql: string; binds: string[] } {
   if (f.noOpc) parts.push('s.opc IS NULL');
   if (f.municipality) { parts.push('s.municipality = ? COLLATE NOCASE'); binds.push(f.municipality); }
   if (f.hasPhoto === true) parts.push(HAS_MAIN);
-  // Without a photo means a static link that would answer 404.
-  if (f.hasPhoto === false) parts.push(`NOT ${HAS_MAIN}`);
+  // Without a photo means a static link that would answer 404, on a station
+  // that is still there to photograph.
+  if (f.hasPhoto === false) parts.push(`${STANDING_SQL} AND NOT ${HAS_MAIN}`);
   return { sql: parts.map((p) => ` AND ${p}`).join(''), binds };
 }
 
@@ -343,7 +344,7 @@ export function buildNoPhotoFacets(
 export async function withoutPhotoFacets(env: Env): Promise<NoPhotoFacets> {
   const { results } = await env.DB.prepare(
     `SELECT s.municipality, s.opc, s.operator, COUNT(*) AS n
-       FROM stations s WHERE ${PUBLIC} AND NOT ${HAS_MAIN}
+       FROM stations s WHERE ${STANDING_SQL} AND NOT ${HAS_MAIN}
       GROUP BY s.municipality, s.opc, s.operator`,
   ).all<{ municipality: string | null; opc: string | null; operator: string | null; n: number }>();
   return buildNoPhotoFacets(results);

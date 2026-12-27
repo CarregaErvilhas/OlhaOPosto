@@ -187,8 +187,11 @@ test('the page of a merged station redirects; the API says lifecycle and lists t
   assert.equal(moved.status, 301);
   assert.equal(moved.headers.get('location'), '/postos/MOT-ALM-00114');
   // Every station with no main photo is one to photograph, whatever its source.
-  const missing = await (await worker.fetch(new Request(`${SITE}/api/v1/stations?has_photo=false`), w.env as never, ctx)).json() as { results: { id: string }[] };
-  assert.deepEqual(missing.results.map((r) => r.id), ['MOT-ALM-00114', 'OSM-w2']);
+  const missing = async () => ((await (await worker.fetch(new Request(`${SITE}/api/v1/stations?has_photo=false`), w.env as never, ctx)).json()) as { results: { id: string }[] }).results.map((r) => r.id);
+  // OSM-w2 left OpenStreetMap: only while it is there.
+  assert.deepEqual(await missing(), ['MOT-ALM-00114']);
+  w.db.sql.exec(`UPDATE stations SET status = 'active' WHERE id = 'OSM-w2'`);
+  assert.deepEqual(await missing(), ['MOT-ALM-00114', 'OSM-w2']);
 });
 
 test('sitemap.xml: stations of every source, locations and photo pages', async () => {

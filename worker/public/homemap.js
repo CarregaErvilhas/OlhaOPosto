@@ -334,8 +334,12 @@ function siteView({ id }) {
   fillPanel(top(), { kicker, title, code, body }, asked);
 }
 
+// It left its source and OSM does not have it in service. No status: a site of
+// the map file, in light mode.
+const isGone = (s) => !!s.status && s.status !== 'active' && !s.inServiceOnOsm;
 // What a station is, when it is not one to charge at.
-const stateOf = (s) => ({ construction: t.underConstruction, unconfirmed: t.unconfirmed })[s.lifecycle] ?? null;
+const stateOf = (s) => (s.removedOnOsm ? t.removed : isGone(s) ? t.gone
+  : { construction: t.underConstruction, unconfirmed: t.unconfirmed }[s.lifecycle] ?? null);
 
 // A lead (CNF-…) is Alexandre Moleiro's work: its name and link go beside it
 // (Docs/licenca.md), also where the station's API answer is not at hand.
@@ -630,7 +634,8 @@ function stationParts(s) {
   const counts = [n.photos ? plural(t.photos, n.photos) : '', sockets].filter(Boolean).join(' · ');
   return [
     s.address ? h('p', { class: 'panel-kicker', lang: ptLang }, s.address) : null,
-    s.lifecycle === 'unconfirmed' ? h('p', { class: 'notice' }, t.unconfirmedNotice) : null,
+    isGone(s) ? h('p', { class: 'notice' }, t.goneNotice)
+      : s.lifecycle === 'unconfirmed' ? h('p', { class: 'notice' }, t.unconfirmedNotice) : null,
     ...(s.notes ?? []).map((n) => h('p', { lang: ptLang }, n)),
     s.sourceCredit
       ? h('p', { class: 'hint' }, h('a', { href: s.sourceCredit.url, target: '_blank', rel: 'noopener' }, fill(t.notesFrom, s.sourceCredit))) : null,

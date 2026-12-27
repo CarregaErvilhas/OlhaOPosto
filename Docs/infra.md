@@ -22,6 +22,7 @@ Ficheiros:
 | `panoramax/bootstrap_db.py` | Extensões, permissões e fuso da BD, com o superuser |
 | `panoramax/service_account.py` | Cria a conta de serviço `OlhaOPosto` (não admin) e roda o token |
 | `panoramax/wsgi.py` | Ponto de entrada do gunicorn: a API com a confiança nos proxies que serve aqui (secção 7) |
+| `panoramax/noindex.py` | `X-Robots-Tag: noindex` em tudo menos nas fotos: o visualizador e a API não são para os motores de busca, mas o *sitemap* do olh'o'posto aponta para as fotos. Não há `Disallow` no `robots.txt`, que os impedia de ver o cabeçalho |
 | `panoramax/trial_upload.sh`, `trial_batch.sh` | Envios de teste pela API, usados no ensaio (secção 9) |
 
 ---

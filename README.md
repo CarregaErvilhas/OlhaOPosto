@@ -51,7 +51,7 @@ O que já existe está em [`Docs/arquitetura.md`](Docs/arquitetura.md); o que fa
 | `zerops.yml`, `zerops-import.yaml` | Configuração dos serviços `pano` (Panoramax) e `db` no Zerops |
 | `brand/` | Submódulo com o que é comum aos sites do grupo: textos da página do grupo, mascotes e `install.js` |
 | `worker/` | Worker do olh'o'posto (TypeScript + D1): páginas, API, login, página de envio, migrações e importação dos postos (de hora a hora) |
-| `panoramax/` | Versão do Panoramax, ponto de entrada do gunicorn, `map_override.py`, `author_override.py`, `liveness.py`, `templates/viewer.html`, `tests/`, scripts de preparação da BD e da conta de serviço |
+| `panoramax/` | Versão do Panoramax, ponto de entrada do gunicorn, `map_override.py`, `author_override.py`, `liveness.py`, `noindex.py`, `templates/viewer.html`, `tests/`, scripts de preparação da BD e da conta de serviço |
 | `Design/` | Mockups das páginas e do fluxo olh'o'posto ↔ Panoramax |
 
 ## Contribuir

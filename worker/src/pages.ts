@@ -196,8 +196,11 @@ const T = {
     dataTitle: 'Dados',
     dataJson: 'Em JSON, pela API',
     unknownOperator: 'Operador desconhecido',
-    stationDesc: (id: string, operator: string | null, town: string | null) =>
-      `Fotos e links estáticos do posto de carregamento ${id}${operator ? ` (${operator})` : ''}${town ? `, ${town}` : ''}.`,
+    // The name first and the code last: people search for the place, and results cut long titles.
+    stationTitle: (id: string, name: string | null, photos: boolean) =>
+      `${name ? `${name}: ` : ''}${photos ? `${name ? 'fotos' : 'Fotos'} do posto` : `${name ? 'posto' : 'Posto'}`} de carregamento ${id}`,
+    stationDesc: (id: string, name: string | null, operator: string | null, town: string | null, photos: boolean) =>
+      `${photos ? 'Fotos do posto' : 'Posto'} de carregamento ${[name, town].filter(Boolean).join(', ') || id}${name || town ? ` (${id})` : ''}${operator ? `, operador ${operator}` : ''}: tomadas, morada e mapa.`,
     choiceTitle: (code: string) => `Tomada ${code}`,
     choiceDesc: (code: string) => `O código EVSE ${code} aparece em mais de um posto.`,
     choiceH1: 'Tomada em mais de um posto',
@@ -406,8 +409,10 @@ const T = {
     dataTitle: 'Data',
     dataJson: 'As JSON, from the API',
     unknownOperator: 'Unknown operator',
-    stationDesc: (id: string, operator: string | null, town: string | null) =>
-      `Photos and static links for the charging station ${id}${operator ? ` (${operator})` : ''}${town ? `, ${town}` : ''}.`,
+    stationTitle: (id: string, name: string | null, photos: boolean) =>
+      `${name ? `${name}: ` : ''}${photos ? `${name ? 'photos' : 'Photos'} of the EV charger` : 'EV charger'} ${id}`,
+    stationDesc: (id: string, name: string | null, operator: string | null, town: string | null, photos: boolean) =>
+      `${photos ? 'Photos of the EV charging station' : 'EV charging station'} ${[name, town].filter(Boolean).join(', ') || id}${name || town ? ` (${id})` : ''}${operator ? `, operator ${operator}` : ''}: sockets, address and map.`,
     choiceTitle: (code: string) => `Socket ${code}`,
     choiceDesc: (code: string) => `The EVSE code ${code} appears at more than one station.`,
     choiceH1: 'Socket at more than one station',
@@ -1032,8 +1037,8 @@ ${notice ? `<p class="notice">${notice}</p>\n` : ''}${manualPending(s) ? `<p cla
 </div>${feedback?.section ? `\n${feedback.section}` : ''}${comments ? `\n${comments}` : ''}\n${lightboxMarkup(lang)}`;
   return layout({
     lang,
-    title: `${s.id}${s.name ? ` · ${s.name}` : ''} · ${BRAND}`,
-    description: unconfirmed(s) ? notice ?? '' : t.stationDesc(s.id, s.operator, s.municipality),
+    title: `${t.stationTitle(s.id, s.name, !!main || pics.length > 0)} · ${BRAND}`,
+    description: unconfirmed(s) ? notice ?? '' : t.stationDesc(s.id, s.name, s.operator, s.municipality, !!main || pics.length > 0),
     // There may be no charger: nobody should find it in a search engine as one.
     noindex: unconfirmed(s),
     path: stationPath(lang, s.id),

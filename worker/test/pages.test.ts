@@ -42,6 +42,29 @@ test('station page: static links, socket anchors, pt-PT power', () => {
   assert.ok(page.includes('<link rel="canonical" href="https://olhaoposto.ocarroeletrico.com/postos/EZC-AMD-00051">'));
 });
 
+test('station title and description: the place first, the code last, «fotos» only when there are some', () => {
+  const head = (page: string) => [/<title>([^<]*)</, /name="description" content="([^"]*)"/].map((re) => re.exec(page)?.[1]);
+  const named = station({ name: 'Lidl Amadora', operator: 'EZ' });
+  const photo = { 'EZC-AMD-00051': { photo_id: 'x', credit: 'Ana', panoramax_id: 'y' } } as unknown as Parameters<typeof stationPage>[3];
+  assert.deepEqual(head(stationPage('pt', named, [], photo)), [
+    `Lidl Amadora: fotos do posto de carregamento EZC-AMD-00051 · ${esc(BRAND)}`,
+    'Fotos do posto de carregamento Lidl Amadora, Amadora (EZC-AMD-00051), operador EZ: tomadas, morada e mapa.',
+  ]);
+  assert.deepEqual(head(stationPage('en', named, [], photo)), [
+    `Lidl Amadora: photos of the EV charger EZC-AMD-00051 · ${esc(BRAND)}`,
+    'Photos of the EV charging station Lidl Amadora, Amadora (EZC-AMD-00051), operator EZ: sockets, address and map.',
+  ]);
+  assert.deepEqual(head(stationPage('pt', named, [])), [
+    `Lidl Amadora: posto de carregamento EZC-AMD-00051 · ${esc(BRAND)}`,
+    'Posto de carregamento Lidl Amadora, Amadora (EZC-AMD-00051), operador EZ: tomadas, morada e mapa.',
+  ]);
+  // Neither name nor town: the code is not said twice.
+  assert.deepEqual(head(stationPage('en', station({ municipality: null, operator: null }), [], photo)), [
+    `Photos of the EV charger EZC-AMD-00051 · ${esc(BRAND)}`,
+    'Photos of the EV charging station EZC-AMD-00051: sockets, address and map.',
+  ]);
+});
+
 test('an odd osm_ref is not linked; the map at the coordinates is', () => {
   const page = stationPage('pt', station({ osm_ref: 'javascript:alert(1)' }), []);
   assert.ok(!page.includes('openstreetmap.org/javascript'));

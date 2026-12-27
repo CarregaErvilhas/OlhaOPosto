@@ -296,6 +296,8 @@ test('a hub without station areas lists its stations under «Postos», each with
   const page = await (await get(db, '/locais/HUB-w100')).text();
   assert.doesNotMatch(page, /<h2>Zonas<\/h2>/);
   assert.doesNotMatch(page, /Outros postos no local/);
+  // One of its stations has a photo: the title says so.
+  assert.match(page, /<title>[^<]+: fotos dos postos de carregamento · /);
   assert.match(page, /<h2>Postos<\/h2>/);
   // The station's static thumbnail, linked to the station, with its credit.
   assert.match(page, /<a href="\/postos\/EDP-LSB-00001"><img src="https:\/\/pictures\.ocarroeletrico\.com\/EDP-LSB-00001\.thumb\.jpg\?v=00000000"/);

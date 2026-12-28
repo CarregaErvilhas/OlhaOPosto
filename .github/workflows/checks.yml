@@ -40,6 +40,12 @@ jobs:
 
       - run: npm ci --no-fund --no-audit
 
+      # Workers Builds deploys with npm 10, stricter than the npm 11 above: a
+      # lock file or peer range that only npm 11 accepts stops every deploy.
+      # Keep the version in step with the one in the Workers Builds log.
+      - name: Check the lock file with the npm of Workers Builds
+        run: npx --yes npm@10.9.2 ci --dry-run --ignore-scripts --no-fund --no-audit
+
       # public/ gets the group's shared files from brand/, as in a deploy.
       - name: Copy vendor and brand files
         run: npm run vendor

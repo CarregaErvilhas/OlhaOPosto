@@ -278,7 +278,7 @@ node scripts/import-stations.ts --remote      # só no primeiro import
 
 O `npm run deploy` (`scripts/deploy.ts`) aplica as migrações que faltam e só depois publica o Worker, tudo com o ID procurado pelo nome. Sem migrações novas, esse passo não faz nada. Se uma migração falhar, o Worker não é publicado.
 
-**Deploy automático (Workers Builds).** O Worker está ligado ao repositório no painel da Cloudflare (Workers & Pages → `olhaoposto` → Settings → Builds) e cada push para `main` corre o `npm run deploy`. A app da Cloudflare no GitHub (*Cloudflare Workers and Pages*) está instalada na org `CarregaErvilhas` só com acesso a este repositório; sem ela, o painel não mostra a org para escolher. A configuração também se lê e muda pela API (`/accounts/{conta}/builds/workers/{script}/triggers`).
+**Deploy automático (Workers Builds).** O Worker está ligado ao repositório no painel da Cloudflare (Workers & Pages → `olhaoposto` → Settings → Builds) e cada push para `main` corre o `npm run deploy`. Antes, instala as dependências com o npm 10, mais exigente do que o npm 11 da CI: por isso o job `worker` do `checks.yml` confirma o `package-lock.json` também com essa versão. A app da Cloudflare no GitHub (*Cloudflare Workers and Pages*) está instalada na org `CarregaErvilhas` só com acesso a este repositório; sem ela, o painel não mostra a org para escolher. A configuração também se lê e muda pela API (`/accounts/{conta}/builds/workers/{script}/triggers`).
 
 | Campo | Valor |
 | --- | --- |

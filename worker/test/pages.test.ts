@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { BRAND, esc, evseChoicePage, homePage, notFoundPage, searchPage, stationPage } from '../src/pages.ts';
 import { sitemapXml } from '../src/sitemap.ts';
@@ -442,6 +443,6 @@ test('homePage: renders photo and site coverage indicator below the map when sta
 });
 
 test('robots.txt: open to every crawler, except the sign-in', () => {
-  const lines = readFileSync(new URL('../public/robots.txt', import.meta.url), 'utf8').split('\n');
+  const lines = readFileSync(fileURLToPath(import.meta.resolve('../public/robots.txt')), 'utf8').split('\n');
   assert.deepEqual(lines.filter((l) => /^(user-agent|allow|disallow):/i.test(l)), ['User-agent: *', 'Allow: /', 'Disallow: /auth/']);
 });

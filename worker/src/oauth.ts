@@ -40,9 +40,15 @@ const REGISTER_PATH = '/oauth/register';
 const DAY = 86_400;
 
 // A fresh server per request, as the stateless handler wants.
+//
+// Any web origin may call it (allowedOriginHostnames): MCP clients that run in a
+// browser send theirs, and by default the SDK only takes localhost. Its check
+// protects servers on a person's own machine; here every caller is anonymous or
+// brings a bearer token, and the session cookie is never read on /mcp, so
+// another site can do nothing that a script could not.
 function serve(request: Request, env: OAuthEnv, ctx: ExecutionContext, caller: McpCaller | null): Promise<Response> {
   const ip = request.headers.get('cf-connecting-ip');
-  return createMcpHandler(() => mcpServer(env, caller, { ctx, ip }), { route: MCP_PATH })(request, env, ctx);
+  return createMcpHandler(() => mcpServer(env, caller, { ctx, ip }), { route: MCP_PATH, allowedOriginHostnames: '*' })(request, env, ctx);
 }
 
 const jsonError = (status: number, error: string, headers: Record<string, string> = {}) =>

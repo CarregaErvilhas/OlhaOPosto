@@ -20,7 +20,7 @@ import { apiCaller, canChooseMain } from './tokens.ts';
 import { submitPhoto, sweepIncoming, sweepLarge, sweepStaging, uploadHtml, uploadLarge, type PhotoEnv } from './photos.ts';
 import { chooseMain, drainPurgeQueue } from './publish.ts';
 import { syncCredits } from './credit.ts';
-import { RETRY_AFTER, allowed, clientIp, type RateEnv } from './ratelimit.ts';
+import { RETRY_AFTER, allowed, clientIp, mcpLimit, type RateEnv } from './ratelimit.ts';
 import { filterStations, findEvse, getStation, isD1Error, isD1QuotaError, listMainPhotos, nearStations, recentPhotoStations, searchStations, type Env } from './data.ts';
 import { deletePhoto, getPhoto, optionalCaller } from './photoapi.ts';
 import { loadPhotosExportBody, loadSitemapXml, readPhotosToken, readSitemapToken, refreshExports } from './exports.ts';
@@ -659,13 +659,10 @@ function errorResponse(pathname: string, err: unknown): Response {
 async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & OAuthEnv, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const { pathname } = url;
-    // The MCP server and its OAuth (src/oauth.ts), with the request limits of
-    // the search (/mcp) and of the sign-in (the OAuth endpoints).
+    // The MCP server and its OAuth (src/oauth.ts), with their request limits
+    // (src/ratelimit.ts).
     if (isMcpPath(pathname)) {
-      if (request.method !== 'OPTIONS') {
-        const limit = pathname === '/mcp' ? env.SEARCH_LIMIT : pathname.startsWith('/oauth/') ? env.LOGIN_LIMIT : undefined;
-        if (limit && !(await allowed(limit, clientIp(request)))) return tooMany('/api/');
-      }
+      if (request.method !== 'OPTIONS' && !(await mcpLimit(env, pathname, clientIp(request)))) return tooMany('/api/');
       return (await oauth()).mcpFetch(request, env, ctx);
     }
     // The POSTs: everything else on this site only reads.

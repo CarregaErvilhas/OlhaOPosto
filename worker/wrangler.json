@@ -71,6 +71,14 @@
       }
     },
     {
+      "name": "MCP_LIMIT",
+      "namespace_id": "1007",
+      "simple": {
+        "limit": 300,
+        "period": 60
+      }
+    },
+    {
       "name": "TAKEDOWN_LIMIT",
       "namespace_id": "1004",
       "simple": {

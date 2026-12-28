@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { BRAND, esc, evseChoicePage, homePage, notFoundPage, searchPage, stationPage } from '../src/pages.ts';
@@ -438,4 +439,9 @@ test('homePage: renders photo and site coverage indicator below the map when sta
   // totalSites <= 0 or missing stats omits the indicator altogether.
   assert.ok(!homePage('pt', [], false, { photos: 5, sitesWithPhoto: 0, totalSites: 0 }).includes('class="map-stats"'));
   assert.ok(!homePage('pt').includes('class="map-stats"'));
+});
+
+test('robots.txt: open to every crawler, except the sign-in', () => {
+  const lines = readFileSync(new URL('../public/robots.txt', import.meta.url), 'utf8').split('\n');
+  assert.deepEqual(lines.filter((l) => /^(user-agent|allow|disallow):/i.test(l)), ['User-agent: *', 'Allow: /', 'Disallow: /auth/']);
 });

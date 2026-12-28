@@ -1,5 +1,7 @@
 # Open photos and open data: every crawler, AI crawlers included, may read everything.
+# Only the sign-in is closed: it leads to OpenStreetMap's login, with nothing to read.
 User-agent: *
 Allow: /
+Disallow: /auth/
 
 Sitemap: https://olhaoposto.ocarroeletrico.com/sitemap.xml

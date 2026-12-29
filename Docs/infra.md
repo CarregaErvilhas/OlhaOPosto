@@ -149,7 +149,7 @@ Com a VPN ligada (`zcli vpn up -P <project-id>`) e `psql` instalado (nunca impri
    psql "$MAIN_URL" -v ON_ERROR_STOP=1 -v app_pw="$APP_PW" -f panoramax/role.postgres.sql
    ```
 
-   Se o `CREATE ROLE` der `permission denied` (falta `CREATEROLE`), repete com o URL do `superUser` do serviço `db`. Nota: com `log_statement = ddl` ou `all`, o Postgres regista a palavra-passe em claro no log do `db`; nesse caso, roda-a a seguir com `\password pano_app` no `psql`.
+   Se o `CREATE ROLE` der `permission denied` (falta `CREATEROLE`), repete com o URL do `superUser` do serviço `db`. Nota: com `log_statement = ddl` ou `all`, o Postgres regista a palavra-passe em claro no log do `db`; nesse caso, roda-a a seguir com `\password pano_app` no `psql` e atualiza `APP_PW` (`read -rs APP_PW`) antes do passo 2, para que `DB_APP_URL` use a palavra-passe final.
 
 2. Monta o `DB_APP_URL` (host interno `db`, porta `5432`, nunca o pgBouncer `6432`) e guarda-o no serviço `pano` como variável secreta `DB_APP_URL` (consola → `pano` → *Environment variables* → *Secret*):
 
@@ -166,8 +166,12 @@ Com a VPN ligada (`zcli vpn up -P <project-id>`) e `psql` instalado (nunca impri
    ```bash
    # nenhum processo gunicorn/panoramax_backend pode ter os URLs privilegiados
    for p in $(pgrep -f 'gunicorn|picture-worker'); do
-     tr '\0' '\n' < "/proc/$p/environ" | cut -d= -f1 | grep -cE '^(PANO_DB_SUPERUSER_URL|PANO_DB_MIGRATE_URL|DB_APP_URL)$'
-   done   # 0 em cada linha
+     if vars=$(sudo sh -c 'tr "\0" "\n" < "$1"' _ "/proc/$p/environ"); then
+       printf '%s: %s\n' "$p" "$(printf '%s\n' "$vars" | cut -d= -f1 | grep -cE '^(PANO_DB_SUPERUSER_URL|PANO_DB_MIGRATE_URL|DB_APP_URL)$' || true)"
+     else
+       echo "$p: não foi possível ler /proc/$p/environ" >&2
+     fi
+   done   # 0 em cada PID
    ```
 
    ```sql
@@ -176,7 +180,7 @@ Com a VPN ligada (`zcli vpn up -P <project-id>`) e `psql` instalado (nunca impri
 
    As ligações do runtime devem aparecer como `pano_app`.
 
-5. **Voltar atrás** (voltar à role dona): no `zerops.yml`, repõe `DB_URL: ${db_connectionString}`, retira `PANO_DB_MIGRATE_URL`, `PANO_DB_MIGRATE_USER`, `DB_CHECK_SCHEMA`, o `grant_app_role.py`, o `run_with_db.py` e o `-u PANO_DB_MIGRATE_URL`, e volta a apontar `PANO_DB_APP_USER` para `${db_user}`. Remove a variável secreta `DB_APP_URL` no Zerops. Para apagar a role: `REASSIGN OWNED BY pano_app TO <dono>; DROP OWNED BY pano_app; DROP ROLE pano_app;`.
+5. **Reverter** (regressar à role dona): o mais simples é fazer `git revert` do commit que ativou a `pano_app` e fazer deploy. À mão, no `zerops.yml`, repõe `DB_URL: ${db_connectionString}`, **mantém `PANO_DB_MIGRATE_USER: ${db_user}`** (exigido pelo `bootstrap_db.py`), retira `PANO_DB_MIGRATE_URL`, `PANO_DB_APP_USER`, `DB_CHECK_SCHEMA`, o `grant_app_role.py`, o `run_with_db.py`, o `-u PANO_DB_MIGRATE_URL` e o `-u DB_APP_URL`. Remove a variável secreta `DB_APP_URL` no Zerops. Para apagar a role: `REASSIGN OWNED BY pano_app TO <dono>; DROP OWNED BY pano_app; DROP ROLE pano_app`.
 
 ### Mapa: fotos num só ponto
 

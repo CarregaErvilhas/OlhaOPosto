@@ -149,15 +149,16 @@ Com a VPN ligada (`zcli vpn up -P <project-id>`) e `psql` instalado (nunca impri
    psql "$MAIN_URL" -v ON_ERROR_STOP=1 -v app_pw="$APP_PW" -f panoramax/role.postgres.sql
    ```
 
-   Se o `CREATE ROLE` der `permission denied` (falta `CREATEROLE`), repete com o URL do `superUser` do serviço `db`. Nota: com `log_statement = ddl` ou `all`, o Postgres regista a palavra-passe em claro no log do `db`; nesse caso, roda-a a seguir com `\password pano_app` no `psql` e atualiza `APP_PW` (`read -rs APP_PW`) antes do passo 2, para que `DB_APP_URL` use a palavra-passe final.
+   Se o `CREATE ROLE` der `permission denied` (falta `CREATEROLE`), repete com o URL do `superUser` do serviço `db`. Nota: com `log_statement = ddl` ou `all`, o Postgres regista a palavra-passe em claro no log do `db`; nesse caso, roda-a a seguir com `\password pano_app` no `psql` e atualiza `APP_PW` (`read -rs APP_PW`) antes do passo 2, que faz a codificação para o URL e garante que `DB_APP_URL` usa a palavra-passe final.
 
-2. Monta o `DB_APP_URL` (host interno `db`, porta `5432`, nunca o pgBouncer `6432`) e guarda-o no serviço `pano` como variável secreta `DB_APP_URL` (consola → `pano` → *Environment variables* → *Secret*):
+2. Codifica a palavra-passe (caso tenha caracteres reservados em URLs, como `/` ou `@`), monta o `DB_APP_URL` (host interno `db`, porta `5432`, nunca o pgBouncer `6432`) e guarda-o no serviço `pano` como variável secreta `DB_APP_URL` (consola → `pano` → *Environment variables* → *Secret*):
 
    ```bash
-   DB_APP_URL="postgresql://pano_app:${APP_PW}@db:5432/<nome-da-bd>"
+   APP_PW_ENC=$(APP_PW="$APP_PW" python3 -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["APP_PW"], safe=""))')
+   DB_APP_URL="postgresql://pano_app:${APP_PW_ENC}@db:5432/<nome-da-bd>"
    ```
 
-   Depois de copiar para o Zerops, limpa as variáveis da shell: `unset MAIN_URL APP_PW DB_APP_URL`.
+   Depois de copiar para o Zerops, limpa as variáveis da shell: `unset MAIN_URL APP_PW APP_PW_ENC DB_APP_URL`.
 
 3. Faz deploy (merge para `main` ou deploy na consola) para correr os três `initCommands` e arrancar `api` e `worker` como `pano_app`.
 
@@ -473,7 +474,9 @@ A API responde pela VPN em `http://pano.zerops:5000`. No container:
 ```bash
 cd /var/www
 /opt/venv/bin/python panoramax/service_account.py   # conta `OlhaOPosto` + rotação do token (secção 4)
-/opt/venv/bin/python panoramax/run_with_db.py migrate /opt/venv/bin/panoramax_backend db upgrade  # migrações à mão
+# migrações à mão e reaplicação dos privilégios da `pano_app`
+env -u PANO_DB_SUPERUSER_URL -u DB_APP_URL /opt/venv/bin/python panoramax/run_with_db.py migrate /opt/venv/bin/panoramax_backend db upgrade && \
+  env -u PANO_DB_SUPERUSER_URL -u DB_APP_URL /opt/venv/bin/python panoramax/grant_app_role.py
 ```
 
 ---

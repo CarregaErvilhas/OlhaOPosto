@@ -61,6 +61,7 @@ import { runTasks } from './tasks.ts';
 import { ADD_STATION_ACTION, ADD_STATION_PATH, addStationAction, addStationHtml } from './addstation.ts';
 import { MANUAL_KEEP_ACTION, MANUAL_REJECT_ACTION, keepManualStation, rejectManualStation } from './manualqueue.ts';
 import { isMcpPath } from './mcp.ts';
+import { readCappedText } from './http.ts';
 import type { OAuthEnv } from './oauth.ts';
 
 // The MCP server and its OAuth provider load only when used: the provider
@@ -76,6 +77,7 @@ const JSON_HEADERS = {
   'content-type': 'application/json; charset=utf-8',
   'access-control-allow-origin': '*',
   'x-robots-tag': 'noindex',
+  'x-content-type-options': 'nosniff',
 };
 
 // The pages load nothing from third parties: fonts, CSS and script are ours,
@@ -88,6 +90,8 @@ const HTML_HEADERS = {
     "connect-src 'self'; img-src 'self' https://pictures.ocarroeletrico.com; manifest-src 'self'; " +
     "base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=(self)',
   'referrer-policy': 'strict-origin-when-cross-origin',
   'cross-origin-opener-policy': 'same-origin',
   'strict-transport-security': 'max-age=31536000',
@@ -285,12 +289,16 @@ async function photoJson(request: Request, env: Env, id: string): Promise<Respon
   return json(r.photo, 200, r.private ? 'private, no-store' : 'public, max-age=300');
 }
 
+const MAX_PHOTO_BODY = 32 * 1024;
+
 // DELETE /api/v1/photos/{id}: the author, or a moderator (src/photoapi.ts).
 async function deletePhotoJson(request: Request, env: Env & TakedownEnv, id: string): Promise<Response> {
   const caller = await apiCaller(request, env, 'photos:write');
   if ('error' in caller) return json({ error: caller.error }, caller.status, 'no-store');
   let body: { reason?: unknown; note?: unknown } = {};
-  const text = await request.text().catch(() => '');
+  let text: string | null;
+  try { text = await readCappedText(request, MAX_PHOTO_BODY); } catch { return json({ error: 'bad_body' }, 400, 'no-store'); }
+  if (text === null) return json({ error: 'payload_too_large' }, 413, 'no-store');
   if (text.trim()) {
     try { body = JSON.parse(text); } catch { return json({ error: 'bad_body' }, 400, 'no-store'); }
     if (body === null || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'bad_body' }, 400, 'no-store');
@@ -304,8 +312,11 @@ async function deletePhotoJson(request: Request, env: Env & TakedownEnv, id: str
 async function movePhotoJson(request: Request, env: Env & TakedownEnv, id: string): Promise<Response> {
   const caller = await apiCaller(request, env, 'photos:write');
   if ('error' in caller) return json({ error: caller.error }, caller.status, 'no-store');
+  let text: string | null;
+  try { text = await readCappedText(request, MAX_PHOTO_BODY); } catch { return json({ error: 'bad_body' }, 400, 'no-store'); }
+  if (text === null) return json({ error: 'payload_too_large' }, 413, 'no-store');
   let body: { category?: unknown; target?: unknown };
-  try { body = JSON.parse(await request.text()); } catch { return json({ error: 'bad_body' }, 400, 'no-store'); }
+  try { body = JSON.parse(text); } catch { return json({ error: 'bad_body' }, 400, 'no-store'); }
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'bad_body' }, 400, 'no-store');
   const r = await movePhoto(env, caller.user, id, body);
   if ('ok' in r) {

@@ -624,7 +624,8 @@ table.users th { font-weight: 600; color: var(--muted); font-size: 0.875rem; }
 .queue-item .notice { margin: 8px 0; }
 .queue-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
 .queue-actions form { margin: 0; }
-.queue-item:focus { outline: none; }
+.queue-item:focus:not(:focus-visible) { outline: none; }
+.queue-item:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .queue-item:focus-within { background: var(--accent-soft); box-shadow: -12px 0 0 var(--accent-soft), 12px 0 0 var(--accent-soft); }
 .approve-form { display: grid; gap: 8px; width: 100%; max-width: 40rem; }
 .approve-form fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }

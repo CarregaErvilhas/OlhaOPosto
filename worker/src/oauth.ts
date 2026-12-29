@@ -21,6 +21,7 @@
 import { OAuthProvider, getOAuthApi, type OAuthHelpers, type OAuthProviderOptions } from '@cloudflare/workers-oauth-provider';
 import { createMcpHandler } from 'agents/mcp/server';
 import { currentUser, sameOrigin } from './auth.ts';
+import { readCappedText } from './http.ts';
 import { MCP_PATH, mcpServer, type McpCaller, type McpEnv } from './mcp.ts';
 import {
   AUTHORIZE_PATH, callerFromProps, chosenScopes, consentLang, consentPage, wantsWrite,
@@ -81,29 +82,6 @@ const options: OAuthProviderOptions<OAuthEnv> = {
 const provider = new OAuthProvider<OAuthEnv>(options);
 
 const MAX_ANON_MCP_BODY = 64 * 1024;
-
-async function readCappedText(request: Request, max: number): Promise<string | null> {
-  const len = Number(request.headers.get('content-length') ?? 0);
-  if (!Number.isFinite(len) || len < 0 || len > max) return null;
-  if (!request.body) return '';
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > max) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    chunks.push(value);
-  }
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const c of chunks) { out.set(c, at); at += c.byteLength; }
-  return new TextDecoder().decode(out);
-}
 
 export async function mcpFetch(request: Request, env: OAuthEnv, ctx: ExecutionContext): Promise<Response> {
   const { pathname } = new URL(request.url);

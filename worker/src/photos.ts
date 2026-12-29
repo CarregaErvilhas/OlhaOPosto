@@ -96,7 +96,7 @@ export async function turnstileOk(
   body.append('response', token);
   if (ip) body.append('remoteip', ip);
   try {
-    const r = await fetcher(SITEVERIFY, { method: 'POST', body });
+    const r = await fetcher(SITEVERIFY, { method: 'POST', body, signal: AbortSignal.timeout(10_000) });
     if (!r.ok) return false;
     const out = await r.json() as { success?: boolean; hostname?: string; action?: string };
     return out.success === true && out.hostname === SITE_HOST && out.action === action;

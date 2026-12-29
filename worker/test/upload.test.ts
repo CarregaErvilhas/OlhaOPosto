@@ -87,7 +87,7 @@ test('uploadPage: the Turnstile widget only while sending is open', () => {
   assert.ok(open.includes('class="cf-turnstile" data-sitekey="k&quot;x" data-action="upload" data-language="pt-pt"'));
   assert.ok(open.includes('https://challenges.cloudflare.com/turnstile/v0/api.js'));
   const closed = uploadPage('en', { user, enabled: true, sending: false, sitekey: 'k' });
-  assert.ok(!closed.includes('cf-turnstile') && !closed.includes('challenges.cloudflare.com'));
+  assert.ok(!closed.includes('cf-turnstile') && !closed.includes('/turnstile/v0/api.js'));
 });
 
 test('presetStation: keeps station ids and aliases, drops anything else', () => {

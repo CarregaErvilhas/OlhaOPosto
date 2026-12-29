@@ -221,7 +221,7 @@
 					state.error = "viewer.map not found";
 				}
 			}
-			customElements.whenDefined("pnx-viewer").then(function () { hook(0); });
+			hook(0);
 		})();
 	</script>
 	<script>
@@ -275,6 +275,7 @@
 			var viewer = document.getElementById("viewer");
 			var langParam = new URLSearchParams(location.search).get("lang");
 			var pt = langParam ? /^pt\b/i.test(langParam) : /^pt\b/i.test(navigator.language || "");
+			document.documentElement.lang = pt ? "pt-PT" : "en";
 			var barHome = document.getElementById("oop-home");
 			var barCtx = document.getElementById("oop-ctx");
 			var barBack = document.getElementById("oop-back");
@@ -381,7 +382,7 @@
 					state.error = "viewer.legend or viewer.psv not found";
 				}
 			}
-			customElements.whenDefined("pnx-viewer").then(function () { hook(0); });
+			hook(0);
 		})();
 	</script>
 	<script>

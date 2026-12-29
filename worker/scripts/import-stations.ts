@@ -50,11 +50,61 @@ if (values.local === values.remote) {
 }
 const target: Target = values.remote ? 'remote' : 'local';
 
+const FEED_TIMEOUT_MS = 60_000;
+const MAX_FEED_BYTES = 64 * 1024 * 1024;
+const FEED_MAX_ATTEMPTS = 3;
+
+function retryDelayMs(res: Response, attempt: number): number {
+  const raw = res.headers.get('retry-after');
+  if (raw !== null && /^\d+$/.test(raw.trim())) {
+    return Math.min(Number(raw.trim()) * 1000, 30_000);
+  }
+  return 1000 * 2 ** (attempt - 1);
+}
+
+async function readFeedText(res: Response, src: string): Promise<string> {
+  const declared = Number(res.headers.get('content-length') ?? 0);
+  if (Number.isFinite(declared) && declared > MAX_FEED_BYTES) {
+    throw new Error(`feed: response exceeds ${MAX_FEED_BYTES} bytes from ${src}`);
+  }
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_FEED_BYTES) {
+      await reader.cancel().catch(() => {});
+      throw new Error(`feed: response exceeds ${MAX_FEED_BYTES} bytes from ${src}`);
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.byteLength; }
+  return new TextDecoder().decode(out);
+}
+
 async function loadFeed(src: string): Promise<unknown> {
   if (!/^https?:\/\//.test(src)) return JSON.parse(readFileSync(src, 'utf8'));
-  const res = await fetch(src, { headers: { 'user-agent': 'OlhaOPosto-import' } });
-  if (!res.ok) throw new Error(`feed: HTTP ${res.status} from ${src}`);
-  return res.json();
+  for (let attempt = 1; attempt <= FEED_MAX_ATTEMPTS; attempt++) {
+    const res = await fetch(src, {
+      headers: { 'user-agent': 'OlhaOPosto-import' },
+      signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
+    });
+    if (res.ok) return JSON.parse(await readFeedText(res, src));
+    const retryable = res.status === 429 || res.status >= 500;
+    if (!retryable || attempt === FEED_MAX_ATTEMPTS) {
+      throw new Error(`feed: HTTP ${res.status} from ${src}`);
+    }
+    await res.body?.cancel().catch(() => {});
+    const waitMs = retryDelayMs(res, attempt);
+    console.warn(`feed: HTTP ${res.status} from ${src}; retrying in ${waitMs} ms (${attempt}/${FEED_MAX_ATTEMPTS})`);
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+  }
+  throw new Error(`feed: failed to fetch ${src}`);
 }
 
 const feed = validateFeed(await loadFeed(values.feed));

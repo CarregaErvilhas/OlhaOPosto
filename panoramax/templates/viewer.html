@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="pt-PT">
 <head>
 	<meta charset="utf-8" />
 	<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
@@ -12,7 +12,7 @@
 	    instead of @~4, loaded from the v5 bundle path (v4's build/index.js is
 	    now the demo page and build/index.css no longer exists), and the script
 	    below. See panoramax/map_override.py. #}
-	<script src="https://cdn.jsdelivr.net/npm/@panoramax/web-viewer@{{ viewer_version }}/build/cjs/index.js" integrity="sha384-ZUWVzjTnvCnNzvYa1pFt/1KEP7LAAQjDtBehdIS0LUIL/iT4pCZGdxeqVV9lQVi5" crossorigin="anonymous"></script>
+	<script src="https://cdn.jsdelivr.net/npm/@panoramax/web-viewer@{{ viewer_version }}/build/cjs/index.js" integrity="sha384-ZUWVzjTnvCnNzvYa1pFt/1KEP7LAAQjDtBehdIS0LUIL/iT4pCZGdxeqVV9lQVi5" crossorigin="anonymous" defer></script>
 	<style>
 		:root {
 			--oop-bg: #FFFFFF;
@@ -139,6 +139,17 @@
 		pnx-link-button.oop-link::part(btn) {
 			height: auto;
 		}
+		.sr-only {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			padding: 0;
+			margin: -1px;
+			overflow: hidden;
+			clip: rect(0, 0, 0, 0);
+			white-space: nowrap;
+			border: 0;
+		}
 	</style>
 </head>
 <body>
@@ -153,14 +164,17 @@
 			<a class="oop-upload" id="oop-upload" href="https://olhaoposto.ocarroeletrico.com/enviar">Enviar foto</a>
 		</nav>
 	</header>
-	{#- Closed explicitly: upstream's `/>` does not close a custom element in
-	    HTML, and the script below would end up inside the viewer. #}
-	{#- v5 shows the public metacatalog by default; keep only our API. #}
-	<pnx-viewer
-		id="viewer"
-		endpoint="/api"
-		metacatalog="false"
-	></pnx-viewer>
+	<main>
+		<h1 class="sr-only">Panoramax · olh'o'posto</h1>
+		{#- Closed explicitly: upstream's `/>` does not close a custom element in
+		    HTML, and the script below would end up inside the viewer. #}
+		{#- v5 shows the public metacatalog by default; keep only our API. #}
+		<pnx-viewer
+			id="viewer"
+			endpoint="/api"
+			metacatalog="false"
+		></pnx-viewer>
+	</main>
 	<script>
 		// olh'o'posto: each upload is a sequence of one picture, which has no
 		// line to draw, and the viewer only draws picture dots from about
@@ -196,7 +210,7 @@
 			}
 
 			var viewer = document.getElementById("viewer");
-			(function hook(tries) {
+			function hook(tries) {
 				var map = viewer && viewer.map;
 				if (map && typeof map.on === "function" && map.getStyle()) {
 					map.on("styledata", function () { restyle(map); });
@@ -206,7 +220,8 @@
 				} else {
 					state.error = "viewer.map not found";
 				}
-			})(0);
+			}
+			customElements.whenDefined("pnx-viewer").then(function () { hook(0); });
 		})();
 	</script>
 	<script>
@@ -342,7 +357,7 @@
 					});
 			};
 
-			(function hook(tries) {
+			function hook(tries) {
 				var legend = viewer && viewer.legend;
 				var psv = viewer && viewer.psv;
 				if (legend && psv && typeof psv.addEventListener === "function") {
@@ -365,7 +380,8 @@
 				} else {
 					state.error = "viewer.legend or viewer.psv not found";
 				}
-			})(0);
+			}
+			customElements.whenDefined("pnx-viewer").then(function () { hook(0); });
 		})();
 	</script>
 	<script>

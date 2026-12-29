@@ -169,6 +169,8 @@ interface OsmUser {
   name: string;
 }
 
+const FETCH_TIMEOUT_MS = 10_000;
+
 async function osmUser(env: AuthEnv, code: string, verifier: string, redirectUri: string, ctx: Waiter): Promise<OsmUser | null> {
   const tokenRes = await fetch(new URL('/oauth2/token', oauthBase(env)), {
     method: 'POST',
@@ -181,6 +183,7 @@ async function osmUser(env: AuthEnv, code: string, verifier: string, redirectUri
       client_secret: env.OSM_CLIENT_SECRET!,
       code_verifier: verifier,
     }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!tokenRes.ok) return null;
   const token = ((await tokenRes.json()) as { access_token?: string }).access_token;
@@ -188,6 +191,7 @@ async function osmUser(env: AuthEnv, code: string, verifier: string, redirectUri
   try {
     const res = await fetch(new URL('/api/0.6/user/details.json', apiBase(env)), {
       headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (!res.ok) return null;
     const u = ((await res.json()) as { user?: { id?: unknown; display_name?: unknown } }).user;
@@ -202,7 +206,11 @@ async function osmUser(env: AuthEnv, code: string, verifier: string, redirectUri
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ token, client_id: env.OSM_CLIENT_ID!, client_secret: env.OSM_CLIENT_SECRET! }),
-      }).then(() => undefined, () => undefined),
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      }).then(
+        (r) => { if (!r.ok) console.warn(`osm oauth2/revoke failed: HTTP ${r.status}`); },
+        (err) => { console.warn('osm oauth2/revoke failed:', err instanceof Error ? err.name : 'error'); },
+      ),
     );
   }
 }

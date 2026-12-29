@@ -523,10 +523,18 @@ const noStore = (body: string, status: number) =>
   new Response(body, { status, headers: { 'cache-control': 'no-store' } });
 
 // Closed until hiding can work end to end: without the purge a deleted static
-// link keeps being served from the edge for up to 30 days, and without the
-// Panoramax token our copies cannot be found or hidden.
-export const takedownOpen = (env: PublishEnv) =>
-  Boolean(env.TURNSTILE_SITEKEY && env.TURNSTILE_SECRET && env.CF_ZONE_ID && env.CF_CACHE_PURGE_TOKEN && env.PANORAMAX_TOKEN);
+// link keeps being served from the edge for up to 30 days, without the
+// Panoramax token our copies cannot be found or hidden, and without the report
+// key the zone's WAF blocks POST /api/reports.
+export const takedownOpen = (env: TakedownEnv) =>
+  Boolean(
+    env.TURNSTILE_SITEKEY &&
+    env.TURNSTILE_SECRET &&
+    env.CF_ZONE_ID &&
+    env.CF_CACHE_PURGE_TOKEN &&
+    env.PANORAMAX_TOKEN &&
+    env.PANORAMAX_REPORT_KEY,
+  );
 
 export function takedownPage(lang: Lang, p: { open: boolean; sitekey?: string; asked?: string; ok?: string; error?: string }): string {
   const t = T[lang];
@@ -567,7 +575,7 @@ export function takedownPage(lang: Lang, p: { open: boolean; sitekey?: string; a
   });
 }
 
-export function takedownHtml(lang: Lang, request: Request, env: PublishEnv, headers: Record<string, string>): Response {
+export function takedownHtml(lang: Lang, request: Request, env: TakedownEnv, headers: Record<string, string>): Response {
   const url = new URL(request.url);
   const open = takedownOpen(env);
   return page(lang, takedownPage(lang, {

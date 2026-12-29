@@ -1,3 +1,8 @@
+# Security headers on all static assets.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+
 # Font files are never edited in place: a new version gets a new file name.
 /fonts/*.woff2
   Cache-Control: public, max-age=31536000, immutable

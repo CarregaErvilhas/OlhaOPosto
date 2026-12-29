@@ -105,7 +105,7 @@ async function world(opts: { purge?: boolean; photo?: boolean; key?: boolean } =
     PANORAMAX_URL: 'https://pano.test',
     TURNSTILE_SITEKEY: 'site',
     TURNSTILE_SECRET: 'secret',
-    ...(opts.key ? { PANORAMAX_REPORT_KEY: 'waf-key' } : {}),
+    ...(opts.key === false ? {} : { PANORAMAX_REPORT_KEY: 'waf-key' }),
     ...(opts.purge === false ? {} : { CF_ZONE_ID: 'zone', CF_CACHE_PURGE_TOKEN: 'purge' }),
     PICTURES: {
       async put(k: string) { r2.add(k); },
@@ -244,6 +244,15 @@ test('takedown: every reason maps to an issue Panoramax hides at once', async ()
 
 test('takedown: the form stays closed without the purge secrets', async () => {
   const w = await world({ purge: false });
+  const page = await (await worker.fetch(new Request(`${SITE}/report`), w.env as never, {} as never)).text();
+  assert.ok(page.includes('info@ocarroeletrico.com') && !page.includes('cf-turnstile'));
+  const res = await submitTakedown(ask('EZC-AMD-00051'), w.env, w.fetcher);
+  assert.equal(res.headers.get('location'), '/report?erro=bad');
+  assert.equal(status(w), 'published');
+});
+
+test('takedown: the form stays closed without the report key', async () => {
+  const w = await world({ key: false });
   const page = await (await worker.fetch(new Request(`${SITE}/report`), w.env as never, {} as never)).text();
   assert.ok(page.includes('info@ocarroeletrico.com') && !page.includes('cf-turnstile'));
   const res = await submitTakedown(ask('EZC-AMD-00051'), w.env, w.fetcher);

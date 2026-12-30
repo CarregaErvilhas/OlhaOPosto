@@ -52,24 +52,34 @@ zerops:
         # Utilizador sem sudo, sem shell e sem pasta pessoal para os processos. O
         # `zerops` tem sudo.
         - sudo useradd --system --no-create-home --shell /usr/sbin/nologin pano
-      # Antes de qualquer processo arrancar (API e worker): extensões e
-      # permissões com o superuser, depois as migrações com o dono da BD.
+      # Antes de qualquer processo arrancar (API e worker):
+      # 1. extensões, fuso e session_replication_role (só para a role dona) com o superuser;
+      # 2. migrações com a role dona (PANO_DB_MIGRATE_URL);
+      # 3. privilégios DML-only para a role do runtime (`pano_app`), com a role dona.
       # Se falhar antes do commit, o readiness chumba e a versão anterior
       # continua a servir. Uma migração com commit não se desfaz: em subidas
       # do Panoramax com migrações, backup e temporaryShutdown: true
       # (Docs/infra.md, «Atualizar o Panoramax»).
       initCommands:
         - /opt/venv/bin/python /var/www/panoramax/bootstrap_db.py
-        - env -u PANO_DB_SUPERUSER_URL /opt/venv/bin/panoramax_backend db upgrade
+        - >-
+          env -u PANO_DB_SUPERUSER_URL -u DB_APP_URL
+          /opt/venv/bin/python /var/www/panoramax/run_with_db.py migrate
+          /opt/venv/bin/panoramax_backend db upgrade
+        - >-
+          env -u PANO_DB_SUPERUSER_URL -u DB_APP_URL
+          /opt/venv/bin/python /var/www/panoramax/grant_app_role.py
       startCommands:
         # API (gunicorn). O Zerops corre o comando em bash. `wsgi:app` é o
         # panoramax/wsgi.py, que decide em que X-Forwarded-* confiar
         # (Docs/infra.md, «Proxies»).
-        # `env -u`: o superuser não chega aos processos.
+        # `env -u` + `run_with_db.py app`: nem o superuser nem a role dona
+        # chegam aos processos; só entra `DB_URL` com a `pano_app` (`DB_APP_URL`).
         - name: api
           user: pano
           command: >-
-            env -u PANO_DB_SUPERUSER_URL HOME=/tmp
+            env -u PANO_DB_SUPERUSER_URL -u PANO_DB_MIGRATE_URL HOME=/tmp
+            /opt/venv/bin/python /var/www/panoramax/run_with_db.py app
             /opt/venv/bin/gunicorn
             --bind 0.0.0.0:5000 --workers 2 --threads 4 --timeout 120
             --access-logfile - --pythonpath /var/www/panoramax wsgi:app
@@ -78,22 +88,25 @@ zerops:
         - name: worker
           user: pano
           command: >-
-            env -u PANO_DB_SUPERUSER_URL HOME=/tmp
+            env -u PANO_DB_SUPERUSER_URL -u PANO_DB_MIGRATE_URL HOME=/tmp
+            /opt/venv/bin/python /var/www/panoramax/run_with_db.py app
             /opt/venv/bin/panoramax_backend picture-worker
-      # A grelha que o mapa mostra nos zooms 0 a 6 é uma tabela que o
-      # Panoramax só atualiza com `db refresh`: sem isto, uma foto aprovada
-      # só aparece no mapa a partir do zoom 15.
+      # A grelha que o mapa mostra nos zooms 0 a 6 (`pictures_aggregate_grid`)
+      # só é atualizada com `db refresh` (DML puro na 2.17.0): sem isto, uma
+      # foto aprovada só aparece no mapa a partir do zoom 7.
       # O crontab não tem `user:` e o `zerops` tem sudo, por isso passa-se ao
       # `pano` à mão. `--preserve-env`: o sudo limpa o ambiente e o CLI precisa
-      # das variáveis todas do serviço (cria a app inteira). O superuser sai
-      # antes do sudo; o HOME muda-se depois, ou ficava o do `zerops`.
+      # das variáveis todas do serviço (cria a app inteira). O superuser e a
+      # role dona saem antes do sudo; o `run_with_db.py app` injeta `DB_URL`
+      # com `pano_app` e o HOME muda-se para `/tmp`.
       crontab:
         - timing: "17 * * * *"
           workingDir: /var/www
           command: >-
-            env -u PANO_DB_SUPERUSER_URL
+            env -u PANO_DB_SUPERUSER_URL -u PANO_DB_MIGRATE_URL
             sudo --preserve-env -u pano
             env HOME=/tmp
+            /opt/venv/bin/python /var/www/panoramax/run_with_db.py app
             /opt/venv/bin/panoramax_backend db refresh
           allContainers: false
       ports:
@@ -108,10 +121,19 @@ zerops:
       envVariables:
         # --- Base de dados. Porta 5432 direta, não o pgBouncer (6432): o
         # Panoramax passa `-c statement_timeout=…` nas opções de arranque da
-        # ligação, que o pgBouncer recusa, e as migrações usam SET de sessão. ---
-        DB_URL: ${db_connectionString}
+        # ligação, que o pgBouncer recusa, e as migrações usam SET de sessão.
+        # Só os initCommands usam PANO_DB_MIGRATE_URL (role dona). O runtime
+        # liga com DB_APP_URL, variável secreta do serviço `pano` (role
+        # `pano_app`, só DML), injetada como DB_URL pelo `run_with_db.py app`.
+        # Ver Docs/infra.md, «Privilégios da base de dados». ---
+        PANO_DB_MIGRATE_URL: ${db_connectionString}
         PANO_DB_SUPERUSER_URL: postgresql://${db_superUser}:${db_superUserPassword}@${db_hostname}:5432/${db_dbName}
-        PANO_DB_APP_USER: ${db_user}
+        PANO_DB_MIGRATE_USER: ${db_user}
+        PANO_DB_APP_USER: pano_app
+        # As migrações correm sempre antes do arranque nos initCommands: desligar
+        # a verificação evita probes DDL do yoyo (`yoyo_tmp_*`, `yoyo_lock`) no
+        # arranque da API e do worker com a role `pano_app`.
+        DB_CHECK_SCHEMA: "false"
         DB_MAX_CNX: "5"
         # --- Instância ---
         API_SUMMARY: >-

@@ -31,6 +31,7 @@ The JWT is printed to stdout and nothing else is: pipe it straight into
 `wrangler secret put` instead of copying it from the terminal when possible.
 """
 
+import os
 import sys
 
 from flask import current_app
@@ -39,6 +40,13 @@ from psycopg.rows import dict_row
 from geovisio import create_app
 from geovisio.utils import db
 from geovisio.web.tokens import _generate_jwt_token
+
+
+def _configure_db_env() -> None:
+    if not os.environ.get("DB_URL", "").strip() and os.environ.get("DB_APP_URL", "").strip():
+        os.environ["DB_URL"] = os.environ["DB_APP_URL"]
+    for var in ("PANO_DB_SUPERUSER_URL", "PANO_DB_MIGRATE_URL", "DB_APP_URL"):
+        os.environ.pop(var, None)
 
 
 def current(name: str) -> int:
@@ -63,6 +71,7 @@ def current(name: str) -> int:
 
 
 def main() -> int:
+    _configure_db_env()
     args = [a for a in sys.argv[1:] if a != "--current"]
     name = args[0] if args else "OlhaOPosto"
     description = args[1] if len(args) > 1 else "OlhaOPosto Worker"

@@ -19,7 +19,10 @@ Ficheiros:
 | `zerops.yml` | Build e runtime do `pano` (setup `pano`) |
 | `panoramax/requirements.in` | Versão do Panoramax (`geovisio==2.17.0`, do PyPI) |
 | `panoramax/requirements.txt` | Lock gerado do `.in`: todas as dependências, com hashes |
-| `panoramax/bootstrap_db.py` | Extensões, permissões e fuso da BD, com o superuser |
+| `panoramax/bootstrap_db.py` | Extensões, fuso e `session_replication_role` (só para a role dona), com o superuser |
+| `panoramax/role.postgres.sql` | Cria (ou atualiza) a role DML-only `pano_app` usada pelo runtime |
+| `panoramax/grant_app_role.py` | Aplica os privilégios DML-only da `pano_app` a cada deploy, com a role dona |
+| `panoramax/run_with_db.py` | Injeta `DB_URL` (`app` ou `migrate`) e remove os URLs privilegiados do ambiente |
 | `panoramax/service_account.py` | Cria a conta de serviço `OlhaOPosto` (não admin) e roda o token |
 | `panoramax/wsgi.py` | Ponto de entrada do gunicorn: a API com a confiança nos proxies que serve aqui (secção 7) |
 | `panoramax/noindex.py` | `X-Robots-Tag: noindex` em tudo menos nas fotos: o visualizador e a API não são para os motores de busca, mas o *sitemap* do olh'o'posto aponta para as fotos. Não há `Disallow` no `robots.txt`, que os impedia de ver o cabeçalho |
@@ -88,20 +91,100 @@ O *Lightweight* inclui 100 GB/mês de tráfego de saída. Como as imagens do Pan
 **Init (cada vez que um container arranca, antes dos processos):**
 
 1. `bootstrap_db.py`, com o superuser do `db`:
-- cria `postgis`, `pg_trgm` e `uuid-ossp` (o PostGIS não é uma extensão *trusted*, por isso o dono da BD não o pode criar);
-- falha se o PostGIS for anterior a 3.4;
-- dá à role da app `SET ON PARAMETER session_replication_role` (algumas migrações usam-no para acelerar; sem isto funcionam, mas mais devagar);
-- põe a BD em UTC (o Panoramax recusa arrancar noutro fuso).
-2. `panoramax_backend db upgrade`, com a role da app: aplica as migrações que faltarem.
+   - cria `postgis`, `pg_trgm` e `uuid-ossp` (o PostGIS não é uma extensão *trusted*, por isso o dono da BD não o pode criar);
+   - falha se o PostGIS for anterior a 3.4;
+   - dá à role dona (`PANO_DB_MIGRATE_USER`, `${db_user}`) `SET ON PARAMETER session_replication_role` (algumas migrações usam-no para acelerar; sem isto funcionam, mas mais devagar) e revoga-o da `pano_app` se a role já existir;
+   - põe a BD em UTC (o Panoramax recusa arrancar noutro fuso).
+2. `run_with_db.py migrate /opt/venv/bin/panoramax_backend db upgrade`, com a role dona (`PANO_DB_MIGRATE_URL`, já sem o superuser nem `DB_APP_URL`): aplica as migrações que faltarem.
+3. `grant_app_role.py`, com a role dona (`PANO_DB_MIGRATE_URL`, já sem o superuser nem `DB_APP_URL`): aplica de forma idempotente os privilégios DML-only da `pano_app` sobre as tabelas, vistas e sequências do schema `public` (incluindo as criadas por novas migrações do Panoramax).
 
-Se o `bootstrap_db.py` ou o `db upgrade` falhar antes de fazer commit, o *readiness check* chumba e a versão anterior continua a servir. **Mas uma migração que já fez commit não se desfaz:** se a API nova falhar depois (variável errada, wheel em falta, timeout de 240 s), o Zerops mantém a versão anterior a servir sobre um schema que ela não conhece. E mesmo num deploy que corre bem, as migrações correm enquanto o container antigo ainda serve, por isso uma migração que mude ou apague colunas parte a versão antiga durante esse minuto. Em subidas do Panoramax com migrações, ver a secção 8.
+Se qualquer passo dos `initCommands` falhar antes de fazer commit, o *readiness check* chumba e a versão anterior continua a servir. **Mas uma migração que já fez commit não se desfaz:** se a API nova falhar depois (variável errada, wheel em falta, timeout de 240 s), o Zerops mantém a versão anterior a servir sobre um schema que ela não conhece. E mesmo num deploy que corre bem, as migrações correm enquanto o container antigo ainda serve, por isso uma migração que mude ou apague colunas parte a versão antiga durante esse minuto. Em subidas do Panoramax com migrações, ver a secção 8.
 
-**Processos (`startCommands`, como `pano`, sem a variável do superuser):**
+**Processos (`startCommands`, como `pano`, sem superuser nem role dona):**
+
+Os comandos correm através de `panoramax/run_with_db.py app`, depois de `env -u PANO_DB_SUPERUSER_URL -u PANO_DB_MIGRATE_URL`: o wrapper injeta `DB_URL` a partir da variável secreta `DB_APP_URL` (role `pano_app`) e remove `DB_APP_URL`, `PANO_DB_MIGRATE_URL` e `PANO_DB_SUPERUSER_URL` do ambiente do processo.
 
 - `api`: `gunicorn wsgi:app` (`panoramax/wsgi.py`, que embrulha o `geovisio:create_api()`) com 2 workers × 4 threads.
 - `worker`: `panoramax_backend picture-worker`. Gera os tamanhos, lê os metadados e corre o cron diário de estatísticas. Por isso a API tem `PICTURE_PROCESS_THREADS_LIMIT=0`: não processa fotos dentro do pedido.
 
-**Cron (`crontab`, de hora a hora, num só container, como `pano`):** `panoramax_backend db refresh` atualiza a grelha agregada (`pictures_grid`), que é o que o mapa mostra nos zooms 0 a 6. O Panoramax não a atualiza sozinho. O `crontab` não aceita `user:`, por isso o comando passa para o `pano` com `sudo --preserve-env`, já sem a variável do superuser e com `HOME=/tmp`. Do zoom 7 para cima as fotos aparecem como pontos, por uma alteração nossa (secção seguinte).
+**Cron (`crontab`, de hora a hora, num só container, como `pano`):** `panoramax_backend db refresh` atualiza a grelha agregada (`pictures_aggregate_grid`, tabela regular na 2.17.0 — já não é uma *materialized view*), que é o que o mapa mostra nos zooms 0 a 6. O Panoramax não a atualiza sozinho. O `crontab` não aceita `user:`, por isso o comando passa para o `pano` com `sudo --preserve-env`, já sem o superuser nem a role dona, com `HOME=/tmp` e `run_with_db.py app` (DML puro). Do zoom 7 para cima as fotos aparecem como pontos, por uma alteração nossa (secção seguinte).
+
+### Privilégios da base de dados
+
+Os processos em runtime (`api`, `worker` e `crontab`) ligam à BD com a **`pano_app`**, uma role **só com DML** (mais `TEMP` para tabelas temporárias `ON COMMIT DROP`), e não com o utilizador principal do serviço `db`. O DDL (extensões, migrações, grants) corre apenas nos `initCommands`, antes de os processos arrancarem.
+
+| Etapa | Role | Variável | Para quê |
+| --- | --- | --- | --- |
+| `bootstrap_db.py` (`initCommands`) | superuser do `db` | `PANO_DB_SUPERUSER_URL` | extensões, fuso UTC, `session_replication_role` só para a role dona (e `REVOKE` na `pano_app`) |
+| `db upgrade` (`initCommands`) | dona (`${db_user}`) | `PANO_DB_MIGRATE_URL` | migrações (`yoyo`) |
+| `grant_app_role.py` (`initCommands`) | dona (`${db_user}`) | `PANO_DB_MIGRATE_URL` | aplica privilégios idempotentes à `pano_app` |
+| `api`, `worker`, `crontab` (`pano`) | `pano_app` | `DB_APP_URL` (injetada como `DB_URL`) | pedidos, processamento, `db refresh` incremental |
+
+O que a `pano_app` pode (`panoramax/role.postgres.sql` + `panoramax/grant_app_role.py`, que corre a cada deploy):
+
+- `CONNECT` e `TEMP` na base de dados (`TEMP` é obrigatório porque o `geovisio` cria `tmp_duplicates` `ON COMMIT DROP` em `pg_temp_*` ao tratar duplicados);
+- `USAGE` no schema `public` (sem `CREATE`);
+- `SELECT`, `INSERT`, `UPDATE`, `DELETE` nas tabelas de domínio em `public` pertencentes à role dona;
+- `SELECT` em vistas e vistas materializadas;
+- `USAGE` e `SELECT` em sequências;
+- **nada** em tabelas/sequências internas do `yoyo` (`_yoyo_*`, `yoyo_lock`), sem `TRUNCATE`, `TRIGGER` ou `REFERENCES`, sem `SUPERUSER`/`CREATEDB`/`CREATEROLE`/`REPLICATION`/`BYPASSRLS` e sem `SET ON PARAMETER session_replication_role`.
+
+Porquê `DB_CHECK_SCHEMA: "false"`: os `initCommands` já correm `panoramax_backend db upgrade` (que chama `update_db_schema(..., force=True)` independentemente desta variável) antes de qualquer processo arrancar. Desligá-la em runtime evita os probes DDL do `yoyo` (`yoyo_tmp_*`, `yoyo_lock`) no arranque da API e do worker.
+
+**Operações que continuam a precisar da role dona:** `panoramax_backend db upgrade`, `panoramax_backend db refresh --full` (faz `TRUNCATE` e recria o índice da grelha) e a substituição em massa de `excluded_areas` pela API de admin (faz `DROP`/`CREATE INDEX`, não usada pelo olh'o'posto).
+
+**O que isto não fecha.** Quem conseguir executar código na API ou no `worker` continua a poder ler e reescrever os dados da aplicação com a `pano_app`. O ganho é impedir DDL/drop de schema, acesso às tabelas do `yoyo` e escalada através de `session_replication_role`, mantendo `PANO_DB_SUPERUSER_URL` e `PANO_DB_MIGRATE_URL` fora do ambiente e de `/proc/<pid>/environ` dos processos `pano`.
+
+#### Criar a role `pano_app` (ou rodar a palavra-passe)
+
+**Em mudanças que ativem a `pano_app` no `zerops.yml`, cria a role e a variável secreta `DB_APP_URL` no Zerops antes de fazer merge** (o merge dispara o webhook de deploy; se faltar a variável, o `readinessCheck` chumba de forma segura e mantém o container anterior a servir). Adicionar `DB_APP_URL` antes do merge não afeta o serviço em execução.
+
+Com a VPN ligada (`zcli vpn up -P <project-id>`) e `psql` 15 ou mais recente, por causa do `\getenv` (nunca imprimir nem colar palavras-passe em chats ou ficheiros):
+
+1. Lê os detalhes de ligação da role dona na consola do serviço `db` (`host` resolvido pela VPN e porta `5432`):
+
+   ```bash
+   APP_PW=$(openssl rand -base64 36 | tr -d '/+=\n' | cut -c1-40) && export APP_PW
+   psql -h <host> -p 5432 -U <dono> -d <nome-da-bd> -v ON_ERROR_STOP=1 -f panoramax/role.postgres.sql
+   ```
+
+   O `psql` pede a palavra-passe da role dona, e o *script* lê a da `pano_app` da variável `APP_PW`. Nenhuma vai nos argumentos do comando, que outros utilizadores da máquina podem ver na lista de processos.
+
+   Se o `CREATE ROLE` der `permission denied` (falta `CREATEROLE`), repete com o utilizador `superUser` do serviço `db`. Nota: com `log_statement = ddl` ou `all`, o Postgres regista a palavra-passe em claro no log do `db`; nesse caso, roda-a a seguir com `\password pano_app` no `psql` e atualiza `APP_PW` (`read -rs APP_PW`) antes do passo 2, que faz a codificação para o URL e garante que `DB_APP_URL` usa a palavra-passe final.
+
+2. Codifica a palavra-passe (caso tenha caracteres reservados em URLs, como `/` ou `@`), monta o `DB_APP_URL` (host interno `db`, porta `5432`, nunca o pgBouncer `6432`) e guarda-o no serviço `pano` como variável secreta `DB_APP_URL` (consola → `pano` → *Environment variables* → *Secret*):
+
+   ```bash
+   APP_PW_ENC=$(APP_PW="$APP_PW" python3 -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["APP_PW"], safe=""))')
+   DB_APP_URL="postgresql://pano_app:${APP_PW_ENC}@db:5432/<nome-da-bd>"
+   ```
+
+   Depois de copiar para o Zerops, limpa as variáveis da shell: `unset APP_PW APP_PW_ENC DB_APP_URL`.
+
+3. Faz deploy (merge para `main` ou deploy na consola) para correr os três `initCommands` e arrancar `api` e `worker` como `pano_app`.
+
+   **Para rodar a palavra-passe com o serviço a correr:** a mudança vale logo que o *script* corre, e o container em execução deixa de conseguir abrir ligações novas até ao deploy. Escolhe uma hora calma, gera a `APP_PW`, guarda primeiro o novo `DB_APP_URL` no Zerops (passo 2; não afeta o container em execução), e só depois corre o *script* do passo 1 e faz logo o deploy. Se o deploy falhar, repete-o: o container antigo não recupera sozinho. Em alternativa, volta a pôr a palavra-passe anterior na role com `\password pano_app` e no `DB_APP_URL`.
+
+4. Verifica no container (`ssh pano.zerops`) e no `psql`:
+
+   ```bash
+   # nenhum processo gunicorn/panoramax_backend pode ter os URLs privilegiados
+   for p in $(pgrep -f 'gunicorn|picture-worker'); do
+     if vars=$(sudo sh -c 'tr "\0" "\n" < "$1"' _ "/proc/$p/environ"); then
+       printf '%s: %s\n' "$p" "$(printf '%s\n' "$vars" | cut -d= -f1 | grep -cE '^(PANO_DB_SUPERUSER_URL|PANO_DB_MIGRATE_URL|DB_APP_URL)$' || true)"
+     else
+       echo "$p: não foi possível ler /proc/$p/environ" >&2
+     fi
+   done   # 0 em cada PID
+   ```
+
+   ```sql
+   SELECT usename, count(*) FROM pg_stat_activity GROUP BY 1;
+   ```
+
+   As ligações do runtime devem aparecer como `pano_app`.
+
+5. **Reverter** (regressar à role dona): o mais simples é fazer `git revert` do commit que ativou a `pano_app` e fazer deploy. À mão, no `zerops.yml`, repõe `DB_URL: ${db_connectionString}`, **mantém `PANO_DB_MIGRATE_USER: ${db_user}`** (exigido pelo `bootstrap_db.py`), retira `PANO_DB_MIGRATE_URL`, `PANO_DB_APP_USER`, `DB_CHECK_SCHEMA`, o `grant_app_role.py`, o `run_with_db.py`, o `-u PANO_DB_MIGRATE_URL` e o `-u DB_APP_URL`. Remove a variável secreta `DB_APP_URL` no Zerops. Para apagar a role: `REASSIGN OWNED BY pano_app TO <dono>; DROP OWNED BY pano_app; DROP ROLE pano_app`.
 
 ### Mapa: fotos num só ponto
 
@@ -155,8 +238,12 @@ Variáveis no `zerops.yml` (não secretas) e no Zerops (secretas). As do Panoram
 
 | Variável | Valor | Porquê |
 | --- | --- | --- |
-| `DB_URL` | `${db_connectionString}` (porta 5432) | Não o pgBouncer (6432): o Panoramax manda `-c statement_timeout` na ligação, que o pgBouncer recusa |
-| `PANO_DB_SUPERUSER_URL` | superuser do `db` | Só para o `bootstrap_db.py`; tirado dos processos com `env -u` |
+| `PANO_DB_MIGRATE_URL` | `${db_connectionString}` (porta 5432) | Role dona, só nos `initCommands`; removida dos processos com `env -u`. Não usar o pgBouncer (6432): o Panoramax manda `-c statement_timeout` na ligação, que o pgBouncer recusa |
+| `DB_APP_URL` | **secreta**, ver secção 6 | Role `pano_app` (DML-only, porta 5432), injetada como `DB_URL` pelo `run_with_db.py app` |
+| `PANO_DB_SUPERUSER_URL` | superuser do `db` | Só para o `bootstrap_db.py`; tirada dos processos com `env -u` |
+| `PANO_DB_MIGRATE_USER` | `${db_user}` | Role dona que recebe `SET ON PARAMETER session_replication_role` |
+| `PANO_DB_APP_USER` | `pano_app` | Role do runtime (recebe grants DML-only no `grant_app_role.py` e perde `session_replication_role`) |
+| `DB_CHECK_SCHEMA` | `false` | As migrações correm sempre antes nos `initCommands`; evita probes DDL do `yoyo` no arranque da API e do worker |
 | `DB_MAX_CNX` | `5` | Por processo gunicorn; a BD tem 0,5 GB |
 | `FS_URL` | **secreta**, ver secção 6 | Bucket R2 `panoramax` |
 | `FLASK_SECRET_KEY` | **secreta**, gerada no import | Sessões e tokens JWT. Trocá-la invalida o token da conta de serviço |
@@ -216,7 +303,7 @@ Para revogar e emitir um novo, basta voltar a correr o script. Trocar o `FLASK_S
 A conta por omissão é `admin`. O token dela tira-se no container e usa-se **só pela VPN**, para não andar pela internet:
 
 ```bash
-/opt/venv/bin/panoramax_backend default-account-token get
+/opt/venv/bin/python /var/www/panoramax/run_with_db.py app /opt/venv/bin/panoramax_backend default-account-token get
 ```
 
 Com ele, o Swagger em `http://pano.zerops:5000/api/docs/swagger` (*Authorize*, Bearer) dá a API toda: denúncias (`/api/reports`), áreas excluídas, visibilidade, apagar fotos e coleções. Na CLI há ainda `user`, `cleanup`, `db refresh` e `sequences reorder`. O token de admin não expira; se vazar, o único corte é trocar o `FLASK_SECRET_KEY`, que invalida todos os tokens do servidor, incluindo o da `OlhaOPosto`.
@@ -260,6 +347,7 @@ s3://<access-key-id>:<secret-access-key>@panoramax/data?endpoint_url=https://<ac
 | --- | --- |
 | `FLASK_SECRET_KEY` | Gerada no import (`<@generateRandomString(<64>)>`) |
 | `FS_URL` | À mão, com o token R2 da secção 5 |
+| `DB_APP_URL` | À mão, com a palavra-passe da role `pano_app` (secção 3, «Privilégios da base de dados») |
 
 As credenciais do `db` não são copiadas: o `zerops.yml` refere-as (`${db_connectionString}`, `${db_superUser}`, …), e o Zerops resolve-as quando o container arranca. Uma variável alterada só entra em vigor depois de reiniciar o serviço.
 
@@ -368,7 +456,7 @@ Os seis pontos do ensaio da fase 1, mais os que saíram ao preparar a configura�
 Também se viu:
 
 - **Duplicados:** um ficheiro cujo MD5 já está na tabela `pictures` é recusado com 409 («The same picture has already been sent in a past upload»), mesmo noutro upload set. Uma foto re-codificada pelo Worker tem outro MD5, por isso só conta para reenvios do mesmo ficheiro.
-- **Erros `yoyo_*` no log do PostgreSQL** a cada arranque (`yoyo_tmp_… does not exist`, `yoyo_lock already exists`): são testes da biblioteca de migrações e são normais.
+- **Erros `yoyo_*` no log do PostgreSQL** (`yoyo_tmp_… does not exist`, `yoyo_lock already exists`): são testes da biblioteca de migrações e são normais; com `DB_CHECK_SCHEMA: "false"` em runtime só aparecem durante o `db upgrade` dos `initCommands`.
 
 Os scripts do ensaio usam o token da `OlhaOPosto` em `PANORAMAX_TOKEN` e falam com o `pano` pela VPN. O `DELETE /api/upload_sets/<id>` apaga um envio de teste.
 
@@ -389,7 +477,9 @@ A API responde pela VPN em `http://pano.zerops:5000`. No container:
 ```bash
 cd /var/www
 /opt/venv/bin/python panoramax/service_account.py   # conta `OlhaOPosto` + rotação do token (secção 4)
-/opt/venv/bin/panoramax_backend db upgrade          # migrações à mão
+# migrações à mão e reaplicação dos privilégios da `pano_app`
+env -u PANO_DB_SUPERUSER_URL -u DB_APP_URL /opt/venv/bin/python panoramax/run_with_db.py migrate /opt/venv/bin/panoramax_backend db upgrade && \
+  env -u PANO_DB_SUPERUSER_URL -u DB_APP_URL /opt/venv/bin/python panoramax/grant_app_role.py
 ```
 
 ---

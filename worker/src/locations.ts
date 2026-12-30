@@ -6,7 +6,7 @@
 import { BRAND, NAP_DASHBOARD, PANORAMAX_URL, PICTURES, SITE, esc, layout, lightboxMarkup, lightboxPicture, nap, osmEditUrl, photoList, photoPath, shownPicture, stationPath, tagRow, uploadPath, type Lang } from './pages.ts';
 import { PARTS, PART_NAME, isPart } from './categories.ts';
 import { isD1Error } from './data.ts';
-import { isPublic, LOCATION_LISTED_SQL, locationQuery } from './types.ts';
+import { isPublic, listed, LOCATION_LISTED_SQL, locationQuery } from './types.ts';
 
 export const LOCATION_ID = /^(HUB|EST)-[wr]\d{1,15}$/;
 
@@ -34,6 +34,7 @@ export interface LocationStation {
   operator: string | null;
   municipality: string | null;
   status: string;
+  access: string | null;
   area_id: string | null;
   sockets: number;
   has_photo: number;
@@ -100,7 +101,7 @@ export async function getLocation(env: { DB: D1Database }, id: string): Promise<
         ORDER BY name, id`,
     ).bind(id),
     env.DB.prepare(
-      `SELECT s.id, s.code, s.name, s.operator, s.municipality, s.status, s.area_id,
+      `SELECT s.id, s.code, s.name, s.operator, s.municipality, s.status, s.access, s.area_id,
               (SELECT COUNT(*) FROM evses e WHERE e.station_id = s.id AND e.status = 'active') AS sockets,
               sel.photo_id IS NOT NULL AS has_photo, sel.photo_id, p.credit AS photo_credit
          FROM stations s
@@ -120,7 +121,14 @@ export async function getLocation(env: { DB: D1Database }, id: string): Promise<
   const l = (loc.results as LocationRow[])[0];
   if (!l) return null;
   const rel = related.results as LocationRow[];
-  const areas = l.level === 'hub' ? rel.filter((r) => r.hub_id === l.id) : [];
+  // The stations only for customers are in no list, so not here either, nor the
+  // areas with no others: the map counts the same ones (src/sites.ts). A
+  // location with only those keeps them: its page is for who has the link.
+  const open = (stations.results as LocationStation[]).filter(isPublic);
+  const some = open.some(listed);
+  const shown = some ? open.filter(listed) : open;
+  const closed = (a: LocationRow) => some && open.some((s) => s.area_id === a.id) && !shown.some((s) => s.area_id === a.id);
+  const areas = l.level === 'hub' ? rel.filter((r) => r.hub_id === l.id && !closed(r)) : [];
   const mainOf = (rows: unknown[]) => (rows as NonNullable<FoundLocation['main']>[])[0] ?? null;
   const others = (rows: unknown[], m: FoundLocation['main']) => (rows as LocationPhoto[]).filter((p) => p.id !== m?.photo_id);
   const own = mainOf(main.results);
@@ -128,7 +136,7 @@ export async function getLocation(env: { DB: D1Database }, id: string): Promise<
     location: l,
     hub: rel.find((r) => r.id === l.hub_id) ?? null,
     areas,
-    stations: (stations.results as LocationStation[]).filter(isPublic),
+    stations: shown,
     main: own,
     photos: others(photos.results, own),
     successors: successors.results as LocationRow[],

@@ -167,3 +167,22 @@ test('a station only for customers is in no list, map or search, and keeps its p
   }
   for (const id of ['EDP-C1', 'OSM-n1']) assert.equal((await get(`/postos/${id}`)).status, 200, id);
 });
+
+test('a location lists the same stations as the map, and one only for customers keeps its page', async () => {
+  const db = d1();
+  db.sql.exec(`
+    INSERT INTO locations (id, level, name, lat, lon, hub_id, status, updated_at) VALUES
+      ('HUB-w1', 'hub', 'Centro', 38.7, -9.2, NULL, 'active', 'x'), ('EST-w1', 'estacao', 'Aberta', 38.7, -9.2, 'HUB-w1', 'active', 'x'),
+      ('EST-w2', 'estacao', 'Fechada', 38.7, -9.2, 'HUB-w1', 'active', 'x'), ('EST-w3', 'estacao', 'Vazia', 38.7, -9.2, 'HUB-w1', 'active', 'x');
+    INSERT INTO stations (id, lat, lon, source, status, access, location_id, area_id, updated_at) VALUES
+      ('EDP-O', 38.7, -9.2, 'nap', 'active', NULL, 'HUB-w1', 'EST-w1', 'x'), ('EDP-C1', 38.7, -9.2, 'nap', 'active', 'customers', 'HUB-w1', 'EST-w1', 'x'),
+      ('EDP-C2', 38.7, -9.2, 'nap', 'active', 'customers', 'HUB-w1', 'EST-w2', 'x');`);
+  const env = { DB: db } as never;
+  const get = async (id: string) => (await (await worker.fetch(new Request(`${SITE}/api/v1/locations/${id}`), env, { waitUntil() {} } as never)).json()) as { stations: { id: string }[]; stationAreas: { id: string }[] };
+  const hub = await get('HUB-w1');
+  assert.deepEqual(hub.stations.map((s) => s.id), ['EDP-O']);
+  assert.deepEqual(hub.stationAreas.map((a) => a.id), ['EST-w1', 'EST-w3']);
+  const sites = (JSON.parse((await buildSites(env)).body) as { sites: Site[] }).sites;
+  assert.equal(sites.find((s) => s[0] === 'HUB-w1')?.[3], hub.stations.length);
+  assert.deepEqual((await get('EST-w2')).stations.map((s) => s.id), ['EDP-C2']);
+});

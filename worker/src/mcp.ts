@@ -459,7 +459,7 @@ export function mcpServer(env: McpEnv, caller: McpCaller | null, deps: McpDeps =
     annotations: read,
   }, async (a) => {
     if (a.minutes === undefined && a.km === undefined) return fail('limit_required', 'Give minutes, km or both.');
-    const trip = await planPhotoTrip(env, a, fetcher);
+    const trip = await planPhotoTrip(env, a);
     return trip ? ok(trip) : fail('not_ready', 'The list of sites is being built; try again in a minute.');
   });
 

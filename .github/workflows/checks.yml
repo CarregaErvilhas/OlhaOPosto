@@ -53,6 +53,11 @@ jobs:
       - name: Check the brand files
         run: python3 ../brand/check.py --against public grupo install vizinho
 
+      # The game's places, names and texts are decided in src/missions.ts, never by
+      # who shows them.
+      - name: Check the game only reads its list
+        run: python3 ../cabosolto/check.py --client src/trip.ts src/mcp.ts
+
       - name: Typecheck
         run: npm run check
 

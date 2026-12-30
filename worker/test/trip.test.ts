@@ -1,10 +1,14 @@
 // Legacy trip redirects (/volta, /en/trip -> Cabo Solto) and MCP plan_photo_trip.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { beforeEach, test } from 'node:test';
 
 import worker from '../src/index.ts';
-import { SITES_KEY } from '../src/sites.ts';
-import { QUESTIONS, forget, planPhotoTrip } from '../src/trip.ts';
+import { readMissions } from '../../cabosolto/volta.js';
+import { MISSIONS_KEY, buildSites } from '../src/sites.ts';
+import { forget, planPhotoTrip } from '../src/trip.ts';
+import { d1 } from './d1.ts';
 
 beforeEach(() => forget());
 
@@ -23,157 +27,98 @@ test('legacy trip paths redirect 301 to the standalone Cabo Solto site', async (
   }
 });
 
-test('site pages do not allow Postos PT in connect-src', async () => {
-  const csp = (await get('/ajuda')).headers.get('content-security-policy') ?? '';
-  assert.ok(!csp.includes(QUESTIONS));
-});
-
 const START = { lat: 41.157, lon: -8.579, mode: 'foot' as const, minutes: 60 };
-const SITES = {
-  sites: [['EDP-PRT-00001', 41.16, -8.58, 1, 0, 'Um'], ['EDP-PRT-00002', 41.161, -8.58, 1, 1, 'Dois']],
-};
-const ROWS = [{ oop: 'EDP-PRT-00002', lat: 41.161, lon: -8.58, raw: ['Aceita cartão?'], tasks: ['card'], el: 'node/1' }];
-const sitesEnv = (body: unknown) => ({
-  PICTURES: {
-    get: async (k: string) => k === SITES_KEY
-      ? { text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) }
-      : null,
-  },
-});
-const ids = (trip: any) => trip.stops.map((s: any) => s.id).sort();
+const place = (id: string, lat: number, extra: object = {}) => ({ id, lat, lon: -8.58, name: 'Um', photo: true, ...extra });
+const list = (...places: unknown[]) => ({ v: 1, credit: { name: 'Somebody', url: 'https://example.org/map' }, hints: [], places });
+const MISSIONS = list(place('EDP-PRT-00001', 41.16), place('EDP-PRT-00002', 41.161, { photo: undefined, asks: [{ id: 'EDP-PRT-00002', lat: 41.161, lon: -8.58, text: ['Aceita cartão?'] }] }));
+// The bucket with the list, and how many times it was read. Nothing else is there.
+function bucket(body: unknown) {
+  const r2 = {
+    body, gets: 0, gate: Promise.resolve(),
+    async get(k: string) {
+      if (k !== MISSIONS_KEY) return null;
+      r2.gets++;
+      await r2.gate;
+      return r2.body === null ? null : { text: async () => (typeof r2.body === 'string' ? r2.body : JSON.stringify(r2.body)) };
+    },
+  };
+  return r2;
+}
+const trip = (r2: object, extra: object = {}) => planPhotoTrip({ PICTURES: r2 } as never, { ...START, ...extra }) as Promise<any>;
+const ids = (t: any) => t.stops.map((s: any) => s.id).sort();
 
-test('plan_photo_trip: the map file and the questions, and no D1', async () => {
-  const env = sitesEnv(SITES);
-  const asked: string[] = [];
-  const from = (res: () => Response) => async (url: string) => { asked.push(url); return res(); };
-  const trip = await planPhotoTrip(env as never, START, from(() => Response.json({ rows: ROWS }))) as any;
-  assert.deepEqual(asked, [`${QUESTIONS}/data/confirmar.json`]);
-  assert.deepEqual(trip.stops.map((s: any) => [s.id, s.needs]).sort(), [['EDP-PRT-00001', ['photo']], ['EDP-PRT-00002', ['answer']]]);
-  assert.ok(trip.trip_page.startsWith('https://cabosolto.ocarroeletrico.com/#v1=foot;'));
-  const again = await planPhotoTrip(env as never, { ...START, skip: ['EDP-PRT-00001'] }, from(() => Response.json({ rows: ROWS }))) as any;
-  assert.deepEqual(again.stops.map((s: any) => s.id), ['EDP-PRT-00002']);
-  assert.equal(asked.length, 1); // both files came from memory
-  for (const res of [() => new Response('', { status: 500 }), () => Response.json({ rows: {} }), () => Response.json(null)]) {
-    forget();
-    const without = await planPhotoTrip(env as never, START, from(res)) as any;
-    assert.equal(without.questions_unavailable, true);
-    assert.deepEqual(without.stops.map((s: any) => s.id), ['EDP-PRT-00001']);
-  }
+test('plan_photo_trip: the list from R2, kept in memory, and no D1', async () => {
+  const r2 = bucket(MISSIONS);
+  const got = await trip(r2);
+  assert.deepEqual(got.stops.map((s: any) => [s.id, s.needs]).sort(), [['EDP-PRT-00001', ['photo']], ['EDP-PRT-00002', ['answer']]]);
+  assert.ok(got.trip_page.startsWith('https://cabosolto.ocarroeletrico.com/#v1=foot;'));
+  assert.deepEqual(ids(await trip(r2, { skip: ['EDP-PRT-00001'] })), ['EDP-PRT-00002']);
+  assert.equal(r2.gets, 1);
   forget();
-  const many = { sites: Array.from({ length: 30 }, (_, i) => [`EDP-PRT-${10000 + i}`, 41.158 + i / 10000, -8.579, 1, 0, 'Um']) };
-  const full = sitesEnv(many);
-  const long = { ...START, mode: 'car' as const, minutes: 480 };
-  const capped = await planPhotoTrip(full as never, long, from(() => Response.json({ rows: ROWS }))) as any;
+  const many = bucket(list(...Array.from({ length: 30 }, (_, i) => place(`EDP-PRT-${10000 + i}`, 41.158 + i / 10000))));
+  const capped = await trip(many, { mode: 'car', minutes: 480 });
   assert.deepEqual([capped.stops.length, capped.stop_limit_reached], [24, true]);
-  const three = await planPhotoTrip(full as never, { ...long, max_stops: 3 }, from(() => Response.json({ rows: ROWS }))) as any;
+  const three = await trip(many, { mode: 'car', minutes: 480, max_stops: 3 });
   assert.deepEqual([three.stops.length, three.stop_limit_reached], [3, undefined]);
-  forget();
-  assert.equal(await planPhotoTrip({ PICTURES: { get: async () => null } } as never, START, from(() => Response.json({ rows: ROWS }))), null);
 });
 
-test('plan_photo_trip: a missing or broken map file gives null, not an error', async () => {
-  const confirm = async () => Response.json({ rows: ROWS });
-  const cases: Array<() => Promise<{ text(): Promise<string> } | null>> = [
-    async () => null,
-    async () => ({ text: async () => '{not json' }),
-    async () => ({ text: async () => { throw new Error('R2 down'); } }),
-    async () => ({ text: async () => JSON.stringify({ sites: [] }) }),
-    async () => ({ text: async () => JSON.stringify({ sites: [null, ['x', 'y']] }) }),
-    async () => ({ text: async () => JSON.stringify(null) }),
-  ];
-  for (const get of cases) {
-    forget();
-    const env = { PICTURES: { get: async (k: string) => (k === SITES_KEY ? get() : null) } };
-    assert.equal(await planPhotoTrip(env as never, START, confirm), null);
+// The engine's own fixture has what a filter would leave out or rename.
+test('plan_photo_trip: every place of the list, with its name and questions as they come', async () => {
+  const file = JSON.parse(String(readFileSync(join(import.meta.dirname, '../../cabosolto/test/fixtures/missions.json'))));
+  const { lat, lon } = file.places[0];
+  for (const lang of ['pt', 'en'] as const) {
+    const { stops } = await trip(bucket(file), { lat, lon, mode: 'car', minutes: 480, lang });
+    const said = new Map(stops.map((s: any) => [s.id, [s.name, (s.questions ?? []).map((q: any) => q.text)]]));
+    assert.deepEqual(said.size, file.places.length);
+    for (const p of file.places) assert.deepEqual(said.get(p.id), [p.name[lang] ?? p.name, (p.asks ?? []).map((a: any) => a.text)]);
   }
 });
 
-test('plan_photo_trip: a broken map file keeps the last good list, and retries after a minute', async (t) => {
+test('the list this Worker writes is the one the engine reads, whole', async () => {
+  const db = d1();
+  db.sql.exec(`
+    INSERT INTO stations (id, name, municipality, lat, lon, updated_at) VALUES ('A1', 'Um', 'Porto', 41.16, -8.58, 'x'), ('A2', NULL, 'Porto', 41.161, -8.58, 'x');
+    INSERT INTO stations (id, source, lifecycle, lat, lon, updated_at) VALUES ('CNF-7cc6e8869e', 'lead', 'unconfirmed', 41.162, -8.58, 'x')`);
+  db.sql.prepare('UPDATE stations SET questions = ? WHERE id <> ?').run(JSON.stringify([{ id: 'A2', text: ['Aceita cartão?'], hints: [{ pt: 'Diz', en: 'Say' }], lead: true }]), 'A1');
+  const { missionsBody } = await buildSites({ DB: db } as never);
+  const file = JSON.parse(missionsBody);
+  const read: any[] = readMissions(file);
+  assert.deepEqual(read.map((p) => [p.id, p.name, p.photo, p.maybe]), file.places.map((p: any) => [p.id, p.name, !!p.photo, !!p.maybe]));
+  assert.deepEqual(read.flatMap((p) => p.asks), [{ id: 'A2', text: ['Aceita cartão?'], hints: [{ pt: 'Diz', en: 'Say' }], credit: file.credit }]);
+});
+
+test('plan_photo_trip: with no usable list, null; a broken one keeps the last good, and is asked for again after a minute', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
-  let body: unknown = SITES;
-  let gets = 0;
-  const env = { PICTURES: { get: async (k: string) => {
-    if (k !== SITES_KEY) return null;
-    gets++;
-    const b = body;
-    return { text: async () => (typeof b === 'string' ? b : JSON.stringify(b)) };
-  } } };
-  let asked = 0;
-  const fetcher = async () => { asked++; return Response.json({ rows: ROWS }); };
-  const first = await planPhotoTrip(env as never, START, fetcher) as any;
-  assert.deepEqual(ids(first), ['EDP-PRT-00001', 'EDP-PRT-00002']);
-  assert.equal(gets, 1);
+  const broken = [null, '{not json', {}, { sites: [] }, { ...MISSIONS, v: 2 }, list(), list(null)];
+  for (const body of broken) {
+    forget();
+    assert.equal(await trip(bucket(body)), null);
+  }
+  forget();
+  const r2 = bucket(MISSIONS);
+  await trip(r2);
   t.mock.timers.tick(59 * 60_000);
-  await planPhotoTrip(env as never, START, fetcher);
-  assert.equal(gets, 1); // within the 60 min TTL
-  assert.equal(asked, 1);
-  t.mock.timers.tick(2 * 60_000); // 61 min: both files are stale
-  for (const bad of ['{broken', JSON.stringify({ sites: [null] }), JSON.stringify({ sites: [] })]) {
-    const before: number = gets;
-    body = bad;
-    const kept = await planPhotoTrip(env as never, START, fetcher) as any;
-    assert.equal(gets, before + 1);
-    assert.deepEqual(ids(kept), ['EDP-PRT-00001', 'EDP-PRT-00002']);
-    assert.ok(!kept.questions_unavailable);
-    // Retried after a minute, not on every call.
+  await trip(r2);
+  assert.equal(r2.gets, 1);
+  t.mock.timers.tick(2 * 60_000);
+  for (const body of broken) {
+    r2.body = body;
+    const before: number = r2.gets;
+    assert.equal(ids(await trip(r2)).length, 2);
+    await trip(r2);
+    assert.equal(r2.gets, before + 1);
     t.mock.timers.tick(61_000);
   }
-  assert.equal(gets, 4);
-  body = { sites: [['EDP-PRT-00003', 41.161, -8.58, 1, 0, 'Três']] };
-  const fresh = await planPhotoTrip(env as never, START, fetcher) as any;
-  assert.deepEqual(ids(fresh), ['EDP-PRT-00003']);
-  assert.equal(gets, 5);
+  r2.body = list(place('EDP-PRT-00003', 41.161));
+  assert.deepEqual(ids(await trip(r2)), ['EDP-PRT-00003']);
 });
 
-test('plan_photo_trip: broken questions fall back to the last good ones, and retry', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
-  const env = sitesEnv(SITES);
-  let asked = 0;
-  let reply: () => Response = () => Response.json({ rows: ROWS });
-  const fetcher = async () => { asked++; return reply(); };
-  const first = await planPhotoTrip(env as never, START, fetcher) as any;
-  assert.equal(asked, 1);
-  assert.ok(ids(first).includes('EDP-PRT-00002'));
-  t.mock.timers.tick(61 * 60_000);
-  reply = () => Response.json({ rows: [null] });
-  const fallback = await planPhotoTrip(env as never, START, fetcher) as any;
-  assert.equal(asked, 2);
-  assert.ok(ids(fallback).includes('EDP-PRT-00002'));
-  assert.ok(!fallback.questions_unavailable);
-  // While the retry is not due, the last good questions stand in without a fetch.
-  await planPhotoTrip(env as never, START, fetcher);
-  assert.equal(asked, 2);
-  t.mock.timers.tick(61_000);
-  const still = await planPhotoTrip(env as never, START, fetcher) as any;
-  assert.equal(asked, 3);
-  assert.ok(ids(still).includes('EDP-PRT-00002'));
-  assert.ok(!still.questions_unavailable);
-  // A later good empty file replaces them: every question has its answer.
-  t.mock.timers.tick(61_000);
-  reply = () => Response.json({ rows: [] });
-  const answered = await planPhotoTrip(env as never, START, fetcher) as any;
-  assert.equal(asked, 4);
-  assert.ok(!ids(answered).includes('EDP-PRT-00002'));
-  assert.ok(!answered.questions_unavailable);
-});
-
-test('plan_photo_trip: concurrent calls share one load of each file', async () => {
-  let gets = 0;
-  let fetches = 0;
+test('plan_photo_trip: concurrent calls share one load', async () => {
+  const r2 = bucket(MISSIONS);
   const gate = Promise.withResolvers<void>();
-  const env = { PICTURES: { get: async (k: string) => {
-    if (k !== SITES_KEY) return null;
-    gets++;
-    await gate.promise;
-    return { text: async () => JSON.stringify(SITES) };
-  } } };
-  const fetcher = async () => { fetches++; await gate.promise; return Response.json({ rows: ROWS }); };
-  const both = Promise.all([planPhotoTrip(env as never, START, fetcher), planPhotoTrip(env as never, START, fetcher)]);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  r2.gate = gate.promise;
+  const both = Promise.all([trip(r2), trip(r2)]);
   gate.resolve();
-  const [a, b] = await both as any[];
-  assert.equal(gets, 1);
-  assert.equal(fetches, 1);
-  assert.deepEqual(ids(a), ['EDP-PRT-00001', 'EDP-PRT-00002']);
-  assert.deepEqual(ids(b), ['EDP-PRT-00001', 'EDP-PRT-00002']);
+  for (const got of await both) assert.equal(got.stops.length, 2);
+  assert.equal(r2.gets, 1);
 });

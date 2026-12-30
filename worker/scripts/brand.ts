@@ -7,10 +7,10 @@
 // `npm test`.
 //
 // An absent submodule is fetched here, so a clone without it (a fresh one,
-// or a build service that does not check out submodules) still builds. One
-// that is already there is left as it is.
+// or a build service that does not check out submodules) still builds. So is
+// one too old to have what this repo uses; any other is left as it is.
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 const REPO = join(import.meta.dirname, '..', '..');
@@ -24,8 +24,10 @@ if (FILES.some((f) => !existsSync(join(BRAND, f)))) {
   console.log('brand: submodule missing or behind pin, updating it');
   execFileSync('git', ['-C', REPO, 'submodule', 'update', '--init', '--depth', '1', 'brand'], { stdio: 'inherit' });
 }
-if (!existsSync(join(CABOSOLTO, 'volta.js'))) {
-  console.log('cabosolto: submodule missing, updating it');
+// A checkout from before the engine read the one list has no readMissions, which src/trip.ts imports.
+const engine = join(CABOSOLTO, 'volta.js');
+if (!existsSync(engine) || !readFileSync(engine, 'utf8').includes('export function readMissions(')) {
+  console.log('cabosolto: submodule missing or behind pin, updating it');
   execFileSync('git', ['-C', REPO, 'submodule', 'update', '--init', '--depth', '1', 'cabosolto'], { stdio: 'inherit' });
 }
 

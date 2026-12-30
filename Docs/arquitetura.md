@@ -444,7 +444,7 @@ A pessoa diz de onde sai, se vai a pé ou de carro e o tempo ou os quilómetros 
 - **Sai da mesma construção que os pontos do mapa**, das linhas que ela já lê: nem mais uma leitura na D1. A pergunta fica no ponto do mapa do posto. Uma pergunta sobre vários postos entra uma só vez, no principal (ou noutro, se o principal não estiver na lista). Um posto que saiu da fonte e está fora do mapa entra se houver uma pergunta sobre ele, como «pode não haver nada». Ficam fora os só para clientes, os privados e as pistas onde já não havia nada.
 - **O nome vem sempre preenchido** (`siteLabel`); sem mais nada, é «Posto em» e o concelho, em português e em inglês.
 - **`v` é a versão do formato:** muda quando ele muda, e quem lê recusa uma que não conhece.
-- **O MCP daqui** ainda junta os pontos do mapa e o `confirmar.json` do Postos PT, com o `volta.js` fixado no submódulo, até passar para a versão que lê a lista.
+- **O MCP daqui** (`src/trip.ts`) lê a mesma lista no R2, com o motor do submódulo.
 - **Sem filtro por potência ou tomada**, sem contrarrelógio. O tempo serve para planear.
 - **Distâncias em linha reta com margem**, sempre apresentadas como aproximadas. Na página, o local de partida não vai no link de partilha nem para nós. Recebe-o o Google Maps, se a pessoa abrir a volta toda, e o Nominatim recebe o nome de um local escrito à mão. No MCP, chega nas coordenadas do pedido e não fica guardado.
 - **Fotos e respostas enviam-se pelo site**, também a partir do MCP.

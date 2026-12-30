@@ -2,12 +2,16 @@
 -- Run manually as the database owner (or superuser if CREATEROLE is missing);
 -- table and sequence grants are applied on every deploy by grant_app_role.py.
 --
---   psql "$MAIN_URL" -v ON_ERROR_STOP=1 -v app_pw="$APP_PW" -f panoramax/role.postgres.sql
+--   psql -h <host> -U <owner> -d <dbname> -v ON_ERROR_STOP=1 -f panoramax/role.postgres.sql
+--
+-- Takes the role's password from the exported APP_PW and lets psql ask for the
+-- owner's, so neither shows up in the process list. \getenv needs psql 15+.
 --
 -- Without SUPERUSER, CREATEDB, CREATEROLE, REPLICATION or BYPASSRLS, and without
 -- CREATE on schema public: cannot create or alter tables, indexes or roles.
 -- TEMP is granted because geovisio creates ON COMMIT DROP temporary tables
 -- when handling duplicate uploads (pg_temp_* only, never public).
+\getenv app_pw APP_PW
 SELECT current_database() AS dbname \gset
 
 SELECT format(

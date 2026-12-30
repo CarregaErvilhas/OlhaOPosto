@@ -139,17 +139,18 @@ Porquê `DB_CHECK_SCHEMA: "false"`: os `initCommands` já correm `panoramax_back
 
 **Em mudanças que ativem a `pano_app` no `zerops.yml`, cria a role e a variável secreta `DB_APP_URL` no Zerops antes de fazer merge** (o merge dispara o webhook de deploy; se faltar a variável, o `readinessCheck` chumba de forma segura e mantém o container anterior a servir). Adicionar `DB_APP_URL` antes do merge não afeta o serviço em execução.
 
-Com a VPN ligada (`zcli vpn up -P <project-id>`) e `psql` instalado (nunca imprimir nem colar palavras-passe em chats ou ficheiros):
+Com a VPN ligada (`zcli vpn up -P <project-id>`) e `psql` 15 ou mais recente, por causa do `\getenv` (nunca imprimir nem colar palavras-passe em chats ou ficheiros):
 
 1. Lê os detalhes de ligação da role dona na consola do serviço `db` (`host` resolvido pela VPN e porta `5432`):
 
    ```bash
-   read -rs MAIN_URL && export MAIN_URL
-   APP_PW=$(openssl rand -base64 36 | tr -d '/+=\n' | cut -c1-40)
-   psql "$MAIN_URL" -v ON_ERROR_STOP=1 -v app_pw="$APP_PW" -f panoramax/role.postgres.sql
+   APP_PW=$(openssl rand -base64 36 | tr -d '/+=\n' | cut -c1-40) && export APP_PW
+   psql -h <host> -p 5432 -U <dono> -d <nome-da-bd> -v ON_ERROR_STOP=1 -f panoramax/role.postgres.sql
    ```
 
-   Se o `CREATE ROLE` der `permission denied` (falta `CREATEROLE`), repete com o URL do `superUser` do serviço `db`. Nota: com `log_statement = ddl` ou `all`, o Postgres regista a palavra-passe em claro no log do `db`; nesse caso, roda-a a seguir com `\password pano_app` no `psql` e atualiza `APP_PW` (`read -rs APP_PW`) antes do passo 2, que faz a codificação para o URL e garante que `DB_APP_URL` usa a palavra-passe final.
+   O `psql` pede a palavra-passe da role dona, e o *script* lê a da `pano_app` da variável `APP_PW`. Nenhuma vai nos argumentos do comando, que outros utilizadores da máquina podem ver na lista de processos.
+
+   Se o `CREATE ROLE` der `permission denied` (falta `CREATEROLE`), repete com o utilizador `superUser` do serviço `db`. Nota: com `log_statement = ddl` ou `all`, o Postgres regista a palavra-passe em claro no log do `db`; nesse caso, roda-a a seguir com `\password pano_app` no `psql` e atualiza `APP_PW` (`read -rs APP_PW`) antes do passo 2, que faz a codificação para o URL e garante que `DB_APP_URL` usa a palavra-passe final.
 
 2. Codifica a palavra-passe (caso tenha caracteres reservados em URLs, como `/` ou `@`), monta o `DB_APP_URL` (host interno `db`, porta `5432`, nunca o pgBouncer `6432`) e guarda-o no serviço `pano` como variável secreta `DB_APP_URL` (consola → `pano` → *Environment variables* → *Secret*):
 
@@ -158,7 +159,7 @@ Com a VPN ligada (`zcli vpn up -P <project-id>`) e `psql` instalado (nunca impri
    DB_APP_URL="postgresql://pano_app:${APP_PW_ENC}@db:5432/<nome-da-bd>"
    ```
 
-   Depois de copiar para o Zerops, limpa as variáveis da shell: `unset MAIN_URL APP_PW APP_PW_ENC DB_APP_URL`.
+   Depois de copiar para o Zerops, limpa as variáveis da shell: `unset APP_PW APP_PW_ENC DB_APP_URL`.
 
 3. Faz deploy (merge para `main` ou deploy na consola) para correr os três `initCommands` e arrancar `api` e `worker` como `pano_app`.
 

@@ -4,6 +4,7 @@
 import type { FeedPlanned } from './construction.ts';
 import type { FeedRemoved } from './removed.ts';
 import type { FeedHub, FeedStationArea } from './locations.ts';
+import type { FeedHints, FeedQuestion } from './questions.ts';
 
 export interface FeedPoint {
   id: string;
@@ -39,6 +40,9 @@ export interface Feed {
   operating?: FeedPlanned[];
   // Places that may have a charger, to check on site.
   toConfirm?: FeedPlanned[];
+  // What people can answer on site, and what to tell them (scripts/lib/questions.ts).
+  questions?: FeedQuestion[];
+  questionHints?: FeedHints;
   // The private chargers (OSM's access=private): only ids, and none of them in
   // the other arrays. Absent in older feeds.
   private?: string[];
@@ -109,6 +113,7 @@ export function validateFeed(feed: unknown): Feed {
   if (f.planned !== undefined && !Array.isArray(f.planned)) throw new Error('feed: planned must be an array');
   if (f.operating !== undefined && !Array.isArray(f.operating)) throw new Error('feed: operating must be an array');
   if (f.toConfirm !== undefined && !Array.isArray(f.toConfirm)) throw new Error('feed: toConfirm must be an array');
+  if (f.questions !== undefined && !Array.isArray(f.questions)) throw new Error('feed: questions must be an array');
   if (f.private !== undefined && !Array.isArray(f.private)) throw new Error('feed: private must be an array');
   if (f.removed !== undefined && !Array.isArray(f.removed)) throw new Error('feed: removed must be an array');
   return f;

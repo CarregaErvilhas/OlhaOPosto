@@ -9,6 +9,7 @@
 // this data centre's Cache API.
 import { buildNoPhotoFacets, hasMainOf, type Env } from './data.ts';
 import { memoUrl } from './memo.ts';
+import { askedAt, missionList, type Asked } from './missions.ts';
 import { LISTED_SQL, PUBLIC_SQL, standing, unconfirmed } from './types.ts';
 
 // The cron of wrangler.json that refreshes the file; any other runs the tasks
@@ -21,6 +22,8 @@ export const FORCED_HOUR = 4;
 // static photo link is <target>.jpg and a target has no slash (STATION_ID), so
 // these keys can never be one.
 export const SITES_KEY = '_internal/map/sites.json';
+// The trip game's list (src/missions.ts), from the same build.
+export const MISSIONS_KEY = '_internal/map/missions.json';
 export const FACETS_KEY = '_internal/nophoto/facets.json';
 const TTL = 300;
 
@@ -32,9 +35,10 @@ export type SitesEnv = Env & { PICTURES?: unknown };
 // find them on the map and upload photos), and every active location, areas
 // included. Two scans grouped here: joining and grouping in SQL read about
 // twice the rows. Also carries municipality/opc/operator so the "sem
-// foto" facets are built from the same pass with zero extra D1 reads.
+// foto" facets are built from the same pass with zero extra D1 reads, and the
+// questions, for the trip game's list.
 const STATIONS_SQL = `
-SELECT s.id, s.name, s.address, s.code, s.lat, s.lon, s.location_id, s.municipality, s.opc, s.operator, s.osm_ref, ${hasMainOf('s.id')} AS photo, s.status, s.lifecycle
+SELECT s.id, s.name, s.address, s.code, s.lat, s.lon, s.location_id, s.municipality, s.opc, s.operator, s.osm_ref, ${hasMainOf('s.id')} AS photo, s.status, s.lifecycle, s.questions
   FROM stations s
  WHERE s.status IN ${PUBLIC_SQL} AND ${LISTED_SQL}`;
 const LOCATIONS_SQL = `
@@ -46,7 +50,8 @@ SELECT l.id, l.hub_id, l.level, l.name, l.address, l.municipality, l.osm_element
 // (or is one primary key row), so none of them scans a table.
 //   feed      the import's marker, written last: stations, locations and
 //             memberships change with a new feed
-//   applied   stations-only import marker when the location feed was rejected
+//   applied   import marker of a run that wrote stations without moving on from
+//             its feed (locations rejected), or that changed the questions
 //   alias     a merge or a re-key by hand (MERGE_SQL, src/merge.ts)
 //   published a main photo published or replaced
 //   lost      a main photo that left: moved, hidden or removed
@@ -79,12 +84,12 @@ export const MANUAL_CHANGED_SQL =
      ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
 // Bumped when the query or site format changes so the next hourly cron
 // rebuilds the R2 file without waiting for FORCED_HOUR.
-const SITES_VERSION = 9;
+const SITES_VERSION = 10;
 const fingerprintOf = (row: unknown) => JSON.stringify([SITES_VERSION, ...Object.values(row as object)]);
 
 interface Row { id: string; name: string | null; address: string | null; municipality: string | null; lat: number; lon: number; photo: number }
 type StationSiteRow = Row & {
-  code: string | null; location_id: string | null; opc: string | null; operator: string | null; osm_ref: string | null; status: string; lifecycle: string | null;
+  code: string | null; location_id: string | null; opc: string | null; operator: string | null; osm_ref: string | null; status: string; lifecycle: string | null; questions: string | null;
 };
 type LocationSiteRow = Row & { hub_id: string | null; level: string; osm_element: string | null };
 
@@ -146,7 +151,7 @@ const site = (r: Row, stations: number, photo: boolean, label: string | null): S
 // names.
 export async function buildSites(
   env: Env, now = new Date(),
-): Promise<{ body: string; facetsBody: string; fingerprint: string; stats: HomeStats }> {
+): Promise<{ body: string; missionsBody: string; facetsBody: string; fingerprint: string; stats: HomeStats }> {
   // One batch, one snapshot: the fingerprint is of the rows read here, so a
   // change made meanwhile is built by the next run.
   const [mark, stations, locations] = await env.DB.batch(
@@ -174,6 +179,9 @@ export async function buildSites(
   // someone photographs one: there may be nothing there.
   let maybe = 0;
   const noPhoto: { municipality: string | null; opc: string | null; operator: string | null }[] = [];
+  const asked: Asked[] = [];
+  const gone: Site[] = [];
+  const cities = new Map<string, string | null>();
   for (const s of stations.results as StationSiteRow[]) {
     // It left its source and nobody photographed it: nothing to show, and
     // nowhere to send anyone. In a location it still counts, as on its page.
@@ -182,9 +190,12 @@ export async function buildSites(
       noPhoto.push({ municipality: s.municipality, opc: s.opc, operator: s.operator });
     }
     const l = s.location_id ? active.get(s.location_id) : undefined;
+    const place = l?.id ?? s.id;
+    asked.push(...askedAt(s, place));
+    if (!cities.get(place)) cities.set(place, l?.municipality || s.municipality);
     if (!l) {
-      if (ghost) continue;
-      if (!s.photo && unconfirmed(s)) maybe++;
+      if (ghost && !s.questions) continue;
+      if (!ghost && !s.photo && unconfirmed(s)) maybe++;
       const nCity = s.municipality?.trim() ? normLabel(s.municipality) : '';
       const specific = isSpecificName(s.name, s.id, s.code?.trim() || null, nCity);
       const borrowed = !specific && s.osm_ref ? osmNames.get(s.osm_ref) ?? null : null;
@@ -192,7 +203,9 @@ export async function buildSites(
       const at = site(s, 1, !!s.photo, siteLabel({ ...s, name: effectiveName }));
       // Only on these: the map must say so also without the API (light mode).
       if (unconfirmed(s)) at[6] = 'unconfirmed';
-      sites.set(s.id, at);
+      // On no map, only in the trip game: someone asks what is left there.
+      if (ghost) gone.push(at);
+      else sites.set(s.id, at);
       continue;
     }
     let at = sites.get(l.id);
@@ -219,6 +232,7 @@ export async function buildSites(
   for (const s of sorted) if (s[4] === 1) sitesWithPhoto++;
   return {
     body: JSON.stringify({ generatedAt: now.toISOString(), photos, sites: sorted }),
+    missionsBody: missionList(sorted, gone, asked, cities, now),
     facetsBody: JSON.stringify(buildNoPhotoFacets(noPhoto)),
     fingerprint: fingerprintOf(mark.results[0]),
     stats: { photos, sitesWithPhoto, totalSites: sorted.length - maybe },
@@ -227,12 +241,12 @@ export async function buildSites(
 
 const bucket = (env: SitesEnv) => env.PICTURES as R2Bucket;
 
-// Builds both files and keeps them in R2, with the fingerprint they were built from.
-// With `lenient` (a visitor's request) a failed facets write is logged, not thrown:
-// the map is already stored and is what the visitor asked for. The facets keep
+// Builds the files and keeps them in R2, with the fingerprint they were built from.
+// With `lenient` (a visitor's request) a failed write of the others is logged, not
+// thrown: the map is already stored and is what the visitor asked for. They keep
 // the old fingerprint, so the next cron run builds again.
 export async function writeSites(env: SitesEnv, now = new Date(), lenient = false): Promise<{ body: string; etag: string }> {
-  const { body, facetsBody, fingerprint, stats } = await buildSites(env, now);
+  const { body, missionsBody, facetsBody, fingerprint, stats } = await buildSites(env, now);
   const stored = await bucket(env).put(SITES_KEY, body, {
     httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: `public, max-age=${TTL}` },
     customMetadata: {
@@ -243,27 +257,26 @@ export async function writeSites(env: SitesEnv, now = new Date(), lenient = fals
     },
   });
   try {
-    await bucket(env).put(FACETS_KEY, facetsBody, {
-      httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: `public, max-age=${TTL}` },
-      customMetadata: { fingerprint },
-    });
+    for (const [key, text] of [[MISSIONS_KEY, missionsBody], [FACETS_KEY, facetsBody]]) {
+      await bucket(env).put(key, text, {
+        httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: `public, max-age=${TTL}` },
+        customMetadata: { fingerprint },
+      });
+    }
   } catch (err) {
     if (!lenient) throw err;
-    console.error('writeSites: facets write failed:', err);
+    console.error('writeSites: missions or facets write failed:', err);
   }
   return { body, etag: stored.httpEtag };
 }
 
-// The hourly cron: builds only when either file is missing, its fingerprint is
+// The hourly cron: builds only when a file is missing, its fingerprint is
 // no longer the data's, or at FORCED_HOUR. Says whether it built.
 export async function refreshSites(env: SitesEnv, at: Date): Promise<boolean> {
   if (at.getUTCHours() !== FORCED_HOUR) {
-    const [sitesMeta, facetsMeta] = await Promise.all([
-      bucket(env).head(SITES_KEY),
-      bucket(env).head(FACETS_KEY),
-    ]);
-    const built = sitesMeta?.customMetadata?.fingerprint;
-    if (built && facetsMeta?.customMetadata?.fingerprint === built && built === fingerprintOf(await env.DB.prepare(FINGERPRINT_SQL).first())) return false;
+    const [built, ...others] = (await Promise.all([SITES_KEY, MISSIONS_KEY, FACETS_KEY].map((key) => bucket(env).head(key))))
+      .map((meta) => meta?.customMetadata?.fingerprint);
+    if (built && others.every((mark) => mark === built) && built === fingerprintOf(await env.DB.prepare(FINGERPRINT_SQL).first())) return false;
   }
   await writeSites(env);
   return true;
@@ -286,18 +299,19 @@ async function claimFirstBuild(env: Env, now: Date): Promise<boolean> {
   return r.meta.changes === 1;
 }
 
-// GET /api/v1/sites. Every URL shares one cached copy (a query string does not
+// GET /api/v1/sites and /api/v1/missions. Every URL shares one cached copy (a query string does not
 // get a new one). Only before the first cron run is there no file in R2: it is
-// built here once, and stored; a request that finds it being built gets 503.
+// built here once, and stored; a request that finds it being built gets 503, and
+// so does one for the missions: only the map's request builds.
 export async function sitesResponse(
-  request: Request, env: SitesEnv, ctx: ExecutionContext, headers: Record<string, string>,
+  request: Request, env: SitesEnv, ctx: ExecutionContext, headers: Record<string, string>, file: 'sites' | 'missions' = 'sites',
 ): Promise<Response> {
   const cache = typeof caches === 'undefined' ? undefined : caches.default;
-  const key = new Request(memoUrl(new URL(request.url).origin, 'sites'));
+  const key = new Request(memoUrl(new URL(request.url).origin, file));
   let res = await cache?.match(key).catch(() => undefined);
   if (!res) {
-    const stored = await bucket(env).get(SITES_KEY);
-    if (!stored && !(await claimFirstBuild(env, new Date()))) {
+    const stored = await bucket(env).get(file === 'sites' ? SITES_KEY : MISSIONS_KEY);
+    if (!stored && (file !== 'sites' || !(await claimFirstBuild(env, new Date())))) {
       return new Response(JSON.stringify({ error: 'not_ready' }), {
         status: 503, headers: { ...headers, 'cache-control': 'no-store', 'retry-after': '60' },
       });

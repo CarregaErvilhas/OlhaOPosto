@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import worker from '../src/index.ts';
-import { FACETS_KEY, FINGERPRINT_SQL, FORCED_HOUR, MANUAL_CHANGED_SQL, SITES_CRON, SITES_KEY, buildSites, readHomeStats, refreshSites, type Site } from '../src/sites.ts';
+import { FACETS_KEY, FINGERPRINT_SQL, FORCED_HOUR, MANUAL_CHANGED_SQL, MISSIONS_KEY, SITES_CRON, SITES_KEY, buildSites, readHomeStats, refreshSites, type Site } from '../src/sites.ts';
 import { photosExportPrefix, sitemapPrefix } from '../src/exports.ts';
 import { LOCATION_ID } from '../src/locations.ts';
 import { STATION_ID } from '../src/types.ts';
@@ -271,7 +271,7 @@ test('GET /api/v1/sites builds the file once when R2 has none, then only reads i
   const second = await get(env);
   assert.equal(await second.text(), body);
   assert.equal(db.queries(), 4);
-  assert.equal(r2.puts(), 2);
+  assert.equal(r2.puts(), 3);
   assert.ok(r2.objects.has(FACETS_KEY));
 });
 
@@ -299,7 +299,7 @@ test('before the file exists, concurrent reads build it once and the others get 
   const env = { DB: world(), PICTURES: r2 };
   const both = await Promise.all([get(env), get(env)]);
   assert.deepEqual(both.map((r) => r.status).sort(), [200, 503]);
-  assert.equal(r2.puts(), 2);
+  assert.equal(r2.puts(), 3);
   const waiting503 = both.find((r) => r.status === 503)!;
   assert.equal(waiting503.headers.get('retry-after'), '60');
   assert.equal(waiting503.headers.get('cache-control'), 'no-store');
@@ -317,7 +317,7 @@ test('a first build whose put fails is not repeated until its claim is an hour o
   assert.equal(q.queries(), after + 1);
   db.sql.exec(`UPDATE import_state SET value = '2000-01-01T00:00:00.000Z' WHERE key = 'sites_first_build'`);
   assert.equal((await get({ DB: q.DB, PICTURES: r2 })).status, 200);
-  assert.equal(r2.puts(), 2);
+  assert.equal(r2.puts(), 3);
 });
 
 test('GET /api/v1/sites answers 304 to the ETag it gave, weak or not', async () => {
@@ -360,7 +360,7 @@ test('the hourly cron writes the map, facets and export snapshots to R2', async 
   await worker.scheduled({ cron: SITES_CRON, scheduledTime: NOW.getTime() } as never, { DB: db.DB, PICTURES: r2, STAGING: staging } as never,
     { waitUntil: (p: Promise<unknown>) => { run.push(p); } } as never);
   await Promise.all(run);
-  assert.equal(r2.puts(), 2);
+  assert.equal(r2.puts(), 3);
   assert.equal(staging.puts(), 2);
   assert.equal((JSON.parse(r2.objects.get(SITES_KEY)!.body) as { sites: Site[] }).sites.length, 7);
   assert.equal((JSON.parse(r2.objects.get(FACETS_KEY)!.body) as { total: number }).total, 10);
@@ -387,7 +387,7 @@ test('nothing changed: one query, no build', async () => {
   const before = q.queries();
   assert.equal(await refreshSites(env, quiet), false);
   assert.equal(q.queries(), before + 1);
-  assert.equal(r2.puts(), 2);
+  assert.equal(r2.puts(), 3);
 });
 
 test('each thing the file depends on makes the next run build, once', async () => {
@@ -406,15 +406,17 @@ test('each thing the file depends on makes the next run build, once', async () =
     change(db);
     assert.equal(await refreshSites(env, quiet), true, what);
     assert.equal(await refreshSites(env, quiet), false, `${what}, again`);
-    assert.equal(r2.puts(), 4, what);
+    assert.equal(r2.puts(), 6, what);
   }
 });
 
-test('a facets file left behind by a failed write makes the next run build', async () => {
+test('a facets or missions file left behind by a failed write makes the next run build', async () => {
   const { r2, env } = await builtWorld();
-  r2.objects.get(FACETS_KEY)!.customMetadata = { fingerprint: 'stale' };
-  assert.equal(await refreshSites(env, quiet), true);
-  assert.equal(await refreshSites(env, quiet), false);
+  for (const key of [FACETS_KEY, MISSIONS_KEY]) {
+    r2.objects.get(key)!.customMetadata = { fingerprint: 'stale' };
+    assert.equal(await refreshSites(env, quiet), true);
+    assert.equal(await refreshSites(env, quiet), false);
+  }
 });
 
 test('a new feed and a hidden photo shown again build too', async () => {
@@ -448,7 +450,7 @@ test('a manual station added or rejected builds the map file too', async () => {
 test('the forced hour builds with nothing changed, and so does a file without a fingerprint or from an older version', async () => {
   const { r2, env } = await builtWorld();
   assert.equal(await refreshSites(env, hour(FORCED_HOUR)), true);
-  assert.equal(r2.puts(), 4);
+  assert.equal(r2.puts(), 6);
   r2.objects.get(SITES_KEY)!.customMetadata = { fingerprint: '[null,null,"2000-01-01T00:00:00.000Z",null,0]' };
   assert.equal(await refreshSites(env, quiet), true);
   delete r2.objects.get(SITES_KEY)!.customMetadata;

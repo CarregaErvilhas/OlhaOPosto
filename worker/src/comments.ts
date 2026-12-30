@@ -32,7 +32,7 @@ import { memo, memoUrl } from './memo.ts';
 import { locationPath } from './locations.ts';
 import { BRAND, SITE, accountPath, esc, layout, socketAnchor, socketOptionLabel, stationPath, termsPath, type Lang } from './pages.ts';
 import { awardAnswer, type PointsDb } from './points.ts';
-import { hasQuestion, type Fetch } from './trip.ts';
+import { openQuestions } from './questions.ts';
 import { PUBLIC_SQL, isPublic, type PointRow } from './types.ts';
 
 interface Stmt {
@@ -687,23 +687,24 @@ export async function decideComment(request: Request, env: AuthEnv, now = new Da
   return redirect(`${commentsAdminPath(lang)}?feito=${applied ? 1 : 0}`);
 }
 
-// The station ids whose questions belong to this station: its current id and
-// the old ids that alias to it (questions may still name the old one).
-async function stationQuestionIds(env: { DB: unknown }, stationId: string): Promise<string[]> {
+// Is something still asked about this station? Also on the old ids that alias to
+// it: the questions of a station merged by hand follow it only in the next import.
+async function hasQuestion(env: { DB: unknown }, stationId: string): Promise<boolean> {
   const { results } = await db(env).prepare(
     `WITH target(id) AS (
        SELECT COALESCE((SELECT new_id FROM station_aliases WHERE old_id = ?1), ?1)
      )
-     SELECT id FROM target
-     UNION
-     SELECT old_id FROM station_aliases WHERE new_id = (SELECT id FROM target)`,
-  ).bind(stationId).all<{ id: string }>();
-  return results.map((r) => r.id);
+     SELECT questions FROM stations WHERE id IN (
+       SELECT id FROM target
+       UNION
+       SELECT old_id FROM station_aliases WHERE new_id = (SELECT id FROM target))`,
+  ).bind(stationId).all<{ questions: string | null }>();
+  return results.some((r) => openQuestions(r.questions).length > 0);
 }
 
 // POST /admin/comentarios/aceitar: a moderator accepts a published comment on
 // a station as the answer to an open question. Only now does it earn its point.
-export async function acceptCommentAnswer(request: Request, env: AuthEnv, now = new Date(), fetcher: Fetch | null = null): Promise<Response> {
+export async function acceptCommentAnswer(request: Request, env: AuthEnv, now = new Date()): Promise<Response> {
   if (!sameOrigin(request)) return noStore('forbidden', 403);
   const form = await formOf(request);
   if (!form) return noStore('bad request', 400);
@@ -722,8 +723,7 @@ export async function acceptCommentAnswer(request: Request, env: AuthEnv, now = 
   if (c.station_id === null || c.location_id !== null) return back('local');
   if (c.status !== 'published') return back('estado');
   if (c.answer_accepted_at !== null) return back('ja');
-  const ids = await stationQuestionIds(env, c.station_id);
-  if (!fetcher || !(await hasQuestion(ids, fetcher))) return back('sem');
+  if (!(await hasQuestion(env, c.station_id))) return back('sem');
   try {
     await awardAnswer(env.DB as unknown as PointsDb, cid, now);
   } catch (e) {

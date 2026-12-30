@@ -29,9 +29,8 @@ export interface StationRow {
   // 'customers' on any station OSM maps as only for the customers of the place
   // (listed); 'yes' only on an OSM row in service.
   access?: string | null;
-  // On one to confirm: what is written about it at its source, one note per
-  // line, in Portuguese. Third-party text. Only from getStation.
-  notes?: string | null;
+  // What people can answer on site about it (questionsOf). Only from getStation.
+  questions?: string | null;
   // Its location (src/locations.ts): the hub, else the station area. Only from getStation.
   location_id?: string | null;
   location_name?: string | null;

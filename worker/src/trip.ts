@@ -1,4 +1,4 @@
-// «Cabo Solto — Caça aos Postos»: MCP tool plan_photo_trip and hasQuestion.
+// «Cabo Solto — Caça aos Postos»: MCP tool plan_photo_trip.
 // The web UI lives at https://cabosolto.ocarroeletrico.com/ (CarregaErvilhas/CaboSolto);
 // this Worker imports only the pure engine (cabosolto/volta.js) over R2's
 // sites file and Postos PT's open questions file, with no D1.
@@ -15,7 +15,6 @@ export interface TripRequest {
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 const QUESTIONS_TTL = 600; // seconds Cloudflare's edge cache may keep it
 const QUESTIONS_TIMEOUT = 8000;
-const QUESTION_ASK_TIMEOUT = 2000;
 // Both files change a few times a day at most.
 const TTL_MS = 60 * 60_000;
 // After a failed refresh, how long the old file (or none) stands before asking
@@ -28,7 +27,6 @@ let cachedSites: unknown = null; // last good sites file
 let sitesUntil = 0;
 let sitesPending: Promise<void> | null = null;
 let cachedConfirm: unknown = null; // last good questions file
-let askIds = new Set<string>();
 let confirmUntil = 0;
 let confirmPending: Promise<void> | null = null;
 let cachedPlaces: { sites: unknown; confirm: unknown; places: ReturnType<typeof missions> } | null = null;
@@ -39,7 +37,7 @@ let generation = 0;
 export const forget = () => {
   generation++;
   cachedSites = null; sitesUntil = 0; sitesPending = null;
-  cachedConfirm = null; askIds = new Set(); confirmUntil = 0; confirmPending = null;
+  cachedConfirm = null; confirmUntil = 0; confirmPending = null;
   cachedPlaces = null;
 };
 
@@ -58,15 +56,11 @@ function build(sites: unknown, confirm: unknown): ReturnType<typeof missions> | 
   try { return missions(sites, confirm); } catch (e) { console.error('trip:', e instanceof Error ? e.message : e); return null; }
 }
 
-// The ids of the open questions, or null when the file is not what missions()
-// reads (a broken file, like one that didn't load).
-function readConfirm(body: unknown): Set<string> | null {
-  if (!body || typeof body !== 'object' || !Array.isArray((body as { rows?: unknown }).rows)) return null;
-  try {
-    const ids = new Set<string>();
-    for (const p of missions(null, body)) for (const a of p.asks) if (typeof a.id === 'string') ids.add(a.id);
-    return ids;
-  } catch { return null; }
+// The questions file, or null when it is not what missions() reads (a broken
+// file, like one that didn't load).
+function readConfirm(body: unknown): unknown | null {
+  if (!Array.isArray((body as { rows?: unknown } | null)?.rows)) return null;
+  return build(null, body) ? body : null;
 }
 
 // The map's file, or null when it is not the list expected: every charger
@@ -127,11 +121,9 @@ async function refreshConfirm(fetcher: Fetch): Promise<void> {
   let ok = false;
   try {
     const body = await questionsFile(fetcher, QUESTIONS_TIMEOUT);
-    const ids = readConfirm(body);
-    if (!ids) throw new Error('questions: not the file expected');
+    if (!readConfirm(body)) throw new Error('questions: not the file expected');
     if (gen !== generation) return;
     cachedConfirm = body;
-    askIds = ids;
     ok = true;
   } catch (e) {
     if (gen !== generation) return;
@@ -151,16 +143,6 @@ async function loadConfirm(fetcher: Fetch, timeout: number): Promise<unknown | n
   }
   await waitAtMost(confirmPending, timeout);
   return cachedConfirm;
-}
-
-// Does one of these ids have an open question? Asked when a moderator accepts
-// an answer, so it waits little (2 s on a refresh); without the file no answer
-// is accepted or earns points.
-export async function hasQuestion(ids: string[], fetcher: Fetch): Promise<boolean> {
-  try {
-    await loadConfirm(fetcher, QUESTION_ASK_TIMEOUT);
-    return ids.some((id) => askIds.has(id));
-  } catch { return false; }
 }
 
 function cachedBuild(sites: unknown, confirm: unknown): ReturnType<typeof missions> | null {

@@ -2,7 +2,8 @@
 // into D1, and of the stations the NAP does not have: under construction (the
 // feed's `planned` array), in service only on OSM (`operating`) and to confirm
 // on site (`toConfirm`), scripts/lib/construction.ts, with their merges
-// into the NAP stations they become. Runs in GitHub Actions (.github/workflows/import-stations.yml),
+// into the NAP stations they become, and of what is asked about any of them
+// (`questions`, scripts/lib/questions.ts). Runs in GitHub Actions (.github/workflows/import-stations.yml),
 // not in the Worker: parsing the ~12 MB feed does not fit the 10 ms CPU limit
 // of a Free-plan Cron Trigger.
 //
@@ -29,6 +30,7 @@ import {
 import {
   checkDissolved, diffLocations, LOCATION_COLUMNS, locationsSql, toLocationRows, type CurrentLocation, type Membership,
 } from './lib/locations.ts';
+import { checkQuestions, diffQuestions, moveQuestions, questionsSql, type QuestionRow } from './lib/questions.ts';
 import { checkRemoved, diffRemoved, removableRows, removedSql, type RemovableRow } from './lib/removed.ts';
 import { d1, type Target } from './lib/wrangler.ts';
 
@@ -49,6 +51,10 @@ if (values.local === values.remote) {
   process.exit(2);
 }
 const target: Target = values.remote ? 'remote' : 'local';
+
+// Raise it when the import reads or keeps something new: the next hourly run then
+// goes over a feed an older version already imported, instead of skipping it.
+const IMPORT_VERSION = '2';
 
 const FEED_TIMEOUT_MS = 60_000;
 const MAX_FEED_BYTES = 64 * 1024 * 1024;
@@ -114,8 +120,10 @@ console.log(`feed ${feed.generatedAt}: ${rows.stations.length} stations, ${rows.
   (rows.skipped.length ? `, ${rows.skipped.length} sites skipped` : ''));
 
 d1(target, (db) => {
-  const last = db.query<{ value: string }>(`SELECT value FROM import_state WHERE key = 'generated_at'`)[0]?.value;
-  if (last === feed.generatedAt && !values.force) {
+  const marks = new Map(db.query<{ key: string; value: string }>(
+    `SELECT key, value FROM import_state WHERE key IN ('generated_at', 'import_version')`).map((m) => [m.key, m.value]));
+  const rerun = values.force || marks.get('import_version') !== IMPORT_VERSION;
+  if (marks.get('generated_at') === feed.generatedAt && !rerun) {
     console.log('feed unchanged since the last import; nothing to do (--force to rerun)');
     return;
   }
@@ -123,7 +131,7 @@ d1(target, (db) => {
   // its stations were already applied on an earlier run, skip the ~31k-row
   // table reads completely instead of repeating them every hour.
   const loc = toLocationRows(feed);
-  if (loc === 'invalid' && !values.force) {
+  if (loc === 'invalid' && !rerun) {
     const done = db.query<{ value: string }>(`SELECT value FROM import_state WHERE key = 'stations_applied'`)[0]?.value;
     if (done?.split(' ')[0] === feed.generatedAt) {
       console.log('::warning::locations still invalid and stations for this feed were already applied; skipping D1 reads');
@@ -132,9 +140,9 @@ d1(target, (db) => {
   }
   // One scan of `stations` feeds NAP diff, OSM construction/operating diff and
   // location memberships instead of four separate full-table reads.
-  type StationSnapshot = CurrentStation & CurrentRow & Membership & Pick<RemovableRow, 'removed_on_osm'>;
+  type StationSnapshot = CurrentStation & CurrentRow & Membership & QuestionRow & Pick<RemovableRow, 'removed_on_osm'>;
   const allStations = db.query<StationSnapshot>(
-    `SELECT ${STATION_COLUMNS.join(', ')}, source, status, codes, lifecycle, osm_stalls, access, notes, near_osm, location_id, area_id, removed_on_osm FROM stations`,
+    `SELECT ${STATION_COLUMNS.join(', ')}, source, status, codes, lifecycle, osm_stalls, access, questions, near_osm, location_id, area_id, removed_on_osm FROM stations`,
   );
   const current = {
     stations: allStations,
@@ -214,6 +222,22 @@ d1(target, (db) => {
   console.log(feed.removed === undefined ? 'removed on OSM: no removed array in the feed'
     : `removed on OSM: ${feed.removed.length} in the feed | stations +${rd.set.length} -${rd.clear.length}`);
 
+  // What is asked about the stations, as this run leaves them. Held with the
+  // places to confirm: a cut list has no questions of the ones that stay.
+  const inserted = [...rows.stations, ...cd.upsert].map((r) => r.id);
+  const moved = new Map([...aliases, ...cd.merges.map((m): [string, string] => [m.from, m.to])]);
+  let qd = uncertain && !values['allow-mass-missing'] ? null
+    : diffQuestions(feed.questions, feed.questionHints, allStations, inserted, moved);
+  const fewer = qd && checkQuestions(qd, allStations);
+  if (fewer && !values['allow-mass-missing']) {
+    hold(fewer);
+    qd = null;
+  }
+  qd ??= moveQuestions(allStations, inserted, moved);
+  console.log(feed.questions === undefined ? 'questions: no questions array in the feed'
+    : `questions: ${feed.questions.length} in the feed | stations ~${qd.set.length}` +
+      (qd.unknown.length ? ` | about no station here: ${qd.unknown.join(', ')}` : ''));
+
   // Locations (hubs and station areas). After the stations: the memberships
   // are written on the station rows, new ones included.
   let locSql: string[] = [];
@@ -245,18 +269,22 @@ d1(target, (db) => {
   const marker = toSql(d, feed.generatedAt);
   const applied = `INSERT INTO import_state (key, value) VALUES ('stations_applied', ${sqlValue(`${feed.generatedAt} ${new Date().toISOString()}`)}) ` +
     `ON CONFLICT (key) DO UPDATE SET value = excluded.value;`;
-  const changes = [...marker.slice(0, -1), ...constructionSql(cd, feed.generatedAt), ...removedSql(rd, feed.generatedAt), ...locSql];
+  const asked = questionsSql(qd, feed.generatedAt);
+  const changes = [...marker.slice(0, -1), ...constructionSql(cd, feed.generatedAt), ...removedSql(rd, feed.generatedAt), ...asked, ...locSql];
   // Locations refused and nothing else changed: the next hourly runs see the
   // same feed again (no marker). Once its stations are applied, skip the
   // remote write, which makes D1 unavailable for a few seconds.
-  if (loc === 'invalid' && changes.length === 0 && !values.force) {
+  if (loc === 'invalid' && changes.length === 0 && !rerun) {
     const done = db.query<{ value: string }>(`SELECT value FROM import_state WHERE key = 'stations_applied'`)[0]?.value;
     if (done?.split(' ')[0] === feed.generatedAt) {
       console.log('locations still refused and nothing else changed since the last run; nothing written');
       return;
     }
   }
-  const statements = [...changes, loc === 'invalid' ? applied : marker[marker.length - 1]];
+  const version = `INSERT INTO import_state (key, value) VALUES ('import_version', ${sqlValue(IMPORT_VERSION)}) ` +
+    `ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE import_state.value <> excluded.value;`;
+  // Also with new questions: a rerun of the same feed must not wait for FORCED_HOUR to reach the map's files.
+  const statements = [...changes, version, ...(loc === 'invalid' || asked.length ? [applied] : []), ...(loc === 'invalid' ? [] : marker.slice(-1))];
   if (values['dry-run']) {
     console.log(`dry run: ${statements.length} statements, nothing written`);
     return;

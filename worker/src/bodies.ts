@@ -6,6 +6,7 @@ import { categoryOf } from './categories.ts';
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, photoPath, socketAnchor, stationPath } from './pages.ts';
 import { locationBody, locationPath, type FoundLocation } from './locations.ts';
 import { photoLink } from './photolinks.ts';
+import { openQuestions } from './questions.ts';
 import { LEADS, fromLead, fromManual, goneButInService, manualPending, osmInService, removedOnOsm, unconfirmed, underConstruction, type EvseMatch, type MainPhotoRow, type MainPhotos, type OwnPhoto, type PointRow, type SearchRow, type StationRow } from './types.ts';
 
 // Where a station's data comes from, in the API's words.
@@ -25,6 +26,7 @@ function locationPhotos(at: FoundLocation | null) {
 // says only which one it is.
 export function stationBody(found: { station: StationRow; points: PointRow[]; mains: MainPhotos; own?: OwnPhoto[] }, at?: FoundLocation | null) {
   const { station: s, points, mains, own = [] } = found;
+  const questions = openQuestions(s.questions);
   const photo = (target: string | null) => {
     const m = target ? mains[target] : undefined;
     return m && target
@@ -56,9 +58,11 @@ export function stationBody(found: { station: StationRow; points: PointRow[]; ma
     codes: fromManual(s) ? [] : s.codes ? s.codes.split(' ').filter(Boolean) : s.code ? [s.code] : [],
     reference: fromManual(s) ? s.codes : null,
     access: s.access ?? null,
-    // What its source says is to be checked, as written, in Portuguese.
-    notes: s.notes ? s.notes.split('\n') : [],
-    // The map a lead comes from, to credit next to its notes.
+    // What people can answer on site, as written, in Portuguese, with who to credit.
+    questions: questions.map((q) => ({ text: q.text, hints: q.hints, credit: q.lead ? { ...LEADS } : null })),
+    // Only the texts of those.
+    notes: questions.flatMap((q) => q.text),
+    // The map a lead comes from.
     sourceCredit: fromLead(s) ? { ...LEADS } : null,
     // Our other published photos, the ones that are not a main photo: no static
     // link, Panoramax's thumbnail and the credit page.

@@ -22,15 +22,15 @@ const SITE = 'https://olhaoposto.ocarroeletrico.com';
 const LEAD = 'CNF-7cc6e8869e';
 const lead = (id: string, extra: Partial<FeedPlanned> = {}): FeedPlanned => ({
   id, lifecycle: 'unconfirmed', codes: [], name: null, operator: null, city: 'Aveiro', region: 'CONT',
-  lat: 40.65, lon: -8.61, notes: ['Possível novo posto'], ...extra,
+  lat: 40.65, lon: -8.61, ...extra,
 });
 const osm = (id: string, extra: Partial<FeedPlanned> = {}): FeedPlanned =>
-  lead(id, { osm: { element: `node/${id.slice(5)}` }, notes: ['Verificar se ainda existe'], ...extra });
+  lead(id, { osm: { element: `node/${id.slice(5)}` }, ...extra });
 const current = (r: ConstructionRow, status = 'active'): CurrentRow => ({ ...r, status });
 const only = (...l: Lifecycle[]) => new Set(l);
 const hex = (n: number) => `CNF-${n.toString(16).padStart(10, '0')}`;
 
-const D1_COLUMNS = `id, source, status, code, codes, operator, name, address, municipality, region, lat, lon, osm_ref, lifecycle, osm_stalls, access, notes, near_osm`;
+const D1_COLUMNS = `id, source, status, code, codes, operator, name, address, municipality, region, lat, lon, osm_ref, lifecycle, osm_stalls, access, near_osm`;
 // What scripts/import-stations.ts does with these arrays, on the test D1.
 function importInto(db: ReturnType<typeof d1>, feed: { planned?: FeedPlanned[]; operating?: FeedPlanned[]; toConfirm?: FeedPlanned[] }, at = 'x') {
   const present = only(...(feed.planned ? ['construction' as const] : []), ...(feed.operating ? ['operating' as const] : []),
@@ -45,11 +45,11 @@ function importInto(db: ReturnType<typeof d1>, feed: { planned?: FeedPlanned[]; 
   return d;
 }
 const state = (db: ReturnType<typeof d1>, id: string) =>
-  ({ ...db.sql.prepare('SELECT source, status, lifecycle, notes, near_osm FROM stations WHERE id = ?').get(id) });
+  ({ ...db.sql.prepare('SELECT source, status, lifecycle, near_osm FROM stations WHERE id = ?').get(id) });
 
-test('rows: leads and OSM elements, notes cleaned and capped, odd ids out', () => {
+test('rows: leads and OSM elements, odd ids out', () => {
   const rows = toConstructionRows([
-    lead(LEAD, { notes: [' Duas\nlinhas\u0007 ', '', 'x'.repeat(600), 'Duas linhas', 3 as never], near: 'way/1578915637' }),
+    lead(LEAD, { near: 'way/1578915637' }),
     osm('OSM-n1', { near: 'javascript:1' }),
     lead('CNF-XYZ'), lead('CNF-00011'), lead('MAN-AAAAAAAAAA'), lead(LEAD),
     lead(hex(2), { lifecycle: 'operating' }), lead(hex(3), { lat: NaN }),
@@ -58,10 +58,9 @@ test('rows: leads and OSM elements, notes cleaned and capped, odd ids out', () =
   assert.deepEqual(rows.map((r) => [r.id, r.source, r.osm_ref, r.near_osm]), [
     [LEAD, 'lead', null, 'way/1578915637'], ['OSM-n1', 'osm', 'node/1', null],
   ]);
-  assert.equal(rows[0].notes, `Duas linhas\n${'x'.repeat(500)}`);
   // In two arrays at once: what OSM maps now wins over «to confirm».
   const twice = toConstructionRows([osm('OSM-n1', { lifecycle: 'operating', access: 'yes' }), osm('OSM-n1')]);
-  assert.deepEqual(twice.map((r) => [r.lifecycle, r.notes]), [['operating', null]]);
+  assert.deepEqual(twice.map((r) => r.lifecycle), ['operating']);
   assert.throws(() => validateFeed({ schema: 2, generatedAt: 'x', sites: [], toConfirm: {} }), /toConfirm must be an array/);
 });
 
@@ -69,20 +68,20 @@ test('import: in, unchanged, opened, off the list, back', () => {
   const db = d1();
   const list = [lead(LEAD, { near: 'way/5' }), osm('OSM-n1'), osm('OSM-n2')];
   importInto(db, { planned: [], operating: [], toConfirm: list });
-  assert.deepEqual(state(db, LEAD), { source: 'lead', status: 'active', lifecycle: 'unconfirmed', notes: 'Possível novo posto', near_osm: 'way/5' });
+  assert.deepEqual(state(db, LEAD), { source: 'lead', status: 'active', lifecycle: 'unconfirmed', near_osm: 'way/5' });
   assert.equal(state(db, 'OSM-n1').source, 'osm');
   const same = importInto(db, { planned: [], operating: [], toConfirm: list });
   assert.deepEqual([same.upsert, same.missing, same.merges], [[], [], []]);
-  // A new note writes that column only, so the search index stays as it is.
-  const noted = diffConstruction(toConstructionRows([lead(LEAD, { near: 'way/5', notes: ['Outra'] })]),
+  // A change writes that column only, so the search index stays as it is.
+  const noted = diffConstruction(toConstructionRows([lead(LEAD, { near: 'way/6' })]),
     (db.sql.prepare(`SELECT ${D1_COLUMNS} FROM stations`).all() as unknown as CurrentRow[]), [], only());
-  assert.deepEqual(constructionSql(noted, 'y'), [`UPDATE stations SET notes = 'Outra', status = 'active', updated_at = 'y' WHERE id = '${LEAD}' AND source = 'lead' AND status <> 'merged';`]);
+  assert.deepEqual(constructionSql(noted, 'y'), [`UPDATE stations SET near_osm = 'way/6', status = 'active', updated_at = 'y' WHERE id = '${LEAD}' AND source = 'lead' AND status <> 'merged';`]);
   // A feed without the key says nothing about them; nor does one with it alone about the rest.
   assert.deepEqual(importInto(db, { planned: [], operating: [] }).missing, []);
   assert.deepEqual(importInto(db, {}).missing, []);
-  // One is being built, the other opened: same page, no notes left.
+  // One is being built, the other opened: same page.
   importInto(db, { planned: [osm('OSM-n1', { lifecycle: 'construction' })], operating: [osm('OSM-n2', { lifecycle: 'operating', access: 'yes' })], toConfirm: [lead(LEAD)] });
-  assert.deepEqual(state(db, 'OSM-n1'), { source: 'osm', status: 'active', lifecycle: 'construction', notes: null, near_osm: null });
+  assert.deepEqual(state(db, 'OSM-n1'), { source: 'osm', status: 'active', lifecycle: 'construction', near_osm: null });
   assert.equal(state(db, 'OSM-n2').lifecycle, 'operating');
   // Off the list: the row stays, each with its own status.
   importInto(db, { planned: [], operating: [], toConfirm: [osm('OSM-n2')] });
@@ -151,9 +150,8 @@ test('a merge into a station that was re-keyed moves its content where the redir
     [{ new_id: 'EDP-TND-00005' }, { station_id: 'EDP-TND-00005' }]);
 });
 
-test('notes long enough split the insert below the size D1 takes', () => {
-  const note = (i: number, k: number) => `${i}-${k} ${'é'.repeat(480)}`;
-  const rows = toConstructionRows(Array.from({ length: 100 }, (_, i) => lead(hex(i), { notes: [0, 1, 2, 3, 4].map((k) => note(i, k)) })));
+test('names long enough split the insert below the size D1 takes', () => {
+  const rows = toConstructionRows(Array.from({ length: 100 }, (_, i) => lead(hex(i), { name: `${i} ${'é'.repeat(2400)}` })));
   const sql = constructionSql({ upsert: rows, merges: [], missing: [] }, 'x');
   assert.ok(sql.length > 1);
   for (const s of sql) assert.ok(new TextEncoder().encode(s).length < 100_000);
@@ -203,9 +201,9 @@ test('a held list brings no old one back, changes none and merges none for being
   importInto(db, { operating: [], toConfirm: old });
   assert.equal(state(db, LEAD).status, 'missing_from_list');
   const cur = db.sql.prepare(`SELECT ${D1_COLUMNS} FROM stations`).all() as unknown as CurrentRow[];
-  // LEAD is back, OSM-n1 has other notes, and OSM-n2 is off the list and a charge_point of OSM-w9.
+  // LEAD is back, OSM-n1 has another name, and OSM-n2 is off the list and a charge_point of OSM-w9.
   const rows = toConstructionRows([
-    osm('OSM-w9', { lifecycle: 'operating', osm: { element: 'way/9', stalls: ['node/2'] } }), lead(LEAD), osm('OSM-n1', { notes: ['Outra'] }),
+    osm('OSM-w9', { lifecycle: 'operating', osm: { element: 'way/9', stalls: ['node/2'] } }), lead(LEAD), osm('OSM-n1', { name: 'Outro' }),
   ]);
   const d = diffConstruction(rows, cur, []);
   assert.deepEqual([d.upsert.map((r) => r.id), d.merges], [['OSM-w9', LEAD, 'OSM-n1'], [{ from: 'OSM-n2', to: 'OSM-w9' }]]);
@@ -219,8 +217,12 @@ async function world() {
     INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('mod', 1, 'Mo', 'moderator', 'x', 'x'), ('tru', 2, 'Tru', 'trusted', 'x', 'x');
     INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES ('${await tokenHash('m')}', 'mod', 'x', '2999-01-01'), ('${await tokenHash('t')}', 'tru', 'x', '2999-01-01')`);
   importInto(db, { planned: [], operating: [], toConfirm: [
-    lead(LEAD, { name: 'Hotel', notes: ['Confirmar <script>alert(1)</script> & "potência"'] }), osm('OSM-n1', { name: 'TND-00002', codes: ['TND-00002'], city: 'Tondela', lat: 40.51, lon: -8.08 }),
+    lead(LEAD, { name: 'Hotel' }), osm('OSM-n1', { name: 'TND-00002', codes: ['TND-00002'], city: 'Tondela', lat: 40.51, lon: -8.08 }),
   ] });
+  const ask = (id: string, text: string, extra: object = {}) =>
+    db.sql.prepare('UPDATE stations SET questions = ? WHERE id = ?').run(JSON.stringify([{ id, text: [text], hints: [], ...extra }]), id);
+  ask(LEAD, 'Confirmar <script>alert(1)</script> & "potência"', { lead: true });
+  ask('OSM-n1', 'Verificar se ainda existe');
   const env = { DB: db } as never;
   const get = async (path: string) => worker.fetch(new Request(SITE + path), env, { waitUntil() {} } as never);
   const req = (path: string, who: string, fields: Record<string, string>) => new Request(SITE + path, {
@@ -254,7 +256,7 @@ test('page: says there may be nothing there, shows the notes escaped with the cr
   const xml = await (await w.get('/sitemap.xml')).text();
   assert.ok(!xml.includes(LEAD) && !xml.includes('OSM-n1'));
   // Opened: a station like any other.
-  w.db.sql.exec(`UPDATE stations SET lifecycle = 'operating', notes = NULL WHERE id = 'OSM-n1'`);
+  w.db.sql.exec(`UPDATE stations SET lifecycle = 'operating', questions = NULL WHERE id = 'OSM-n1'`);
   assert.doesNotMatch(await (await w.get('/postos/OSM-n1')).text(), /noindex/);
   assert.ok((await (await w.get('/sitemap.xml')).text()).includes('OSM-n1'));
 });
@@ -262,8 +264,9 @@ test('page: says there may be nothing there, shows the notes escaped with the cr
 test('API, search and map: marked as to confirm, and not counted as a site to cover', async () => {
   const w = await world();
   const one = await (await w.get(`/api/v1/stations/${LEAD}`)).json() as Record<string, unknown>;
-  assert.deepEqual([one.lifecycle, one.source, one.status, one.osm, one.notes, one.sourceCredit],
-    ['unconfirmed', 'lead', 'active', null, ['Confirmar <script>alert(1)</script> & "potência"'], { ...LEADS }]);
+  assert.deepEqual([one.lifecycle, one.source, one.status, one.osm, one.questions, one.notes, one.sourceCredit],
+    ['unconfirmed', 'lead', 'active', null, [{ text: ['Confirmar <script>alert(1)</script> & "potência"'], hints: [], credit: { ...LEADS } }],
+      ['Confirmar <script>alert(1)</script> & "potência"'], { ...LEADS }]);
   const other = await (await w.get('/api/v1/stations/OSM-n1')).json() as Record<string, unknown>;
   assert.deepEqual([other.lifecycle, other.source, other.sourceCredit, other.codes], ['unconfirmed', 'osm', null, ['TND-00002']]);
   const found = await (await w.get('/api/v1/stations?q=aveiro')).json() as { results: Record<string, unknown>[] };

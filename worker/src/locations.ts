@@ -3,9 +3,10 @@
 // scripts/import-stations.ts. A location is read only here: the page
 // /locais/{id} (/en/locations/{id}), GET /api/v1/locations/{id} and the MCP
 // tool get_location share getLocation and locationBody.
-import { BRAND, NAP_DASHBOARD, PANORAMAX_URL, PICTURES, SITE, esc, layout, lightboxMarkup, lightboxPicture, nap, osmEditUrl, photoList, photoPath, shownPicture, stationPath, tagRow, uploadPath, type Lang } from './pages.ts';
+import { BRAND, NAP_DASHBOARD, PANORAMAX_URL, PICTURES, SITE, esc, layout, lightboxMarkup, lightboxPicture, nap, osmEditUrl, photoList, photoPath, questionsCard, shownPicture, stationPath, tagRow, uploadPath, type Lang } from './pages.ts';
 import { PARTS, PART_NAME, isPart } from './categories.ts';
 import { isD1Error } from './data.ts';
+import { openQuestions, type Question } from './questions.ts';
 import { isPublic, listed, LOCATION_LISTED_SQL, locationQuery } from './types.ts';
 
 export const LOCATION_ID = /^(HUB|EST)-[wr]\d{1,15}$/;
@@ -41,6 +42,8 @@ export interface LocationStation {
   // The station's main photo (its static link), for the card on the page.
   photo_id: string | null;
   photo_credit: string | null;
+  // What people can answer about it (openQuestions).
+  questions: string | null;
 }
 
 // A published photo of the location («Local», src/categories.ts).
@@ -101,7 +104,7 @@ export async function getLocation(env: { DB: D1Database }, id: string): Promise<
         ORDER BY name, id`,
     ).bind(id),
     env.DB.prepare(
-      `SELECT s.id, s.code, s.name, s.operator, s.municipality, s.status, s.access, s.area_id,
+      `SELECT s.id, s.code, s.name, s.operator, s.municipality, s.status, s.access, s.area_id, s.questions,
               (SELECT COUNT(*) FROM evses e WHERE e.station_id = s.id AND e.status = 'active') AS sockets,
               sel.photo_id IS NOT NULL AS has_photo, sel.photo_id, p.credit AS photo_credit
          FROM stations s
@@ -360,6 +363,19 @@ function dissolvedNotice(lang: Lang, f: FoundLocation): string {
   return `<div class="notice">\n<p>${t.replacedBy}</p>\n<ul role="list">\n${items}\n</ul>\n</div>\n`;
 }
 
+// What is asked about its stations: a question about several of them once, to
+// answer at the one it names when that one has it here, else at another that does.
+function questionsAt(stations: LocationStation[]): Question[] {
+  const once = new Map<string, Question>();
+  for (const s of stations) {
+    for (const q of openQuestions(s.questions)) {
+      const key = JSON.stringify([q.id, q.text]);
+      if (!once.has(key) || s.id === q.id) once.set(key, { ...q, id: s.id });
+    }
+  }
+  return [...once.values()];
+}
+
 // Names, addresses and operators come from OSM and the NAP: nap() escapes them
 // and marks them pt-PT on the English page.
 // `comments` is the section already rendered (src/comments.ts).
@@ -514,7 +530,7 @@ ${l.status === 'dissolved' ? dissolvedNotice(lang, f) : ''}<div class="columns">
       <a target="_blank" rel="noopener" href="/api/v1/locations/${encodeURIComponent(l.id)}">${t.dataJson}</a>
     </section>
   </div>
-</div>${comments ? `\n${comments}` : ''}
+</div>${questionsCard(lang, questionsAt(f.stations), 'station')}${comments ? `\n${comments}` : ''}
 ${lightboxMarkup(lang)}`;
   // Only the photos this page shows: a zone's own are on the zone's page.
   const hasPhotos = !!f.main || f.photos.length > 0 || f.stations.some((s) => s.photo_id);

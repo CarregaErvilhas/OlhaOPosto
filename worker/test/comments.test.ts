@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { beforeEach, test } from 'node:test';
+import { test } from 'node:test';
 
 import { tokenHash } from '../src/auth.ts';
 import {
@@ -17,11 +17,8 @@ import { confirmRedrawn } from '../src/locationaliases.ts';
 import { rejectManualStation } from '../src/manualqueue.ts';
 import { MERGE_SQL, mergeBinds } from '../src/merge.ts';
 import { myPoints, ranking } from '../src/points.ts';
-import { forget } from '../src/trip.ts';
 import { getInbox } from './inbox.ts';
 import { d1 } from './d1.ts';
-
-beforeEach(() => forget());
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
 const S = 'EZC-AMD-00051';
@@ -72,15 +69,17 @@ async function world() {
   const report = (who: string, comentario: string) => reportComment(req('/comentarios/denunciar', { comentario }, who), env, NOW);
   const decide = (who: string, comentario: string, para: string, now = NOW) =>
     decideComment(req('/admin/comentarios/decidir', { comentario, para }, who), env, now);
-  const accept = (who: string, comentario: string, fetcher?: ((url: string, init?: RequestInit) => Promise<Response>) | null, now = NOW) =>
-    acceptCommentAnswer(req('/admin/comentarios/aceitar', { comentario }, who), env, now, fetcher ?? null);
+  const accept = (who: string, comentario: string, now = NOW) =>
+    acceptCommentAnswer(req('/admin/comentarios/aceitar', { comentario }, who), env, now);
   const rows = () => db.sql.prepare('SELECT id, user_id, body, status FROM comments ORDER BY created_at, body').all().map((r) => ({ ...r })) as
     { id: string; user_id: string; body: string; status: string }[];
   return { db, env, post, postTo, get, html, targets, report, decide, accept, rows, req };
 }
 
 // confirmar.json with one open question, about `id`.
-const asks = (id: string) => async () => Response.json({ rows: [{ oop: id, lat: 38.5, lon: -9.25, raw: ['Aceita cartão?'], tasks: ['card'] }] });
+// What the import leaves on a station (scripts/lib/questions.ts).
+const ask = (db: ReturnType<typeof d1>, id: string, extra: object = {}) =>
+  db.sql.prepare('UPDATE stations SET questions = ? WHERE id = ?').run(JSON.stringify([{ id, text: ['Aceita cartão?'], hints: [], ...extra }]), id);
 
 const where = (r: Response) => r.headers.get('location') ?? '';
 
@@ -528,29 +527,27 @@ test('answer points: only a moderator accepting a published station comment awar
   assert.match(where(await send('tru', 'Aceita, sim.')), /comentario=ok/);
   const c1 = w.rows().find((r) => r.body === 'Aceita, sim.')!;
   assert.deepEqual(points(), []);
-  assert.equal((await w.accept('bea', c1.id, asks(S))).status, 403);
-  assert.equal((await acceptCommentAnswer(w.req('/admin/comentarios/aceitar', { comentario: c1.id }, 'mod', 'https://evil.test'), w.env, NOW, asks(S))).status, 403);
+  assert.equal((await w.accept('bea', c1.id)).status, 403);
+  assert.equal((await acceptCommentAnswer(w.req('/admin/comentarios/aceitar', { comentario: c1.id }, 'mod', 'https://evil.test'), w.env, NOW)).status, 403);
   const adminBefore = await w.html('/admin/comentarios', 'mod');
   assert.match(adminBefore, /action="\/admin\/comentarios\/aceitar"/);
   assert.match(adminBefore, /Aceitar resposta/);
-  // No open question, no file, or a broken file: not accepted, no points.
-  assert.match(where(await w.accept('mod', c1.id, asks('OSM-w1'))), /resposta=sem$/);
-  assert.match(where(await w.accept('mod', c1.id, null)), /resposta=sem$/);
-  for (const from of [async () => { throw new Error('down'); }, async () => new Response('', { status: 500 }), async () => Response.json({ rows: {} })]) {
-    forget();
-    assert.match(where(await w.accept('mod', c1.id, from)), /resposta=sem$/);
-  }
+  // Nothing asked there, or only where someone already found nothing: not accepted, no points.
+  ask(w.db, 'OSM-w1');
+  assert.match(where(await w.accept('mod', c1.id)), /resposta=sem$/);
+  ask(w.db, S, { lead: true, empty: true });
+  assert.match(where(await w.accept('mod', c1.id)), /resposta=sem$/);
   assert.deepEqual(points(), []);
   assert.equal((w.db.sql.prepare('SELECT answer_accepted_at FROM comments WHERE id = ?').get(c1.id) as { answer_accepted_at: string | null }).answer_accepted_at, null);
   // Accepting marks it, awards +1 dated at acceptance, and is idempotent.
-  forget();
-  assert.match(where(await w.accept('mod', c1.id, asks(S))), /resposta=ok$/);
+  ask(w.db, S);
+  assert.match(where(await w.accept('mod', c1.id)), /resposta=ok$/);
   assert.deepEqual(points(), [{ comment_id: c1.id, user_id: 'tru', month: NOW.toISOString().slice(0, 7), created_at: NOW.toISOString() }]);
   assert.equal(await total('tru'), 1);
   const accepted = w.db.sql.prepare('SELECT answer_accepted_at, answer_accepted_by FROM comments WHERE id = ?').get(c1.id) as { answer_accepted_at: string; answer_accepted_by: string };
   assert.equal(accepted.answer_accepted_at, NOW.toISOString());
   assert.equal(accepted.answer_accepted_by, 'mod');
-  assert.match(where(await w.accept('mod', c1.id, asks(S))), /resposta=ja$/);
+  assert.match(where(await w.accept('mod', c1.id)), /resposta=ja$/);
   assert.equal(points().length, 1);
   const adminAfter = await w.html('/admin/comentarios', 'mod');
   assert.match(adminAfter, /Resposta aceite/);
@@ -560,35 +557,34 @@ test('answer points: only a moderator accepting a published station comment awar
   await send('tru', 'Segunda resposta');
   const c2 = w.rows().find((r) => r.body === 'Segunda resposta')!;
   const tenDays = new Date(NOW.getTime() + 10 * 86_400_000);
-  assert.match(where(await w.accept('mod', c2.id, asks(S), tenDays)), /resposta=ok$/);
+  assert.match(where(await w.accept('mod', c2.id, tenDays)), /resposta=ok$/);
   assert.equal(points().length, 1);
   await send('tru', 'Terceira resposta');
   const c3 = w.rows().find((r) => r.body === 'Terceira resposta')!;
   const thirtyOneDays = new Date(NOW.getTime() + 31 * 86_400_000);
-  assert.match(where(await w.accept('mod', c3.id, asks(S), thirtyOneDays)), /resposta=ok$/);
+  assert.match(where(await w.accept('mod', c3.id, thirtyOneDays)), /resposta=ok$/);
   assert.equal(points().length, 2);
   assert.equal(points()[1].month, thirtyOneDays.toISOString().slice(0, 7));
   assert.equal(await total('tru', thirtyOneDays), 2);
   // Locations never earn answer points.
   assert.match(where(await submitComment(w.req('/comentarios', { local: L, texto: 'Sobre o local' }, 'tru'), w.env, NOW)), /comentario=ok/);
   const local = w.rows().find((r) => r.body === 'Sobre o local')!;
-  assert.match(where(await w.accept('mod', local.id, asks(S))), /resposta=local$/);
+  assert.match(where(await w.accept('mod', local.id)), /resposta=local$/);
   assert.equal(points().length, 2);
   assert.equal((w.db.sql.prepare('SELECT answer_accepted_at FROM comments WHERE id = ?').get(local.id) as { answer_accepted_at: string | null }).answer_accepted_at, null);
   // Hidden or deleted comments cannot be accepted.
   await send('tru', 'Escondida', 'OSM-w1');
   const hidden = w.rows().find((r) => r.body === 'Escondida')!;
   await w.decide('mod', hidden.id, 'hidden');
-  assert.match(where(await w.accept('mod', hidden.id, asks('OSM-w1'))), /resposta=estado$/);
+  assert.match(where(await w.accept('mod', hidden.id)), /resposta=estado$/);
   await send('tru', 'Apagada', 'OSM-w1');
   const deleted = w.rows().find((r) => r.body === 'Apagada')!;
   w.db.sql.prepare(`UPDATE comments SET status = 'deleted', body = '' WHERE id = ?`).run(deleted.id);
-  assert.match(where(await w.accept('mod', deleted.id, asks('OSM-w1'))), /resposta=estado$/);
+  assert.match(where(await w.accept('mod', deleted.id)), /resposta=estado$/);
   // Accepting, then hiding, removes the point from the account and ranking.
   await send('tru', 'Boa resposta', 'OSM-w1');
   const good = w.rows().find((r) => r.body === 'Boa resposta')!;
-  forget();
-  assert.match(where(await w.accept('mod', good.id, asks('OSM-w1'))), /resposta=ok$/);
+  assert.match(where(await w.accept('mod', good.id)), /resposta=ok$/);
   assert.equal(await total('tru'), 3);
   await w.decide('mod', good.id, 'hidden');
   assert.equal(await total('tru'), 2);
@@ -615,15 +611,16 @@ test('answer points: pending approval awards nothing; acceptance dates the point
   assert.equal(w.rows().find((r) => r.id === first.id)!.status, 'published');
   assert.deepEqual(points(), []);
   assert.equal((await myPoints(w.db as never, 'ana', feb10)).total, 0);
+  ask(w.db, S);
   // Acceptance after publication dates and counts the point then.
-  assert.match(where(await w.accept('mod', first.id, asks(S), feb15)), /resposta=ok$/);
+  assert.match(where(await w.accept('mod', first.id, feb15)), /resposta=ok$/);
   assert.deepEqual(points(), [{ comment_id: first.id, user_id: 'ana', month: '2026-02', created_at: feb15.toISOString() }]);
   assert.equal((await myPoints(w.db as never, 'ana', feb15)).total, 1);
-  // A question under an old station id still matches after the station aliases
-  // to a new one and the comment lives on the new station.
+  // A question still on the old id counts after a merge by hand, until the next
+  // import: the comment lives on the new station.
   w.db.sql.exec(`INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('${S}', 'NEW-AMD-00001', 'x')`);
   await submitComment(w.req('/comentarios', { posto: 'NEW-AMD-00001', texto: 'Alias' }, 'tru'), w.env, feb15);
   const aliasComment = w.rows().find((r) => r.body === 'Alias')!;
-  assert.match(where(await w.accept('mod', aliasComment.id, asks(S), feb15)), /resposta=ok$/);
+  assert.match(where(await w.accept('mod', aliasComment.id, feb15)), /resposta=ok$/);
   assert.equal(points().filter((p) => p.comment_id === aliasComment.id).length, 1);
 });

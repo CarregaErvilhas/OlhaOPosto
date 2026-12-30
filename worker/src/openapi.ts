@@ -230,6 +230,17 @@ export function openApiSpec() {
           responses: { 200: json(ref('Sites'), 'Sites, by id.'), 304: { description: 'Unchanged.' }, 503: err('`not_ready`: just after the first deploy, the file is still being built; retry after `Retry-After`.') },
         },
       },
+      '/missions': {
+        get: {
+          tags: ['Stations'],
+          operationId: 'listMissions',
+          summary: 'Every place worth a visit',
+          description:
+            'What the trip game (Cabo Solto) sends people to: the points of `/sites` without a photo, and those with something to answer. Show it as it is: which places and questions exist, their names and texts are decided here. ' +
+            'A question about several stations is listed once, at one of them. Rebuilt with `/sites`, with the same cache policy and its own `ETag`.',
+          responses: { 200: json(ref('Missions'), 'Places, by id.'), 304: { description: 'Unchanged.' }, 503: err('`not_ready`: just after the first deploy, the file is still being built; retry after `Retry-After`.') },
+        },
+      },
       '/main-photos': {
         get: {
           tags: ['Photos'],
@@ -511,8 +522,16 @@ export function openApiSpec() {
             manual: { enum: ['pending', 'reviewed'], description: 'Only on stations added manually (`MAN-…`): `pending` while waiting for a moderator, or `reviewed` once kept.' },
             reference: { ...nstr, description: 'What the person who added the station wrote as its reference (a MOBI.E code, charger code, operator name, etc.), or null.' },
             codes: { type: 'array', items: str, description: 'The station\'s MOBI.E codes, when its source has them.' },
-            notes: { type: 'array', items: str, description: 'On a station to confirm, what is to be checked, as written at its source, in Portuguese. Third-party text. Empty on the others.' },
-            sourceCredit: nullable({ type: 'object', properties: { name: str, author: str, url: str }, description: 'The community map a `lead` comes from: credit and link it next to its `notes`. Used here with the author\'s permission; ask them before any other reuse. Null on the others.' }),
+            questions: {
+              type: 'array', description: 'What people can answer on site about the station: a doubt someone left on OpenStreetMap, or a place from a community map to check. Any station can have some. Answers go in its comments.',
+              items: { type: 'object', properties: {
+                text: { type: 'array', items: str, description: 'In the words of its source, in Portuguese, each on one line and cut at 500 characters. Third-party text.' },
+                hints: { type: 'array', items: { type: 'object', properties: { pt: str, en: str } }, description: 'What to tell whoever answers.' },
+                credit: nullable({ type: 'object', properties: { name: str, author: str, url: str }, description: 'The community map it comes from: credit and link it next to the text. Used here with the author\'s permission; ask them before any other reuse. Null when it comes from OpenStreetMap.' }),
+              } },
+            },
+            notes: { type: 'array', items: str, description: 'Only the texts of `questions`.' },
+            sourceCredit: nullable({ type: 'object', properties: { name: str, author: str, url: str }, description: 'The community map a `lead` comes from. Used here with the author\'s permission; ask them before any other reuse. Null on the others.' }),
             source: { enum: ['nap', 'osm', 'community', 'lead'], description: 'Where the data comes from: the NAP, OpenStreetMap, a person who added the station, or a community map of places to check (`lead`, ids CNF-…). It changes nothing in what a station can have.' },
             photos: { type: 'array', description: 'The other published photos, the ones that are not a main photo. No static link: the thumbnail is on Panoramax, the page is the photo\'s credit page.', items: { type: 'object', properties: { id: str, kind: { enum: ['photo', 'plate'] }, category: { enum: ['posto', 'tomada', 'chapa'] }, socket: nstr, credit: nstr, license: str, attribution: str, page: str, thumb: str } } },
           },
@@ -531,6 +550,30 @@ export function openApiSpec() {
           properties: {
             license: str,
             photos: { type: 'array', items: { type: 'object', properties: { target: str, station: { type: 'object', properties: { id: str, code: nstr } }, credit: nstr, thumb: str, main: str, full: str, page: str, panoramax: nstr, photoId: { type: 'string', description: 'The photo behind the static link now: add `?v=<photoId>` where you show it.' }, publishedAt: str } } },
+          },
+        },
+        Missions: {
+          type: 'object',
+          properties: {
+            v: { const: 1, description: 'Changes with the shape: refuse one you do not know.' },
+            generatedAt: str,
+            credit: { type: 'object', properties: { name: str, url: str }, description: 'Who to credit, with the link, next to the text of a question with `lead`. Used here with the author\'s permission; ask them before any other reuse.' },
+            hints: { type: 'array', items: { type: 'object', properties: { pt: str, en: str } }, description: 'What to tell whoever answers.' },
+            places: {
+              type: 'array',
+              items: { type: 'object', required: ['id', 'lat', 'lon', 'name'], properties: {
+                id: { type: 'string', description: 'A station or a location (`HUB-…`, `EST-…`).' }, lat: num, lon: num,
+                name: { oneOf: [str, { type: 'object', properties: { pt: str, en: str } }], description: 'One text when it is the same in both languages.' },
+                photo: { const: true, description: 'It has no photo: one is wanted.' },
+                maybe: { const: true, description: 'There may be no charger there.' },
+                asks: { type: 'array', items: { type: 'object', required: ['id', 'lat', 'lon', 'text'], properties: {
+                  id: { type: 'string', description: 'The station it is about: the answer goes in its comments.' }, lat: num, lon: num,
+                  text: { type: 'array', items: str, description: 'In the words of its source, in Portuguese, each on one line and cut at 500 characters. Third-party text.' },
+                  lead: { const: true, description: 'From the community map of `credit`; otherwise from OpenStreetMap.' },
+                  hints: { type: 'array', items: { type: 'integer' }, description: 'Positions in the list\'s `hints`.' },
+                } } },
+              } },
+            },
           },
         },
         Sites: {

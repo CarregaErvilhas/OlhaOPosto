@@ -17,12 +17,11 @@ import { sqlValue } from './stations.ts';
 
 export type Lifecycle = 'construction' | 'operating' | 'unconfirmed';
 const LIFECYCLES: readonly Lifecycle[] = ['construction', 'operating', 'unconfirmed'];
-const ACCESS: readonly string[] = ['yes', 'customers'];
 
 export interface FeedPlanned {
   id: string;
   osm?: { element?: string | null; stalls?: string[] | null } | null;
-  access?: string | null;   // operating only: yes, customers
+  access?: string | null;   // yes (operating only), customers
   lifecycle?: string | null;
   codes?: string[] | null;
   name?: string | null;
@@ -51,7 +50,7 @@ export interface ConstructionRow {
   osm_ref: string | null;      // way/1551836005; none on a lead
   lifecycle: Lifecycle;
   osm_stalls: string | null;   // node/1 node/2: its charge_points
-  access: string | null;       // operating only
+  access: string | null;       // customers; yes on operating only
   notes: string | null;        // unconfirmed only, one per line
   near_osm: string | null;     // unconfirmed only
 }
@@ -105,12 +104,13 @@ function notesOf(raw: unknown): string | null {
 // The entries of `planned`, `operating` and `toConfirm` together, in this
 // order (of an id in two of them, the first counts): the same element may move
 // from one to the other between two feeds (a site that opened), and keeps its id.
-export function toConstructionRows(planned: FeedPlanned[]): ConstructionRow[] {
+// `hidden`: the private ones (privateIds), left out.
+export function toConstructionRows(planned: FeedPlanned[], hidden: ReadonlySet<string> = new Set()): ConstructionRow[] {
   const out: ConstructionRow[] = [];
   const seen = new Set<string>();
   for (const p of planned) {
     const id = str(p.id);
-    if (!id || !LIFECYCLES.includes(p.lifecycle as Lifecycle) || seen.has(id)) continue;
+    if (!id || !LIFECYCLES.includes(p.lifecycle as Lifecycle) || seen.has(id) || hidden.has(id)) continue;
     // The id is the OSM element; one that does not say which is no use for
     // the merge, and a page with it could never be found again. A lead has no
     // element, and its id is stable too.
@@ -124,7 +124,7 @@ export function toConstructionRows(planned: FeedPlanned[]): ConstructionRow[] {
     const stalls = [...new Set((p.osm?.stalls ?? []).filter((e): e is string => typeof e === 'string' && ELEMENT.test(e) && e !== element))];
     const lifecycle = p.lifecycle as Lifecycle;
     const unconfirmed = lifecycle === 'unconfirmed';
-    const access = lifecycle === 'operating' && ACCESS.includes(p.access ?? '') ? (p.access as string) : null;
+    const access = p.access === 'customers' || (p.access === 'yes' && lifecycle === 'operating') ? p.access : null;
     out.push({
       id, source: lead ? 'lead' : 'osm', code: codes[0] ?? null, codes: codes.length ? codes.join(' ') : null,
       operator: str(p.operator), name: str(p.name), address: str(p.address), municipality: str(p.city), region: str(p.region),
@@ -153,6 +153,9 @@ export interface ConstructionDiff {
   // (napCleared). Absent when the feed has no `operating` array.
   napInService?: string[];
   napCleared?: string[];
+  // Private NAP stations the feed no longer hides, which the NAP no longer has and
+  // OSM lists as in service: back, as gone from the NAP and in service on OSM.
+  napReopened?: string[];
 }
 
 export interface NapRow {
@@ -182,6 +185,9 @@ export function diffConstruction(
   // station_aliases (old id -> new id): where a station merged or re-keyed
   // before went, so a merge into it lands where its redirect does.
   aliases: ReadonlyMap<string, string> = new Map(),
+  // The ids the feed hides now (privateIds): never merged. One stored as private
+  // that it no longer hides may be.
+  hidden: ReadonlySet<string> = new Set(),
 ): ConstructionDiff {
   const d: ConstructionDiff = { upsert: [], missing: [], merges: [] };
   const index = (keep: (n: NapRow) => boolean) => {
@@ -227,7 +233,8 @@ export function diffConstruction(
   // same run.
   // A lead never merges on its own: a moderator decides (src/aliases.ts).
   for (const c of cur.values()) {
-    if (c.status === 'merged' || c.source === 'lead') continue;
+    // A private one only when the feed lists it again: not being hidden is no proof.
+    if (c.status === 'merged' || hidden.has(c.id) || (c.status === 'private' && !fresh.has(c.id)) || c.source === 'lead') continue;
     const to = target(fresh.get(c.id) ?? c);
     if (to) {
       d.merges.push({ from: c.id, to });
@@ -239,18 +246,22 @@ export function diffConstruction(
   // A station in service on OSM that is a NAP station gone from the NAP (same
   // element or charge_point, or one of its codes): no second page. The NAP
   // station keeps its photos and says OSM still has it in service.
-  const goneByElement = index((n) => n.status === 'missing_from_nap');
+  const reopenable = (n: NapRow) => n.status === 'private' && !hidden.has(n.id);
+  const isGone = (n: NapRow) => n.status === 'missing_from_nap' || reopenable(n);
+  const goneByElement = index(isGone);
   const goneByCode = new Map<string, NapRow[]>();
   for (const n of nap) {
-    if (n.status === 'missing_from_nap' && n.code) goneByCode.set(n.code, [...(goneByCode.get(n.code) ?? []), n]);
+    if (isGone(n) && n.code) goneByCode.set(n.code, [...(goneByCode.get(n.code) ?? []), n]);
   }
   const inService = new Set<string>();
   // Every such NAP station it may be: by element or charge_point (when the
-  // codes agree, as in autoMerge), or by one of its codes.
+  // codes agree, as in autoMerge), or by one of its codes. A private one only for
+  // a station in service: nothing else says it opened.
   const goneTwins = (r: ConstructionRow): NapRow[] => {
     const codes = (r.codes ?? '').split(' ').filter(Boolean);
     const byElement = hitsOf(goneByElement, r).filter((n) => !codes.length || (n.code !== null && codes.includes(n.code)));
-    return [...new Set([...byElement, ...codes.flatMap((c) => goneByCode.get(c) ?? [])])];
+    return [...new Set([...byElement, ...codes.flatMap((c) => goneByCode.get(c) ?? [])])]
+      .filter((n) => n.status !== 'private' || r.lifecycle === 'operating');
   };
 
   // Where a station with no page of its own goes: the active NAP station it is,
@@ -324,7 +335,7 @@ export function diffConstruction(
   const toConfirm = (r: ConstructionRow, to: string) =>
     to === r.id && r.lifecycle === 'unconfirmed' && cur.get(r.id)?.status !== 'merged';
   for (const c of cur.values()) {
-    if (c.source !== 'osm' || c.status === 'merged' || merging.has(c.id) || inFeed.has(c.id) || !c.osm_ref) continue;
+    if (c.source !== 'osm' || c.status === 'merged' || hidden.has(c.id) || merging.has(c.id) || inFeed.has(c.id) || !c.osm_ref) continue;
     // Its array is missing from this feed: it may still be listed.
     if (c.status === 'active' && !present.has((c.lifecycle ?? 'construction') as Lifecycle)) continue;
     const held = holders.get(c.osm_ref) ?? [];
@@ -339,15 +350,16 @@ export function diffConstruction(
     if (c.status === 'active' && listed && !inFeed.has(c.id) && !merging.has(c.id)) d.missing.push(c.id);
   }
   if (present.has('operating')) {
-    d.napInService = [...inService].filter((id) => nap.find((n) => n.id === id)?.lifecycle !== 'operating').sort();
+    d.napReopened = nap.filter((n) => n.status === 'private' && inService.has(n.id)).map((n) => n.id).sort();
+    d.napInService = [...inService].filter((id) => { const n = nap.find((x) => x.id === id); return n?.status !== 'private' && n?.lifecycle !== 'operating'; }).sort();
     d.napCleared = nap.filter((n) => n.lifecycle === 'operating' && !inService.has(n.id)).map((n) => n.id).sort();
   }
   return d;
 }
 
-function overHalf(d: ConstructionDiff, current: CurrentRow[], of: (c: CurrentRow) => boolean, name: string): string | null {
+function overHalf(d: ConstructionDiff, current: CurrentRow[], of: (c: CurrentRow) => boolean, name: string, hide: ReadonlySet<string>): string | null {
   const xs = current.filter((c) => (c.source === 'osm' || c.source === 'lead') && c.status === 'active' && of(c));
-  const gone = new Set(d.missing);
+  const gone = new Set([...d.missing, ...hide]);
   const n = xs.filter((c) => gone.has(c.id)).length;
   return xs.length >= 10 && n > xs.length / 2 ? `${n} of ${xs.length} ${name}` : null;
 }
@@ -356,9 +368,11 @@ function overHalf(d: ConstructionDiff, current: CurrentRow[], of: (c: CurrentRow
 // station from OSM as gone: refuse over half of a real set. Those to confirm
 // have a guard of their own (checkToConfirm). The same for the NAP stations flagged as still in service on OSM
 // (`flagged`, how many D1 has): a cut `operating` array would clear them all.
-export function checkConstructionMissing(d: ConstructionDiff, current: CurrentRow[], flagged = 0): string | null {
-  const cleared = d.napCleared?.length ?? 0;
-  const what = overHalf(d, current, (c) => c.lifecycle !== 'unconfirmed', 'stations from OSM would become missing_from_osm')
+// `hide`: the stations this run turns private (`current` as D1 has them). From OSM
+// they count as gone; a NAP one lost its flag for that, not to a cut array.
+export function checkConstructionMissing(d: ConstructionDiff, current: CurrentRow[], flagged = 0, hide: ReadonlySet<string> = new Set()): string | null {
+  const cleared = d.napCleared?.filter((id) => !hide.has(id)).length ?? 0;
+  const what = overHalf(d, current, (c) => c.lifecycle !== 'unconfirmed', 'stations from OSM would become missing_from_osm or private', hide)
     ?? (flagged >= 10 && cleared > flagged / 2
       ? `${cleared} of ${flagged} NAP stations would lose their in-service-on-OSM flag`
       : null);
@@ -368,9 +382,10 @@ export function checkConstructionMissing(d: ConstructionDiff, current: CurrentRo
 // The same guard for the places to confirm. They come from a map drawn by hand
 // (its points can all get new ids at once) and may have nothing there: not
 // worth holding back the stations. The caller leaves that list as it is
-// (holdToConfirm) and imports the rest.
-export function checkToConfirm(d: ConstructionDiff, current: CurrentRow[]): string | null {
-  const what = overHalf(d, current, (c) => c.lifecycle === 'unconfirmed', 'stations to confirm would leave the list');
+// (holdToConfirm) and imports the rest. The ones that turn private (`hide`) count
+// as leaving, and are held with it.
+export function checkToConfirm(d: ConstructionDiff, current: CurrentRow[], hide: ReadonlySet<string> = new Set()): string | null {
+  const what = overHalf(d, current, (c) => c.lifecycle === 'unconfirmed', 'stations to confirm would leave the list', hide);
   return what ? `${what}: list left as it was. Check the feed; rerun with --force --allow-mass-missing if it is right.` : null;
 }
 
@@ -458,6 +473,10 @@ export function constructionSql(d: ConstructionDiff, generatedAt: string): strin
   for (const ids of chunks(d.napInService ?? [], IDS_PER_UPDATE)) {
     out.push(`UPDATE stations SET lifecycle = 'operating', updated_at = ${at} ` +
       `WHERE source = 'nap' AND status = 'missing_from_nap' AND id IN (${ids.map(sqlValue).join(', ')});`);
+  }
+  for (const ids of chunks(d.napReopened ?? [], IDS_PER_UPDATE)) {
+    out.push(`UPDATE stations SET status = 'missing_from_nap', lifecycle = 'operating', updated_at = ${at} ` +
+      `WHERE source = 'nap' AND status = 'private' AND id IN (${ids.map(sqlValue).join(', ')});`);
   }
   for (const ids of chunks(d.napCleared ?? [], IDS_PER_UPDATE)) {
     out.push(`UPDATE stations SET lifecycle = NULL, updated_at = ${at} ` +

@@ -270,8 +270,11 @@ test('a station in service on OSM: no chip of its own, lifecycle and access in t
   assert.ok(!page.includes('chip warn') && !page.includes('class="notice"'));
   assert.ok(page.includes('Só para os clientes do local'));
   assert.ok(!page.includes('Em construção'));
-  const search = await (await worker.fetch(new Request(`${SITE}/api/v1/stations?q=Peniche`), w.env as never, ctx)).json() as { results: { id: string; lifecycle?: string }[] };
-  assert.deepEqual(search.results.map((r) => [r.id, r.lifecycle]), [['OSM-w3', 'operating']]);
+  const search = async () => ((await (await worker.fetch(new Request(`${SITE}/api/v1/stations?q=Peniche`), w.env as never, ctx)).json()) as { results: { id: string; lifecycle?: string }[] })
+    .results.map((r) => [r.id, r.lifecycle]);
+  assert.deepEqual(await search(), []);   // only for customers: in no list (test/access.test.ts)
+  w.db.sql.exec(`UPDATE stations SET access = 'yes' WHERE id = 'OSM-w3'`);
+  assert.deepEqual(await search(), [['OSM-w3', 'operating']]);
   // Gone from the NAP, still in service on OSM.
   const gone = await (await worker.fetch(new Request(`${SITE}/api/v1/stations/HRZ-PTL-00007`), w.env as never, ctx)).json() as Record<string, unknown>;
   assert.equal(gone.inServiceOnOsm, true);

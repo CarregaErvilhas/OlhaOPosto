@@ -52,6 +52,10 @@ if (values.local === values.remote) {
 }
 const target: Target = values.remote ? 'remote' : 'local';
 
+// Raise it when the import reads or keeps something new: the next hourly run then
+// goes over a feed an older version already imported, instead of skipping it.
+const IMPORT_VERSION = '2';
+
 const FEED_TIMEOUT_MS = 60_000;
 const MAX_FEED_BYTES = 64 * 1024 * 1024;
 const FEED_MAX_ATTEMPTS = 3;
@@ -116,8 +120,10 @@ console.log(`feed ${feed.generatedAt}: ${rows.stations.length} stations, ${rows.
   (rows.skipped.length ? `, ${rows.skipped.length} sites skipped` : ''));
 
 d1(target, (db) => {
-  const last = db.query<{ value: string }>(`SELECT value FROM import_state WHERE key = 'generated_at'`)[0]?.value;
-  if (last === feed.generatedAt && !values.force) {
+  const marks = new Map(db.query<{ key: string; value: string }>(
+    `SELECT key, value FROM import_state WHERE key IN ('generated_at', 'import_version')`).map((m) => [m.key, m.value]));
+  const rerun = values.force || marks.get('import_version') !== IMPORT_VERSION;
+  if (marks.get('generated_at') === feed.generatedAt && !rerun) {
     console.log('feed unchanged since the last import; nothing to do (--force to rerun)');
     return;
   }
@@ -125,7 +131,7 @@ d1(target, (db) => {
   // its stations were already applied on an earlier run, skip the ~31k-row
   // table reads completely instead of repeating them every hour.
   const loc = toLocationRows(feed);
-  if (loc === 'invalid' && !values.force) {
+  if (loc === 'invalid' && !rerun) {
     const done = db.query<{ value: string }>(`SELECT value FROM import_state WHERE key = 'stations_applied'`)[0]?.value;
     if (done?.split(' ')[0] === feed.generatedAt) {
       console.log('::warning::locations still invalid and stations for this feed were already applied; skipping D1 reads');
@@ -267,16 +273,17 @@ d1(target, (db) => {
   // Locations refused and nothing else changed: the next hourly runs see the
   // same feed again (no marker). Once its stations are applied, skip the
   // remote write, which makes D1 unavailable for a few seconds.
-  if (loc === 'invalid' && changes.length === 0 && !values.force) {
+  if (loc === 'invalid' && changes.length === 0 && !rerun) {
     const done = db.query<{ value: string }>(`SELECT value FROM import_state WHERE key = 'stations_applied'`)[0]?.value;
     if (done?.split(' ')[0] === feed.generatedAt) {
       console.log('locations still refused and nothing else changed since the last run; nothing written');
       return;
     }
   }
-  // Also with new questions: a rerun of the same feed (--force) must not wait
-  // for FORCED_HOUR to reach the map's files.
-  const statements = [...changes, ...(loc === 'invalid' || asked.length ? [applied] : []), ...(loc === 'invalid' ? [] : marker.slice(-1))];
+  const version = `INSERT INTO import_state (key, value) VALUES ('import_version', ${sqlValue(IMPORT_VERSION)}) ` +
+    `ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE import_state.value <> excluded.value;`;
+  // Also with new questions: a rerun of the same feed must not wait for FORCED_HOUR to reach the map's files.
+  const statements = [...changes, version, ...(loc === 'invalid' || asked.length ? [applied] : []), ...(loc === 'invalid' ? [] : marker.slice(-1))];
   if (values['dry-run']) {
     console.log(`dry run: ${statements.length} statements, nothing written`);
     return;

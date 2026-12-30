@@ -5,8 +5,9 @@
 # Cria `db` (PostgreSQL) e `pano` (o runtime do Panoramax). Os hostnames não
 # são decorativos: o zerops.yml puxa `${db_connectionString}` e companhia do
 # `db`, e o webhook de deploy (ou `zcli push pano`) endereça o runtime pelo
-# hostname. Depois do import falta pôr a variável secreta FS_URL no `pano`
-# (Docs/infra.md, «Segredos»): sem ela o Panoramax não arranca.
+# hostname. Depois do import falta criar a role `pano_app` e pôr as variáveis
+# secretas FS_URL e DB_APP_URL no `pano` (Docs/infra.md, «Privilégios da base
+# de dados» e «Segredos»): sem elas o Panoramax não arranca.
 #yamlPreprocessor=on
 services:
   # --- Base de dados ------------------------------------------------------

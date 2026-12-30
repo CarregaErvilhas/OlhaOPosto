@@ -1088,6 +1088,11 @@ ul.uploads > .queue-item { list-style: none; }
 .map-game strong { font-family: var(--display); font-size: 1.0625rem; }
 .map-game .hint { margin: 0; }
 .map-game .button { flex: none; }
+.map-game .game-app { display: none; }
+[data-os="android"] .map-game .game-app { display: inline-flex; }
+/* There, the app comes first and playing in the browser second. */
+[data-os="android"] .map-game .game-play { color: var(--accent-strong); background: var(--surface); border-color: var(--control); }
+[data-os="android"] .map-game .game-play:hover { background: var(--accent-soft); border-color: var(--accent); }
 .map-box {
   position: relative; height: clamp(19rem, 52dvh, 36rem); overflow: hidden;
   background: var(--empty); border: 1px solid var(--line-strong); border-radius: 12px;

@@ -279,3 +279,9 @@ test('searchUrl: sets or clears ?q= while preserving path and hash, and omits re
   assert.equal(searchUrl('https://olhaoposto.ocarroeletrico.com/?q=BRG-00181', '   '), '/');
   assert.equal(searchUrl('https://olhaoposto.ocarroeletrico.com/?q=BRG-00181', '38.7223, -9.1393'), '/');
 });
+
+test('the game links to the install page of its Android app, in the language of the page', () => {
+  for (const [lang, url] of [['pt', 'https://cabosolto.ocarroeletrico.com/android/'], ['en', 'https://cabosolto.ocarroeletrico.com/en/android/']] as const) {
+    assert.ok(homePage(lang).includes(`<a class="button game-app" href="${url}"`));
+  }
+});

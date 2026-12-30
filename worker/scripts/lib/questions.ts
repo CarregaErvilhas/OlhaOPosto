@@ -20,8 +20,11 @@ export interface QuestionDiff {
   unknown: string[];                                  // ids of the feed that are no station here
 }
 
-// Third-party text: each on one line, no control characters, capped.
+// Third-party text: each on one line, no control characters, capped. D1 refuses a
+// statement over 100 KB, so there is a most of everything on a station.
 const MAX_TEXTS = 5;
+const MAX_HINTS = 5;
+const MAX_QUESTIONS = 5;
 const MAX_TEXT = 500;
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 const clean = (raw: unknown): string[] => [...new Set(list(raw)
@@ -35,7 +38,7 @@ function hintsOf(tasks: unknown, hints: FeedHints): Question['hints'] {
     const [en] = clean([h?.en]);
     if (pt && en) out.set(pt, { pt, en });
   }
-  return [...out.values()];
+  return [...out.values()].slice(0, MAX_HINTS);
 }
 
 // `current`: every row of `stations`. `added`: the ids this run inserts.
@@ -65,7 +68,7 @@ export function diffQuestions(
       id: ids[0], text, hints: hintsOf(q.tasks, hints ?? {}),
       ...(q.lead === true ? { lead: true } : {}), ...(q.empty === true ? { empty: true } : {}),
     };
-    for (const id of ids) want.set(id, [...(want.get(id) ?? []), kept]);
+    for (const id of ids) want.set(id, [...(want.get(id) ?? []), kept].slice(0, MAX_QUESTIONS));
   }
   const has = new Map(current.map((s) => [s.id, s.questions]));
   const set: QuestionDiff['set'] = [];
@@ -77,13 +80,14 @@ export function diffQuestions(
   return { set, unknown: [...unknown] };
 }
 
-// Guard against a cut array: over half of a real set losing their questions at
-// once. They stay as they were, and the rest is imported.
+// Guard against a cut array: less than half as many stations with questions as
+// before (one that merges passes them on). They stay as they were, and the rest is
+// imported.
 export function checkQuestions(d: QuestionDiff, current: QuestionRow[]): string | null {
-  const had = current.filter((s) => s.questions !== null).length;
-  const lost = d.set.filter((s) => s.questions === null).length;
-  return had >= 10 && lost > had / 2
-    ? `${lost} of ${had} stations would lose their questions: left as they were. Check the feed; rerun with --force --allow-mass-missing if it is right.`
+  const before = new Set(current.filter((s) => s.questions !== null).map((s) => s.id));
+  const after = before.size + d.set.filter((s) => s.questions !== null && !before.has(s.id)).length - d.set.filter((s) => s.questions === null).length;
+  return before.size >= 10 && after < before.size / 2
+    ? `questions on ${after} stations, ${before.size} before: left as they were. Check the feed; rerun with --force --allow-mass-missing if it is right.`
     : null;
 }
 

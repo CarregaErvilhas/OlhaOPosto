@@ -76,9 +76,21 @@ test('import: every station a question is about, whatever its source; only what 
 
 test('import: a cut list is held', () => {
   const rows = Array.from({ length: 12 }, (_, i) => ({ id: `S${i}`, questions: '[]' }));
-  const cut = (n: number) => checkQuestions({ set: rows.slice(0, n).map((r) => ({ id: r.id, questions: null })), unknown: [] }, rows);
-  assert.match(cut(7) ?? '', /^7 of 12 stations/);
+  const cut = (n: number, moved: string[] = []) => checkQuestions({
+    set: [...rows.slice(0, n).map((r) => ({ id: r.id, questions: null })), ...moved.map((id) => ({ id, questions: '[]' }))], unknown: [],
+  }, rows);
+  assert.match(cut(7) ?? '', /^questions on 5 stations, 12 before/);
   assert.equal(cut(6), null);
+  // Merged into other stations, with their questions: nothing was lost.
+  assert.equal(cut(7, ['N1', 'N2']), null);
+});
+
+test('import: whatever the feed has, a station fits in the statement D1 takes', () => {
+  const codes = Array.from({ length: 200 }, (_, i) => `c${i}`);
+  const hints = Object.fromEntries(codes.map((c) => [c, { pt: `${c} ${'é'.repeat(900)}`, en: `${c} ${'e'.repeat(900)}` }]));
+  const feed = codes.map((c) => ({ stations: ['A1'], text: codes.map((x) => `${c} ${x} ${'x'.repeat(900)}`), tasks: codes }));
+  const [sql] = questionsSql(diffQuestions(feed, hints, [{ id: 'A1', questions: null }], [], new Map())!, 'x');
+  assert.ok(new TextEncoder().encode(sql).length < 100_000);
 });
 
 test('missions: places without a photo and places with a question, each question once, all with a name', async () => {
@@ -109,7 +121,7 @@ test('missions: places without a photo and places with a question, each question
   assert.deepEqual(sites, ['B1', 'B2', 'EST-w2', 'HUB-w1', 'L1', 'L2', 'L3']);
 });
 
-test('GET /api/v1/missions serves the stored list, and never builds one', async () => {
+test('GET /api/v1/missions serves the stored list, never builds one, and is cached apart from the map', async (t) => {
   const files = new Map<string, string>();
   const PICTURES = { get: async (k: string) => (files.has(k) ? { httpEtag: '"m"', text: async () => files.get(k) } : null) };
   const get = (headers = {}) => worker.fetch(new Request(`${SITE}/api/v1/missions`, { headers }), { PICTURES } as never, { waitUntil() {} } as never);
@@ -118,6 +130,15 @@ test('GET /api/v1/missions serves the stored list, and never builds one', async 
   const res = await get();
   assert.deepEqual([res.status, await res.text(), res.headers.get('access-control-allow-origin'), res.headers.get('cache-control')], [200, '{"v":1}', '*', 'public, max-age=300']);
   assert.equal((await get({ 'if-none-match': 'W/"m"' })).status, 304);
+  const kept = new Map<string, Response>();
+  (globalThis as { caches?: unknown }).caches = { default: {
+    match: async (r: Request) => kept.get(r.url)?.clone(), put: async (r: Request, v: Response) => { kept.set(r.url, v); },
+  } };
+  t.after(() => { delete (globalThis as { caches?: unknown }).caches; });
+  files.set('_internal/map/sites.json', '{"sites":[]}');
+  const read = async (what: string) => (await worker.fetch(new Request(`${SITE}/api/v1/${what}`), { PICTURES } as never, { waitUntil() {} } as never)).text();
+  for (let i = 0; i < 2; i++) assert.deepEqual([await read('sites'), await read('missions')], ['{"sites":[]}', '{"v":1}']);
+  assert.equal(kept.size, 2);
 });
 
 test('pages: a station with a photo shows its questions too, and its location shows them once', async () => {

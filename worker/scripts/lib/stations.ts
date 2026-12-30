@@ -24,7 +24,7 @@ export interface FeedSite {
   region?: string | null;
   lat: number;
   lon: number;
-  osm?: { element?: string | null; name?: string | null } | null;
+  osm?: { element?: string | null; name?: string | null; access?: string | null } | null;
   points?: FeedPoint[];
 }
 
@@ -39,6 +39,9 @@ export interface Feed {
   operating?: FeedPlanned[];
   // Places that may have a charger, to check on site.
   toConfirm?: FeedPlanned[];
+  // The private chargers (OSM's access=private): only ids, and none of them in
+  // the other arrays. Absent in older feeds.
+  private?: string[];
   // Chargers OSM says were taken away (scripts/lib/removed.ts).
   removed?: FeedRemoved[];
   // Hubs and station areas (scripts/lib/locations.ts). Absent in older feeds.
@@ -58,6 +61,7 @@ export interface StationRow {
   lat: number;
   lon: number;
   osm_ref: string | null;
+  access: string | null;   // 'customers', or null: what decides if it is listed
 }
 
 export interface EvseRow {
@@ -81,7 +85,7 @@ export interface CurrentEvse extends EvseRow {
 }
 
 const STATION_FIELDS = ['code', 'opc', 'operator', 'name', 'address', 'municipality',
-  'region', 'lat', 'lon', 'osm_ref'] as const;
+  'region', 'lat', 'lon', 'osm_ref', 'access'] as const;
 const EVSE_FIELDS = ['evse_id', 'evse_compact', 'connector', 'max_kw', 'dc'] as const;
 
 export const STATION_COLUMNS = ['id', ...STATION_FIELDS] as const;
@@ -105,8 +109,20 @@ export function validateFeed(feed: unknown): Feed {
   if (f.planned !== undefined && !Array.isArray(f.planned)) throw new Error('feed: planned must be an array');
   if (f.operating !== undefined && !Array.isArray(f.operating)) throw new Error('feed: operating must be an array');
   if (f.toConfirm !== undefined && !Array.isArray(f.toConfirm)) throw new Error('feed: toConfirm must be an array');
+  if (f.private !== undefined && !Array.isArray(f.private)) throw new Error('feed: private must be an array');
   if (f.removed !== undefined && !Array.isArray(f.removed)) throw new Error('feed: removed must be an array');
   return f;
+}
+
+// The ids nobody may see: the feed's `private`, and any station whose own
+// `access` says so (a feed from before that array).
+export function privateIds(feed: Feed): Set<string> {
+  const ids = new Set((feed.private ?? []).filter((id): id is string => typeof id === 'string' && id !== ''));
+  for (const s of feed.sites) if (s.osm?.access === 'private' && str(s.id)) ids.add(str(s.id)!);
+  for (const p of [...(feed.planned ?? []), ...(feed.operating ?? []), ...(feed.toConfirm ?? [])]) {
+    if (p.access === 'private' && str(p.id)) ids.add(str(p.id)!);
+  }
+  return ids;
 }
 
 export function toRows(feed: Feed): { stations: StationRow[]; evses: EvseRow[]; skipped: string[] } {
@@ -114,8 +130,10 @@ export function toRows(feed: Feed): { stations: StationRow[]; evses: EvseRow[]; 
   const evses: EvseRow[] = [];
   const skipped: string[] = [];
   const seen = new Set<string>();
+  const hidden = privateIds(feed);
   for (const s of feed.sites) {
     const id = str(s.id);
+    if (id && hidden.has(id)) continue;
     // A site without an id or coordinates cannot get a page or a link.
     if (!id || !Number.isFinite(s.lat) || !Number.isFinite(s.lon) || seen.has(id)) {
       skipped.push(id ?? '(no id)');
@@ -137,6 +155,7 @@ export function toRows(feed: Feed): { stations: StationRow[]; evses: EvseRow[]; 
       lat: s.lat,
       lon: s.lon,
       osm_ref: str(s.osm?.element),
+      access: s.osm?.access === 'customers' ? 'customers' : null,
     });
     const points = new Set<string>();
     for (const p of s.points ?? []) {
@@ -169,12 +188,16 @@ export interface Diff {
   updateStations: StationRow[];   // changed fields, or back from missing_from_nap
   stationUpdates?: FieldUpdate<StationRow>[];
   missingStations: string[];      // active NAP stations no longer in the feed
+  hideStations: string[];         // private now, whatever their source: no page
   insertEvses: EvseRow[];
   updateEvses: EvseRow[];
   evseUpdates?: FieldUpdate<EvseRow>[];
   missingEvses: EvseRow[];
   conflicts: string[];            // feed ids that exist in D1 as rows of another source
 }
+
+// What a station may be when it turns private: a merged one is another's id.
+const HIDEABLE: ReadonlySet<string> = new Set(['active', 'missing_from_nap', 'missing_from_osm', 'missing_from_list']);
 
 const evseKey = (e: { station_id: string; point_id: string }) => `${e.station_id}\u0000${e.point_id}`;
 
@@ -185,9 +208,10 @@ function changedFields<T extends object>(a: T, b: T, fields: readonly (keyof T)[
 export function diff(
   feed: { stations: StationRow[]; evses: EvseRow[] },
   current: { stations: CurrentStation[]; evses: CurrentEvse[] },
+  hidden: ReadonlySet<string> = new Set(),
 ): Diff {
   const d: Diff = {
-    insertStations: [], updateStations: [], stationUpdates: [], missingStations: [],
+    insertStations: [], updateStations: [], stationUpdates: [], missingStations: [], hideStations: [],
     insertEvses: [], updateEvses: [], evseUpdates: [], missingEvses: [], conflicts: [],
   };
   const cur = new Map(current.stations.map((s) => [s.id, s]));
@@ -209,7 +233,9 @@ export function diff(
     }
   }
   for (const c of current.stations) {
-    if (c.source === 'nap' && c.status === 'active' && !inFeed.has(c.id)) d.missingStations.push(c.id);
+    if (hidden.has(c.id)) {
+      if (HIDEABLE.has(c.status) && c.source !== 'manual') d.hideStations.push(c.id);
+    } else if (c.source === 'nap' && c.status === 'active' && !inFeed.has(c.id)) d.missingStations.push(c.id);
   }
 
   const conflicted = new Set(d.conflicts);
@@ -231,7 +257,8 @@ export function diff(
     }
   }
   for (const c of current.evses) {
-    if (c.status === 'active' && !inFeedE.has(evseKey(c)) && !conflicted.has(c.station_id)) {
+    // The sockets of a private station stay as they were, for when it opens.
+    if (c.status === 'active' && !inFeedE.has(evseKey(c)) && !conflicted.has(c.station_id) && !hidden.has(c.station_id)) {
       const owner = cur.get(c.station_id);
       if (!owner || owner.source === 'nap') d.missingEvses.push(c);
     }
@@ -307,6 +334,10 @@ export function toSql(d: Diff, generatedAt: string): string[] {
     out.push(`UPDATE stations SET status = 'missing_from_nap', updated_at = ${at} ` +
       `WHERE source = 'nap' AND status = 'active' AND id IN (${ids.map(sqlValue).join(', ')});`);
   }
+  for (const ids of chunks(d.hideStations, IDS_PER_UPDATE)) {
+    out.push(`UPDATE stations SET status = 'private', updated_at = ${at} ` +
+      `WHERE status IN (${[...HIDEABLE].map(sqlValue).join(', ')}) AND id IN (${ids.map(sqlValue).join(', ')});`);
+  }
   for (const e of d.missingEvses) {
     out.push(`UPDATE evses SET status = 'missing_from_nap', updated_at = ${at} ` +
       `WHERE station_id = ${sqlValue(e.station_id)} AND point_id = ${sqlValue(e.point_id)} AND status = 'active';`);
@@ -317,15 +348,18 @@ export function toSql(d: Diff, generatedAt: string): string[] {
 }
 
 // Guard against a truncated or broken feed flagging the whole network as
-// missing: refuse when it would drop more than this share of active stations.
+// missing, or private: refuse when it would drop more than this share of
+// active stations.
 export const MAX_MISSING_SHARE = 0.05;
 
 export function checkMissing(d: Diff, current: CurrentStation[]): string | null {
   const active = current.filter((s) => s.source === 'nap' && s.status === 'active').length;
   if (active === 0) return null;
-  const share = d.missingStations.length / active;
+  const nap = new Set(current.filter((s) => s.source === 'nap' && s.status === 'active').map((s) => s.id));
+  const hide = d.hideStations.filter((id) => nap.has(id)).length;
+  const share = (d.missingStations.length + hide) / active;
   return share > MAX_MISSING_SHARE
-    ? `refusing: ${d.missingStations.length} of ${active} active stations would become missing_from_nap ` +
+    ? `refusing: ${d.missingStations.length} of ${active} active stations would become missing_from_nap and ${hide} private ` +
       `(over ${MAX_MISSING_SHARE * 100}%). Check the feed; rerun with --allow-mass-missing if it is right.`
     : null;
 }

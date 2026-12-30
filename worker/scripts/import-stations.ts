@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import {
-  checkMissing, diff, sqlValue, toRows, toSql, validateFeed,
+  checkMissing, diff, privateIds, sqlValue, toRows, toSql, validateFeed,
   type CurrentEvse, type CurrentStation, EVSE_COLUMNS, STATION_COLUMNS,
 } from './lib/stations.ts';
 import {
@@ -109,6 +109,7 @@ async function loadFeed(src: string): Promise<unknown> {
 
 const feed = validateFeed(await loadFeed(values.feed));
 const rows = toRows(feed);
+const hidden = privateIds(feed);
 console.log(`feed ${feed.generatedAt}: ${rows.stations.length} stations, ${rows.evses.length} points` +
   (rows.skipped.length ? `, ${rows.skipped.length} sites skipped` : ''));
 
@@ -139,8 +140,8 @@ d1(target, (db) => {
     stations: allStations,
     evses: db.query<CurrentEvse>(`SELECT ${EVSE_COLUMNS.join(', ')}, status FROM evses`),
   };
-  const d = diff(rows, current);
-  console.log(`stations: +${d.insertStations.length} ~${d.updateStations.length} missing ${d.missingStations.length}` +
+  const d = diff(rows, current, hidden);
+  console.log(`stations: +${d.insertStations.length} ~${d.updateStations.length} missing ${d.missingStations.length} private +${d.hideStations.length}` +
     ` | points: +${d.insertEvses.length} ~${d.updateEvses.length} missing ${d.missingEvses.length}` +
     (d.conflicts.length ? ` | conflicts (not NAP rows): ${d.conflicts.join(', ')}` : ''));
 
@@ -149,12 +150,15 @@ d1(target, (db) => {
 
   // Stations under construction. The NAP stations they may merge into are D1
   // as this run leaves it: the feed's rows active, the ones it dropped gone.
-  const osmCurrent = allStations.filter((s) => s.source === 'osm' || s.source === 'lead');
+  // The private ones are out by now: neither missing nor there to merge.
+  const hide = new Set(d.hideStations);
+  const osmCurrent = allStations.filter((s) => s.source === 'osm' || s.source === 'lead')
+    .map((s) => (hide.has(s.id) ? { ...s, status: 'private' } : s));
   // NAP stations flagged as still in service on OSM (missing from the NAP).
   const flagged = new Set(allStations.filter((s) => s.source === 'nap' && s.lifecycle === 'operating').map((s) => s.id));
   const gone = new Set(d.missingStations);
   const nap = new Map(current.stations.filter((s) => s.source === 'nap')
-    .map((s) => [s.id, { id: s.id, status: gone.has(s.id) ? 'missing_from_nap' : s.status, code: s.code, osm_ref: s.osm_ref, lifecycle: flagged.has(s.id) ? 'operating' : null }]));
+    .map((s) => [s.id, { id: s.id, status: hide.has(s.id) ? 'private' : gone.has(s.id) ? 'missing_from_nap' : s.status, code: s.code, osm_ref: s.osm_ref, lifecycle: flagged.has(s.id) ? 'operating' : null }]));
   for (const s of rows.stations) {
     if (!d.conflicts.includes(s.id)) nap.set(s.id, { id: s.id, status: 'active', code: s.code, osm_ref: s.osm_ref, lifecycle: flagged.has(s.id) ? 'operating' : null });
   }
@@ -164,7 +168,7 @@ d1(target, (db) => {
   const present = new Set<Lifecycle>([...(feed.planned === undefined ? [] : ['construction' as const]),
     ...(feed.operating === undefined ? [] : ['operating' as const]),
     ...(feed.toConfirm === undefined ? [] : ['unconfirmed' as const])]);
-  const osmRows = present.size ? toConstructionRows([...(feed.planned ?? []), ...(feed.operating ?? []), ...(feed.toConfirm ?? [])]) : null;
+  const osmRows = present.size ? toConstructionRows([...(feed.planned ?? []), ...(feed.operating ?? []), ...(feed.toConfirm ?? [])], hidden) : null;
   // A few hundred rows at most, read only on a run with a new feed.
   const aliases = new Map(db.query<{ old_id: string; new_id: string }>(`SELECT old_id, new_id FROM station_aliases`).map((a) => [a.old_id, a.new_id]));
   let cd = diffConstruction(osmRows, osmCurrent, [...nap.values()], present, aliases);
@@ -192,7 +196,7 @@ d1(target, (db) => {
   // Taken away, says OSM: only on the stations this run leaves gone from the
   // NAP or from OSM, and not in service on OSM.
   const cleared = new Set(cd.napCleared ?? []);
-  const removable = removableRows(allStations, {
+  const removable = removableRows(allStations.filter((s) => !hide.has(s.id)), {
     // Not the conflicts: a row of another source keeps what it has.
     active: new Set([...rows.stations.map((s) => s.id).filter((id) => !d.conflicts.includes(id)), ...cd.upsert.map((r) => r.id), ...cd.merges.map((m) => m.from)]),
     left: new Set([...gone, ...cd.missing]),

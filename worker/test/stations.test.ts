@@ -39,7 +39,7 @@ test('toRows maps the feed and skips sites without id or coordinates', () => {
   assert.deepEqual(r.stations[0], {
     id: 'EZC-AMD-00051', code: 'AMD-00051', opc: 'EZC3', operator: 'EZ - CHARG3, Lda', name: null,
     address: 'Estrada Santo Eloi, 25', municipality: 'Amadora', region: 'CONT',
-    lat: 38.78791, lon: -9.226767, osm_ref: 'node/1',
+    lat: 38.78791, lon: -9.226767, osm_ref: 'node/1', access: null,
   });
   assert.deepEqual(r.evses, [{
     station_id: 'EZC-AMD-00051', point_id: 'AMD-00051-1', evse_id: null, evse_compact: null,

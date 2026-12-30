@@ -2,7 +2,7 @@
 // both read through here, so visibility rules live in one place.
 import { notLocationTarget } from './categories.ts';
 import {
-  boundingBox, compactCode, distanceM, ftsQuery, isPublic, PUBLIC_SQL, STANDING_SQL, STATION_ID,
+  boundingBox, compactCode, distanceM, ftsQuery, isPublic, LISTED_SQL, LOCATION_LISTED_SQL, PUBLIC_SQL, STANDING_SQL, STATION_ID,
   type EvseMatch, type NearQuery, type PointRow, type SearchRow, type StationFilters, type StationRow,
   type MainPhotoRow, type MainPhotos, type OwnPhoto, type RecentStation,
 } from './types.ts';
@@ -109,7 +109,7 @@ export async function recentPhotoStations(env: Env): Promise<RecentStation[]> {
          FROM photos p JOIN stations s ON s.id = p.station_id
         WHERE p.origin = 'olhaoposto' AND p.status = 'published' AND p.kind <> 'plate'
           AND p.panoramax_id IS NOT NULL AND p.approved_at IS NOT NULL
-          AND s.status IN ${PUBLIC_SQL}${cursorSql}${seenSql}
+          AND s.status IN ${PUBLIC_SQL} AND ${LISTED_SQL}${cursorSql}${seenSql}
         ORDER BY p.approved_at DESC, p.id DESC
         LIMIT ${BATCH}`,
     );
@@ -197,7 +197,7 @@ export async function findEvse(env: Env, raw: string): Promise<EvseMatch[]> {
   return results;
 }
 
-// Every public station with the last
+// Every listed station with the last
 // time its page could have changed: its own row, any of its sockets, a photo
 // approved or a main photo published. Indexed lookups per station; cached a day.
 export async function listStations(env: Env): Promise<{ id: string; lastmod: string }[]> {
@@ -208,7 +208,7 @@ export async function listStations(env: Env): Promise<{ id: string; lastmod: str
                 coalesce((SELECT max(p.approved_at) FROM photos p WHERE p.station_id = s.id AND p.status = 'published'), ''),
                 coalesce((SELECT max(sel.published_at) FROM selections sel WHERE sel.station_id = s.id), '')) AS lastmod
        FROM stations s
-      WHERE s.status IN ${PUBLIC_SQL} AND s.lifecycle IS NOT 'unconfirmed'
+      WHERE s.status IN ${PUBLIC_SQL} AND ${LISTED_SQL} AND s.lifecycle IS NOT 'unconfirmed'
       ORDER BY s.id`,
   ).all<{ id: string; lastmod: string }>();
   return results;
@@ -217,7 +217,7 @@ export async function listStations(env: Env): Promise<{ id: string; lastmod: str
 // Every location with a page a search engine should keep (a dissolved one is noindex).
 export async function listActiveLocations(env: Env): Promise<{ id: string; lastmod: string }[]> {
   const { results } = await env.DB.prepare(
-    `SELECT id, updated_at AS lastmod FROM locations WHERE status = 'active' ORDER BY id`,
+    `SELECT l.id, l.updated_at AS lastmod FROM locations l WHERE l.status = 'active' AND ${LOCATION_LISTED_SQL} ORDER BY l.id`,
   ).all<{ id: string; lastmod: string }>();
   return results;
 }
@@ -244,7 +244,8 @@ export function filterSql(f: StationFilters): { sql: string; binds: string[] } {
   return { sql: parts.map((p) => ` AND ${p}`).join(''), binds };
 }
 
-const PUBLIC = `s.status IN ${PUBLIC_SQL}`;
+// Every list and search below: public, and not only for customers.
+const PUBLIC = `s.status IN ${PUBLIC_SQL} AND ${LISTED_SQL}`;
 const SEARCH_COLUMNS = 's.id, s.name, s.opc, s.operator, s.address, s.municipality, s.region, s.lat, s.lon, s.status, s.source, s.lifecycle, s.removed_on_osm, s.reviewed_at';
 
 // Public stations whose code, name, address, town or operator match every
@@ -344,7 +345,7 @@ export function buildNoPhotoFacets(
 export async function withoutPhotoFacets(env: Env): Promise<NoPhotoFacets> {
   const { results } = await env.DB.prepare(
     `SELECT s.municipality, s.opc, s.operator, COUNT(*) AS n
-       FROM stations s WHERE ${STANDING_SQL} AND NOT ${HAS_MAIN}
+       FROM stations s WHERE ${STANDING_SQL} AND ${LISTED_SQL} AND NOT ${HAS_MAIN}
       GROUP BY s.municipality, s.opc, s.operator`,
   ).all<{ municipality: string | null; opc: string | null; operator: string | null; n: number }>();
   return buildNoPhotoFacets(results);
@@ -375,7 +376,7 @@ export async function socketsWithoutPhoto(
     `SELECT e.station_id, s.name, s.municipality, s.operator, e.evse_id, e.evse_compact, e.connector, e.max_kw,
             e.station_id || '|' || e.point_id AS cursor
        FROM evses e JOIN stations s ON s.id = e.station_id
-      WHERE s.status = 'active' AND e.evse_compact IS NOT NULL AND e.status = 'active'
+      WHERE s.status = 'active' AND ${LISTED_SQL} AND e.evse_compact IS NOT NULL AND e.status = 'active'
         AND s.id >= ? AND (e.station_id, e.point_id) > (?, ?)${f.sql}
         AND NOT EXISTS (SELECT 1 FROM selections sel JOIN photos ph ON ph.id = sel.photo_id
           WHERE sel.target = e.evse_compact AND +sel.station_id = e.station_id

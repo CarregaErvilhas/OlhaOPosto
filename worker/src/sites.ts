@@ -9,7 +9,7 @@
 // this data centre's Cache API.
 import { buildNoPhotoFacets, hasMainOf, type Env } from './data.ts';
 import { memoUrl } from './memo.ts';
-import { PUBLIC_SQL, standing, unconfirmed } from './types.ts';
+import { LISTED_SQL, PUBLIC_SQL, standing, unconfirmed } from './types.ts';
 
 // The cron of wrangler.json that refreshes the file; any other runs the tasks
 // of scheduled() (src/index.ts).
@@ -28,7 +28,7 @@ export type Site = [id: string, lat: number, lon: number, stations: number, phot
 
 export type SitesEnv = Env & { PICTURES?: unknown };
 
-// Every public station (including those under construction, so visitors can
+// Every listed station (including those under construction, so visitors can
 // find them on the map and upload photos), and every active location, areas
 // included. Two scans grouped here: joining and grouping in SQL read about
 // twice the rows. Also carries municipality/opc/operator so the "sem
@@ -36,7 +36,7 @@ export type SitesEnv = Env & { PICTURES?: unknown };
 const STATIONS_SQL = `
 SELECT s.id, s.name, s.address, s.code, s.lat, s.lon, s.location_id, s.municipality, s.opc, s.operator, s.osm_ref, ${hasMainOf('s.id')} AS photo, s.status, s.lifecycle
   FROM stations s
- WHERE s.status IN ${PUBLIC_SQL}`;
+ WHERE s.status IN ${PUBLIC_SQL} AND ${LISTED_SQL}`;
 const LOCATIONS_SQL = `
 SELECT l.id, l.hub_id, l.level, l.name, l.address, l.municipality, l.osm_element, l.lat, l.lon, ${hasMainOf('l.id')} AS photo
   FROM locations l
@@ -79,7 +79,7 @@ export const MANUAL_CHANGED_SQL =
      ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
 // Bumped when the query or site format changes so the next hourly cron
 // rebuilds the R2 file without waiting for FORCED_HOUR.
-const SITES_VERSION = 8;
+const SITES_VERSION = 9;
 const fingerprintOf = (row: unknown) => JSON.stringify([SITES_VERSION, ...Object.values(row as object)]);
 
 interface Row { id: string; name: string | null; address: string | null; municipality: string | null; lat: number; lon: number; photo: number }

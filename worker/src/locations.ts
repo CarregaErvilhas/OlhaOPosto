@@ -6,7 +6,7 @@
 import { BRAND, NAP_DASHBOARD, PANORAMAX_URL, PICTURES, SITE, esc, layout, lightboxMarkup, lightboxPicture, nap, osmEditUrl, photoList, photoPath, shownPicture, stationPath, tagRow, uploadPath, type Lang } from './pages.ts';
 import { PARTS, PART_NAME, isPart } from './categories.ts';
 import { isD1Error } from './data.ts';
-import { isPublic, locationQuery } from './types.ts';
+import { isPublic, LOCATION_LISTED_SQL, locationQuery } from './types.ts';
 
 export const LOCATION_ID = /^(HUB|EST)-[wr]\d{1,15}$/;
 
@@ -191,14 +191,14 @@ export async function searchLocations(env: { DB: D1Database }, raw: string, limi
       ? env.DB.prepare(
         `SELECT ${cols}
            FROM locations l
-          WHERE l.id IN (SELECT value FROM json_each(?)) AND l.status = 'active'
+          WHERE l.id IN (SELECT value FROM json_each(?)) AND l.status = 'active' AND ${LOCATION_LISTED_SQL}
           ORDER BY l.id
           LIMIT ?`,
       ).bind(JSON.stringify(q.ids), fetch)
       : env.DB.prepare(
         `SELECT ${cols}
            FROM locations_fts f JOIN locations l ON l.rowid = f.rowid
-          WHERE locations_fts MATCH ? AND l.status = 'active'
+          WHERE locations_fts MATCH ? AND l.status = 'active' AND ${LOCATION_LISTED_SQL}
           ORDER BY f.rank
           LIMIT ?`,
       ).bind(q.match, fetch);

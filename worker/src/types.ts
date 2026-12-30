@@ -26,7 +26,8 @@ export interface StationRow {
   lifecycle?: string | null;
   // 1 on a station that left its source and that OSM says was taken away.
   removed_on_osm?: number | null;
-  // An OSM row in service: 'yes' or 'customers'.
+  // 'customers' on any station OSM maps as only for the customers of the place
+  // (listed); 'yes' only on an OSM row in service.
   access?: string | null;
   // On one to confirm: what is written about it at its source, one note per
   // line, in Portuguese. Third-party text. Only from getStation.
@@ -91,7 +92,8 @@ export function compactCode(raw: string): string | null {
 }
 
 // The statuses with a public page. A merged station is not one: its id
-// answers with a redirect to the NAP station (station_aliases).
+// answers with a redirect to the NAP station (station_aliases). Nor is a
+// 'private' one (OSM's access=private): it is nowhere, until OSM opens it.
 export const PUBLIC_STATUSES = ['active', 'missing_from_nap', 'missing_from_osm', 'missing_from_list'] as const;
 export const PUBLIC_SQL = `(${PUBLIC_STATUSES.map((s) => `'${s}'`).join(', ')})`;
 export const isPublic = (s: { status: string }) => (PUBLIC_STATUSES as readonly string[]).includes(s.status);
@@ -102,6 +104,15 @@ export const isPublic = (s: { status: string }) => (PUBLIC_STATUSES as readonly 
 export const standing = (s: { status: string; lifecycle?: string | null }) =>
   s.status === 'active' || (s.status === 'missing_from_nap' && s.lifecycle === 'operating');
 export const STANDING_SQL = `(s.status = 'active' OR (s.status = 'missing_from_nap' AND s.lifecycle = 'operating'))`;
+// Only for the customers of the place (a hotel, a shop): nobody is sent there, so
+// it is on no map, list or search, nor in the sitemap. Its page, photos and
+// static links stay for who has the link (Postos PT shows these stations).
+export const listed = (s: { access?: string | null }) => s.access !== 'customers';
+export const LISTED_SQL = `s.access IS NOT 'customers'`;
+// A location `l` with nothing to list: it has stations, all private or only
+// for customers. One with no station at all stays, as before.
+export const LOCATION_LISTED_SQL = `(NOT EXISTS (SELECT 1 FROM stations s WHERE s.location_id = l.id OR s.area_id = l.id)
+        OR EXISTS (SELECT 1 FROM stations s WHERE (s.location_id = l.id OR s.area_id = l.id) AND s.status IN ${PUBLIC_SQL} AND ${LISTED_SQL}))`;
 // Where a station's data comes from. Only for what says it (the source line,
 // the API's fields) and for who updates the row (the import, the merges):
 // never to decide what people can see or do on a station.

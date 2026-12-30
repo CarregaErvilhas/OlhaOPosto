@@ -73,7 +73,7 @@ export const ALLOWED_SCANS: readonly AllowedScan[] = [
     id: 'sitemap-locations',
     file: 'data.ts',
     reason: '/sitemap.xml, precomputed daily in R2 _internal/sitemap.xml and cached 24h',
-    match: /^SELECT id, updated_at AS lastmod FROM locations WHERE status = 'active' ORDER BY id$/,
+    match: /^SELECT l\.id, l\.updated_at AS lastmod FROM locations l WHERE l\.status = 'active' AND \(NOT EXISTS \(SELECT 1 FROM stations s WHERE s\.location_id = l\.id OR s\.area_id = l\.id\)/,
   },
   {
     id: 'sitemap-photos',
@@ -97,7 +97,7 @@ export const ALLOWED_SCANS: readonly AllowedScan[] = [
     id: 'nophoto-facets-fallback',
     file: 'data.ts',
     reason: 'Fallback when R2 _internal/nophoto/facets.json is absent; cached 10m via memo()',
-    match: /^SELECT s\.municipality, s\.opc, s\.operator, COUNT\(\*\) AS n FROM stations s WHERE \(s\.status = 'active' OR \(s\.status = 'missing_from_nap' AND s\.lifecycle = 'operating'\)\) AND NOT EXISTS/,
+    match: /^SELECT s\.municipality, s\.opc, s\.operator, COUNT\(\*\) AS n FROM stations s WHERE \(s\.status = 'active' OR \(s\.status = 'missing_from_nap' AND s\.lifecycle = 'operating'\)\) AND s\.access IS NOT 'customers' AND NOT EXISTS/,
   },
   {
     id: 'ranking',

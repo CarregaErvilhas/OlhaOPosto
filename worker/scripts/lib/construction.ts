@@ -17,12 +17,11 @@ import { sqlValue } from './stations.ts';
 
 export type Lifecycle = 'construction' | 'operating' | 'unconfirmed';
 const LIFECYCLES: readonly Lifecycle[] = ['construction', 'operating', 'unconfirmed'];
-const ACCESS: readonly string[] = ['yes', 'customers'];
 
 export interface FeedPlanned {
   id: string;
   osm?: { element?: string | null; stalls?: string[] | null } | null;
-  access?: string | null;   // operating only: yes, customers
+  access?: string | null;   // yes (operating only), customers
   lifecycle?: string | null;
   codes?: string[] | null;
   name?: string | null;
@@ -51,7 +50,7 @@ export interface ConstructionRow {
   osm_ref: string | null;      // way/1551836005; none on a lead
   lifecycle: Lifecycle;
   osm_stalls: string | null;   // node/1 node/2: its charge_points
-  access: string | null;       // operating only
+  access: string | null;       // customers; yes on operating only
   notes: string | null;        // unconfirmed only, one per line
   near_osm: string | null;     // unconfirmed only
 }
@@ -105,12 +104,13 @@ function notesOf(raw: unknown): string | null {
 // The entries of `planned`, `operating` and `toConfirm` together, in this
 // order (of an id in two of them, the first counts): the same element may move
 // from one to the other between two feeds (a site that opened), and keeps its id.
-export function toConstructionRows(planned: FeedPlanned[]): ConstructionRow[] {
+// `hidden`: the private ones (privateIds), left out.
+export function toConstructionRows(planned: FeedPlanned[], hidden: ReadonlySet<string> = new Set()): ConstructionRow[] {
   const out: ConstructionRow[] = [];
   const seen = new Set<string>();
   for (const p of planned) {
     const id = str(p.id);
-    if (!id || !LIFECYCLES.includes(p.lifecycle as Lifecycle) || seen.has(id)) continue;
+    if (!id || !LIFECYCLES.includes(p.lifecycle as Lifecycle) || seen.has(id) || hidden.has(id)) continue;
     // The id is the OSM element; one that does not say which is no use for
     // the merge, and a page with it could never be found again. A lead has no
     // element, and its id is stable too.
@@ -124,7 +124,7 @@ export function toConstructionRows(planned: FeedPlanned[]): ConstructionRow[] {
     const stalls = [...new Set((p.osm?.stalls ?? []).filter((e): e is string => typeof e === 'string' && ELEMENT.test(e) && e !== element))];
     const lifecycle = p.lifecycle as Lifecycle;
     const unconfirmed = lifecycle === 'unconfirmed';
-    const access = lifecycle === 'operating' && ACCESS.includes(p.access ?? '') ? (p.access as string) : null;
+    const access = p.access === 'customers' || (p.access === 'yes' && lifecycle === 'operating') ? p.access : null;
     out.push({
       id, source: lead ? 'lead' : 'osm', code: codes[0] ?? null, codes: codes.length ? codes.join(' ') : null,
       operator: str(p.operator), name: str(p.name), address: str(p.address), municipality: str(p.city), region: str(p.region),
@@ -227,7 +227,7 @@ export function diffConstruction(
   // same run.
   // A lead never merges on its own: a moderator decides (src/aliases.ts).
   for (const c of cur.values()) {
-    if (c.status === 'merged' || c.source === 'lead') continue;
+    if (c.status === 'merged' || c.status === 'private' || c.source === 'lead') continue;
     const to = target(fresh.get(c.id) ?? c);
     if (to) {
       d.merges.push({ from: c.id, to });
@@ -324,7 +324,7 @@ export function diffConstruction(
   const toConfirm = (r: ConstructionRow, to: string) =>
     to === r.id && r.lifecycle === 'unconfirmed' && cur.get(r.id)?.status !== 'merged';
   for (const c of cur.values()) {
-    if (c.source !== 'osm' || c.status === 'merged' || merging.has(c.id) || inFeed.has(c.id) || !c.osm_ref) continue;
+    if (c.source !== 'osm' || c.status === 'merged' || c.status === 'private' || merging.has(c.id) || inFeed.has(c.id) || !c.osm_ref) continue;
     // Its array is missing from this feed: it may still be listed.
     if (c.status === 'active' && !present.has((c.lifecycle ?? 'construction') as Lifecycle)) continue;
     const held = holders.get(c.osm_ref) ?? [];

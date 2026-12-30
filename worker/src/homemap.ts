@@ -3,7 +3,7 @@
 // translations and the page works without it (search and recent photos).
 import { LEADS } from './types.ts';
 import { locationPath } from './locations.ts';
-import { NUMBER_LOCALE, PICTURES, esc, photoPath, searchPath, stationPath, tripPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
+import { NUMBER_LOCALE, PICTURES, androidAppPath, esc, photoPath, searchPath, stationPath, tripPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
 import type { HomeStats } from './sites.ts';
 
 // Our own basemap on R2, the one the postos site uses: current.json names the
@@ -62,7 +62,7 @@ const S = {
     placeFailed: 'Nenhum posto nem local encontrado, e não foi possível procurar o sítio.',
     statsPhotos: ['{n} foto publicada', '{n} fotos publicadas'],
     statsSites: '{k} de {n} pontos no mapa com foto ({p}%)',
-    game: 'Caça aos Postos', gameLead: 'Escolhe o tempo e vai ver os postos sem foto. A pé, de bicicleta ou motorizado, grátis.', play: 'Jogar',
+    game: 'Caça aos Postos', gameLead: 'Escolhe o tempo e vai ver os postos sem foto. A pé, de bicicleta ou motorizado, grátis.', play: 'Jogar', app: 'Instalar a app',
   },
   en: {
     title: 'Photo map',
@@ -104,7 +104,7 @@ const S = {
     placeFailed: 'No station or location found, and the place could not be looked up.',
     statsPhotos: ['{n} published photo', '{n} published photos'],
     statsSites: '{k} of {n} map sites with a photo ({p}%)',
-    game: 'Caça aos Postos', gameLead: 'Pick a time and go see the stations without a photo. On foot, by bike or motorised, free.', play: 'Play',
+    game: 'Caça aos Postos', gameLead: 'Pick a time and go see the stations without a photo. On foot, by bike or motorised, free.', play: 'Play', app: 'Get the app',
   },
 } as const;
 
@@ -167,7 +167,8 @@ export function homeMap(lang: Lang, recent: string, stats?: HomeStats | null): s
     <div class="map-game">
       <span class="map-game-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg></span>
       <p><strong>${t.game}</strong><span class="hint">${t.gameLead}</span></p>
-      <a class="button" href="${tripPath(lang)}" target="_blank" rel="noopener">${t.play}</a>
+      <a class="button game-app" href="${androidAppPath(lang)}" target="_blank" rel="noopener">${t.app}</a>
+      <a class="button game-play" href="${tripPath(lang)}" target="_blank" rel="noopener">${t.play}</a>
     </div>
     <div class="map-box">
       <div class="map-canvas"></div>

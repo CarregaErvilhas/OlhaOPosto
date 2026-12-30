@@ -9,6 +9,8 @@
   let saved = null;
   try { saved = localStorage.getItem(KEY); } catch { /* storage blocked */ }
   if (valid(saved)) root.dataset.theme = saved;
+  // The CSS shows the game's Android app only where it can be installed.
+  if (/Android/.test(navigator.userAgent)) root.dataset.os = 'android';
 
   // «Voltar ao topo»: shown once the header is more than one screen above the
   // viewport, so a page shorter than about two screens never gets it.

@@ -62,6 +62,8 @@ export const accountPath = (lang: Lang) => (lang === 'pt' ? '/conta' : '/en/acco
 export const uploadPath = (lang: Lang) => (lang === 'pt' ? '/enviar' : '/en/upload');
 export const CABOSOLTO = 'https://cabosolto.ocarroeletrico.com';
 export const tripPath = (lang: Lang) => (lang === 'pt' ? `${CABOSOLTO}/` : `${CABOSOLTO}/en/`);
+// The install page of the game's Android app.
+export const androidAppPath = (lang: Lang) => `${tripPath(lang)}android/`;
 export const withoutPhotoPath = (lang: Lang) => (lang === 'pt' ? '/postos/sem-foto' : '/en/stations/without-photo');
 export const rankingPath = (lang: Lang) => (lang === 'pt' ? '/ranking' : '/en/ranking');
 export const socketAnchor =(compact: string) => `#t-${encodeURIComponent(compact)}`;

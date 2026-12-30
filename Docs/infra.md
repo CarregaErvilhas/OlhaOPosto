@@ -163,6 +163,8 @@ Com a VPN ligada (`zcli vpn up -P <project-id>`) e `psql` 15 ou mais recente, po
 
 3. Faz deploy (merge para `main` ou deploy na consola) para correr os três `initCommands` e arrancar `api` e `worker` como `pano_app`.
 
+   **Para rodar a palavra-passe com o serviço a correr:** a mudança vale logo que o *script* corre, e o container em execução deixa de conseguir abrir ligações novas até ao deploy. Escolhe uma hora calma, gera a `APP_PW`, guarda primeiro o novo `DB_APP_URL` no Zerops (passo 2; não afeta o container em execução), e só depois corre o *script* do passo 1 e faz logo o deploy. Se o deploy falhar, repete-o: o container antigo não recupera sozinho. Em alternativa, volta a pôr a palavra-passe anterior na role com `\password pano_app` e no `DB_APP_URL`.
+
 4. Verifica no container (`ssh pano.zerops`) e no `psql`:
 
    ```bash

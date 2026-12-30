@@ -645,7 +645,7 @@ function errorResponse(pathname: string, err: unknown): Response {
       JSON.stringify({
         error: quota ? 'db_quota_exceeded' : 'db_unavailable',
         detail: quota
-          ? 'Daily D1 free-tier limit exceeded; resets at 00:00 UTC. GET /api/v1/sites and pictures.ocarroeletrico.com keep working.'
+          ? 'Daily D1 free-tier limit exceeded; resets at 00:00 UTC. GET /api/v1/sites, GET /api/v1/missions and pictures.ocarroeletrico.com keep working.'
           : 'Database temporarily unavailable.',
         retry_after: retryAfter,
       }),
@@ -698,7 +698,7 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (request.method === 'POST' && pathname === COMMENT_REPORT) return reportComment(request, env);
     if (request.method === 'POST' && pathname === COMMENT_DELETE) return deleteComment(request, env);
     if (request.method === 'POST' && pathname === COMMENT_DECIDE) return decideComment(request, env, new Date());
-    if (request.method === 'POST' && pathname === COMMENT_ACCEPT) return acceptCommentAnswer(request, env, new Date(), (url, init) => fetch(url, init));
+    if (request.method === 'POST' && pathname === COMMENT_ACCEPT) return acceptCommentAnswer(request, env);
     if (request.method === 'POST' && pathname === FEEDBACK_SUBMIT) return submitFeedback(request, env);
     if (request.method === 'POST' && pathname === FEEDBACK_DELETE) return deleteFeedback(request, env);
     if (request.method === 'POST' && pathname === FLAG_SUBMIT) return submitFlag(request, env);
@@ -757,6 +757,7 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     }
     if (pathname === '/api/v1/main-photos') return mainPhotosJson(env, url);
     if (pathname === '/api/v1/sites') return sitesResponse(request, env, ctx, JSON_HEADERS);
+    if (pathname === '/api/v1/missions') return sitesResponse(request, env, ctx, JSON_HEADERS, 'missions');
     // Who is signed in here, for a cached page that shows moderators more
     // (the station page's «Moderar fotos»). Session cookie only, never cached.
     if (pathname === '/api/v1/me') {

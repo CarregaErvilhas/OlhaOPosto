@@ -38,7 +38,7 @@ test('planned ones are not imported; codes are cleaned; odd ids are skipped', ()
   assert.deepEqual(rows[0], {
     id: 'OSM-w1', code: 'ALM-00114', codes: 'ALM-00114 ALM-00155', operator: 'Mota-Engil',
     name: 'ALM-00114/155', address: null, municipality: 'Almada', region: 'CONT', lat: 38.67, lon: -9.16, osm_ref: 'way/1',
-    lifecycle: 'construction', osm_stalls: null, access: null, source: 'osm', notes: null, near_osm: null,
+    lifecycle: 'construction', osm_stalls: null, access: null, source: 'osm', near_osm: null,
   });
   assert.equal(rows[1].codes, 'ALM-00001');
   assert.equal(rows[2].codes, null);

@@ -31,7 +31,6 @@ export interface FeedPlanned {
   region?: string | null;   // CONT, MAD, AZO
   lat: number;
   lon: number;
-  notes?: string[] | null;  // toConfirm only: what is written about it, third-party text
   near?: string | null;     // toConfirm only: the OSM element of works beside it
 }
 
@@ -51,7 +50,6 @@ export interface ConstructionRow {
   lifecycle: Lifecycle;
   osm_stalls: string | null;   // node/1 node/2: its charge_points
   access: string | null;       // customers; yes on operating only
-  notes: string | null;        // unconfirmed only, one per line
   near_osm: string | null;     // unconfirmed only
 }
 
@@ -74,12 +72,11 @@ export interface CurrentRow {
   lifecycle: string | null;
   osm_stalls: string | null;
   access: string | null;
-  notes: string | null;
   near_osm: string | null;
 }
 
 export const CONSTRUCTION_FIELDS = [
-  'code', 'codes', 'operator', 'name', 'address', 'municipality', 'region', 'lat', 'lon', 'osm_ref', 'lifecycle', 'osm_stalls', 'access', 'notes', 'near_osm',
+  'code', 'codes', 'operator', 'name', 'address', 'municipality', 'region', 'lat', 'lon', 'osm_ref', 'lifecycle', 'osm_stalls', 'access', 'near_osm',
 ] as const;
 export const CONSTRUCTION_COLUMNS = ['id', 'source', ...CONSTRUCTION_FIELDS] as const;
 
@@ -90,16 +87,6 @@ const str = (v: unknown): string | null =>
 // MOBI- is part of the code: MOBI-FIG-00002 and FIG-00002 are two stations.
 const CODE = /^(?:MOBI-)?[A-Z]{3}-\d{4,5}$/;
 const ELEMENT = /^(node|way)\/\d+$/;
-
-// Third-party text: each note on one line, no control characters, capped.
-const MAX_NOTES = 5;
-const MAX_NOTE = 500;
-function notesOf(raw: unknown): string | null {
-  if (!Array.isArray(raw)) return null;
-  const notes = raw.filter((n): n is string => typeof n === 'string')
-    .map((n) => [...n.replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ').trim()].slice(0, MAX_NOTE).join('')).filter(Boolean);
-  return notes.length ? [...new Set(notes)].slice(0, MAX_NOTES).join('\n') : null;
-}
 
 // The entries of `planned`, `operating` and `toConfirm` together, in this
 // order (of an id in two of them, the first counts): the same element may move
@@ -129,7 +116,6 @@ export function toConstructionRows(planned: FeedPlanned[], hidden: ReadonlySet<s
       id, source: lead ? 'lead' : 'osm', code: codes[0] ?? null, codes: codes.length ? codes.join(' ') : null,
       operator: str(p.operator), name: str(p.name), address: str(p.address), municipality: str(p.city), region: str(p.region),
       lat: p.lat, lon: p.lon, osm_ref: element, lifecycle, osm_stalls: stalls.length ? stalls.join(' ') : null, access,
-      notes: unconfirmed ? notesOf(p.notes) : null,
       near_osm: unconfirmed && p.near && ELEMENT.test(p.near) ? p.near : null,
     });
   }
@@ -144,7 +130,7 @@ export interface Merge {
 export interface ConstructionDiff {
   upsert: ConstructionRow[];   // new, changed, or back from missing_from_osm or missing_from_list
   // The fields that changed, for those of `upsert` D1 already has: only these
-  // are written, so a new note does not rebuild the search index.
+  // are written, so a new stall does not rebuild the search index.
   fields?: Map<string, (typeof CONSTRUCTION_FIELDS)[number][]>;
   missing: string[];           // active, no longer in the feed, not merging
   merges: Merge[];
@@ -406,8 +392,8 @@ export function holdToConfirm(d: ConstructionDiff, current: CurrentRow[], rows: 
 }
 
 const ROWS_PER_INSERT = 100;
-// D1 refuses a statement over 100 KB: the notes of the places to confirm are
-// long enough to reach it in fewer rows.
+// D1 refuses a statement over 100 KB: long names and stalls may reach it in
+// fewer rows.
 const MAX_INSERT_BYTES = 90_000;
 const IDS_PER_UPDATE = 200;
 const bytes = (s: string) => new TextEncoder().encode(s).length;

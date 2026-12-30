@@ -54,7 +54,7 @@ Posto e suas tomadas.
 curl 'https://olhaoposto.ocarroeletrico.com/api/v1/stations/EZC-AMD-00051'
 ```
 
-Resposta: `{ "id", "code", "name", "operator": { "id", "name" }, "address", "municipality", "region", "lat", "lon", "status", "osm", "location", "source", "codes", "reference", "access", "notes", "sourceCredit", "photo", "photos": [ ... ], "points": [ { "id", "evse", "compact", "connector", "kw", "dc", "status", "photo" } ], "updatedAt" }`.
+Resposta: `{ "id", "code", "name", "operator": { "id", "name" }, "address", "municipality", "region", "lat", "lon", "status", "osm", "location", "source", "codes", "reference", "access", "questions", "notes", "sourceCredit", "photo", "photos": [ ... ], "points": [ { "id", "evse", "compact", "connector", "kw", "dc", "status", "photo" } ], "updatedAt" }`.
 
 Todos os postos são iguais e trazem as mesmas chaves. `source` diz só de onde vêm os dados: `nap`, `osm`, `community` (adicionado por uma pessoa, id `MAN-…`) ou `lead` (pista de um mapa da comunidade, id `CNF-…`). `codes` são os códigos MOBI.E, `reference` o que escreveu quem o adicionou e `access` quem o pode usar (`yes`, `customers`); vazios ou `null` quando a fonte não os traz.
 
@@ -74,7 +74,9 @@ O Worker guarda a resposta 5 minutos em cada centro de dados (a do local também
 
 **Postos removidos.** Um posto que saiu do NAP ou do OSM e que o OpenStreetMap diz ter sido removido do local traz `"removedOnOsm": true` no `GET /stations/{id}` e na pesquisa, em vez de `lifecycle` ou `inServiceOnOsm`. Já não carrega: a página e as fotos ficam como histórico.
 
-**Postos por confirmar.** Um sítio que alguém tem de ver no local traz `"lifecycle": "unconfirmed"` (ids `OSM-n…`, `OSM-w…` ou `CNF-…`). **Pode não haver lá nenhum posto: nunca o apresentes como sítio para carregar nem o contes como posto.** Aceita fotos, comentários e avaliações como os outros. `notes` diz o que falta confirmar, em português, tal como foi escrito: é texto de terceiros, escapa-o sempre (nos outros postos vem vazio). Nas pistas (`"source": "lead"`), `sourceCredit` (`name`, `author`, `url`) é o mapa de onde vêm: mostra-o com o link ao lado das `notes`. O autor autorizou os sites do grupo, incluindo esta API e o MCP; para outros usos, fala com ele. Um do OSM que sai da lista passa a `missing_from_osm`, uma pista a `missing_from_list`. Quando um moderador junta uma pista a um posto, o id antigo responde `301`.
+**Postos por confirmar.** Um sítio que alguém tem de ver no local traz `"lifecycle": "unconfirmed"` (ids `OSM-n…`, `OSM-w…` ou `CNF-…`). **Pode não haver lá nenhum posto: nunca o apresentes como sítio para carregar nem o contes como posto.** Aceita fotos, comentários e avaliações como os outros. Nas pistas (`"source": "lead"`), `sourceCredit` (`name`, `author`, `url`) é o mapa de onde vêm. Um do OSM que sai da lista passa a `missing_from_osm`, uma pista a `missing_from_list`. Quando um moderador junta uma pista a um posto, o id antigo responde `301`.
+
+**Perguntas.** `questions` é o que alguém pode responder no local, em qualquer posto, com ou sem fotos: `[ { "text": [ ... ], "hints": [ { "pt", "en" } ], "credit" } ]`. `text` vem em português, tal como foi escrito: é texto de terceiros, escapa-o sempre. `hints` é o que explicar a quem responde. `credit` (`name`, `author`, `url`) é o mapa da comunidade de onde veio a pergunta, ou `null` se veio do OpenStreetMap: mostra-o com o link ao lado do texto. O autor autorizou os sites do grupo, incluindo esta API e o MCP; para outros usos, fala com ele. As respostas vão nos comentários do posto. `notes` traz só os textos.
 
 ### `GET /stations/{id}/comments`
 
@@ -127,6 +129,30 @@ Todos os pontos do mapa, num só pedido: um por local (`HUB-…` ou `EST-…`, o
 Cada ponto é `[id, lat, lon, n, ph, nome]` (e um sétimo valor, `"unconfirmed"`, só nos postos por confirmar, onde pode não haver nenhum posto): o tipo vê-se pelo `id` (`HUB-w…`/`EST-w…`, e o mesmo com `r`, é um local; o resto, um posto); `lat` e `lon` com 5 casas; `n`, os postos públicos no ponto; `ph`, `1` se há uma foto principal (de um dos postos, do local ou de uma das estações dentro do hub); `nome`, o do local, senão o de um posto, senão `null`.
 
 Verificado de hora a hora e refeito quando algo mudou (e pelo menos uma vez por dia); `generatedAt` é a última construção. Em cache 5 minutos, com `ETag` (`If-None-Match` responde `304`). Só logo a seguir ao primeiro deploy, enquanto o ficheiro é construído, pode responder `503` `not_ready`, com `Retry-After`.
+
+### `GET /missions`
+
+Os sítios que merecem uma visita, para uma foto ou uma resposta: a lista do jogo Cabo Solto. Mostra-a como vem: que sítios e perguntas existem, os nomes e os textos decidem-se aqui.
+
+```json
+{
+  "v": 1, "generatedAt": "…",
+  "credit": { "name": "…", "url": "…" },
+  "hints": [ { "pt": "…", "en": "…" } ],
+  "places": [
+    { "id": "HUB-w1", "lat": 38.75, "lon": -9.19, "name": "Centro X", "photo": true,
+      "asks": [ { "id": "EDP-LSB-00001", "lat": 38.7501, "lon": -9.19, "text": [ "…" ], "hints": [ 0 ] } ] },
+    { "id": "CNF-7cc6e8869e", "lat": 38.01, "lon": -7.86, "name": { "pt": "Possível posto em Beja", "en": "Possible charger in Beja" },
+      "maybe": true, "asks": [ { "id": "CNF-7cc6e8869e", "lat": 38.01, "lon": -7.86, "text": [ "…" ], "lead": true } ] }
+  ]
+}
+```
+
+- `v` muda quando o formato muda: recusa uma versão que não conheças.
+- `photo`: falta a foto. `maybe`: pode não haver lá nenhum posto. As duas chaves só vêm quando são verdade.
+- `asks[].id` é o posto da pergunta: a resposta vai nos comentários dele. `hints` são posições na lista `hints` do topo.
+- `lead`: a pergunta vem do mapa de `credit`, a mostrar com o link ao lado do texto. As outras vêm do OpenStreetMap.
+- Uma pergunta sobre vários postos vem uma só vez. Refeita com os pontos do mapa, com a mesma cache e o mesmo `ETag` que `GET /sites`.
 
 ### Objeto `photo`
 

@@ -9,6 +9,7 @@ import type { HomeStats } from './sites.ts';
 import { locationPath, type LocationHit } from './locations.ts';
 import { LEADS, MAX_QUERY, fromLead, fromManual, goneButInService, manualPending, removedOnOsm, unconfirmed, underConstruction, type EvseMatch, type MainPhotos, type OwnPhoto, type PointRow, type RecentStation, type SearchRow, type StationRow } from './types.ts';
 import { adminTabPath, inboxPath, modLabels, placePhotosPath } from './modnav.ts';
+import { questionsOf, type Question } from './questions.ts';
 import { MEDALS, POINTS, SAME_TARGET_DAYS, type Medal, type RankingRow } from './points.ts';
 
 // The brand as written. The apostrophes keep it out of every technical name
@@ -121,7 +122,9 @@ const T = {
     unconfirmedGone: 'Saiu da lista por confirmar',
     unconfirmedNotice: 'Por confirmar: pode não haver aqui nenhum posto. Não contes com ele para carregar. Se passares por lá, envia uma foto ou deixa um comentário com o que viste.',
     unconfirmedGoneNotice: 'Este sítio saiu da lista dos postos por confirmar: pode já ter página com outro código, ou não haver aqui nenhum posto. Fica aqui com tudo o que tem.',
-    notesTitle: 'O que falta confirmar',
+    askTitle: 'O que falta confirmar',
+    askHere: 'Já lá foste? Responde nos comentários, já a seguir.',
+    askAt: (id: string) => `Responder na página do posto ${id}`,
     gone: (s: string) => `Saiu do ${s}`,
     building: 'Em construção',
     buildingGone: 'Obra fora do mapa',
@@ -334,7 +337,9 @@ const T = {
     unconfirmedGone: 'Off the to-confirm list',
     unconfirmedNotice: 'To confirm: there may be no charger here. Do not count on it to charge. If you go past, send a photo or leave a comment saying what you saw.',
     unconfirmedGoneNotice: 'This place left the list of stations to confirm: it may have a page under another code by now, or there may be no charger here. It stays here with everything it has.',
-    notesTitle: 'What is to be confirmed',
+    askTitle: 'What is to be confirmed',
+    askHere: 'Been there? Answer in the comments, just below.',
+    askAt: (id: string) => `Answer on the page of the charger ${id}`,
     gone: (s: string) => `No longer in ${s === 'NAP' ? 'the NAP' : s}`,
     building: 'Under construction',
     buildingGone: 'Works off the map',
@@ -877,6 +882,26 @@ export interface StationFeedbackHtml {
   sockets?: Record<string, string>;
 }
 
+const leadSource = (lang: Lang) =>
+  T[lang].leadBy(`<a target="_blank" rel="noopener" href="${esc(LEADS.url)}">${nap(lang, LEADS.name)}</a>`, esc(LEADS.author));
+
+// What people can answer on site, just above the comments where they do it: the
+// trip game sends them to this card. Third-party text, as written, with where it
+// comes from next to it. `answer`: 'here', on the station's own page; 'station',
+// a link to it (a location's comments are about the place, not one charger).
+export const QUESTIONS_ANCHOR = 'por-confirmar';
+export function questionsCard(lang: Lang, questions: Question[], answer: 'here' | 'station' | null): string {
+  if (!questions.length) return '';
+  const t = T[lang];
+  return `\n<section class="card questions" id="${QUESTIONS_ANCHOR}">
+    <h2>${t.askTitle}</h2>
+    ${questions.map((q) => `<ul class="plain-list">${q.text.map((n) => `<li>${nap(lang, n)}</li>`).join('')}</ul>
+    ${q.hints.map((h) => `<p>${esc(h[lang])}</p>\n    `).join('')}<p class="hint">${t.sourceLine} ${q.lead ? leadSource(lang) : t.source.osm}</p>${
+  answer === 'station' ? `\n    <p><a href="${stationPath(lang, q.id)}#${QUESTIONS_ANCHOR}">${t.askAt(esc(q.id))}</a></p>` : ''}`).join('\n    ')}${
+  answer === 'here' ? `\n    <p>${t.askHere}</p>` : ''}
+  </section>`;
+}
+
 export function stationPage(
   lang: Lang, s: StationRow, points: PointRow[], mains: MainPhotos = {}, own: OwnPhoto[] = [],
   // The comments section, already rendered (src/comments.ts).
@@ -949,18 +974,8 @@ export function stationPage(
     codes.length ? `${t.codes} ${codes.map((c) => `<code>${esc(c)}</code>`).join(', ')}` : '',
     fromManual(s) && s.codes ? `${t.reference} ${esc(s.codes)}` : '',
   ].filter(Boolean).map((f) => `\n      <p>${f}</p>`).join('');
-  const source = fromLead(s)
-    ? t.leadBy(`<a target="_blank" rel="noopener" href="${esc(LEADS.url)}">${nap(lang, LEADS.name)}</a>`, esc(LEADS.author))
-    : sourceName(lang, s);
-  // Third-party text, as written, with where it comes from beside it.
-  const notes = s.notes
-    ? `<section class="card" id="por-confirmar">
-      <h2>${t.notesTitle}</h2>
-      <ul class="plain-list">${s.notes.split('\n').map((n) => `<li>${nap(lang, n)}</li>`).join('')}</ul>
-      <p class="hint">${t.sourceLine} ${source}</p>
-    </section>
-    `
-    : '';
+  const source = fromLead(s) ? leadSource(lang) : sourceName(lang, s);
+  const questions = questionsOf(s.questions);
   const operatorData = [s.operator ? nap(lang, s.operator) : null, s.opc ? `(${esc(s.opc)})` : null].filter(Boolean).join(' ');
   const body = `<p class="operator">${operator ? nap(lang, operator) : t.unknownOperator}</p>
 <div class="title-row">
@@ -972,6 +987,7 @@ export function stationPage(
   <div class="chips">
     ${state ? `<span class="chip warn">${state}</span>` : ''}
     ${points.length ? `<span class="chip">${t.sockets(points.length)}</span>` : ''}
+    ${questions.length ? `<a class="chip warn" href="#${QUESTIONS_ANCHOR}">${t.askTitle}</a>` : ''}
     <span class="chip${main || pics.length ? ' ok' : ''}">${main || pics.length ? t.hasPhoto : t.noPhotos}</span>
     ${feedback?.chip ?? ''}
   </div>
@@ -996,7 +1012,7 @@ ${notice ? `<p class="notice">${notice}</p>\n` : ''}${manualPending(s) ? `<p cla
     <p class="mod-link" hidden><a href="${stationAdminPath(lang, s.id)}">${t.moderate}</a></p>
   </section>
   <div class="side">
-    ${notes}<section class="card">
+    <section class="card">
       <h2>${t.socketsTitle}</h2>
       ${points.length ? `<p>${t.socketsIntro}</p>
       <ul class="sockets" role="list">
@@ -1036,7 +1052,7 @@ ${notice ? `<p class="notice">${notice}</p>\n` : ''}${manualPending(s) ? `<p cla
       <a target="_blank" rel="noopener" href="/api/v1/stations/${encodeURIComponent(s.id)}">${t.dataJson}</a>
     </section>
   </div>
-</div>${feedback?.section ? `\n${feedback.section}` : ''}${comments ? `\n${comments}` : ''}\n${lightboxMarkup(lang)}`;
+</div>${feedback?.section ? `\n${feedback.section}` : ''}${questionsCard(lang, questions, comments ? 'here' : null)}${comments ? `\n${comments}` : ''}\n${lightboxMarkup(lang)}`;
   return layout({
     lang,
     title: `${t.stationTitle(s.id, s.name, !!main || pics.length > 0)} · ${BRAND}`,

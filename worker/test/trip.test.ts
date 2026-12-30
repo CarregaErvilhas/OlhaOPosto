@@ -1,10 +1,10 @@
-// Legacy trip redirects (/volta, /en/trip -> Cabo Solto) and MCP plan_photo_trip / hasQuestion.
+// Legacy trip redirects (/volta, /en/trip -> Cabo Solto) and MCP plan_photo_trip.
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
 import worker from '../src/index.ts';
 import { SITES_KEY } from '../src/sites.ts';
-import { QUESTIONS, forget, hasQuestion, planPhotoTrip } from '../src/trip.ts';
+import { QUESTIONS, forget, planPhotoTrip } from '../src/trip.ts';
 
 beforeEach(() => forget());
 
@@ -176,32 +176,4 @@ test('plan_photo_trip: concurrent calls share one load of each file', async () =
   assert.equal(fetches, 1);
   assert.deepEqual(ids(a), ['EDP-PRT-00001', 'EDP-PRT-00002']);
   assert.deepEqual(ids(b), ['EDP-PRT-00001', 'EDP-PRT-00002']);
-});
-
-test('hasQuestion: its two-second deadline still holds when it joins a slower refresh', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const gate = Promise.withResolvers<Response>();
-  const fetcher = async () => gate.promise;
-  const trip = planPhotoTrip(sitesEnv(SITES) as never, START, fetcher) as Promise<any>;
-  const asked = hasQuestion(['EDP-PRT-00002'], fetcher);
-  t.mock.timers.tick(2000);
-  assert.equal(await asked, false);
-  gate.resolve(Response.json({ rows: ROWS }));
-  const done = await trip;
-  assert.ok(ids(done).includes('EDP-PRT-00002'));
-  assert.equal(await hasQuestion(['EDP-PRT-00002'], fetcher), true);
-});
-
-test('hasQuestion: uses the cached questions, and false when they fail', async () => {
-  let calls = 0;
-  const good = async () => { calls++; return Response.json({ rows: ROWS }); };
-  assert.equal(await hasQuestion(['EDP-PRT-00002'], good), true);
-  assert.equal(await hasQuestion(['EDP-PRT-00002'], good), true);
-  assert.equal(await hasQuestion(['nope'], good), false);
-  assert.equal(calls, 1);
-  forget();
-  const down = async () => { calls++; return new Response('', { status: 500 }); };
-  assert.equal(await hasQuestion(['EDP-PRT-00002'], down), false);
-  assert.equal(await hasQuestion(['EDP-PRT-00002'], down), false);
-  assert.equal(calls, 2); // the failure is cached for the retry interval too
 });

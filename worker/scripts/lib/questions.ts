@@ -1,0 +1,93 @@
+// Pure part of the import of the questions (Docs/arquitetura.md, *Perguntas sobre
+// um posto*): the feed's `questions` and `questionHints` -> stations.questions,
+// on every station they are about, whatever its source. No I/O, like stations.ts.
+
+import type { Question } from '../../src/questions.ts';
+import { sqlValue } from './stations.ts';
+
+export interface FeedQuestion {
+  stations?: unknown;   // ids, the main one first
+  text?: unknown;       // third-party text
+  tasks?: unknown;      // codes, the keys of questionHints
+  lead?: unknown;
+  empty?: unknown;
+}
+export type FeedHints = Record<string, { pt?: unknown; en?: unknown } | undefined>;
+
+export interface QuestionRow { id: string; questions: string | null }
+export interface QuestionDiff {
+  set: { id: string; questions: string | null }[];   // only the ones that change
+  unknown: string[];                                  // ids of the feed that are no station here
+}
+
+// Third-party text: each on one line, no control characters, capped.
+const MAX_TEXTS = 5;
+const MAX_TEXT = 500;
+const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+const clean = (raw: unknown): string[] => [...new Set(list(raw)
+  .map((n) => [...n.replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ').trim()].slice(0, MAX_TEXT).join('')).filter(Boolean))].slice(0, MAX_TEXTS);
+
+function hintsOf(tasks: unknown, hints: FeedHints): Question['hints'] {
+  const out = new Map<string, Question['hints'][number]>();
+  for (const k of list(tasks)) {
+    const h = Object.hasOwn(hints, k) ? hints[k] : undefined;
+    const [pt] = clean([h?.pt]);
+    const [en] = clean([h?.en]);
+    if (pt && en) out.set(pt, { pt, en });
+  }
+  return [...out.values()];
+}
+
+// `current`: every row of `stations`. `added`: the ids this run inserts.
+// `moved`: old id -> new id, the aliases and this run's merges. Questions follow
+// them, and a merged row keeps none. null when the feed has no questions array:
+// what is there stays.
+export function diffQuestions(
+  questions: FeedQuestion[] | undefined, hints: FeedHints | undefined,
+  current: QuestionRow[], added: Iterable<string>, moved: ReadonlyMap<string, string>,
+): QuestionDiff | null {
+  if (questions === undefined) return null;
+  const known = new Set([...current.map((s) => s.id), ...added]);
+  const place = (id: string) => {
+    // A merge of this run may land on a station that merges too.
+    for (let i = 0; i < 5 && moved.has(id); i++) id = moved.get(id)!;
+    return id;
+  };
+  const want = new Map<string, Question[]>();
+  const unknown = new Set<string>();
+  for (const q of questions) {
+    const text = clean(q?.text);
+    const about = [...new Set(list(q?.stations).map(place))];
+    const ids = about.filter((id) => known.has(id));
+    for (const id of about) if (!known.has(id)) unknown.add(id);
+    if (!text.length || !ids.length) continue;
+    const kept: Question = {
+      id: ids[0], text, hints: hintsOf(q.tasks, hints ?? {}),
+      ...(q.lead === true ? { lead: true } : {}), ...(q.empty === true ? { empty: true } : {}),
+    };
+    for (const id of ids) want.set(id, [...(want.get(id) ?? []), kept]);
+  }
+  const has = new Map(current.map((s) => [s.id, s.questions]));
+  const set: QuestionDiff['set'] = [];
+  for (const [id, qs] of want) {
+    const json = JSON.stringify(qs);
+    if ((has.get(id) ?? null) !== json) set.push({ id, questions: json });
+  }
+  for (const s of current) if (s.questions !== null && !want.has(s.id)) set.push({ id: s.id, questions: null });
+  return { set, unknown: [...unknown] };
+}
+
+// Guard against a cut array: over half of a real set losing their questions at
+// once. They stay as they were, and the rest is imported.
+export function checkQuestions(d: QuestionDiff, current: QuestionRow[]): string | null {
+  const had = current.filter((s) => s.questions !== null).length;
+  const lost = d.set.filter((s) => s.questions === null).length;
+  return had >= 10 && lost > had / 2
+    ? `${lost} of ${had} stations would lose their questions: left as they were. Check the feed; rerun with --force --allow-mass-missing if it is right.`
+    : null;
+}
+
+// After the stations and the merges.
+export function questionsSql(d: QuestionDiff, generatedAt: string): string[] {
+  return d.set.map((s) => `UPDATE stations SET questions = ${sqlValue(s.questions)}, updated_at = ${sqlValue(generatedAt)} WHERE id = ${sqlValue(s.id)};`);
+}

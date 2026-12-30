@@ -134,6 +134,9 @@ export interface ConstructionDiff {
   fields?: Map<string, (typeof CONSTRUCTION_FIELDS)[number][]>;
   missing: string[];           // active, no longer in the feed, not merging
   merges: Merge[];
+  // Those of the feed left out, as they are a station D1 has: what the feed asks
+  // about them is asked there.
+  same?: Merge[];
   // NAP stations missing from the NAP that OSM still maps as in service: their
   // `lifecycle` becomes 'operating' (napInService) or goes back to NULL
   // (napCleared). Absent when the feed has no `operating` array.
@@ -279,7 +282,12 @@ export function diffConstruction(
       continue;
     }
     if (!c) {
-      if (!hitsOf(byElement, r).length && !twins.length) d.upsert.push(r);
+      if (!hitsOf(byElement, r).length && !twins.length) {
+        d.upsert.push(r);
+        continue;
+      }
+      const to = napOf(r, twins);
+      if (to) (d.same ??= []).push({ from: r.id, to });
       continue;
     }
     if (c.status === 'merged' || merging.has(c.id)) continue;

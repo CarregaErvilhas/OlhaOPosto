@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { checkConstructionMissing, constructionSql, diffConstruction, toConstructionRows, type CurrentRow, type FeedPlanned } from '../scripts/lib/construction.ts';
+import { checkConstructionMissing, checkToConfirm, constructionSql, diffConstruction, toConstructionRows, type CurrentRow, type FeedPlanned } from '../scripts/lib/construction.ts';
 import { checkMissing, diff, privateIds, toRows, toSql, type CurrentStation, type Feed } from '../scripts/lib/stations.ts';
 import worker from '../src/index.ts';
 import { buildSites, type Site } from '../src/sites.ts';
@@ -76,6 +76,64 @@ test('private stations from OSM: not missing, not merged, back when listed', () 
   assert.equal(checkConstructionMissing(d, [cur('OSM-n1', 'private')]), null);
   const back = diffConstruction(toConstructionRows([planned('OSM-n1')]), [cur('OSM-n1', 'private')], []);
   assert.match(constructionSql(back, 'x').join('\n'), /SET status = 'active'.*WHERE id = 'OSM-n1'/);
+});
+
+const planned = (id: string, over: Partial<FeedPlanned> = {}): FeedPlanned => ({ id, lifecycle: 'operating', access: 'yes', lat: 38.7, lon: -9.2, ...over });
+const stored = (id: string, status: string, over: Partial<FeedPlanned> = {}): CurrentRow => ({ ...toConstructionRows([planned(id, over)])[0], status });
+
+test('the guards count the stations from OSM that turn private, and not the flags they lose', () => {
+  const ids = Array.from({ length: 20 }, (_, i) => `OSM-n${i + 1}`);
+  const hide = new Set(ids);
+  const none = diffConstruction([], ids.map((id) => stored(id, 'private')), [], undefined, undefined, hide);
+  assert.match(checkConstructionMissing(none, ids.map((id) => stored(id, 'active')), 0, hide) ?? '', /^refusing: 20 of 20/);
+  const over = { lifecycle: 'unconfirmed' };
+  assert.match(checkToConfirm(none, ids.map((id) => stored(id, 'active', over)), hide) ?? '', /^20 of 20/);
+  // NAP stations in service only on OSM: 12 flagged, 8 turn private, the other 4 stay in service.
+  const nap = ids.slice(0, 12).map((id, i) => ({ id: `EDP-${i}`, status: i < 8 ? 'private' : 'missing_from_nap', code: null, osm_ref: `node/${i + 1}`, lifecycle: 'operating' }));
+  const gone = new Set(nap.slice(0, 8).map((n) => n.id));
+  const d = diffConstruction(toConstructionRows(ids.slice(8, 12).map((id) => planned(id))), [], nap, undefined, undefined, gone);
+  assert.equal(d.napCleared?.length, 8);
+  assert.equal(checkConstructionMissing(d, [], 4, gone), null);
+  // A cut `operating` array still stops it.
+  assert.match(checkConstructionMissing(diffConstruction([], [], nap), [], 12) ?? '', /12 of 12 NAP stations/);
+});
+
+test('a private station that opens merges like any other, and one still private never', () => {
+  const nap = [{ id: 'EDP-A', status: 'active', code: null, osm_ref: 'node/1' }];
+  const cur = [stored('OSM-n1', 'private')];
+  const merges = (rows: FeedPlanned[], n: typeof nap, hidden: string[]) =>
+    diffConstruction(toConstructionRows(rows, new Set(hidden)), cur, n, undefined, undefined, new Set(hidden)).merges;
+  assert.deepEqual(merges([planned('OSM-n1')], nap, []), [{ from: 'OSM-n1', to: 'EDP-A' }]);
+  assert.deepEqual(merges([], nap, ['OSM-n1']), []);
+  assert.deepEqual(merges([], nap, []), []);   // not hidden, but nothing says it opened
+  // Now one of the charge_points of a whole station.
+  const whole = planned('OSM-w9', { osm: { element: 'way/9', stalls: ['node/1'] } });
+  assert.deepEqual(merges([whole], [], []), [{ from: 'OSM-n1', to: 'OSM-w9' }]);
+  assert.deepEqual(merges([whole], [], ['OSM-n1']), []);
+});
+
+test('a private NAP station gone from the NAP comes back when OSM has it in service', () => {
+  const db = d1();
+  importNap(db, feed([site('EDP-A', 'yes'), site('EDP-B', 'yes')]));
+  db.sql.exec(`UPDATE stations SET osm_ref = 'node/1' WHERE id = 'EDP-A'`);
+  importNap(db, feed([site('EDP-B', 'yes')], { private: ['EDP-A'] }));
+  const run = (rows: FeedPlanned[], hidden: string[] = []) => {
+    const nap = db.sql.prepare('SELECT id, status, code, osm_ref, lifecycle FROM stations').all() as never[];
+    const d = diffConstruction(toConstructionRows(rows), [], nap, undefined, undefined, new Set(hidden));
+    for (const s of constructionSql(d, 'x')) db.sql.exec(s);
+    return d;
+  };
+  run([]);
+  run([planned('OSM-n1')], ['EDP-A']);
+  assert.equal(row(db, 'EDP-A').status, 'private');
+  db.sql.exec(`DELETE FROM stations WHERE source = 'osm'`);
+  // To confirm is no proof: it stays hidden, and nothing merges into it.
+  assert.deepEqual(run([planned('OSM-n1', { lifecycle: 'unconfirmed' })]).merges, []);
+  assert.equal(row(db, 'EDP-A').status, 'private');
+  db.sql.exec(`DELETE FROM stations WHERE source = 'osm'`);
+  assert.deepEqual(run([planned('OSM-n1')]).upsert, []);   // no second page
+  assert.deepEqual({ ...db.sql.prepare(`SELECT status, lifecycle FROM stations WHERE id = 'EDP-A'`).get() }, { status: 'missing_from_nap', lifecycle: 'operating' });
+  assert.deepEqual(run([planned('OSM-n1')]).napReopened, []);
 });
 
 test('a station only for customers is in no list, map or search, and keeps its page', async () => {

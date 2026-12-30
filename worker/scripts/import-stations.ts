@@ -171,7 +171,7 @@ d1(target, (db) => {
   const osmRows = present.size ? toConstructionRows([...(feed.planned ?? []), ...(feed.operating ?? []), ...(feed.toConfirm ?? [])], hidden) : null;
   // A few hundred rows at most, read only on a run with a new feed.
   const aliases = new Map(db.query<{ old_id: string; new_id: string }>(`SELECT old_id, new_id FROM station_aliases`).map((a) => [a.old_id, a.new_id]));
-  let cd = diffConstruction(osmRows, osmCurrent, [...nap.values()], present, aliases);
+  let cd = diffConstruction(osmRows, osmCurrent, [...nap.values()], present, aliases, hidden);
   const count = (l: Lifecycle) => (osmRows ?? []).filter((r) => r.lifecycle === l).length;
   console.log(osmRows === null
     ? `from OSM: no planned, operating or toConfirm array in the feed; merges ${cd.merges.length}`
@@ -180,17 +180,20 @@ d1(target, (db) => {
       (present.has('unconfirmed') ? `, ${count('unconfirmed')} to confirm` : ' (no toConfirm array)') +
       `, +/~${cd.upsert.length} missing ${cd.missing.length} merges ${cd.merges.length}` +
       (cd.merges.length ? ` (${cd.merges.map((m) => `${m.from}->${m.to}`).join(', ')})` : '') +
-      ` | NAP stations gone but in service on OSM: +${cd.napInService?.length ?? 0} -${cd.napCleared?.length ?? 0}`);
-  const cRefusal = checkConstructionMissing(cd, osmCurrent, flagged.size);
+      ` | NAP stations gone but in service on OSM: +${cd.napInService?.length ?? 0} -${cd.napCleared?.length ?? 0} reopened ${cd.napReopened?.length ?? 0}`);
+  // The guards see what D1 has now, so the ones turning private count.
+  const cRefusal = checkConstructionMissing(cd, allStations, [...flagged].filter((id) => !hide.has(id)).length, hide);
   if (cRefusal && !values['allow-mass-missing']) throw new Error(cRefusal);
   // Lists that look cut stay as they are and the rest is imported. The
   // workflow opens an issue about them (`held`).
   const held: string[] = [];
   const hold = (what: string) => { console.log(`::warning::${what}`); held.push(what); };
-  const uncertain = checkToConfirm(cd, osmCurrent);
+  const uncertain = checkToConfirm(cd, allStations, hide);
   if (uncertain && !values['allow-mass-missing']) {
     hold(uncertain);
     cd = holdToConfirm(cd, osmCurrent, osmRows ?? []);
+    const listed = new Set(allStations.filter((s) => s.source !== 'nap' && s.lifecycle === 'unconfirmed').map((s) => s.id));
+    d.hideStations = d.hideStations.filter((id) => !listed.has(id));
   }
 
   // Taken away, says OSM: only on the stations this run leaves gone from the
@@ -200,7 +203,7 @@ d1(target, (db) => {
     // Not the conflicts: a row of another source keeps what it has.
     active: new Set([...rows.stations.map((s) => s.id).filter((id) => !d.conflicts.includes(id)), ...cd.upsert.map((r) => r.id), ...cd.merges.map((m) => m.from)]),
     left: new Set([...gone, ...cd.missing]),
-    inService: new Set([...[...flagged].filter((id) => !cleared.has(id)), ...(cd.napInService ?? [])]),
+    inService: new Set([...[...flagged].filter((id) => !cleared.has(id)), ...(cd.napInService ?? []), ...(cd.napReopened ?? [])]),
   });
   let rd = diffRemoved(feed.removed, removable);
   const cut = checkRemoved(rd, removable);

@@ -155,7 +155,7 @@ Um posto ou local é igual venha de onde vier a informação: do NAP, do OpenStr
 
 **Acesso.** O `access` do OpenStreetMap decide a quem se mostra um posto, também venha de onde vier:
 
-- **Privado (`access=private`):** não aparece em lado nenhum. Passa a `status = 'private'`, sem página (404), e volta a `active` quando o OSM o abrir. Um novo nem entra. O import tira os ids da lista `private` do feed e do `osm.access` de cada posto (`privateIds` em `scripts/lib/stations.ts`), para nunca dizer que saiu do NAP. Conta para o travão dos 5 %.
+- **Privado (`access=private`):** não aparece em lado nenhum. Passa a `status = 'private'`, sem página (404), e volta a `active` quando o OSM o abrir. Um novo nem entra. O import tira os ids da lista `private` do feed e do `osm.access` de cada posto (`privateIds` em `scripts/lib/stations.ts`), para nunca dizer que saiu do NAP. Conta para os travões do import: o dos 5 % do NAP e os de metade dos postos do OSM e dos por confirmar. Um do NAP que já saiu do NAP só volta quando o OSM o der como ao serviço (`operating`): fica fora do NAP, mas em serviço no OSM. Não estar na lista `private` não chega.
 - **Só para clientes (`access=customers`, um hotel, uma loja):** fica fora do mapa, da pesquisa, das listas, das fotos recentes, do `sitemap.xml`, dos postos sem foto e, por isso, do Cabo Solto (`listed`/`LISTED_SQL` em `src/types.ts`). Um local só com postos destes também sai da pesquisa e do `sitemap.xml`. A página, as fotos e os links estáticos ficam, para quem tem o link: o postos mostra estes postos e as fotos deles.
 
 A fonte (`stations.source`) só serve para:

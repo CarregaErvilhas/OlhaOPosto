@@ -98,7 +98,10 @@ test('a new site whose OSM element an active NAP station carries is not added', 
   const nap = [napAt('X-1', 'way/1', 'ALM-00114'), napAt('X-2', 'way/2', 'A'), napAt('X-3', 'way/2', 'B'),
     napAt('X-4', 'way/3', 'ALM-00999')];
   // A match, two NAP stations on one element, a code mismatch: all already open.
-  assert.deepEqual(diffConstruction([a, b, c], [], nap).upsert, []);
+  const d = diffConstruction([a, b, c], [], nap);
+  assert.deepEqual(d.upsert, []);
+  // What is asked about it goes to the NAP station, when it is known which.
+  assert.deepEqual(d.same, [{ from: 'OSM-w1', to: 'X-1' }]);
   assert.deepEqual(diffConstruction([a], [], [napAt('X-5', 'way/1', 'ALM-00114', 'missing_from_nap')]).upsert.map((r) => r.id), ['OSM-w1']);
 });
 
@@ -195,6 +198,7 @@ test('a station in service on OSM that left the NAP gets no second page: the NAP
     { ...napAt('BACK-1', 'node/8', 'CCC-00001'), lifecycle: 'operating' }];
   const d = diffConstruction([byElement, byCode, other], [], nap);
   assert.deepEqual(d.upsert.map((r) => r.id), ['OSM-n3']);
+  assert.deepEqual(d.same, [{ from: 'OSM-n1', to: 'HRZ-1' }, { from: 'OSM-n2', to: 'HRZ-PTL-00007' }]);
   assert.deepEqual(d.napInService, ['HRZ-1', 'HRZ-PTL-00007']);
   // No longer listed by OSM, or back in the NAP: the flag goes.
   assert.deepEqual(d.napCleared, ['BACK-1', 'OLD-1']);
@@ -280,7 +284,9 @@ test('gone from the NAP: several candidates never merge, and a code mismatch is 
   assert.deepEqual(d.upsert.map((r) => r.id), ['OSM-w1']);
   assert.deepEqual(d.napInService, ['A-1', 'B-1']);
   // A new one is still not created: it is one of them.
-  assert.deepEqual(diffConstruction([opened], [], two).upsert, []);
+  const fresh = diffConstruction([opened], [], two);
+  assert.deepEqual(fresh.upsert, []);
+  assert.equal(fresh.same, undefined);
   // Same element, but OSM names another code: not that station.
   const [coded] = toConstructionRows([operating('OSM-n5', { codes: ['CCC-00009'] })]);
   const other = diffConstruction([coded], [], [napAt('C-1', 'node/5', 'CCC-00001', 'missing_from_nap')]);

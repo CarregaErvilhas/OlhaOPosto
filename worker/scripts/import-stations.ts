@@ -54,7 +54,7 @@ const target: Target = values.remote ? 'remote' : 'local';
 
 // Raise it when the import reads or keeps something new: the next hourly run then
 // goes over a feed an older version already imported, instead of skipping it.
-const IMPORT_VERSION = '2';
+const IMPORT_VERSION = '3';
 
 const FEED_TIMEOUT_MS = 60_000;
 const MAX_FEED_BYTES = 64 * 1024 * 1024;
@@ -225,7 +225,7 @@ d1(target, (db) => {
   // What is asked about the stations, as this run leaves them. Held with the
   // places to confirm: a cut list has no questions of the ones that stay.
   const inserted = [...rows.stations, ...cd.upsert].map((r) => r.id);
-  const moved = new Map([...aliases, ...cd.merges.map((m): [string, string] => [m.from, m.to])]);
+  const moved = new Map([...aliases, ...[...(cd.same ?? []), ...cd.merges].map((m): [string, string] => [m.from, m.to])]);
   let qd = uncertain && !values['allow-mass-missing'] ? null
     : diffQuestions(feed.questions, feed.questionHints, allStations, inserted, moved);
   const fewer = qd && checkQuestions(qd, allStations);

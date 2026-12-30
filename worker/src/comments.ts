@@ -32,7 +32,7 @@ import { memo, memoUrl } from './memo.ts';
 import { locationPath } from './locations.ts';
 import { BRAND, SITE, accountPath, esc, layout, socketAnchor, socketOptionLabel, stationPath, termsPath, type Lang } from './pages.ts';
 import { awardAnswer, type PointsDb } from './points.ts';
-import { isOpen, questionsOf } from './questions.ts';
+import { openQuestions } from './questions.ts';
 import { PUBLIC_SQL, isPublic, type PointRow } from './types.ts';
 
 interface Stmt {
@@ -699,7 +699,7 @@ async function hasQuestion(env: { DB: unknown }, stationId: string): Promise<boo
        UNION
        SELECT old_id FROM station_aliases WHERE new_id = (SELECT id FROM target))`,
   ).bind(stationId).all<{ questions: string | null }>();
-  return results.some((r) => questionsOf(r.questions).some(isOpen));
+  return results.some((r) => openQuestions(r.questions).length > 0);
 }
 
 // POST /admin/comentarios/aceitar: a moderator accepts a published comment on

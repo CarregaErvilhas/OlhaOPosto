@@ -9,7 +9,7 @@ import type { HomeStats } from './sites.ts';
 import { locationPath, type LocationHit } from './locations.ts';
 import { LEADS, MAX_QUERY, fromLead, fromManual, goneButInService, manualPending, removedOnOsm, unconfirmed, underConstruction, type EvseMatch, type MainPhotos, type OwnPhoto, type PointRow, type RecentStation, type SearchRow, type StationRow } from './types.ts';
 import { adminTabPath, inboxPath, modLabels, placePhotosPath } from './modnav.ts';
-import { questionsOf, type Question } from './questions.ts';
+import { openQuestions, type Question } from './questions.ts';
 import { MEDALS, POINTS, SAME_TARGET_DAYS, type Medal, type RankingRow } from './points.ts';
 
 // The brand as written. The apostrophes keep it out of every technical name
@@ -975,7 +975,7 @@ export function stationPage(
     fromManual(s) && s.codes ? `${t.reference} ${esc(s.codes)}` : '',
   ].filter(Boolean).map((f) => `\n      <p>${f}</p>`).join('');
   const source = fromLead(s) ? leadSource(lang) : sourceName(lang, s);
-  const questions = questionsOf(s.questions);
+  const questions = openQuestions(s.questions);
   const operatorData = [s.operator ? nap(lang, s.operator) : null, s.opc ? `(${esc(s.opc)})` : null].filter(Boolean).join(' ');
   const body = `<p class="operator">${operator ? nap(lang, operator) : t.unknownOperator}</p>
 <div class="title-row">

@@ -23,3 +23,4 @@ export function questionsOf(raw: string | null | undefined): Question[] {
 
 // Still worth asking: nobody is sent where someone already found nothing.
 export const isOpen = (q: Question) => !q.empty;
+export const openQuestions = (raw: string | null | undefined): Question[] => questionsOf(raw).filter(isOpen);

@@ -6,7 +6,7 @@
 import { BRAND, NAP_DASHBOARD, PANORAMAX_URL, PICTURES, SITE, esc, layout, lightboxMarkup, lightboxPicture, nap, osmEditUrl, photoList, photoPath, questionsCard, shownPicture, stationPath, tagRow, uploadPath, type Lang } from './pages.ts';
 import { PARTS, PART_NAME, isPart } from './categories.ts';
 import { isD1Error } from './data.ts';
-import { questionsOf, type Question } from './questions.ts';
+import { openQuestions, type Question } from './questions.ts';
 import { isPublic, listed, LOCATION_LISTED_SQL, locationQuery } from './types.ts';
 
 export const LOCATION_ID = /^(HUB|EST)-[wr]\d{1,15}$/;
@@ -42,7 +42,7 @@ export interface LocationStation {
   // The station's main photo (its static link), for the card on the page.
   photo_id: string | null;
   photo_credit: string | null;
-  // What people can answer about it (questionsOf).
+  // What people can answer about it (openQuestions).
   questions: string | null;
 }
 
@@ -364,14 +364,13 @@ function dissolvedNotice(lang: Lang, f: FoundLocation): string {
 }
 
 // What is asked about its stations: a question about several of them once, to
-// answer at the one it names when it is here.
+// answer at the one it names when that one has it here, else at another that does.
 function questionsAt(stations: LocationStation[]): Question[] {
-  const here = new Set(stations.map((s) => s.id));
   const once = new Map<string, Question>();
   for (const s of stations) {
-    for (const q of questionsOf(s.questions)) {
+    for (const q of openQuestions(s.questions)) {
       const key = JSON.stringify([q.id, q.text]);
-      if (!once.has(key)) once.set(key, here.has(q.id) ? q : { ...q, id: s.id });
+      if (!once.has(key) || s.id === q.id) once.set(key, { ...q, id: s.id });
     }
   }
   return [...once.values()];

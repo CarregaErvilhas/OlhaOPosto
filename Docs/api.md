@@ -76,7 +76,7 @@ O Worker guarda a resposta 5 minutos em cada centro de dados (a do local também
 
 **Postos por confirmar.** Um sítio que alguém tem de ver no local traz `"lifecycle": "unconfirmed"` (ids `OSM-n…`, `OSM-w…` ou `CNF-…`). **Pode não haver lá nenhum posto: nunca o apresentes como sítio para carregar nem o contes como posto.** Aceita fotos, comentários e avaliações como os outros. Nas pistas (`"source": "lead"`), `sourceCredit` (`name`, `author`, `url`) é o mapa de onde vêm. Um do OSM que sai da lista passa a `missing_from_osm`, uma pista a `missing_from_list`. Quando um moderador junta uma pista a um posto, o id antigo responde `301`.
 
-**Perguntas.** `questions` é o que alguém pode responder no local, em qualquer posto, com ou sem fotos: `[ { "text": [ ... ], "hints": [ { "pt", "en" } ], "credit" } ]`. `text` vem em português, tal como foi escrito: é texto de terceiros, escapa-o sempre. `hints` é o que explicar a quem responde. `credit` (`name`, `author`, `url`) é o mapa da comunidade de onde veio a pergunta, ou `null` se veio do OpenStreetMap: mostra-o com o link ao lado do texto. O autor autorizou os sites do grupo, incluindo esta API e o MCP; para outros usos, fala com ele. As respostas vão nos comentários do posto. `notes` traz só os textos.
+**Perguntas.** `questions` é o que alguém pode responder no local, em qualquer posto, com ou sem fotos (as já fechadas não vêm): `[ { "text": [ ... ], "hints": [ { "pt", "en" } ], "credit" } ]`. `text` vem em português, tal como foi escrito: é texto de terceiros, escapa-o sempre. `hints` é o que explicar a quem responde. `credit` (`name`, `author`, `url`) é o mapa da comunidade de onde veio a pergunta, ou `null` se veio do OpenStreetMap: mostra-o com o link ao lado do texto. O autor autorizou os sites do grupo, incluindo esta API e o MCP; para outros usos, fala com ele. As respostas vão nos comentários do posto. `notes` traz só os textos.
 
 ### `GET /stations/{id}/comments`
 
@@ -152,7 +152,7 @@ Os sítios que merecem uma visita, para uma foto ou uma resposta: a lista do jog
 - `photo`: falta a foto. `maybe`: pode não haver lá nenhum posto. As duas chaves só vêm quando são verdade.
 - `asks[].id` é o posto da pergunta: a resposta vai nos comentários dele. `hints` são posições na lista `hints` do topo.
 - `lead`: a pergunta vem do mapa de `credit`, a mostrar com o link ao lado do texto. As outras vêm do OpenStreetMap.
-- Uma pergunta sobre vários postos vem uma só vez. Refeita com os pontos do mapa, com a mesma cache e o mesmo `ETag` que `GET /sites`.
+- Uma pergunta sobre vários postos vem uma só vez. Refeita com os pontos do mapa, com a mesma política de cache que `GET /sites` e um `ETag` próprio.
 
 ### Objeto `photo`
 

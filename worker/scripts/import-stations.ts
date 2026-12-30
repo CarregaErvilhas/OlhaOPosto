@@ -30,7 +30,7 @@ import {
 import {
   checkDissolved, diffLocations, LOCATION_COLUMNS, locationsSql, toLocationRows, type CurrentLocation, type Membership,
 } from './lib/locations.ts';
-import { checkQuestions, diffQuestions, questionsSql, type QuestionRow } from './lib/questions.ts';
+import { checkQuestions, diffQuestions, moveQuestions, questionsSql, type QuestionRow } from './lib/questions.ts';
 import { checkRemoved, diffRemoved, removableRows, removedSql, type RemovableRow } from './lib/removed.ts';
 import { d1, type Target } from './lib/wrangler.ts';
 
@@ -224,18 +224,19 @@ d1(target, (db) => {
 
   // What is asked about the stations, as this run leaves them. Held with the
   // places to confirm: a cut list has no questions of the ones that stay.
-  let qd = uncertain && !values['allow-mass-missing'] ? null : diffQuestions(
-    feed.questions, feed.questionHints, allStations, [...rows.stations, ...cd.upsert].map((r) => r.id),
-    new Map([...aliases, ...cd.merges.map((m): [string, string] => [m.from, m.to])]),
-  );
+  const inserted = [...rows.stations, ...cd.upsert].map((r) => r.id);
+  const moved = new Map([...aliases, ...cd.merges.map((m): [string, string] => [m.from, m.to])]);
+  let qd = uncertain && !values['allow-mass-missing'] ? null
+    : diffQuestions(feed.questions, feed.questionHints, allStations, inserted, moved);
   const fewer = qd && checkQuestions(qd, allStations);
   if (fewer && !values['allow-mass-missing']) {
     hold(fewer);
     qd = null;
   }
+  qd ??= moveQuestions(allStations, inserted, moved);
   console.log(feed.questions === undefined ? 'questions: no questions array in the feed'
-    : `questions: ${feed.questions.length} in the feed | stations ~${qd?.set.length ?? 0}` +
-      (qd?.unknown.length ? ` | about no station here: ${qd.unknown.join(', ')}` : ''));
+    : `questions: ${feed.questions.length} in the feed | stations ~${qd.set.length}` +
+      (qd.unknown.length ? ` | about no station here: ${qd.unknown.join(', ')}` : ''));
 
   // Locations (hubs and station areas). After the stations: the memberships
   // are written on the station rows, new ones included.
@@ -268,7 +269,7 @@ d1(target, (db) => {
   const marker = toSql(d, feed.generatedAt);
   const applied = `INSERT INTO import_state (key, value) VALUES ('stations_applied', ${sqlValue(`${feed.generatedAt} ${new Date().toISOString()}`)}) ` +
     `ON CONFLICT (key) DO UPDATE SET value = excluded.value;`;
-  const asked = qd ? questionsSql(qd, feed.generatedAt) : [];
+  const asked = questionsSql(qd, feed.generatedAt);
   const changes = [...marker.slice(0, -1), ...constructionSql(cd, feed.generatedAt), ...removedSql(rd, feed.generatedAt), ...asked, ...locSql];
   // Locations refused and nothing else changed: the next hourly runs see the
   // same feed again (no marker). Once its stations are applied, skip the

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { checkQuestions, diffQuestions, questionsSql, type FeedQuestion, type QuestionRow } from '../scripts/lib/questions.ts';
+import { checkQuestions, diffQuestions, moveQuestions, questionsSql, type FeedQuestion, type QuestionRow } from '../scripts/lib/questions.ts';
 import { validateFeed } from '../scripts/lib/stations.ts';
 import worker from '../src/index.ts';
 import type { Place } from '../src/missions.ts';
@@ -91,6 +91,25 @@ test('import: whatever the feed has, a station fits in the statement D1 takes', 
   const feed = codes.map((c) => ({ stations: ['A1'], text: codes.map((x) => `${c} ${x} ${'x'.repeat(900)}`), tasks: codes }));
   const [sql] = questionsSql(diffQuestions(feed, hints, [{ id: 'A1', questions: null }], [], new Map())!, 'x');
   assert.ok(new TextEncoder().encode(sql).length < 100_000);
+  // The widest characters there are: 4 bytes, and 6 once escaped.
+  for (const wide of ['\u{1F50C}', '\uD800', "'"]) {
+    const big = codes.map((c) => ({ stations: ['A1'], text: codes.map((x) => `${c} ${x} ${wide.repeat(900)}`), tasks: codes }));
+    const all = Object.fromEntries(codes.map((c) => [c, { pt: c + wide.repeat(900), en: c + wide.repeat(900) }]));
+    const [stmt] = questionsSql(diffQuestions(big, all, [{ id: 'A1', questions: null }], [], new Map())!, 'x');
+    const size = new TextEncoder().encode(stmt).length;
+    assert.ok(size < 100_000 && size > 20_000, String(size));
+  }
+});
+
+test('import: with the feed held, the questions already here still follow a merge', () => {
+  const q = (id: string, text: string) => ({ id, text: [text], hints: [] });
+  const row = (id: string, ...qs: object[]) => ({ id, questions: qs.length ? JSON.stringify(qs) : null });
+  const rows = [row('L1', q('L1', 'Existe?'), q('B1', 'Cartão?')), row('B1', q('B1', 'Cartão?')), row('B2', q('L1', 'Existe?')), row('C1', q('C1', 'Nome?')), row('A1')];
+  const at = (moved: [string, string][]) => Object.fromEntries(moveQuestions(rows, ['NEW'], new Map(moved)).set.map((s) => [s.id, questionsOf(s.questions)]));
+  assert.deepEqual(at([['L1', 'B1']]), { L1: [], B1: [q('B1', 'Cartão?'), q('B1', 'Existe?')], B2: [q('B1', 'Existe?')] });
+  assert.deepEqual(at([['C1', 'NEW']]), { C1: [], NEW: [q('NEW', 'Nome?')] });
+  assert.deepEqual(at([]), {});
+  assert.deepEqual(at([['C1', 'nowhere']]), {});
 });
 
 test('missions: places without a photo and places with a question, each question once, all with a name', async () => {
@@ -156,4 +175,20 @@ test('pages: a station with a photo shows its questions too, and its location sh
   const at = await html('/locais/HUB-w1');
   assert.equal(at.split('Aceita &lt;b&gt;').length, 2);
   assert.ok(at.includes('<a href="/postos/A2#por-confirmar">Responder na página do posto A2</a>'));
+});
+
+test('pages and API: a closed question is not asked, and a location links to a station that has the question', async () => {
+  const db = world();
+  importInto(db, [
+    { stations: ['B1'], text: ['Nada no local'], lead: true, empty: true },
+    ...['1', '2', '3', '4', '5'].map((n) => ({ stations: ['A1'], text: [`Só do A1: ${n}`] })),
+    { stations: ['A1', 'A2'], text: ['Dos dois'] },                                   // A1 is full
+    { stations: ['F1'], text: ['Fechada'], empty: true },
+  ]);
+  const get = async (path: string) => (await worker.fetch(new Request(SITE + path), { DB: db } as never, { waitUntil() {} } as never)).text();
+  assert.doesNotMatch(await get('/postos/B1'), /por-confirmar|Nada no local/);
+  assert.doesNotMatch(await get('/locais/EST-w2'), /por-confirmar|Fechada/);
+  const b1 = JSON.parse(await get('/api/v1/stations/B1')) as { questions: unknown[]; notes: unknown[] };
+  assert.deepEqual([b1.questions, b1.notes], [[], []]);
+  assert.match(await get('/locais/HUB-w1'), /Dos dois(?:(?!<ul)[\s\S])*\/postos\/A2#por-confirmar/);
 });

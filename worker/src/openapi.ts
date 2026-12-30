@@ -237,7 +237,7 @@ export function openApiSpec() {
           summary: 'Every place worth a visit',
           description:
             'What the trip game (Cabo Solto) sends people to: the points of `/sites` without a photo, and those with something to answer. Show it as it is: which places and questions exist, their names and texts are decided here. ' +
-            'A question about several stations is listed once, at one of them. Rebuilt with `/sites`, with the same cache and `ETag`.',
+            'A question about several stations is listed once, at one of them. Rebuilt with `/sites`, with the same cache policy and its own `ETag`.',
           responses: { 200: json(ref('Missions'), 'Places, by id.'), 304: { description: 'Unchanged.' }, 503: err('`not_ready`: just after the first deploy, the file is still being built; retry after `Retry-After`.') },
         },
       },
@@ -525,7 +525,7 @@ export function openApiSpec() {
             questions: {
               type: 'array', description: 'What people can answer on site about the station: a doubt someone left on OpenStreetMap, or a place from a community map to check. Any station can have some. Answers go in its comments.',
               items: { type: 'object', properties: {
-                text: { type: 'array', items: str, description: 'As written at its source, in Portuguese. Third-party text.' },
+                text: { type: 'array', items: str, description: 'In the words of its source, in Portuguese, each on one line and cut at 500 characters. Third-party text.' },
                 hints: { type: 'array', items: { type: 'object', properties: { pt: str, en: str } }, description: 'What to tell whoever answers.' },
                 credit: nullable({ type: 'object', properties: { name: str, author: str, url: str }, description: 'The community map it comes from: credit and link it next to the text. Used here with the author\'s permission; ask them before any other reuse. Null when it comes from OpenStreetMap.' }),
               } },
@@ -568,7 +568,7 @@ export function openApiSpec() {
                 maybe: { const: true, description: 'There may be no charger there.' },
                 asks: { type: 'array', items: { type: 'object', required: ['id', 'lat', 'lon', 'text'], properties: {
                   id: { type: 'string', description: 'The station it is about: the answer goes in its comments.' }, lat: num, lon: num,
-                  text: { type: 'array', items: str, description: 'As written at its source, in Portuguese. Third-party text.' },
+                  text: { type: 'array', items: str, description: 'In the words of its source, in Portuguese, each on one line and cut at 500 characters. Third-party text.' },
                   lead: { const: true, description: 'From the community map of `credit`; otherwise from OpenStreetMap.' },
                   hints: { type: 'array', items: { type: 'integer' }, description: 'Positions in the list\'s `hints`.' },
                 } } },

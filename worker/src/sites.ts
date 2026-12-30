@@ -13,8 +13,8 @@ import { askedAt, missionList, type Asked } from './missions.ts';
 import { LISTED_SQL, PUBLIC_SQL, standing, unconfirmed } from './types.ts';
 
 // The cron of wrangler.json that refreshes the file; any other runs the tasks
-// of scheduled() (src/index.ts).
-export const SITES_CRON = '17 * * * *';
+// of scheduled() (src/index.ts). A few minutes after the import, at 23.
+export const SITES_CRON = '30 * * * *';
 // The run of this hour (UTC) builds whatever the fingerprint says, so a change
 // it cannot see lasts a day at most.
 export const FORCED_HOUR = 4;

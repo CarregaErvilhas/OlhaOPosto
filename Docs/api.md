@@ -114,7 +114,7 @@ Resposta: `{ "evse", "compact", "station": { "id", "name", "operator", "photo" }
 
 ### `GET /locations/{id}`
 
-Um local: um hub (`HUB-w…`, `HUB-r…`) ou uma estação de carregamento (`EST-w…`). Resposta: `{ "id", "level", "name", "kind", "address", "municipality", "floor", "lat", "lon", "status", "successors", "osm", "stallsNotInNap", "hub", "stationAreas": [ { "id", "name", "floor", "page", "stations", "photo", "photos" } ], "stations", "photo", "photos", "page", "updatedAt" }`.
+Um local: um hub (`HUB-w…`, `HUB-r…`) ou uma estação de carregamento (`EST-w…`). Resposta: `{ "id", "level", "name", "kind", "address", "municipality", "floor", "lat", "lon", "status", "successors", "osm", "stallsNotInNap", "hub", "stationAreas": [ { "id", "name", "floor", "page", "stations", "photo", "photos" } ], "stations", "answerAt", "photo", "photos", "page", "updatedAt" }`. `answerAt` são os `id` dos postos do local com perguntas em aberto (uma pergunta sobre vários vem num só).
 
 `photo` é a vista geral do local, com o link estático `pictures.ocarroeletrico.com/<id do local>.jpg` (`target`, `photoId`, `credit`, `license`, `attribution`, `sizes`, `creditPage`), ou `null`. `photos` são as outras fotos do local (vista geral, entrada, sinalética), com a miniatura do Panoramax e a página de crédito. Num hub, cada estação em `stationAreas` traz também as suas `photo` e `photos`: um pedido chega para mostrar as fotos de um hub. Um local desfeito redesenhado responde `301`, com CORS.
 
@@ -126,7 +126,7 @@ Todos os pontos do mapa, num só pedido: um por local (`HUB-…` ou `EST-…`, o
 {"generatedAt":"<ISO 8601>","sites":[["HUB-w100",38.75,-9.19,3,1,"Centro Comercial X"],["EZC-AMD-00051",38.7536,-9.2302,1,0,null]]}
 ```
 
-Cada ponto é `[id, lat, lon, n, ph, nome]` (e um sétimo valor, `"unconfirmed"`, só nos postos por confirmar, onde pode não haver nenhum posto): o tipo vê-se pelo `id` (`HUB-w…`/`EST-w…`, e o mesmo com `r`, é um local; o resto, um posto); `lat` e `lon` com 5 casas; `n`, os postos públicos no ponto; `ph`, `1` se há uma foto principal (de um dos postos, do local ou de uma das estações dentro do hub); `nome`, o do local, senão o de um posto, senão `null`.
+Cada ponto é `[id, lat, lon, n, ph, nome]`, com um sétimo valor, `"unconfirmed"`, nos postos por confirmar, onde pode não haver nenhum posto, e um oitavo nos pontos com perguntas em aberto: os `id` dos postos onde se responde (o sétimo é então `null` se não houver nada a dizer). São as mesmas perguntas de `GET /missions`. Dos primeiros seis: o tipo vê-se pelo `id` (`HUB-w…`/`EST-w…`, e o mesmo com `r`, é um local; o resto, um posto); `lat` e `lon` com 5 casas; `n`, os postos públicos no ponto; `ph`, `1` se há uma foto principal (de um dos postos, do local ou de uma das estações dentro do hub); `nome`, o do local, senão o de um posto, senão `null`.
 
 Verificado de hora a hora e refeito quando algo mudou (e pelo menos uma vez por dia); `generatedAt` é a última construção. Em cache 5 minutos, com `ETag` (`If-None-Match` responde `304`). Só logo a seguir ao primeiro deploy, enquanto o ficheiro é construído, pode responder `503` `not_ready`, com `Retry-After`.
 

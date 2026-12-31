@@ -275,7 +275,7 @@ test('API, search and map: marked as to confirm, and not counted as a site to co
   w.db.sql.exec(`INSERT INTO stations (id, lat, lon, updated_at) VALUES ('EZC-AMD-00001', 38.7, -9.2, 'x')`);
   const built = await buildSites(w.env);
   assert.deepEqual((JSON.parse(built.body) as { sites: unknown[][] }).sites.map((s) => [s[0], s.length, s[6]]),
-    [[LEAD, 7, 'unconfirmed'], ['EZC-AMD-00001', 6, undefined], ['OSM-n1', 7, 'unconfirmed']]);
+    [[LEAD, 8, 'unconfirmed'], ['EZC-AMD-00001', 6, undefined], ['OSM-n1', 8, 'unconfirmed']]);
   assert.equal(built.stats.totalSites, 1);
   // The search without the API says it too.
   const sites = (JSON.parse(built.body) as { sites: never[] }).sites;

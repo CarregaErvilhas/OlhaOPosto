@@ -45,13 +45,10 @@ function nameOf(label: string | null, city: string | null, maybe: boolean): stri
 
 const round5 = (x: number) => Math.round(x * 1e5) / 1e5;
 
-// `sites`: the points of the map. `gone`: stations that left their source, on no
-// map, but with a question («ainda existe?»): only to answer, there may be nothing.
-export function missionList(
-  sites: Iterable<Site>, gone: Iterable<Site>, asked: Asked[], cities: ReadonlyMap<string, string | null>, now: Date,
-): string {
-  // One visit answers a question about several stations, so it is asked once: at
-  // the station it names first, or at another one when that one is not listed.
+// One visit answers a question about several stations, so it is asked once: at
+// the station it names first, or at another one when that one is not listed. The
+// map marks the same ones (src/sites.ts). By station id.
+export function openAsks(asked: Asked[]): Asked[] {
   const once = new Map<string, Asked>();
   for (const a of asked) {
     if (!isOpen(a.q)) continue;
@@ -59,6 +56,14 @@ export function missionList(
     const kept = once.get(key);
     if (!kept || (kept.station.id !== a.q.id && (a.station.id === a.q.id || a.station.id < kept.station.id))) once.set(key, a);
   }
+  return [...once.values()].sort((a, b) => (a.station.id < b.station.id ? -1 : a.station.id > b.station.id ? 1 : 0));
+}
+
+// `sites`: the points of the map. `gone`: stations that left their source, on no
+// map, but with a question («ainda existe?»): only to answer, there may be nothing.
+export function missionList(
+  sites: Iterable<Site>, gone: Iterable<Site>, asked: Asked[], cities: ReadonlyMap<string, string | null>, now: Date,
+): string {
   const hints: Text[] = [];
   const hintAt = new Map<string, number>();
   const hintOf = (h: Text) => {
@@ -67,8 +72,7 @@ export function missionList(
     return hintAt.get(key)!;
   };
   const asks = new Map<string, Ask[]>();
-  const byStation = [...once.values()].sort((a, b) => (a.station.id < b.station.id ? -1 : a.station.id > b.station.id ? 1 : 0));
-  for (const { q, station, place } of byStation) {
+  for (const { q, station, place } of openAsks(asked)) {
     asks.set(place, [...(asks.get(place) ?? []), {
       id: station.id, lat: round5(station.lat), lon: round5(station.lon), text: q.text,
       ...(q.lead ? { lead: true } : {}), ...(q.hints.length ? { hints: q.hints.map(hintOf) } : {}),

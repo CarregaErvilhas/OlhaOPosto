@@ -4,7 +4,7 @@
 
 import { parseCoords } from './coords.js';
 
-/** @typedef {[id: string, lat: number, lon: number, stations: number, photo: 0 | 1, name: string | null, state?: 'unconfirmed']} Site */
+/** @typedef {[id: string, lat: number, lon: number, stations: number, photo: 0 | 1, name: string | null, state?: 'unconfirmed' | null, asks?: string[]]} Site */
 
 /** The country with its islands: the map does not leave it. */
 export const LIMITS = [[-34, 28], [-3.5, 44.5]];
@@ -31,7 +31,7 @@ export const FULL_Z = 10.5;
  * that holds its distance field. */
 export const SQUARE = 48;
 export const SQUARE_BUFFER = 8;
-export const FILTERS = ['all', 'photo', 'missing'];
+export const FILTERS = ['all', 'photo', 'missing', 'asks'];
 
 /** A site is a location (hub or station area) or a station on its own. */
 export const isLocationSite = (/** @type {string} */ id) => /^(HUB|EST)-[wr]\d+$/.test(id);
@@ -92,24 +92,26 @@ export function withinView(ready, ms, page) {
 
 export const siteFeatures = (/** @type {Site[]} */ sites) => ({
   type: 'FeatureCollection',
-  features: sites.map(([id, lat, lon, n, ph]) => ({
+  features: sites.map(([id, lat, lon, n, ph, , , asks]) => ({
     type: 'Feature',
     geometry: { type: 'Point', coordinates: [lon, lat] },
-    properties: { id, n, ph, loc: isLocationSite(id) ? 1 : 0 },
+    properties: { id, n, ph, loc: isLocationSite(id) ? 1 : 0, q: asks?.length ? 1 : 0 },
   })),
 });
 
 /**
  * The MapLibre filter of a layer: its kind of site (1 location, 0 station,
- * null both) and the filter chosen.
+ * null both), the filter chosen and, for the layers that mark them, only the
+ * sites with questions.
  * @param {0 | 1 | null} loc
  * @param {string} filter
  */
-export function layerFilter(loc, filter) {
+export function layerFilter(loc, filter, asks = filter === 'asks') {
   /** @type {unknown[]} */
   const parts = [];
   if (loc !== null) parts.push(['==', ['get', 'loc'], loc]);
-  if (filter !== 'all') parts.push(['==', ['get', 'ph'], filter === 'photo' ? 1 : 0]);
+  if (filter === 'photo' || filter === 'missing') parts.push(['==', ['get', 'ph'], filter === 'photo' ? 1 : 0]);
+  if (asks) parts.push(['==', ['get', 'q'], 1]);
   return ['all', ...parts];
 }
 
@@ -171,6 +173,73 @@ export const squarePaint = (/** @type {boolean} */ contrast) => ({
   'text-color': byPhoto(contrast, 'label'),
 });
 
+/** What is drawn last covers the others: sites with a question over those with
+ * a photo, and those over the rest. */
+export const drawOrder = ['+', ['*', 2, ['get', 'q']], ['get', 'ph']];
+
+// The ring around a site with questions, in the colour of an answer (the same
+// in Cabo Solto and its app). In high contrast a «?» at its corner instead: a
+// black ring would read as a site without photos, or as the chosen one.
+export const ASK = '#7C5CE0';
+const RING = 2;
+
+/** The ring of a circle, outside its own border.
+ * @param {boolean} dot */
+export function askCirclePaint(dot) {
+  const p = pins(false);
+  const edge = (/** @type {'photo' | 'none'} */ k) => (dot ? p[k].dot + p[k].dotWidth : p[k].radius + p[k].width);
+  return {
+    'circle-radius': ['case', ['==', ['get', 'ph'], 1], edge('photo'), edge('none')],
+    'circle-opacity': 0,
+    'circle-stroke-color': ASK,
+    'circle-stroke-width': dot ? 1.5 : RING,
+  };
+}
+
+/** The ring of a location: a larger square under its own. */
+export const askSquareLayout = () => {
+  const more = 2 * (pins(false).photo.width + RING);
+  const size = (/** @type {number} */ n) => (squareSide(n) + more) / SQUARE;
+  return {
+    'icon-image': 'oop-square',
+    'icon-size': ['step', ['get', 'n'], size(1), 5, size(5), 10, size(10)],
+    'icon-allow-overlap': true,
+    'icon-ignore-placement': true,
+  };
+};
+
+/** The «?» of high contrast, at the top right corner of the point; it never
+ * hides, nor hides a location's number. A layer for the dots and one from
+ * FULL_Z: MapLibre works `text-offset` out at the tile's whole zoom, so a step
+ * at FULL_Z inside it would only come at 11.
+ * @param {boolean} dot */
+export const askMarkLayout = (dot) => {
+  const corner = (/** @type {number} */ n) => ['literal', [squareSide(n) * pins(true).scale / 2 / 15, -squareSide(n) * pins(true).scale / 2 / 15]];
+  const near = ['literal', [0.55, -0.55]];
+  return {
+    'text-field': '?',
+    'text-font': ['Noto Sans Medium'],
+    'text-size': dot ? 12 : 15,
+    // Every site is a dot below FULL_Z, a location too.
+    'text-offset': dot ? near
+      : ['case', ['==', ['get', 'loc'], 0], near, ['step', ['get', 'n'], corner(1), 5, corner(5), 10, corner(10)]],
+    'text-allow-overlap': true,
+    'text-ignore-placement': true,
+  };
+};
+export const askMarkPaint = { 'text-color': '#000000', 'text-halo-color': '#FFFFFF', 'text-halo-width': 2 };
+
+/** Where the questions of a site are answered: the station's own page, or the
+ * location's when several stations have one (its card links to each).
+ * @param {string} id
+ * @param {string[] | undefined} asks
+ * @param {{ station: string, location: string }} paths */
+export function answerPath(id, asks, paths) {
+  if (!asks?.length) return null;
+  const page = asks.length === 1 ? paths.station + encodeURIComponent(asks[0]) : paths.location + encodeURIComponent(id);
+  return `${page}#por-confirmar`;
+}
+
 /** The rounded square as a signed distance field (MapLibre's SDF images: the
  * edge at alpha 191, 8 px of gradient), so one image takes any colour and
  * border. */
@@ -191,8 +260,9 @@ export function squareImage(radius = 13) {
 
 /** The radius of the ring around the chosen site. */
 export function ringRadius(/** @type {Site} */ site, /** @type {boolean} */ contrast) {
-  if (!isLocationSite(site[0])) return contrast ? 10 : 7;
-  return Math.round(squareSide(site[3]) * pins(contrast).scale * 0.75) + 2;
+  const ring = site[7]?.length && !contrast ? RING : 0;
+  if (!isLocationSite(site[0])) return (contrast ? 10 : 7) + ring;
+  return Math.round(squareSide(site[3]) * pins(contrast).scale * 0.75) + 2 + ring;
 }
 
 /** The id of the candidate closest to the tap.

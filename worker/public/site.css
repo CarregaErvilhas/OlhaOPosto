@@ -84,6 +84,7 @@
   --pin-photo: #2C4A6B;
   --pin-none: #F2B33D;
   --pin-ink: #1F3650;
+  --pin-ask: #7C5CE0;
   --pin-black: #000000;
   --pin-white: #FFFFFF;
   --sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -1128,11 +1129,20 @@ ul.uploads > .queue-item { list-style: none; }
 }
 .pin.photo { background: var(--pin-photo); border-color: var(--pin-white); color: var(--pin-white); outline: 1px solid var(--pin-photo); }
 .pin.location { width: 20px; height: 20px; border-radius: 6px; }
+/* The ring of a site with questions; in high contrast, the «?» at its corner. */
+.pin.asks { margin: 2px; box-sizing: content-box; width: 9px; height: 9px; outline: 2px solid var(--pin-ask); }
+/* The swatches are the map's own colours, which forced colours leave alone. */
+@media (forced-colors: active) { .pin { forced-color-adjust: none; } }
 /* On white, as on the map: on a dark page a black swatch would read as hollow. */
 .high-contrast .map-legend { padding: 8px 12px; background: var(--pin-white); color: var(--pin-black); border-radius: 8px; }
 .high-contrast .pin { width: 17px; height: 17px; background: var(--pin-white); border: 3px solid var(--pin-black); color: var(--pin-black); }
 .high-contrast .pin.photo { background: var(--pin-black); border: 2px solid var(--pin-white); color: var(--pin-white); outline: 1px solid var(--pin-black); }
 .high-contrast .pin.location { width: 30px; height: 30px; font-size: 0.8125rem; }
+.high-contrast .pin.asks { position: relative; margin: 6px 8px 0 0; box-sizing: border-box; width: 17px; height: 17px; }
+.high-contrast .pin.asks::after {
+  content: '?'; position: absolute; top: -9px; right: -9px; font-size: 0.9375rem; line-height: 1; color: var(--pin-black);
+  -webkit-text-stroke: 4px var(--pin-white); paint-order: stroke fill;
+}
 .map-side .recent { margin: 0; }
 .map-side .recent h2 { margin-top: 0; font-size: 1.25rem; }
 .map-panel, .panel-body { display: flex; flex-direction: column; gap: 14px; }
@@ -1150,7 +1160,11 @@ ul.uploads > .queue-item { list-style: none; }
 }
 .panel-empty strong { color: var(--text); }
 .map-panel p { margin: 0; }
-.panel-cta { justify-content: center; min-height: 44px; }
+.panel-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.panel-cta { flex: 1 1 auto; justify-content: center; min-height: 44px; }
+/* Violet is an answer, as on the map and in Cabo Solto. */
+.panel-cta.answer { color: var(--pin-white); background: var(--pin-ask); border-color: var(--pin-ask); }
+.panel-cta.answer:hover { color: var(--pin-white); background: #6546C9; border-color: #6546C9; }
 .panel-rows { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); font-size: 0.875rem; }
 .panel-rows li { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
 .panel-rows a, .panel-links a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; font-weight: 600; }

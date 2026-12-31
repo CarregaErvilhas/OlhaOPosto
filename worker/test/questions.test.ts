@@ -8,6 +8,8 @@ import { checkQuestions, diffQuestions, moveQuestions, questionsSql, type FeedQu
 import { validateFeed } from '../scripts/lib/stations.ts';
 import worker from '../src/index.ts';
 import type { Place } from '../src/missions.ts';
+import { openApiSpec } from '../src/openapi.ts';
+import type { Site } from '../src/sites.ts';
 import { questionsOf } from '../src/questions.ts';
 import { buildSites } from '../src/sites.ts';
 import { LEADS } from '../src/types.ts';
@@ -136,8 +138,20 @@ test('missions: places without a photo and places with a question, each question
     { id: 'L2', lat: 38.02, lon: -7.86, name: { pt: 'Possível posto', en: 'Possible charger' }, photo: true, maybe: true },
   ]);
   // The map is as it was: a station gone from the NAP is still not on it.
-  const sites = (JSON.parse((await buildSites({ DB: db } as never, NOW)).body) as { sites: unknown[][] }).sites.map((s) => s[0]);
-  assert.deepEqual(sites, ['B1', 'B2', 'EST-w2', 'HUB-w1', 'L1', 'L2', 'L3']);
+  const { sites } = JSON.parse((await buildSites({ DB: db } as never, NOW)).body) as { sites: Site[] };
+  assert.deepEqual(sites.map((s) => s[0]), ['B1', 'B2', 'EST-w2', 'HUB-w1', 'L1', 'L2', 'L3']);
+  // It marks the places the list has a question for, with the same stations.
+  const asks = (id: string) => got.places.find((p) => p.id === id)?.asks?.map((a) => a.id);
+  for (const s of sites) assert.deepEqual(s[7], asks(s[0]), s[0]);
+  // And the published schema takes what it writes.
+  const { prefixItems, minItems, maxItems } = (openApiSpec().components.schemas as any).Sites.properties.sites.items;
+  assert.equal(prefixItems.length, maxItems);
+  for (const s of sites) {
+    assert.ok(s.length >= minItems && s.length <= maxItems, s[0]);
+    if (s.length > 6) assert.ok(prefixItems[6].enum.includes(s[6]), s[0]);
+    if (s.length > 7) assert.ok(prefixItems[7].type === 'array' && s[7]!.length >= prefixItems[7].minItems);
+  }
+  assert.deepEqual(sites.filter((s) => s[7]).map((s) => [s[0], s[6]]), [['B2', null], ['EST-w2', null], ['HUB-w1', null], ['L1', 'unconfirmed']]);
 });
 
 test('GET /api/v1/missions serves the stored list, never builds one, and is cached apart from the map', async (t) => {
@@ -190,5 +204,8 @@ test('pages and API: a closed question is not asked, and a location links to a s
   assert.doesNotMatch(await get('/locais/EST-w2'), /por-confirmar|Fechada/);
   const b1 = JSON.parse(await get('/api/v1/stations/B1')) as { questions: unknown[]; notes: unknown[] };
   assert.deepEqual([b1.questions, b1.notes], [[], []]);
+  // Where the map's panel sends people, for a location with or without a point of its own.
+  const answerAt = async (id: string) => (JSON.parse(await get(`/api/v1/locations/${id}`)) as { answerAt: string[] }).answerAt;
+  assert.deepEqual([await answerAt('HUB-w1'), await answerAt('EST-w2')], [['A1', 'A2'], []]);
   assert.match(await get('/locais/HUB-w1'), /Dos dois(?:(?!<ul)[\s\S])*\/postos\/A2#por-confirmar/);
 });

@@ -24,11 +24,11 @@ export const homeCsp = (base: string) => base
 const S = {
   pt: {
     title: 'Mapa das fotos',
-    intro: 'Cada ponto é um sítio: um posto, ou um local com vários postos. Toca num para ver as fotos ou enviar a que falta.',
-    filterLabel: 'Mostrar no mapa', all: 'Tudo', photo: 'Com fotos', missing: 'Faltam fotos', contrast: 'Alto contraste',
+    intro: 'Cada ponto é um sítio: um posto, ou um local com vários postos. Toca num para ver as fotos, enviar a que falta ou responder a uma pergunta.',
+    filterLabel: 'Mostrar no mapa', all: 'Tudo', photo: 'Com fotos', missing: 'Faltam fotos', asks: 'Com perguntas', contrast: 'Alto contraste',
     nearMe: 'Perto de mim', locating: 'A procurar a tua localização…', locateFailed: 'Não foi possível saber a tua localização.', seePanel: 'Ver ficha',
     legend: 'Legenda',
-    legendItems: ['Posto com fotos', 'Posto sem fotos', 'Local com fotos', 'Local sem fotos (o número são os postos lá dentro)'],
+    legendItems: ['Posto com fotos', 'Posto sem fotos', 'Local com fotos', 'Local sem fotos (o número são os postos lá dentro)', 'Com perguntas por responder'],
     note: 'Os pontos do mapa escolhem-se com o rato ou o dedo. Os mesmos sítios estão na pesquisa e em', noteLink: 'Postos que ainda não têm foto',
     side: 'Fotos recentes e sítio escolhido', hint: 'Toca num ponto do mapa para ver esse sítio aqui.',
     mapName: 'Mapa dos postos e locais, com e sem fotos',
@@ -50,7 +50,7 @@ const S = {
     withPhoto: '{k} de {n} postos com foto', inAreas: ['numa estação', 'em {n} estações'],
     stations: ['1 posto', '{n} postos'], level: 'Piso {f}', outside: 'Fora das estações',
     send: 'Enviar', sendTo: 'Enviar foto: {name}', seeStations: 'Ver postos',
-    sendFirst: 'Enviar a primeira foto', sendMore: 'Enviar mais fotos', sendLocation: 'Enviar foto do local',
+    sendFirst: 'Enviar a primeira foto', sendMore: 'Enviar mais fotos', sendLocation: 'Enviar foto do local', answer: 'Responder',
     viewStation: 'Ver o posto', viewLocation: 'Ver a página do local', viewPano: 'Ver no Panoramax',
     onMap: 'No mapa', backResults: '← Resultados', searching: 'A procurar…', found: ['1 posto encontrado', '{n} postos encontrados'], foundTop: 'Primeiros {n} postos encontrados',
     foundLocations: ['1 local encontrado', '{n} locais encontrados'], locationsN: ['1 local', '{n} locais'], foundBoth: '{k}; {s}', locationResult: 'Local',
@@ -66,11 +66,11 @@ const S = {
   },
   en: {
     title: 'Photo map',
-    intro: 'Each point is a site: a station, or a location with several stations. Tap one to see its photos or send the missing one.',
-    filterLabel: 'Show on the map', all: 'All', photo: 'With photos', missing: 'Missing photos', contrast: 'High contrast',
+    intro: 'Each point is a site: a station, or a location with several stations. Tap one to see its photos, send the missing one or answer a question.',
+    filterLabel: 'Show on the map', all: 'All', photo: 'With photos', missing: 'Missing photos', asks: 'With questions', contrast: 'High contrast',
     nearMe: 'Near me', locating: 'Finding your location…', locateFailed: 'Could not get your location.', seePanel: 'See details',
     legend: 'Legend',
-    legendItems: ['Station with photos', 'Station without photos', 'Location with photos', 'Location without photos (the number is the stations inside)'],
+    legendItems: ['Station with photos', 'Station without photos', 'Location with photos', 'Location without photos (the number is the stations inside)', 'With questions to answer'],
     note: 'Points on the map are picked by mouse or touch. The same sites are in the search and in', noteLink: 'Stations that still have no photo',
     side: 'Recent photos and chosen site', hint: 'Tap a point on the map to see that site here.',
     mapName: 'Map of stations and locations, with and without photos',
@@ -92,7 +92,7 @@ const S = {
     withPhoto: '{k} of {n} stations with a photo', inAreas: ['in 1 charging area', 'in {n} charging areas'],
     stations: ['1 station', '{n} stations'], level: 'Level {f}', outside: 'Outside the charging areas',
     send: 'Send', sendTo: 'Send a photo: {name}', seeStations: 'See stations',
-    sendFirst: 'Send the first photo', sendMore: 'Send more photos', sendLocation: 'Send a photo of the location',
+    sendFirst: 'Send the first photo', sendMore: 'Send more photos', sendLocation: 'Send a photo of the location', answer: 'Answer',
     viewStation: 'See the station', viewLocation: 'See the location page', viewPano: 'See on Panoramax',
     onMap: 'On the map', backResults: '← Results', searching: 'Searching…', found: ['1 station found', '{n} stations found'], foundTop: 'First {n} stations found',
     foundLocations: ['1 location found', '{n} locations found'], locationsN: ['1 location', '{n} locations'], foundBoth: '{k}; {s}', locationResult: 'Location',
@@ -145,9 +145,9 @@ function formatStats(lang: Lang, stats: HomeStats | null | undefined): string {
 // beside the map until a site is chosen, and is all there is without a script.
 export function homeMap(lang: Lang, recent: string, stats?: HomeStats | null): string {
   const t = S[lang];
-  const filter = (id: 'all' | 'photo' | 'missing') =>
+  const filter = (id: 'all' | 'photo' | 'missing' | 'asks') =>
     `<button type="button" data-filter="${id}" aria-pressed="${id === 'all'}">${t[id]}</button>`;
-  const swatch = ['station photo', 'station', 'location photo', 'location'];
+  const swatch = ['station photo', 'station', 'location photo', 'location', 'station photo asks'];
   const statsHtml = formatStats(lang, stats);
   return `<section id="mapa" class="home-map" aria-labelledby="mapa-h">
 <div class="map-head">
@@ -156,7 +156,7 @@ export function homeMap(lang: Lang, recent: string, stats?: HomeStats | null): s
     <p class="hint">${t.intro}</p>
   </div>
   <div class="map-tools">
-    <div class="map-filter" role="group" aria-label="${t.filterLabel}">${filter('all')}${filter('photo')}${filter('missing')}</div>
+    <div class="map-filter" role="group" aria-label="${t.filterLabel}">${filter('all')}${filter('photo')}${filter('missing')}${filter('asks')}</div>
     <button type="button" class="map-near" hidden>${NEAR_ICON} ${t.nearMe}</button>
     <button type="button" class="map-contrast" aria-pressed="false">${CONTRAST_ICON} ${t.contrast}</button>
   </div>
@@ -179,7 +179,7 @@ export function homeMap(lang: Lang, recent: string, stats?: HomeStats | null): s
     </div>
     <div class="map-peek" hidden></div>
     <ul class="map-legend" role="list" aria-label="${t.legend}">
-${t.legendItems.map((label, i) => `      <li><span class="pin ${swatch[i]}" aria-hidden="true">${i > 1 ? '5' : ''}</span>${label}</li>`).join('\n')}
+${t.legendItems.map((label, i) => `      <li><span class="pin ${swatch[i]}" aria-hidden="true">${swatch[i].startsWith('location') ? '5' : ''}</span>${label}</li>`).join('\n')}
     </ul>${statsHtml ? `\n    ${statsHtml}` : ''}
     <p class="hint" id="map-note">${t.note} <a href="${withoutPhotoPath(lang)}">${t.noteLink}</a>.</p>
   </div>

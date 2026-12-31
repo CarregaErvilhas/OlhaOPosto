@@ -4,7 +4,7 @@
 // node_modules, scripts/vendor.ts). The basemap is ours, on maptiles; the only
 // third party is Nominatim, asked when a search matches no station or location.
 import {
-  FULL_Z, LIMITS, LISTED, NEAR_ZOOM, circlePaint, evseStations, exactStation, fill, findLocations, fitBox, foundAllText, goBack, isLocationSite, knownTiles, layerFilter,
+  ASK, FULL_Z, LIMITS, LISTED, NEAR_ZOOM, answerPath, askCirclePaint, askMarkLayout, askMarkPaint, askSquareLayout, circlePaint, drawOrder, evseStations, exactStation, fill, findLocations, fitBox, foundAllText, goBack, isLocationSite, knownTiles, layerFilter,
   locationIdOf, locationSummary, nearest, openSite, pins, placeBox, placed, plural, readContrast, readFilter, readQuery, readSites, ringRadius,
   searchSites, searchUrl, shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary, withinView,
 } from './mapsites.js';
@@ -78,6 +78,10 @@ function applyFilter() {
   map.setFilter('site-dots', layerFilter(null, filter));
   map.setFilter('site-stations', layerFilter(0, filter));
   map.setFilter('site-locations', layerFilter(1, filter));
+  map.setFilter('ask-dots', layerFilter(null, filter, true));
+  map.setFilter('ask-stations', layerFilter(0, filter, true));
+  map.setFilter('ask-locations', layerFilter(1, filter, true));
+  for (const id of ['ask-dot-marks', 'ask-marks']) map.setFilter(id, layerFilter(null, filter, true));
 }
 
 function applyContrast() {
@@ -89,6 +93,8 @@ function applyContrast() {
   }
   for (const [k, v] of Object.entries(squareLayout(contrast))) map.setLayoutProperty('site-locations', k, v);
   for (const [k, v] of Object.entries(squarePaint(contrast))) map.setPaintProperty('site-locations', k, v);
+  for (const id of ['ask-dots', 'ask-stations', 'ask-locations']) map.setLayoutProperty(id, 'visibility', contrast ? 'none' : 'visible');
+  for (const id of ['ask-dot-marks', 'ask-marks']) map.setLayoutProperty(id, 'visibility', contrast ? 'visible' : 'none');
   drawRing();
 }
 
@@ -238,14 +244,21 @@ function draw({ maplibregl, bm, url }, list) {
     map.addImage('oop-square', squareImage(), { sdf: true });
     map.addSource('sites', { type: 'geojson', data: siteFeatures(list) });
     map.addSource('chosen', { type: 'geojson', data: siteFeatures([]) });
-    // Sites with a photo are drawn over the others.
-    const order = { 'circle-sort-key': ['get', 'ph'] };
+    const order = { 'circle-sort-key': drawOrder };
+    // Under the dots: with the whole country in view they touch, and the rings on
+    // top would hide every colour in the cities.
+    map.addLayer({ id: 'ask-dots', type: 'circle', source: 'sites', maxzoom: FULL_Z, paint: askCirclePaint(true) });
     map.addLayer({ id: 'site-dots', type: 'circle', source: 'sites', maxzoom: FULL_Z, layout: order, paint: circlePaint(contrast, true) });
     map.addLayer({ id: 'site-stations', type: 'circle', source: 'sites', minzoom: FULL_Z, layout: order, paint: circlePaint(contrast, false) });
+    map.addLayer({ id: 'ask-stations', type: 'circle', source: 'sites', minzoom: FULL_Z, paint: askCirclePaint(false) });
+    map.addLayer({ id: 'ask-locations', type: 'symbol', source: 'sites', minzoom: FULL_Z, layout: askSquareLayout(), paint: { 'icon-color': ASK } });
     map.addLayer({ id: 'site-locations', type: 'symbol', source: 'sites', minzoom: FULL_Z, layout: squareLayout(contrast), paint: squarePaint(contrast) });
     for (const [id, color] of [['ring-outer', '#1F3650'], ['ring-inner', '#FFFFFF']]) {
       map.addLayer({ id, type: 'circle', source: 'chosen', paint: { 'circle-radius': 12, 'circle-opacity': 0, 'circle-stroke-width': 3, 'circle-stroke-color': color } });
     }
+    // Over the chosen site's ring too.
+    map.addLayer({ id: 'ask-dot-marks', type: 'symbol', source: 'sites', maxzoom: FULL_Z, layout: askMarkLayout(true), paint: askMarkPaint });
+    map.addLayer({ id: 'ask-marks', type: 'symbol', source: 'sites', minzoom: FULL_Z, layout: askMarkLayout(false), paint: askMarkPaint });
     applyFilter();
     applyContrast();
     state(null);
@@ -619,6 +632,12 @@ async function fillPanel(view, parts, turn) {
 
 const upload = (key, id) => `${cfg.paths.upload}?${key}=${encodeURIComponent(id)}`;
 const cta = (href, text) => h('a', { class: 'button panel-cta', href }, text);
+// Beside the one that sends a photo: a site may want both.
+const answer = (id, asks) => {
+  const href = answerPath(id, asks, cfg.paths);
+  return href ? h('a', { class: 'button panel-cta answer', href }, t.answer) : null;
+};
+const actions = (...links) => h('div', { class: 'panel-actions' }, ...links);
 const credit = (photo) => (photo.photoId ? cfg.paths.photo + encodeURIComponent(photo.photoId) : null);
 const figure = (photo, name) => h('figure', { class: 'panel-photo' },
   h('img', { src: shownPhoto(photo), alt: fill(t.mainAlt, { name }), width: '1024', height: '768' }),
@@ -642,7 +661,7 @@ function stationParts(s) {
     s.photo ? figure(s.photo, s.name ?? s.id)
       : empty(n.photos ? t.noMain : t.noPhotos, n.photos ? '' : t.firstMain),
     counts ? h('p', {}, counts) : null,
-    cta(upload('posto', s.id), n.photos ? t.sendMore : t.sendFirst),
+    actions(cta(upload('posto', s.id), n.photos ? t.sendMore : t.sendFirst), answer(s.id, s.questions?.length ? [s.id] : [])),
     h('div', { class: 'panel-links' },
       h('a', { href: base }, t.viewStation),
       n.panoramax ? h('a', { href: `${n.panoramax}&lang=${cfg.lang}`, target: '_blank', rel: 'noopener' }, t.viewPano) : null),
@@ -668,7 +687,7 @@ function locationParts(l) {
   return [
     l.photo ? figure(l.photo, l.name ?? l.id) : empty(n.ownPhotos || n.withPhoto ? t.noMain : t.noPhotos, missing),
     l.photo && missing ? h('p', {}, missing) : null,
-    cta(upload('local', l.id), t.sendLocation),
+    actions(cta(upload('local', l.id), t.sendLocation), answer(l.id, l.answerAt)),
     h('p', {}, counts),
     n.ownPhotos ? h('p', {}, plural(t.locationPhotos, n.ownPhotos)) : null,
     rows.length ? h('ul', { class: 'panel-rows', role: 'list' }, ...rows) : null,

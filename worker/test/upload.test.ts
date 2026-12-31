@@ -69,6 +69,14 @@ test('uploadPage: the link to send another photo reopens the upload with the sam
   }
 });
 
+test('uploadPage: only who waits for a moderator is told every photo does', () => {
+  const says = (role: string) => uploadPage('pt', { user: { name: 'Ana', role }, enabled: true, sending: true });
+  assert.ok(says('contributor').includes('Cada foto passa pela moderação antes de aparecer.'));
+  assert.ok(says('trusted').includes('Só esperam por um moderador se o GPS da foto indicar mais de 300 m'));
+  for (const role of ['moderator', 'admin']) assert.ok(says(role).includes('As tuas fotos aparecem logo, sem moderação.</p>'), role);
+  for (const role of ['trusted', 'moderator', 'admin']) assert.ok(!says(role).includes('Cada foto passa pela moderação'), role);
+});
+
 test('uploadPage: with uploads open the button sends and the page says so', () => {
   const closed = uploadPage('pt', { user, enabled: true });
   const open = uploadPage('pt', { user, enabled: true, sending: true });

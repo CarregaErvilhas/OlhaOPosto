@@ -447,14 +447,15 @@ export async function submitPhoto(
     : null;
   const evse = meta.new_station || meta.target === meta.station ? null : meta.target;
   // Moderators and admins publish directly: in the queue they would approve
-  // their own photo anyway, and phones often strip the GPS on sharing. Trusted
-  // accounts publish directly when the station is active and the photo was
-  // taken on site. Everything else goes to the moderation queue.
+  // their own photo anyway. Trusted accounts publish directly on an active
+  // station, unless the photo's GPS says it was taken elsewhere. No GPS does
+  // not hold it back: phones remove it before the page gets the file (Android's
+  // photo picker, iOS for a photo taken from the page). Everything else
+  // goes to the moderation queue.
   const staff = user.role === 'moderator' || user.role === 'admin';
   const autoApprove = staff || (user.role === 'trusted'
     && target.status === 'active'
-    && distance !== null
-    && distance <= FAR_M);
+    && (distance === null || distance <= FAR_M));
   // The first write. When D1 refuses it (the daily write limit of the Free
   // plan, an outage) nothing exists yet in staging or Panoramax: say so with
   // its own code instead of a bare 500, so the sender knows to retry later.
@@ -589,8 +590,10 @@ export async function submitPhoto(
       const { approvePhoto } = await import('./moderation.ts');
       const r = await approvePhoto(env, fetcher, id, user.id, now);
       published = r === 'approve' || r === 'main' || r === 'publish';
-    } catch {
+      if (!published) console.warn(`upload: direct publish ${id} left pending: ${r}`);
+    } catch (err) {
       // A D1 refusal halfway (ApprovalError): still pending.
+      warn(`upload: direct publish ${id}`)(err);
     }
   }
   const bodyOut: Record<string, unknown> = { id, status: published ? 'published' : 'pending' };

@@ -7,6 +7,7 @@ import { uploadsPath } from './uploads.ts';
 import { CATEGORY, MOVABLE, PARTS, PART_HINT, PART_NAME, categoryIcon } from './categories.ts';
 import { LOCATION_ID } from './locations.ts';
 import { MAX_STATION_NAME, MAX_STATION_REF, editNewStationPath, type ManualStationInput } from './addstation.ts';
+import { FAR_M } from './types.ts';
 
 // The URL the photos will get, for the "Link:" line.
 const PICTURES_HOST = 'pictures.ocarroeletrico.com';
@@ -28,6 +29,8 @@ const T = {
     account: 'Conta',
     building: 'Ainda em construção: a página prepara a foto, mas o envio ainda não está ligado. Nada sai do teu dispositivo.',
     moderated: 'Cada foto passa pela moderação antes de aparecer.',
+    moderatedTrusted: `As tuas fotos aparecem logo, sem moderação. Só esperam por um moderador se o GPS da foto indicar mais de ${FAR_M} m do posto, ou se o posto não estiver ativo.`,
+    moderatedStaff: 'As tuas fotos aparecem logo, sem moderação.',
     noScript: 'Esta página precisa de JavaScript: a foto é tratada no teu dispositivo, não no servidor.',
     loadFailed: 'Não foi possível abrir o formulário de envio. Verifica a ligação, ou experimenta um browser mais recente.',
     retry: 'Tentar de novo',
@@ -235,6 +238,8 @@ const T = {
     account: 'Account',
     building: 'Still being built: the page prepares the photo, but sending is not wired up yet. Nothing leaves your device.',
     moderated: 'Every photo is moderated before it appears.',
+    moderatedTrusted: `Your photos appear straight away, without moderation. They only wait for a moderator when the photo’s GPS says more than ${FAR_M} m from the station, or when the station is not active.`,
+    moderatedStaff: 'Your photos appear straight away, without moderation.',
     noScript: 'This page needs JavaScript: the photo is handled on your device, not on the server.',
     loadFailed: 'Couldn’t open the upload form. Check your connection, or try a newer browser.',
     retry: 'Try again',
@@ -488,13 +493,16 @@ function categoryCards(lang: Lang): string {
 // `here`: this page with its link's target, where «Send another photo» goes
 // until a send sets the target of the photo sent (public/upload.js).
 function form(
-  lang: Lang, here: string, sending: boolean, sitekey?: string,
+  lang: Lang, here: string, role: string, sending: boolean, sitekey?: string,
   station?: string | null, socket?: string | null, location?: string | null, newStation?: ManualStationInput | null,
 ): string {
   const t = T[lang];
   const effects = Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].effect[lang]]));
   const nsEditHref = newStation ? editNewStationPath(lang, newStation) : (lang === 'pt' ? '/postos/adicionar' : '/en/stations/add');
-  return `${sending ? `<p class="hint">${t.moderated}</p>` : `<p class="notice">${t.building}</p>`}
+  // Who publishes at once: the same rule as submitPhoto (src/photos.ts).
+  const moderated = role === 'moderator' || role === 'admin' ? t.moderatedStaff
+    : role === 'trusted' ? t.moderatedTrusted : t.moderated;
+  return `${sending ? `<p class="hint">${moderated}</p>` : `<p class="notice">${t.building}</p>`}
 <noscript><p class="notice">${t.noScript}</p></noscript>
 <script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, newStation: newStation ?? null, effects, connectors: CONNECTORS[lang], stepStation: t.stepStation, stationsLegend: t.stationsLegend, ...t.js })}</script>
 <div id="upload-failed" class="notice" role="alert" hidden><p>${t.loadFailed}</p><p><a class="button" href="${esc(here)}">${t.retry}</a></p></div>
@@ -711,7 +719,7 @@ export function uploadPage(lang: Lang, p: UploadView): string {
     // The OSM name is the person's own text, in whatever language they chose.
     parts.push(
       `<p class="hint">${t.signedIn} <strong lang="">${esc(p.user.name)}</strong> · <a href="${accountPath(lang)}">${t.account}</a></p>`,
-      form(lang, here, Boolean(p.sending), p.sitekey, p.station, p.socket, p.location, p.newStation),
+      form(lang, here, p.user.role, Boolean(p.sending), p.sitekey, p.station, p.socket, p.location, p.newStation),
     );
     module = '/upload.js';
   }

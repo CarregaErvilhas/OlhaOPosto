@@ -7,6 +7,10 @@ import { manualPath, type Lang } from './pages.ts';
 export const inboxPath = (lang: Lang) => (lang === 'pt' ? '/admin/fila' : '/en/admin/queue');
 export const placePhotosPath = (lang: Lang) => (lang === 'pt' ? '/admin/fotos' : '/en/admin/photos');
 
+// Blurring one published photo (src/blur.ts): the page, in each language, and
+// where its script sends the files and then asks to go on.
+export const blurPath = (lang: Lang, id: string) => `${lang === 'pt' ? '/admin/desfocar/' : '/en/admin/blur/'}${encodeURIComponent(id)}`;
+
 // «Administração»: nothing here waits for a decision. One address each, so a
 // view reads only its own list.
 export const ADMIN_TABS = ['users', 'history', 'comments', 'locations', 'manual'] as const;

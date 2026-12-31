@@ -35,9 +35,11 @@ import { MANUAL_CHANGED_SQL } from './sites.ts';
 export interface Bucket {
   put(key: string, value: Uint8Array, options?: {
     httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string>;
+    // Refused (null) unless the file there is this one, or, with '*', there is none.
+    onlyIf?: { etagMatches?: string; etagDoesNotMatch?: string };
   }): Promise<unknown>;
   delete(keys: string | string[]): Promise<void>;
-  head(key: string): Promise<{ customMetadata?: Record<string, string> } | null>;
+  head(key: string): Promise<{ etag?: string; customMetadata?: Record<string, string> } | null>;
   get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
   list(options: { prefix: string; cursor?: string }): Promise<{
     objects: { key: string; uploaded: Date }[]; truncated: boolean; cursor?: string;
@@ -239,6 +241,45 @@ export function sameShape(a: { width: number; height: number }, b: { width: numb
   return Math.abs(a.width / a.height - b.width / b.height) < 0.02 * (a.width / a.height) + 2 / Math.min(b.width, b.height);
 }
 
+type Shape = { width: number; height: number };
+type FormSize = (typeof FORM_SIZES)[number];
+const refused = (status: number, error: string) => ({ status, error });
+
+// The three files of a form, each checked, and all the same picture. Also what
+// the moderators' blurring sends (src/blur.ts).
+export async function readSizes(
+  form: FormData,
+): Promise<{ files: Record<FormSize, Uint8Array>; shapes: Record<FormSize, Shape> } | { status: number; error: string }> {
+  const files = {} as Record<FormSize, Uint8Array>;
+  const shapes = {} as Record<FormSize, Shape>;
+  for (const name of FORM_SIZES) {
+    const f = form.get(name);
+    if (!f || typeof f === 'string') return refused(400, 'bad_photo');
+    if (f.size > SIZES[name].bytes) return refused(413, 'too_large');
+    files[name] = new Uint8Array(await f.arrayBuffer());
+    const s = checkImage(files[name], name);
+    if (!s) return refused(400, 'bad_photo');
+    shapes[name] = s;
+  }
+  if (!sameShape(shapes.full, shapes.main) || !sameShape(shapes.full, shapes.thumb)) return refused(400, 'bad_photo');
+  return { files, shapes };
+}
+
+// The larger file uploadLarge kept under this token: sent by the same person,
+// and the same picture as far as can be told here (public/moderation.js
+// compares what they show).
+export async function sentLarge(
+  env: PhotoEnv, token: string, userId: string, full: Shape,
+): Promise<{ sha256: string } | { status: number; error: string }> {
+  if (!LARGE_TOKEN.test(token)) return refused(400, 'bad_large');
+  const found = await env.STAGING!.head(incomingKey(token)).catch(() => undefined);
+  if (found === undefined) return refused(502, 'upload_failed');
+  const sent = found?.customMetadata;
+  if (!sent || sent.user !== userId) return refused(400, 'bad_large');
+  if (!sameShape({ width: Number(sent.width), height: Number(sent.height) }, full)) return refused(400, 'bad_photo');
+  return { sha256: sent.sha256 };
+}
+
 interface StationTarget {
   lat: number;
   lon: number;
@@ -264,7 +305,7 @@ async function findTarget(env: PhotoEnv, meta: PhotoMeta): Promise<StationTarget
   return socket ? { ...station, evse_id: socket.evse_id } : null;
 }
 
-async function readCappedBody(request: Request, max: number): Promise<Uint8Array | null> {
+export async function readCappedBody(request: Request, max: number): Promise<Uint8Array | null> {
   if (!request.body) return new Uint8Array(0);
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -297,9 +338,12 @@ async function readCappedBody(request: Request, max: number): Promise<Uint8Array
 // photo id, so a photo in the queue never changes after a moderator saw it; one
 // whose photo never came is deleted by the cron (sweepIncoming).
 export async function uploadLarge(request: Request, env: PhotoEnv, now = new Date()): Promise<Response> {
-  if (!uploadsOpen(env)) return reply(503, { error: 'uploads_closed' });
+  if (!env.STAGING) return reply(503, { error: 'uploads_closed' });
   const caller = await apiCaller(request, env, 'photos:write', now);
   if ('error' in caller) return reply(caller.status, { error: caller.error });
+  // A moderator who blurs a published photo needs it with uploads closed too
+  // (src/blur.ts).
+  if (!uploadsOpen(env) && caller.user.role !== 'moderator' && caller.user.role !== 'admin') return reply(503, { error: 'uploads_closed' });
   // Its own count: the same limit as the photos, without halving theirs.
   const ip = request.headers.get('cf-connecting-ip');
   if (!(await allowed(env.UPLOAD_LIMIT, `large:${caller.user.id}`)) || (ip && !(await allowed(env.UPLOAD_LIMIT, `large-ip:${ip}`)))) {
@@ -367,29 +411,13 @@ export async function submitPhoto(
   const meta = parseMeta(form.get('meta'), now);
   if (typeof meta === 'string') return reply(400, { error: meta });
 
-  const files = {} as Record<SizeName, Uint8Array>;
-  const shapes = {} as Record<SizeName, { width: number; height: number }>;
-  for (const name of FORM_SIZES) {
-    const f = form.get(name);
-    if (!f || typeof f === 'string') return reply(400, { error: 'bad_photo' });
-    if (f.size > SIZES[name].bytes) return reply(413, { error: 'too_large' });
-    files[name] = new Uint8Array(await f.arrayBuffer());
-    const s = checkImage(files[name], name);
-    if (!s) return reply(400, { error: 'bad_photo' });
-    shapes[name] = s;
-  }
-  if (!sameShape(shapes.full, shapes.main) || !sameShape(shapes.full, shapes.thumb)) {
-    return reply(400, { error: 'bad_photo' });
-  }
+  const read = await readSizes(form);
+  if ('error' in read) return reply(read.status, { error: read.error });
+  const { files, shapes } = read;
   let largeSha: string | null = null;
-  // Sent by the same person, and the same picture as far as can be told here
-  // (public/moderation.js compares what they show).
   if (meta.large) {
-    const found = await env.STAGING!.head(incomingKey(meta.large)).catch(() => undefined);
-    if (found === undefined) return reply(502, { error: 'upload_failed' });
-    const sent = found?.customMetadata;
-    if (!sent || sent.user !== user.id) return reply(400, { error: 'bad_large' });
-    if (!sameShape({ width: Number(sent.width), height: Number(sent.height) }, shapes.full)) return reply(400, { error: 'bad_photo' });
+    const sent = await sentLarge(env, meta.large, user.id, shapes.full);
+    if ('error' in sent) return reply(sent.status, { error: sent.error });
     largeSha = sent.sha256;
   }
 
@@ -650,7 +678,7 @@ export async function sweepStaging(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = 
 // The files under a prefix that are over an hour old, a page of the listing (up
 // to 1000, as many as one delete takes) at a time: every page, so files that
 // have to stay never hide the ones after them.
-async function* oldFiles(bucket: Bucket, prefix: string, now: Date): AsyncGenerator<string[]> {
+export async function* oldFiles(bucket: Bucket, prefix: string, now: Date): AsyncGenerator<string[]> {
   for (let cursor: string | undefined, more = true; more;) {
     const page = await bucket.list({ prefix, cursor });
     const old = page.objects.filter((o) => o.uploaded.getTime() < now.getTime() - SWEEP_AFTER_MS).map((o) => o.key);

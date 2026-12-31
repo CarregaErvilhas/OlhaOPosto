@@ -34,7 +34,11 @@ import { warn } from './tasks.ts';
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 interface PublicBucket {
-  put(key: string, value: Uint8Array, options: { httpMetadata: { contentType: string; cacheControl: string } }): Promise<unknown>;
+  head(key: string): Promise<{ etag: string } | null>;
+  // null when onlyIf refused it.
+  put(key: string, value: Uint8Array, options: {
+    httpMetadata: { contentType: string; cacheControl: string }; onlyIf: { etagMatches: string } | { etagDoesNotMatch: string };
+  }): Promise<unknown>;
   delete(keys: string[]): Promise<void>;
 }
 interface StagingBucket {
@@ -106,6 +110,7 @@ interface Approved {
   // The status of its location («Local» photos): a dissolved one takes no
   // new main photo; its static link keeps the last one.
   location_status: string | null;
+  kind: string;
   credit: string | null;
   panoramax_id: string | null;
 }
@@ -251,7 +256,8 @@ async function releaseClaim(
   }
   const undo = prior
     ? db(env).prepare(
-      `UPDATE selections SET photo_id = ?, chosen_by = ?, chosen_at = ?, lost_at = ?, published_at = ?, credit_pending = ?
+      `UPDATE selections SET photo_id = ?, chosen_by = ?, chosen_at = ?, lost_at = ?, published_at = ?, credit_pending = ?,
+              cleanup_at = NULL, cleanup_by = NULL
         WHERE target = ? AND photo_id = ? AND chosen_at = ?`,
     ).bind(prior.photo_id, prior.chosen_by, restoredChosenAt, lostAt, publishedAt, creditPending, target, photoId, chosenAt)
     : db(env).prepare('DELETE FROM selections WHERE target = ? AND photo_id = ? AND chosen_at = ?').bind(target, photoId, chosenAt);
@@ -276,15 +282,80 @@ async function ownsClaim(env: PublishEnv, c: Claim, photoId: string): Promise<bo
   return Boolean(row);
 }
 
-// Whether the target's row still holds this exact generation of this photo.
-// False for a successor, and for a newer generation of the same photo (a
-// moderator's keep after a takedown): neither may be cleaned up by us.
-async function ownsGeneration(env: PublishEnv, target: string, photoId: string, chosenAt: string): Promise<boolean> {
-  const row = await db(env).prepare('SELECT photo_id, chosen_at FROM selections WHERE target = ?')
-    .bind(target).first<{ photo_id: string; chosen_at: string }>().catch(() => null);
-  return row?.photo_id === photoId && row?.chosen_at === chosenAt;
+// What the target's three keys hold. Read before the last look at the claim, so
+// writeOver only writes over what was there while the target was ours: a
+// publisher held up between the two must not write over a later one's files. The
+// same photo may have others by then: a moderator blurred it (src/blur.ts), and
+// ours are the original.
+const etagsOf = (pictures: PublicBucket, target: string) =>
+  Promise.all(SIZES.map(async (size) => (await pictures.head(`${target}${size.suffix}.jpg`))?.etag));
+async function writeOver(pictures: PublicBucket, key: string, bytes: Uint8Array, etag: string | undefined): Promise<void> {
+  const put = await pictures.put(key, bytes, {
+    httpMetadata: { contentType: 'image/jpeg', cacheControl: CACHE_CONTROL },
+    onlyIf: etag ? { etagMatches: etag } : { etagDoesNotMatch: '*' },
+  });
+  if (put === null) throw new Error(`publish: ${key} changed meanwhile`);
 }
 
+// Takes the copies this claim wrote out again. R2 has no conditional delete, so
+// the row goes under the cleanup lease first (lost, credit_pending = 1, as in
+// src/credit.ts): until it is given back nobody can claim the target, and no
+// newer files can land under a delete still on its way. False: the row is not
+// ours any more, nor what is there. 'failed': the delete or its purge is still
+// owed; the lease stays, and the credit cron (finishRetire) ends it. 'lost' and
+// 'live': clean, and what the row was before; the lease is then endClaim's to
+// end.
+async function dropCopies(
+  env: PublishEnv, c: Claim, photoId: string, keys: string[], fetcher: Fetch, now: Date,
+): Promise<false | 'failed' | 'lost' | 'live'> {
+  const row = await db(env).prepare('SELECT lost_at FROM selections WHERE target = ? AND photo_id = ? AND chosen_at = ?')
+    .bind(c.target, photoId, c.chosenAt).first<{ lost_at: string | null }>().catch(() => null);
+  if (!row) return false;
+  const by = crypto.randomUUID();
+  // lost_at compared too: it is what tells the caller how to end the lease.
+  const leased = await db(env).prepare(
+    `UPDATE selections SET lost_at = COALESCE(lost_at, ?), published_at = NULL, credit_pending = 1, cleanup_at = ?, cleanup_by = ?
+      WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS ?
+        AND (lost_at IS NULL OR credit_pending = 0)`,
+  ).bind(now.toISOString(), now.toISOString(), by, c.target, photoId, c.chosenAt, row.lost_at).run().catch(() => null);
+  if (!leased || leased.meta.changes === 0) return false;
+  try {
+    await (env.PICTURES as PublicBucket).delete(keys);
+    // After the delete: a request during our writes may have cached them.
+    const urls = pictureUrls(c.target);
+    if (await purge(env, urls, fetcher) !== null) await queuePurge(env, urls, now);
+  } catch (err) {
+    warn(`publish: take out the copies of ${photoId}`)(err);
+    await db(env).prepare('UPDATE selections SET cleanup_at = NULL, cleanup_by = NULL WHERE target = ? AND cleanup_by = ?')
+      .bind(c.target, by).run().catch(warn(`publish: the cleanup of ${c.target}`));
+    return 'failed';
+  }
+  return row.lost_at === null ? 'live' : 'lost';
+}
+// Ends a claim that did not publish: what it wrote (`keys`) goes, then the row
+// is as before the claim, or stays lost when a takedown marked it so meanwhile:
+// the prior photo's files are gone too, and «Sem foto principal» lists it.
+// False when the row is someone else's by now.
+async function endClaim(env: PublishEnv, c: Claim, photoId: string, keys: string[], fetcher: Fetch, now: Date): Promise<boolean> {
+  const dropped = keys.length ? await dropCopies(env, c, photoId, keys, fetcher, now) : 'live';
+  if (dropped === 'live') await releaseClaim(env, c, photoId, { publishedIntact: keys.length === 0 });
+  else if (dropped === 'lost') {
+    await db(env).prepare(
+      `UPDATE selections SET credit_pending = 0, cleanup_at = NULL, cleanup_by = NULL
+        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NOT NULL AND credit_pending = 1`,
+    ).bind(c.target, photoId, c.chosenAt).run().catch(warn(`publish: end the cleanup of ${c.target}`));
+  }
+  return dropped !== false;
+}
+
+// Whether a target of this photo is in someone's hands: claimed and not yet
+// published (an abandoned claim does not count, publishMain takes it over), or
+// under the cleanup lease.
+export const unsettledMain = async (env: PublishEnv, photoId: string, now: Date): Promise<boolean> =>
+  (await db(env).prepare(
+    `SELECT 1 AS x FROM selections WHERE photo_id = ?
+        AND ((lost_at IS NULL AND published_at IS NULL AND chosen_at >= ?) OR (lost_at IS NOT NULL AND credit_pending = 1)) LIMIT 1`,
+  ).bind(photoId, new Date(now.getTime() - CLAIM_TTL_MS).toISOString()).first()) !== null;
 
 // Targets this approval makes main, already claimed in `selections`. A
 // target whose main photo left (lost_at set), or whose claim was abandoned,
@@ -293,7 +364,17 @@ async function ownsGeneration(env: PublishEnv, target: string, photoId: string, 
 async function claim(env: PublishEnv, p: Approved, userId: string, now: string): Promise<Claim[]> {
   // A socket photo also stands for its station; a location's overview, for
   // its location only (src/categories.ts).
-  const targets = p.location_id && p.location_status !== 'active' ? [] : mainTargets({ ...p, kind: 'photo' });
+  let targets = mainTargets(p);
+  // A dissolved location gets no new main photo, but keeps the one it had:
+  // hidden and public again, that photo takes its link back.
+  if (p.location_id && p.location_status !== 'active' && await ownerOf(env, p.location_id) !== p.id) targets = [];
+  // Also after it was moved elsewhere: the link of the dissolved location stays
+  // with it (src/move.ts), and no other photo can take that one.
+  const { results: kept } = await db(env).prepare(
+    `SELECT sel.target FROM selections sel JOIN locations l ON l.id = sel.target
+      WHERE sel.photo_id = ? AND sel.lost_at IS NOT NULL AND l.status = 'dissolved'`,
+  ).bind(p.id).all<{ target: string }>();
+  targets = [...new Set([...targets, ...kept.map((k) => k.target)])];
   // A photo of the station in general may replace the station's main when a
   // socket photo was only standing in for it (issue #191).
   const stationPhoto = !p.location_id && p.evse_compact === null;
@@ -325,12 +406,13 @@ async function publishMainNow(
 ): Promise<string[]> {
   if (!env.PICTURES || !env.STAGING) return [];
   const p = await db(env).prepare(
-    // Any station with a public page, whatever its source.
-    `SELECT p.id, p.station_id, p.evse_compact, p.location_id, p.part, p.credit, p.panoramax_id, l.status AS location_status
+    // Any station with a public page, whatever its source. A plate is the main
+    // photo of nothing, but may still have a dissolved location's link (claim).
+    `SELECT p.id, p.station_id, p.evse_compact, p.location_id, p.part, p.kind, p.credit, p.panoramax_id, l.status AS location_status
        FROM photos p JOIN stations s ON s.id = p.station_id
         AND s.status IN ${PUBLIC_SQL}
        LEFT JOIN locations l ON l.id = p.location_id
-      WHERE p.id = ? AND p.status = 'published' AND p.origin = 'olhaoposto' AND p.kind = 'photo'`,
+      WHERE p.id = ? AND p.status = 'published' AND p.origin = 'olhaoposto'`,
   ).bind(photoId).first<Approved>();
   if (!p) return [];
   const claims = await claim(env, p, userId, now.toISOString());
@@ -338,7 +420,6 @@ async function publishMainNow(
   const pictures = env.PICTURES as PublicBucket;
   const staging = env.STAGING as unknown as StagingBucket;
   const written: string[] = [];
-  const touched = new Set<string>();
   const done: string[] = [];
   try {
     const bytes: Record<string, Uint8Array> = {};
@@ -360,14 +441,12 @@ async function publishMainNow(
     for (const c of claims) {
       // A takedown (or a successor, once it marked the row lost) may have
       // taken the target while the bytes were loading: write nothing then.
+      const etags = await etagsOf(pictures, c.target);
       if (!(await ownsClaim(env, c, p.id))) continue;
       const keys: string[] = [];
-      touched.add(c.target);
-      for (const size of SIZES) {
+      for (const [i, size] of SIZES.entries()) {
         const key = `${c.target}${size.suffix}.jpg`;
-        await pictures.put(key, withXmp(bytes[size.suffix], packet), {
-          httpMetadata: { contentType: 'image/jpeg', cacheControl: CACHE_CONTROL },
-        });
+        await writeOver(pictures, key, withXmp(bytes[size.suffix], packet), etags[i]);
         keys.push(key);
         written.push(key);
       }
@@ -381,25 +460,12 @@ async function publishMainNow(
       ).bind(nowIso, c.target, p.id, c.chosenAt).run();
       if (committed.meta.changes > 0) {
         done.push(c.target);
-      } else if (await ownsGeneration(env, c.target, p.id, c.chosenAt)) {
-        // A takedown marked it lost after our writes, or hid the photo before
-        // our claim existed: take the objects out either way.
-        const deleted = await pictures.delete(keys).then(() => true, (err) => { warn(`publish: delete written copies of ${p.id}`)(err); return false; });
-        // A failed delete keeps the claim: the row still names the hidden
-        // photo with lost_at NULL, so reconcile (src/takedown.ts) clears it.
-        if (deleted) {
-          // After the delete, lost row or not: a request during our writes
-          // may have cached the copies.
-          const urls = pictureUrls(c.target);
-          const cacheError = await purge(env, urls, fetcher).catch((err) => String(err));
-          const purged = cacheError === null
-            || await queuePurge(env, urls, now).then(() => true, (err) => { warn(`publish: queue the purge for ${p.id}`)(err); return false; });
-          // Hidden before the claim: no takedown will clear this row, so the
-          // claim goes back. Not while the purge is neither done nor queued:
-          // the row is then the only record of it, and reconcile retries.
-          if (purged && await ownsClaim(env, c, p.id)) await releaseClaim(env, c, p.id, { publishedIntact: false });
-        }
-      } else {
+        continue;
+      }
+      // A takedown marked it lost after our writes, or hid the photo before our
+      // claim existed: take the objects out either way, and in the second case the
+      // claim goes back, since no takedown will clear this row.
+      if (!(await endClaim(env, c, p.id, keys, fetcher, now))) {
         // A successor, or a newer generation of this photo, owns the row.
         const owner = await ownerOf(env, c.target).catch(() => null);
         // Our writes sit on a successor's keys: publish its photo again.
@@ -417,20 +483,7 @@ async function publishMainNow(
     return done;
   } catch (err) {
     for (const c of claims) {
-      const keys = written.filter((k) => k.startsWith(`${c.target}.`));
-      if (keys.length && await ownsGeneration(env, c.target, p.id, c.chosenAt)) {
-        await pictures.delete(keys).catch(warn(`publish: delete written copies of ${p.id}`));
-      }
-    }
-    for (const c of claims) {
-      if (!touched.has(c.target)) continue;
-      // A cache may already hold the replacement written before the failure.
-      const urls = pictureUrls(c.target);
-      const cacheError = await purge(env, urls, fetcher).catch((e) => String(e));
-      if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
-    }
-    for (const c of claims) {
-      await releaseClaim(env, c, p.id, { publishedIntact: !touched.has(c.target) });
+      await endClaim(env, c, p.id, written.filter((k) => k.startsWith(`${c.target}.`)), fetcher, now);
     }
     throw err;
   }
@@ -513,13 +566,12 @@ export async function chooseMain(
     }
     const packet = xmpPacket({ author: p.credit ?? 'olh\'o\'posto', photoId: p.id });
     // A takedown or a successor may have taken the target while loading.
+    const etags = await etagsOf(pictures, target);
     if (!(await ownsClaim(env, reserved, photoId))) return { ...none, stale: true };
     for (const t of targets) {
-      for (const size of SIZES) {
+      for (const [i, size] of SIZES.entries()) {
         const key = `${t}${size.suffix}.jpg`;
-        await pictures.put(key, withXmp(bytes[size.suffix], packet), {
-          httpMetadata: { contentType: 'image/jpeg', cacheControl: CACHE_CONTROL },
-        });
+        await writeOver(pictures, key, withXmp(bytes[size.suffix], packet), etags[i]);
         written.push(key);
       }
     }
@@ -532,23 +584,9 @@ export async function chooseMain(
     if (!(committed.meta.changes > 0)) {
       // Lost the row to a takedown or a successor, or the photo was hidden
       // before the claim (PUBLISHED_SQL): drop our copies only while the row
-      // still holds our generation; otherwise they may be theirs.
-      if (await ownsGeneration(env, target, photoId, reserved.chosenAt)) {
-        const deleted = await pictures.delete(written).then(() => true, (err) => { warn(`publish: delete written copies of ${photoId}`)(err); return false; });
-        // A failed delete keeps the claim: a hidden photo's row with lost_at
-        // NULL is what reconcile (src/takedown.ts) clears.
-        if (!deleted) return { ...none, stale: true };
-        // Our copies may have reached the edge before the commit failed:
-        // purged once they are gone, so nothing can cache them again.
-        const urls = pictureUrls(target);
-        const cacheError = await purge(env, urls, fetcher).catch((err) => String(err));
-        const purged = cacheError === null
-          || await queuePurge(env, urls, now).then(() => true, (err) => { warn(`publish: queue the purge for ${photoId}`)(err); return false; });
-        // Neither purged nor queued: keep the claim, the row is what reconcile
-        // retries from.
-        if (!purged) return { ...none, stale: true };
-      }
-      await releaseClaim(env, reserved, photoId, { publishedIntact: false });
+      // still holds our generation; otherwise they may be theirs. When that
+      // fails the lease stays, and the credit cron ends it.
+      await endClaim(env, reserved, photoId, written, fetcher, now);
       return { ...none, stale: true };
     }
 
@@ -570,17 +608,7 @@ export async function chooseMain(
     }
     return cacheError === null ? { targets, cachePending: false } : { targets, cachePending: true, cacheError };
   } catch (err) {
-    const intact = written.length === 0;
-    if (await ownsGeneration(env, target, photoId, reserved.chosenAt)) {
-      await pictures.delete(written).catch(warn(`publish: delete written copies of ${photoId}`));
-    }
-    if (!intact) {
-      // The replacement may have reached the cache before the failure.
-      const urls = pictureUrls(reserved.target);
-      const cacheError = await purge(env, urls, fetcher).catch((e) => String(e));
-      if (cacheError !== null) await queuePurge(env, urls, now).catch(() => {});
-    }
-    await releaseClaim(env, reserved, photoId, { publishedIntact: intact });
+    await endClaim(env, reserved, photoId, written, fetcher, now);
     throw err;
   }
 }

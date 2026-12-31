@@ -107,7 +107,7 @@ async function world(opts: { purge?: boolean; photo?: boolean; key?: boolean } =
     TURNSTILE_SECRET: 'secret',
     ...(opts.key === false ? {} : { PANORAMAX_REPORT_KEY: 'waf-key' }),
     ...(opts.purge === false ? {} : { CF_ZONE_ID: 'zone', CF_CACHE_PURGE_TOKEN: 'purge' }),
-    PICTURES: {
+    PICTURES: { async head() { return null; },
       async put(k: string) { r2.add(k); },
       async delete(keys: string[]) { for (const k of keys) r2.delete(k); },
     },

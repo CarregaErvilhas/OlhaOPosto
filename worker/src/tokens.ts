@@ -23,6 +23,13 @@ export const TOKEN_PREFIX = 'oop_';
 // What a token may do. Reading the API needs no token at all.
 export const SCOPES = ['photos:write', 'selections:write'] as const;
 export type Scope = (typeof SCOPES)[number];
+// What the Android app's token may do (src/appauth.ts): send photos, and neither
+// remove nor move them, as photos:write does. Not on the account page's form, nor
+// for the MCP server.
+export const SEND_SCOPE = 'photos:send';
+export type TokenScope = Scope | typeof SEND_SCOPE;
+/** Either lets a photo in. */
+export const SENDING = ['photos:write', SEND_SCOPE] as const;
 // selections:write only makes sense for the roles that may choose main photos:
 // moderators and admins (a trusted account publishes directly, but does not
 // pick which photo is the main one).
@@ -47,7 +54,7 @@ export interface TokenRow {
 
 export interface NewToken {
   name: string;
-  scopes: Scope[];
+  scopes: TokenScope[];
   days: number;
 }
 
@@ -76,13 +83,14 @@ export async function listTokens(db: TokenDb, userId: string, now = new Date()):
 // Returns the token in clear, the only time it exists outside the caller.
 export async function createToken(
   db: TokenDb, userId: string, t: NewToken, now = new Date(),
-): Promise<{ token: string; id: string } | 'too_many'> {
+): Promise<{ token: string; id: string; expiresAt: string } | 'too_many'> {
   const active = await db.prepare(
     'SELECT COUNT(*) AS n FROM api_tokens WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?',
   ).bind(userId, now.toISOString()).first<{ n: number }>();
   if ((active?.n ?? 0) >= MAX_ACTIVE) return 'too_many';
   const token = TOKEN_PREFIX + randomToken(32);
   const id = crypto.randomUUID();
+  const expiresAt = new Date(now.getTime() + t.days * DAY).toISOString();
   // Expired and revoked tokens of this person go when a new one is made.
   await db.prepare('DELETE FROM api_tokens WHERE user_id = ? AND (expires_at <= ? OR revoked_at IS NOT NULL)')
     .bind(userId, now.toISOString()).run();
@@ -94,10 +102,10 @@ export async function createToken(
       WHERE (SELECT COUNT(*) FROM api_tokens WHERE user_id = ?2 AND revoked_at IS NULL AND expires_at > ?7) < ?9`,
   ).bind(
     id, userId, await tokenHash(token), token.slice(0, TOKEN_PREFIX.length + 6), t.name, t.scopes.join(' '),
-    now.toISOString(), new Date(now.getTime() + t.days * DAY).toISOString(), MAX_ACTIVE,
+    now.toISOString(), expiresAt, MAX_ACTIVE,
   ).run();
   if (made.meta.changes !== 1) return 'too_many';
-  return { token, id };
+  return { token, id, expiresAt };
 }
 
 export async function revokeToken(db: TokenDb, userId: string, id: string, now = new Date()): Promise<boolean> {
@@ -107,6 +115,12 @@ export async function revokeToken(db: TokenDb, userId: string, id: string, now =
   return r.meta.changes === 1;
 }
 
+/** By the token itself: whoever has it may always give it up. */
+export async function revokeTokenItself(db: TokenDb, token: string, now = new Date()): Promise<void> {
+  await db.prepare('UPDATE api_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL')
+    .bind(now.toISOString(), await tokenHash(token)).run();
+}
+
 // The bearer token of a request, if it looks like one of ours.
 export function bearer(request: Request): string | null {
   const h = request.headers.get('authorization') ?? '';
@@ -114,7 +128,7 @@ export function bearer(request: Request): string | null {
   return m && m[1].startsWith(TOKEN_PREFIX) && m[1].length < 200 ? m[1] : null;
 }
 
-export type TokenAuth = { user: SessionUser; scopes: Scope[] } | null;
+export type TokenAuth = { user: SessionUser; scopes: TokenScope[] } | null;
 
 // The account behind a bearer token, or null: unknown, expired or revoked.
 export async function tokenUser(db: TokenDb, token: string, now = new Date()): Promise<TokenAuth> {
@@ -130,13 +144,13 @@ export async function tokenUser(db: TokenDb, token: string, now = new Date()): P
       .catch(() => undefined);
   }
   // A scope the role lost (a trusted account demoted) stops working at once.
-  const allowed = scopesFor(row.role) as string[];
-  const scopes = row.scopes.split(' ').filter((s) => allowed.includes(s)) as Scope[];
+  const allowed: string[] = [...scopesFor(row.role), SEND_SCOPE];
+  const scopes = row.scopes.split(' ').filter((s) => allowed.includes(s)) as TokenScope[];
   return { user: { id: row.id, name: row.name, role: row.role }, scopes };
 }
 
-// Who is calling a write endpoint of the API. A bearer token must carry the
-// scope; without one, the session cookie works only from our own pages
+// Who is calling a write endpoint of the API. A bearer token must carry one of
+// the scopes; without one, the session cookie works only from our own pages
 // (the same-origin check that /auth/logout uses). viaToken tells the caller
 // to skip what only a browser can do (Turnstile).
 export type ApiSigner = { user: SessionUser; viaToken: boolean };
@@ -144,12 +158,12 @@ export type ApiCaller =
   | ApiSigner
   | { error: 'sign_in_required' | 'missing_scope' | 'cross_site'; status: 401 | 403 };
 
-export async function apiCaller(request: Request, env: AuthEnv, scope: Scope, now = new Date()): Promise<ApiCaller> {
+export async function apiCaller(request: Request, env: AuthEnv, scope: TokenScope | readonly TokenScope[], now = new Date()): Promise<ApiCaller> {
   const token = bearer(request);
   if (token) {
     const auth = await tokenUser(env.DB as unknown as TokenDb, token, now).catch(() => null);
     if (!auth) return { error: 'sign_in_required', status: 401 };
-    if (!auth.scopes.includes(scope)) return { error: 'missing_scope', status: 403 };
+    if (![scope].flat().some((s) => auth.scopes.includes(s))) return { error: 'missing_scope', status: 403 };
     return { user: auth.user, viaToken: true };
   }
   if (request.headers.has('authorization')) return { error: 'sign_in_required', status: 401 };

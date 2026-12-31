@@ -276,8 +276,9 @@ Quem tem sessão cria *tokens* na conta (`/conta`, `/en/account`): um nome, os �
 
 | Âmbito | Dá acesso a | Quem o pode ter |
 | --- | --- | --- |
-| `photos:write` | `POST /photos`, `PATCH /photos/{id}`, `DELETE /photos/{id}` | Todas as contas (`PATCH` só moderadores/admins) |
+| `photos:write` | `POST /photos`, `POST /photos/large`, `PATCH /photos/{id}`, `DELETE /photos/{id}` | Todas as contas (`PATCH` só moderadores/admins) |
 | `selections:write` | `PUT /selections/{target}` | `moderator`, `admin` |
+| `photos:send` | `POST /photos`, `POST /photos/large` | Só a app Android Cabo Solto, quando alguém entra nela; não se escolhe na conta |
 
 O *token* age como a conta, com o papel e os limites dela, lidos em cada pedido. Erros: `401 sign_in_required` (*token* desconhecido, expirado ou revogado), `403 missing_scope`. Sem *token*, a sessão só vale a partir do próprio site (`403 cross_site`).
 

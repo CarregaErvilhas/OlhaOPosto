@@ -236,7 +236,7 @@ ${reasons('pt')}
 <li>Diz que foto é (o código do posto ou da tomada, ou o link) e porquê.</li>
 <li>Carrega em «Pedir remoção». Não precisas de conta nem de deixar contacto.</li>
 </ol>
-<p>A foto fica oculta logo que o pedido chega, e um moderador decide em ${DEADLINE_H} horas se a apaga de vez.</p>
+<p>A foto fica oculta logo que o pedido chega, e um moderador decide em ${DEADLINE_H} horas se a apaga de vez, a desfoca ou a mantém.</p>
 
 <h2 id="privacidade">Privacidade</h2>
 <ul>
@@ -411,7 +411,7 @@ ${reasons('en')}
 <li>Say which photo (the station or socket code, or the link) and why.</li>
 <li>Press “Ask for removal”. You need no account and leave no contact.</li>
 </ol>
-<p>The photo is hidden as soon as the request arrives, and a moderator decides within ${DEADLINE_H} hours whether to delete it for good.</p>
+<p>The photo is hidden as soon as the request arrives, and a moderator decides within ${DEADLINE_H} hours whether to delete it for good, blur it or keep it.</p>
 
 <h2 id="privacy">Privacy</h2>
 <ul>

@@ -1,6 +1,7 @@
 // Stations without a photo: a page to pick one to photograph, searched by text
 // and filtered by town or operator. The same list is GET /api/v1/stations?has_photo=false. A
 // station counts as without a photo while its static link answers 404.
+import { stationLine } from './stationline.ts';
 import { filterStations, noCase, searchStations, withoutPhotoFacets, type Env, type Facet, type NoPhotoFacets } from './data.ts';
 import { BRAND, esc, layout, nap, stateLabel, stationPath, tripPath, uploadPath, withoutPhotoPath, type Lang } from './pages.ts';
 import { ftsQuery, MAX_MUNICIPALITY, MAX_OPERATOR, MAX_QUERY, type SearchRow, type StationFilters } from './types.ts';
@@ -100,8 +101,7 @@ const options = (lang: Lang, facets: Facet[]) =>
 
 function item(lang: Lang, r: SearchRow): string {
   const t = T[lang];
-  const place = [r.address, r.municipality].filter(Boolean).join(', ');
-  const line = [r.name, place].filter(Boolean).join(' · ');
+  const line = stationLine(r);
   return `<li class="result">
     <a class="result-link" href="${stationPath(lang, r.id)}"><span class="mono">${esc(r.id)}</span>${line ? `<span class="result-name">${nap(lang, line)}</span>` : ''}</a>
     <div class="meta">${r.operator ? nap(lang, r.operator) : t.unknownOperator}${stateLabel(lang, r) ? ` · ${stateLabel(lang, r)}` : ''} · <a class="result-send" href="${uploadPath(lang)}?posto=${encodeURIComponent(r.id)}">${t.send}</a></div>

@@ -69,7 +69,7 @@ function world(opts: { large?: boolean } = {}) {
   const staging = new Map<string, Uint8Array>([[`${P}/full.jpg`, new Uint8Array([9, 9])]]);
   const env = {
     DB: db, PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test',
-    PICTURES: { async put() {}, async delete() {} },
+    PICTURES: { async head() { return null; }, async put() {}, async delete() {} },
     STAGING: {
       async get(k: string) { const b = staging.get(k); return b ? { arrayBuffer: async () => b.buffer } : null; },
       async put(k: string, v: Uint8Array) { staging.set(k, v); },
@@ -117,8 +117,8 @@ test('relocatePhotos: a photo moved to another station of the hub goes into that
     'GET /api/pictures/pic-old', 'DELETE /api/collections/seq-set-g1/items/pic-old',
     'POST /api/upload_sets', 'POST /api/upload_sets/set-1/files', 'POST /api/upload_sets/set-1/complete',
   ]);
-  assert.deepEqual(w.row(), { station_id: 'EZC-AMD-00052', location_id: null, status: 'published', panoramax_set: 'set-1', panoramax_id: 'pic-2' });
-  const pic = w.pano.pictures.get('pic-2')!;
+  assert.deepEqual(w.row(), { station_id: 'EZC-AMD-00052', location_id: null, status: 'published', panoramax_set: 'set-1', panoramax_id: [...w.pano.pictures.values()].find((x) => x.set === 'set-1')!.id });
+  const pic = w.pano.pictures.get(w.row().panoramax_id as string)!;
   assert.ok(pic.semantics.some((t) => t.key === 'OlhaOPosto|site' && t.value === 'EZC-AMD-00052'));
   assert.ok(!w.pano.pictures.has('pic-old'));
   // Its move needs no more tags.
@@ -249,10 +249,10 @@ test('relocatePhotos: a photo hidden while it moves, whose new picture Panoramax
     if (url.endsWith('/complete')) w.db.sql.exec(`UPDATE photos SET status = 'hidden'`);
     return send(url, init);
   };
-  w.pano.fail = (method, path) => (method === 'DELETE' && path.endsWith('/pic-2') ? 500 : null);
+  w.pano.fail = (method, path) => (method === 'DELETE' && !path.endsWith('/pic-old') ? 500 : null);
   assert.equal(await relocatePhotos(w.env, hiding, NOW), 0);
-  assert.deepEqual(w.row(), { station_id: 'EZC-AMD-00052', location_id: null, status: 'hidden', panoramax_set: 'set-1', panoramax_id: 'pic-2' });
-  assert.equal(w.pano.pictures.get('pic-2')!.visibility, 'owner-only');
+  assert.deepEqual(w.row(), { station_id: 'EZC-AMD-00052', location_id: null, status: 'hidden', panoramax_set: 'set-1', panoramax_id: [...w.pano.pictures.values()].find((x) => x.set === 'set-1')!.id });
+  assert.equal(w.pano.pictures.get(w.row().panoramax_id as string)!.visibility, 'owner-only');
 });
 
 test('relocatePhotos: a move made while the photo is sent again keeps its tag swap for later', async () => {

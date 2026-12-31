@@ -4,6 +4,7 @@
 // operators): it only reaches the markup through esc(). That text is
 // Portuguese whatever the page language, and English pages mark it as such
 // (lang="pt-PT") so screen readers read it with the right voice.
+import { stationLine } from './stationline.ts';
 import { homeMap, searchNotice } from './homemap.ts';
 import type { HomeStats } from './sites.ts';
 import { locationPath, type LocationHit } from './locations.ts';
@@ -920,8 +921,7 @@ export function stationPage(
   const pics = own.filter((p) => p.kind !== 'plate');
   // No main photo to show: the photos it has go where that one would.
   const galleryAsMain = !main && pics.length > 0;
-  const place = [s.address, s.municipality].filter(Boolean).join(', ');
-  const subtitle = [s.name, place].filter(Boolean).join(' · ');
+  const subtitle = stationLine(s);
   const region = s.region ? REGIONS[lang][s.region] ?? s.region : null;
   const operator = s.operator ?? s.opc;
   const osm = s.osm_ref && OSM_ELEMENT.test(s.osm_ref)
@@ -1308,8 +1308,7 @@ ${homeMap(lang, recentList(lang, recent), stats)}
 
 function resultItem(lang: Lang, r: SearchRow): string {
   const t = T[lang];
-  const place = [r.address, r.municipality].filter(Boolean).join(', ');
-  const line = [r.name, place].filter(Boolean).join(' · ');
+  const line = stationLine(r);
   return `<li class="result">
     <a class="result-link" href="${stationPath(lang, r.id)}"><span class="mono">${esc(r.id)}</span>${line ? `<span class="result-name">${nap(lang, line)}</span>` : ''}</a>
     <div class="meta">${[r.operator ? nap(lang, r.operator) : t.unknownOperator, stateLabel(lang, r)].filter(Boolean).join(' · ')}</div>

@@ -80,7 +80,7 @@ async function world(opts: { status?: string; panoDown?: boolean } = {}) {
   };
   const env = {
     DB: db, PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test', CF_ZONE_ID: 'zone', CF_CACHE_PURGE_TOKEN: 'purge',
-    PICTURES: {
+    PICTURES: { async head() { return null; },
       async put(k: string) { r2.add(k); },
       async delete(ks: string[]) { for (const k of ks) r2.delete(k); },
     },

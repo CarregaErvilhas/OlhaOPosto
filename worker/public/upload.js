@@ -642,7 +642,8 @@ function init(form, M) {
   // nobody looked at never goes out. The last one is a tap away.
   function offerPrevious() {
     findNear();
-    say(previousName, lastStation.name || lastStation.id);
+    // The code too: several stations can share a name.
+    say(previousName, [lastStation.id, lastStation.name].filter(Boolean).join(' · '));
     previousBox.hidden = false;
   }
 
@@ -650,7 +651,8 @@ function init(form, M) {
     const mine = openRun;
     const ok = await listStations(`/api/v1/stations/${encodeURIComponent(lastStation.id)}`, M.previous, M.errors.bad_target, true);
     if (ok !== true || mine !== openRun) return;
-    nearActions.hidden = true;
+    // Merged since that photo: from now on it is the station the API answered with.
+    lastStation = { ...lastStation, id: station };
     // The button goes once the station is in (pickStation): go on from there.
     stationList.querySelector('input')?.focus();
   });
@@ -883,8 +885,11 @@ function init(form, M) {
       category = null;
     }
     stationReady = true;
-    // Only now: after an error the button is still there, to try again.
-    if (station === lastStation?.id) previousBox.hidden = true;
+    // Only now: after an error both are still there, to try again.
+    if (station === lastStation?.id) {
+      previousBox.hidden = true;
+      nearActions.hidden = true;
+    }
     applyTarget();
   }
 
@@ -1369,6 +1374,8 @@ function init(form, M) {
     if (r.ok) {
       sent = true;
       largeSent = null;
+      // It names the station before this one.
+      previousBox.hidden = true;
       // Too late to swap it.
       say(photoSmall, '');
       sentFiles.add(queue[current]);
@@ -1747,7 +1754,8 @@ function init(form, M) {
       history.replaceState(null, '', location.pathname);
       setLangLinks('');
       applyTarget();
-      findNear();
+      if (lastStation && meta?.lat == null) offerPrevious();
+      else findNear();
     });
   }
 

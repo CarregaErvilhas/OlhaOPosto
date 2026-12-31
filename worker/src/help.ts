@@ -240,7 +240,7 @@ ${reasons('pt')}
 
 <h2 id="privacidade">Privacidade</h2>
 <ul>
-<li>As caras são procuradas e desfocadas no teu dispositivo; as matrículas marcas tu. Um moderador vê cada foto antes de a publicar, exceto as das contas que publicam logo («de confiança», moderadores e administradores): nessas, só tu confirmas.</li>
+<li>As caras são procuradas e desfocadas no teu dispositivo; as matrículas marcas tu. Um moderador vê cada foto antes de a publicar, exceto as que são publicadas logo (as de moderadores e administradores e, nos casos descritos em «Moderação», as das contas «de confiança»): nessas, só tu confirmas.</li>
 <li>Todo o EXIF sai da imagem antes do envio: GPS, data, câmara e número de série. O original nunca é enviado.</li>
 <li>A data e o GPS da foto vão à parte, só para a moderação, e nunca são publicados. O Panoramax recebe as coordenadas do posto ou do local (ou de um ponto a poucos metros, para não ficar por cima de outro), nunca as tuas.</li>
 </ul>
@@ -415,7 +415,7 @@ ${reasons('en')}
 
 <h2 id="privacy">Privacy</h2>
 <ul>
-<li>Faces are found and blurred on your device; you mark number plates yourself. A moderator looks at every photo before it is published, except from accounts that publish straight away (“trusted”, moderators and admins): there, only you check.</li>
+<li>Faces are found and blurred on your device; you mark number plates yourself. A moderator looks at every photo before it is published, except those published straight away (from moderators and admins and, in the cases described under “Moderation”, from “trusted” accounts): for those, only you check.</li>
 <li>All EXIF leaves the image before sending: GPS, date, camera and serial number. The original is never sent.</li>
 <li>The photo’s date and GPS are sent apart, for moderators only, and never published. Panoramax gets the coordinates of the station or the location (or of a point a few metres away, so it does not sit on top of another), never yours.</li>
 </ul>

@@ -608,10 +608,12 @@ function init(form, M) {
 
   previousButton.addEventListener('click', async () => {
     const mine = openRun;
-    const ok = await listStations(`/api/v1/stations/${encodeURIComponent(lastStation.id)}`, M.previous, M.errors.bad_target, true);
-    if (ok !== true || mine !== openRun) return;
+    const asked = lastStation;
+    const ok = await listStations(`/api/v1/stations/${encodeURIComponent(asked.id)}`, M.previous, M.errors.bad_target, true);
+    // Another photo open, or this one sent meanwhile: that station is not the last any more.
+    if (ok !== true || mine !== openRun || lastStation !== asked) return;
     // Merged since that photo: from now on it is the station the API answered with.
-    lastStation = { ...lastStation, id: station };
+    lastStation = { ...asked, id: station };
     // The button goes once the station is in (pickStation): go on from there.
     stationList.querySelector('input')?.focus();
   });

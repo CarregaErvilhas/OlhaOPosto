@@ -351,6 +351,38 @@ for (const [name, run] of [
   });
 }
 
+test('publishMain: when not even the first file went in, the stand-in stays published', async () => {
+  const w = realWorld({ stationMain: 'p-socket', failPutAfter: 0 });
+  w.pictures.set('EZC-AMD-00051.jpg', jpeg(1024, 768));
+  await assert.rejects(publishMain(w.env, 'p-station', 'mod', w.fetcher, NOW), /R2 failed/);
+  assert.equal(w.main('EZC-AMD-00051')?.photo_id, 'p-socket');
+  assert.equal(w.main('EZC-AMD-00051')?.published_at, 'then');
+  assert.ok(w.pictures.has('EZC-AMD-00051.jpg'));
+});
+
+for (const fails of [false, true]) {
+  for (const stationMain of [undefined, 'p-socket']) {
+    for (const [name, run] of [
+      ['publishMain', (w: ReturnType<typeof realWorld>) => publishMain(w.env, 'p-station', 'mod', w.fetcher, NOW)],
+      ['chooseMain', (w: ReturnType<typeof realWorld>) => chooseMain(w.env, 'EZC-AMD-00051', 'p-station', 'mod', w.fetcher, NOW)],
+    ] as const) {
+      test(`${name}: a takedown during the copies leaves the target lost (${fails ? 'a write fails' : 'the commit is refused'}, ${stationMain ?? 'no main'} before)`, async () => {
+        const w = realWorld({ stationMain, ...(fails ? { failPutAfter: 1 } : {}), onPut: () => {
+          w.env.DB.prepare(`UPDATE photos SET status = 'hidden' WHERE id = 'p-station'`).bind().run();
+          w.env.DB.prepare(`UPDATE selections SET lost_at = 'x' WHERE target = 'EZC-AMD-00051'`).bind().run();
+        } });
+        if (fails) await assert.rejects(run(w)); else await run(w);
+        const row = w.main('EZC-AMD-00051');
+        assert.equal(row?.photo_id, 'p-station');
+        assert.equal(row?.lost_at, 'x');
+        assert.equal(row?.published_at, null);
+        assert.equal(row?.credit_pending, 0);
+        assert.equal(w.pictures.size, 0);
+      });
+    }
+  }
+}
+
 test('publishMain: a copy that fails while a newer one of the same photo waits: the late delete never takes the newer files', async () => {
   // Hidden (a blurring, or a removal kept later) after the first file went in.
   let tries = 0;

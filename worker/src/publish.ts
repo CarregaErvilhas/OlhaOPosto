@@ -303,8 +303,8 @@ async function writeOver(pictures: PublicBucket, key: string, bytes: Uint8Array,
 // newer files can land under a delete still on its way. False: the row is not
 // ours any more, nor what is there. 'failed': the delete or its purge is still
 // owed; the lease stays, and the credit cron (finishRetire) ends it. 'lost' and
-// 'live': clean, and what the row was before; the lease is then the caller's to
-// end, with releaseClaim or endLease.
+// 'live': clean, and what the row was before; the lease is then endClaim's to
+// end.
 async function dropCopies(
   env: PublishEnv, c: Claim, photoId: string, keys: string[], fetcher: Fetch, now: Date,
 ): Promise<false | 'failed' | 'lost' | 'live'> {
@@ -332,11 +332,21 @@ async function dropCopies(
   }
   return row.lost_at === null ? 'live' : 'lost';
 }
-// The target stays without a main photo, as the takedown that lost it left it.
-const endLease = (env: PublishEnv, c: Claim, photoId: string) => db(env).prepare(
-  `UPDATE selections SET credit_pending = 0, cleanup_at = NULL, cleanup_by = NULL
-    WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NOT NULL AND credit_pending = 1`,
-).bind(c.target, photoId, c.chosenAt).run().catch(warn(`publish: end the cleanup of ${c.target}`));
+// Ends a claim that did not publish: what it wrote (`keys`) goes, then the row
+// is as before the claim, or stays lost when a takedown marked it so meanwhile:
+// the prior photo's files are gone too, and «Sem foto principal» lists it.
+// False when the row is someone else's by now.
+async function endClaim(env: PublishEnv, c: Claim, photoId: string, keys: string[], fetcher: Fetch, now: Date): Promise<boolean> {
+  const dropped = keys.length ? await dropCopies(env, c, photoId, keys, fetcher, now) : 'live';
+  if (dropped === 'live') await releaseClaim(env, c, photoId, { publishedIntact: keys.length === 0 });
+  else if (dropped === 'lost') {
+    await db(env).prepare(
+      `UPDATE selections SET credit_pending = 0, cleanup_at = NULL, cleanup_by = NULL
+        WHERE target = ? AND photo_id = ? AND chosen_at = ? AND lost_at IS NOT NULL AND credit_pending = 1`,
+    ).bind(c.target, photoId, c.chosenAt).run().catch(warn(`publish: end the cleanup of ${c.target}`));
+  }
+  return dropped !== false;
+}
 
 // Whether a target of this photo is in someone's hands: claimed and not yet
 // published (an abandoned claim does not count, publishMain takes it over), or
@@ -410,7 +420,6 @@ async function publishMainNow(
   const pictures = env.PICTURES as PublicBucket;
   const staging = env.STAGING as unknown as StagingBucket;
   const written: string[] = [];
-  const touched = new Set<string>();
   const done: string[] = [];
   try {
     const bytes: Record<string, Uint8Array> = {};
@@ -435,7 +444,6 @@ async function publishMainNow(
       const etags = await etagsOf(pictures, c.target);
       if (!(await ownsClaim(env, c, p.id))) continue;
       const keys: string[] = [];
-      touched.add(c.target);
       for (const [i, size] of SIZES.entries()) {
         const key = `${c.target}${size.suffix}.jpg`;
         await writeOver(pictures, key, withXmp(bytes[size.suffix], packet), etags[i]);
@@ -455,13 +463,9 @@ async function publishMainNow(
         continue;
       }
       // A takedown marked it lost after our writes, or hid the photo before our
-      // claim existed: take the objects out either way.
-      const dropped = await dropCopies(env, c, p.id, keys, fetcher, now);
-      if (dropped === 'lost') await endLease(env, c, p.id);
-      // Hidden before the claim: no takedown will clear this row, so the claim
-      // goes back.
-      else if (dropped === 'live') await releaseClaim(env, c, p.id, { publishedIntact: false });
-      else if (dropped === false) {
+      // claim existed: take the objects out either way, and in the second case the
+      // claim goes back, since no takedown will clear this row.
+      if (!(await endClaim(env, c, p.id, keys, fetcher, now))) {
         // A successor, or a newer generation of this photo, owns the row.
         const owner = await ownerOf(env, c.target).catch(() => null);
         // Our writes sit on a successor's keys: publish its photo again.
@@ -479,11 +483,7 @@ async function publishMainNow(
     return done;
   } catch (err) {
     for (const c of claims) {
-      const keys = written.filter((k) => k.startsWith(`${c.target}.`));
-      // A cache may already hold what was written before the failure, so its
-      // purge goes with the delete.
-      const dropped = keys.length ? await dropCopies(env, c, p.id, keys, fetcher, now) : 'live';
-      if (dropped === 'live' || dropped === 'lost') await releaseClaim(env, c, p.id, { publishedIntact: !touched.has(c.target) });
+      await endClaim(env, c, p.id, written.filter((k) => k.startsWith(`${c.target}.`)), fetcher, now);
     }
     throw err;
   }
@@ -586,8 +586,7 @@ export async function chooseMain(
       // before the claim (PUBLISHED_SQL): drop our copies only while the row
       // still holds our generation; otherwise they may be theirs. When that
       // fails the lease stays, and the credit cron ends it.
-      const dropped = await dropCopies(env, reserved, photoId, written, fetcher, now);
-      if (dropped === 'live' || dropped === 'lost') await releaseClaim(env, reserved, photoId, { publishedIntact: false });
+      await endClaim(env, reserved, photoId, written, fetcher, now);
       return { ...none, stale: true };
     }
 
@@ -609,8 +608,7 @@ export async function chooseMain(
     }
     return cacheError === null ? { targets, cachePending: false } : { targets, cachePending: true, cacheError };
   } catch (err) {
-    const dropped = written.length ? await dropCopies(env, reserved, photoId, written, fetcher, now) : 'live';
-    if (dropped === 'live' || dropped === 'lost') await releaseClaim(env, reserved, photoId, { publishedIntact: written.length === 0 });
+    await endClaim(env, reserved, photoId, written, fetcher, now);
     throw err;
   }
 }

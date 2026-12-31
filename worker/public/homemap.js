@@ -4,7 +4,7 @@
 // node_modules, scripts/vendor.ts). The basemap is ours, on maptiles; the only
 // third party is Nominatim, asked when a search matches no station or location.
 import {
-  ASK, FULL_Z, LIMITS, LISTED, NEAR_ZOOM, answerPath, askCirclePaint, askMarkLayout, askMarkPaint, askSquareLayout, circlePaint, drawOrder, evseStations, exactStation, fill, findLocations, fitBox, foundAllText, goBack, isLocationSite, knownTiles, layerFilter,
+  ASK, FULL_Z, LIMITS, LISTED, NEAR_ZOOM, answerPath, askCirclePaint, askMarkLayout, askMarkPaint, askSquareLayout, circlePaint, drawOrder, evseStations, exactStation, fill, findLocations, fitBox, foundAllText, goBack, hintEscape, isLocationSite, knownTiles, layerFilter,
   locationIdOf, locationSummary, nearest, openSite, pins, placeBox, placed, plural, readContrast, readFilter, readQuery, readSites, ringRadius,
   searchSites, searchUrl, shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary, withinView,
 } from './mapsites.js';
@@ -778,9 +778,9 @@ function searchOnMap() {
   // filled field the browser may empty it too (Firefox does not); otherwise that
   // Escape ends here, and the next one goes back in the panel as it always does.
   form.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || form.classList.contains('hint-off')) return;
-    form.classList.add('hint-off');
-    if (e.target !== form.elements.q || !e.target.value) e.preventDefault();
+    const { hide, stop } = hintEscape(e, form.classList.contains('hint-off'), form.elements.q);
+    if (hide) form.classList.add('hint-off');
+    if (stop) e.preventDefault();
   });
   form.addEventListener('focusout', (e) => {
     if (!form.contains(e.relatedTarget)) form.classList.remove('hint-off');

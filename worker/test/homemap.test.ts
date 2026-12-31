@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  ASK, FULL_Z, SQUARE, SQUARE_BUFFER, answerPath, askCirclePaint, askMarkLayout, askSquareLayout, byPhoto, circlePaint, evseStations, exactStation, fitBox, foundText, goBack, placed, isLocationSite, knownTiles,
+  ASK, FULL_Z, SQUARE, SQUARE_BUFFER, answerPath, askCirclePaint, askMarkLayout, askSquareLayout, byPhoto, circlePaint, evseStations, exactStation, fitBox, foundText, goBack, hintEscape, placed, isLocationSite, knownTiles,
   layerFilter, locationSummary, nearest, openSite, pins, placeBox, plural, readContrast, readFilter, readQuery, readSites,
   ringRadius, searchUrl, shownPhoto, siteFeatures, squareImage, squareLayout, stationSummary, withinView,
 } from '../public/mapsites.js';
@@ -226,6 +226,19 @@ test('map start: bounded by an unbroken interval in view', async (t) => {
   assert.ok(!b.failed);
   await passes(1);
   assert.ok(b.failed);
+});
+
+test('home search: the first Escape puts the hint away, and only that', () => {
+  const [empty, filled, button] = [{ value: '' }, { value: 'Porto' }, {}];
+  const press = (target: object, field: { value: string }, hidden = false, key = 'Escape') => hintEscape({ key, target }, hidden, field);
+  // From the empty field, or the button, the panel behind must not go back too.
+  assert.deepEqual(press(empty, empty), { hide: true, stop: true });
+  assert.deepEqual(press(button, filled), { hide: true, stop: true });
+  // With text in the field it goes as well (Firefox never empties it), and the browser does its own.
+  assert.deepEqual(press(filled, filled), { hide: true, stop: false });
+  // The next one, and any other key, are not the hint's.
+  assert.deepEqual(press(empty, empty, true), { hide: false, stop: false });
+  assert.deepEqual(press(empty, empty, false, 'a'), { hide: false, stop: false });
 });
 
 test('home search: what was typed', () => {

@@ -133,7 +133,7 @@ A entrada e a sinalética ficam na página do local, em «Como encontrar os carr
 
 <h2 id="depois">Depois de enviar</h2>
 <ul>
-<li><strong>Moderação:</strong> a foto fica à espera de um moderador. Contas «de confiança» publicam logo num posto ativo, com ou sem GPS na foto; só vão para a moderação se o GPS disser que foi tirada a mais de ${FAR_M} m.</li>
+<li><strong>Moderação:</strong> a foto fica à espera de um moderador. Contas «de confiança» publicam logo num posto ativo, com ou sem GPS na foto; só vão para a moderação se o GPS disser que foi tirada a mais de ${FAR_M} m, ou se o posto não estiver ativo.</li>
 <li><strong>Aprovada:</strong> fica pública no Panoramax, na galeria do posto (ou do local, numa foto do local), e aparece na página do posto, com o teu nome. Tem uma página própria, com o autor, a licença e o texto para quem a quiser usar.</li>
 <li><strong>Categoria corrigida:</strong> o moderador pode mudar a categoria, a tomada ou o posto (no mesmo sítio) antes de aprovar. Vês «Categoria corrigida para…» nos teus envios.</li>
 <li><strong>Recusada:</strong> a foto é apagada. Vês o motivo nos teus envios, e às vezes uma nota do moderador. Os motivos:
@@ -240,7 +240,7 @@ ${reasons('pt')}
 
 <h2 id="privacidade">Privacidade</h2>
 <ul>
-<li>As caras são procuradas e desfocadas no teu dispositivo; as matrículas marcas tu. Um moderador vê cada foto antes de a publicar.</li>
+<li>As caras são procuradas e desfocadas no teu dispositivo; as matrículas marcas tu. Um moderador vê cada foto antes de a publicar, exceto as das contas que publicam logo («de confiança», moderadores e administradores): nessas, só tu confirmas.</li>
 <li>Todo o EXIF sai da imagem antes do envio: GPS, data, câmara e número de série. O original nunca é enviado.</li>
 <li>A data e o GPS da foto vão à parte, só para a moderação, e nunca são publicados. O Panoramax recebe as coordenadas do posto ou do local (ou de um ponto a poucos metros, para não ficar por cima de outro), nunca as tuas.</li>
 </ul>
@@ -308,7 +308,7 @@ The entrance and the signs go on the location page, under “How to find the cha
 
 <h2 id="next">After you send</h2>
 <ul>
-<li><strong>Moderation:</strong> the photo waits for a moderator. “Trusted” accounts publish straight away on an active station, with or without GPS in the photo; they are only moderated when the GPS says it was taken more than ${FAR_M} m away.</li>
+<li><strong>Moderation:</strong> the photo waits for a moderator. “Trusted” accounts publish straight away on an active station, with or without GPS in the photo; they are only moderated when the GPS says it was taken more than ${FAR_M} m away, or when the station is not active.</li>
 <li><strong>Approved:</strong> it becomes public on Panoramax, in the station’s gallery (or the location’s, for a photo of the location), and shows on the station page with your name. It has its own page, with the author, the licence and the text for anyone who wants to reuse it.</li>
 <li><strong>Category fixed:</strong> the moderator may change the category, the socket or the station (in the same place) before approving. You see “Category corrected to…” in your uploads.</li>
 <li><strong>Rejected:</strong> the photo is deleted. You see the reason in your uploads, sometimes with a note from the moderator. The reasons:
@@ -415,7 +415,7 @@ ${reasons('en')}
 
 <h2 id="privacy">Privacy</h2>
 <ul>
-<li>Faces are found and blurred on your device; you mark number plates yourself. A moderator looks at every photo before it is published.</li>
+<li>Faces are found and blurred on your device; you mark number plates yourself. A moderator looks at every photo before it is published, except from accounts that publish straight away (“trusted”, moderators and admins): there, only you check.</li>
 <li>All EXIF leaves the image before sending: GPS, date, camera and serial number. The original is never sent.</li>
 <li>The photo’s date and GPS are sent apart, for moderators only, and never published. Panoramax gets the coordinates of the station or the location (or of a point a few metres away, so it does not sit on top of another), never yours.</li>
 </ul>

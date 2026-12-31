@@ -261,7 +261,7 @@ test('submitPhoto: the same file twice is refused at once', async () => {
   assert.deepEqual(await run(f, upload()), { status: 409, body: { error: 'duplicate' } });
 });
 
-test('submitPhoto: moderators and admins publish at once, into the gallery, even without GPS; trusted only on site', async () => {
+test('submitPhoto: moderators and admins publish at once, into the gallery, even without GPS; trusted unless the GPS is far', async () => {
   const noGps = { ...goodMeta, exif_lat: null, exif_lon: null };
   for (const role of ['moderator', 'admin']) {
     const f = await fakes({ role });
@@ -275,9 +275,13 @@ test('submitPhoto: moderators and admins publish at once, into the gallery, even
     assert.equal(row.panoramax_set, 'set-1', role);
     assert.equal(row.panoramax_id, 'pic-2', role);
   }
-  for (const [role, meta, want] of [['trusted', goodMeta, 'published'], ['trusted', noGps, 'pending'], ['contributor', goodMeta, 'pending']] as const) {
+  const far = { ...goodMeta, exif_lat: goodMeta.exif_lat + 0.01 }; // about 1.1 km
+  for (const [role, meta, want] of [
+    ['trusted', goodMeta, 'published'], ['trusted', noGps, 'published'], ['trusted', far, 'pending'],
+    ['contributor', goodMeta, 'pending'], ['contributor', noGps, 'pending'],
+  ] as const) {
     const { body } = await run(await fakes({ role }), upload({ meta }));
-    assert.equal(body.status, want, role);
+    assert.equal(body.status, want, `${role} ${meta.exif_lat}`);
   }
 });
 

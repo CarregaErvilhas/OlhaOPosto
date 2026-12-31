@@ -90,7 +90,7 @@ ${toc(PT_TOC)}
 <h2 id="encontrar">Encontrar o posto</h2>
 <p>Há quatro maneiras:</p>
 <ul>
-<li><strong>Pela foto ou localização:</strong> se a foto tiver GPS, a página de envio lê-o (arredondado a cerca de 100 m) e mostra os postos num raio de ${NEAR_DEFAULT_M} m. Se não tiver, podes carregar em «Usar a minha localização» para listar os postos perto de ti sem abrir o mapa.</li>
+<li><strong>Pela foto ou localização:</strong> se a foto tiver GPS, a página de envio lê-o (arredondado a cerca de 100 m) e mostra os postos num raio de ${NEAR_DEFAULT_M} m. Se não tiver, podes carregar em «Usar a minha localização» para listar os postos perto de ti sem abrir o mapa. É normal não ter: muitos telemóveis tiram o GPS da foto antes de a entregarem ao browser.</li>
 <li><strong>Pesquisa:</strong> escreve o código do posto (por exemplo EZC-AMD-00051) ou da tomada, a referência OSM (<code>way/…</code>, <code>node/…</code>, <code>OSM-w…</code> ou o número), a localidade, a morada ou o operador, em «Procurar outro posto» na página de envio ou na <a href="${searchPath('pt')}">pesquisa</a>. Um código completo vai direto ao posto. Na pesquisa e no mapa da página inicial, o nome de um local (um centro comercial, uma área de serviço) mostra também o local, marcado «Local», com ligação para a página dele. O mapa só tem o nível de cima (o hub, ou a estação fora de um hub); as estações dentro de um hub estão na pesquisa. O código de um local (<code>HUB-w…</code>, <code>EST-w…</code>) vai direto a ele: no mapa, se lá estiver, senão à página dele.</li>
 <li><strong>Mapa:</strong> na página de envio, «Escolher no mapa» abre o mapa do OpenStreetMap. Aproxima, carrega em «Ir para a minha localização» ou escreve uma morada, localidade ou coordenadas GPS em «Ir para um local», e toca no posto. O mapa só abre se carregares no botão.</li>
 <li><strong>Pela página do posto:</strong> «Envia a primeira», «Enviar outra foto» e «Enviar foto desta tomada» (numa tomada) abrem o envio com o posto já escolhido. Na página de um local, «Enviar uma foto do local» e «Enviar uma foto desta zona» (em cada zona de um hub) abrem-no com o local e a categoria já escolhidos.</li>
@@ -133,7 +133,7 @@ A entrada e a sinalética ficam na página do local, em «Como encontrar os carr
 
 <h2 id="depois">Depois de enviar</h2>
 <ul>
-<li><strong>Moderação:</strong> a foto fica à espera de um moderador. Contas «de confiança» publicam logo quando a foto tem GPS a ${FAR_M} m ou menos de um posto ativo; senão, também vão para a moderação.</li>
+<li><strong>Moderação:</strong> a foto fica à espera de um moderador. Contas «de confiança» publicam logo num posto ativo, com ou sem GPS na foto; só vão para a moderação se o GPS disser que foi tirada a mais de ${FAR_M} m.</li>
 <li><strong>Aprovada:</strong> fica pública no Panoramax, na galeria do posto (ou do local, numa foto do local), e aparece na página do posto, com o teu nome. Tem uma página própria, com o autor, a licença e o texto para quem a quiser usar.</li>
 <li><strong>Categoria corrigida:</strong> o moderador pode mudar a categoria, a tomada ou o posto (no mesmo sítio) antes de aprovar. Vês «Categoria corrigida para…» nos teus envios.</li>
 <li><strong>Recusada:</strong> a foto é apagada. Vês o motivo nos teus envios, e às vezes uma nota do moderador. Os motivos:
@@ -265,7 +265,7 @@ ${toc(EN_TOC).replace('aria-label="Índice"', 'aria-label="Contents"')}
 <h2 id="find">Finding the station</h2>
 <p>There are four ways:</p>
 <ul>
-<li><strong>From the photo or your location:</strong> if the photo has GPS, the upload page reads it (rounded to about 100 m) and lists the stations within ${NEAR_DEFAULT_M} m. If not, press “Use my location” to list stations near you without opening the map.</li>
+<li><strong>From the photo or your location:</strong> if the photo has GPS, the upload page reads it (rounded to about 100 m) and lists the stations within ${NEAR_DEFAULT_M} m. If not, press “Use my location” to list stations near you without opening the map. That is normal: many phones remove the GPS from a photo before handing it to the browser.</li>
 <li><strong>Search:</strong> type the station code (for example EZC-AMD-00051) or the socket code, the OSM reference (<code>way/…</code>, <code>node/…</code>, <code>OSM-w…</code> or the number), the town, the address or the operator, in “Find another station” on the upload page or in the <a href="${searchPath('en')}">search</a>. A full code goes straight to the station. In the search and on the home page map, a location’s name (a shopping centre, a service area) also shows the location, marked “Location”, linked to its page. The map only has the top level (the hub, or a charging station outside a hub); the charging stations inside a hub are in the search. A location’s code (<code>HUB-w…</code>, <code>EST-w…</code>) goes straight to it: on the map if it is there, otherwise to its page.</li>
 <li><strong>Map:</strong> on the upload page, “Choose on the map” opens the OpenStreetMap map. Zoom in, press “Go to my location” or type an address, town or GPS coordinates in “Go to a place”, and tap the station. The map only opens if you press the button.</li>
 <li><strong>From the station page:</strong> “Send the first one”, “Send another photo” and “Send a photo of this socket” (on a socket) open the upload page with the station already chosen. On a location page, “Send a photo of the location” and “Send a photo of this zone” (on each zone of a hub) open it with the location and the category already chosen.</li>
@@ -308,7 +308,7 @@ The entrance and the signs go on the location page, under “How to find the cha
 
 <h2 id="next">After you send</h2>
 <ul>
-<li><strong>Moderation:</strong> the photo waits for a moderator. “Trusted” accounts publish straight away when the photo has GPS ${FAR_M} m or less from an active station; otherwise they are moderated too.</li>
+<li><strong>Moderation:</strong> the photo waits for a moderator. “Trusted” accounts publish straight away on an active station, with or without GPS in the photo; they are only moderated when the GPS says it was taken more than ${FAR_M} m away.</li>
 <li><strong>Approved:</strong> it becomes public on Panoramax, in the station’s gallery (or the location’s, for a photo of the location), and shows on the station page with your name. It has its own page, with the author, the licence and the text for anyone who wants to reuse it.</li>
 <li><strong>Category fixed:</strong> the moderator may change the category, the socket or the station (in the same place) before approving. You see “Category corrected to…” in your uploads.</li>
 <li><strong>Rejected:</strong> the photo is deleted. You see the reason in your uploads, sometimes with a note from the moderator. The reasons:

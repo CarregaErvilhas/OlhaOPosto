@@ -270,7 +270,7 @@ const T = {
     roleLabel: 'Papel:',
     roles: {
       contributor: 'contribuidor (as fotos passam pela moderação antes de aparecerem)',
-      trusted: 'de confiança (as fotos aparecem logo)',
+      trusted: 'de confiança (quase todas as fotos aparecem logo)',
       moderator: 'moderador',
       admin: 'administrador',
     } as Record<string, string>,
@@ -484,7 +484,7 @@ const T = {
     roleLabel: 'Role:',
     roles: {
       contributor: 'contributor (photos are moderated before they appear)',
-      trusted: 'trusted (photos appear straight away)',
+      trusted: 'trusted (nearly all photos appear straight away)',
       moderator: 'moderator',
       admin: 'administrator',
     } as Record<string, string>,

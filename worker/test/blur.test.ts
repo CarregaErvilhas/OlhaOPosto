@@ -112,12 +112,13 @@ async function world(opts: { large?: boolean; role?: string; main?: boolean } = 
 }
 type World = Awaited<ReturnType<typeof world>>;
 
-function request(opts: { large?: boolean; reports?: string[]; origin?: string; cookie?: string; shape?: [number, number][]; path?: string } = {}) {
+function request(opts: { version?: number; large?: boolean; reports?: string[]; origin?: string; cookie?: string; shape?: [number, number][]; path?: string } = {}) {
   const [full, main, thumb] = opts.shape ?? [[2048, 1536], [1024, 768], [400, 300]];
   const form = new FormData();
   for (const [name, [w, h]] of Object.entries({ full, main, thumb })) form.append(name, new Blob([jpeg(w, h, BLURRED)], { type: 'image/jpeg' }), `${name}.jpg`);
   if (opts.large) form.append('large', TOKEN);
   form.append('reports', JSON.stringify(opts.reports ?? []));
+  form.append('version', String(opts.version ?? 0));
   return new Request(`${SITE}/admin/desfocar/${P}${opts.path ?? ''}`, {
     method: 'POST', headers: { origin: opts.origin ?? SITE, cookie: opts.cookie ?? '__Host-oop_session=t' }, body: form,
   });
@@ -306,6 +307,86 @@ test('blur: two runs at once: the second leaves it to the first', async () => {
   assert.deepEqual(inner, ['working']);
   assert.equal(callList(w.pano).filter((c) => c === 'POST /api/upload_sets/set-g1/files').length, 1);
   assert.deepEqual(await post(w), { status: 409, error: 'busy' });
+});
+
+test('blur: files made from an earlier version of the photo are refused; from the current one, accepted', async () => {
+  const w = await world();
+  await post(w);
+  assert.equal(await go(w, 1, 3), 'done');
+  // Another moderator had it open since before: their files show what was hidden.
+  assert.deepEqual(await post(w), { status: 409, error: 'changed' });
+  assert.equal(w.row().status, 'published');
+  const page = await blurHtml('pt', new Request(`${SITE}/x`, { headers: { cookie: '__Host-oop_session=t' } }), w.env, P, {}, w.fetcher);
+  const version = Number((await page.text()).match(/"version":(\d+)/)![1]);
+  assert.ok(version > 0);
+  assert.equal((await post(w, { version })).state, 'working');
+  assert.equal(await go(w, 1, 3), 'done');
+
+  // Blurred from end to end between this POST's check and its own row.
+  const x = await world();
+  const put = (x.env.STAGING as unknown as { put: (k: string, v: Uint8Array) => Promise<void> });
+  const works = put.put;
+  let raced = false;
+  put.put = async (k, v) => {
+    if (!raced && k.startsWith('blurring/')) {
+      raced = true;
+      await post(x);
+      assert.equal(await go(x, 1, 3), 'done');
+    }
+    return works(k, v);
+  };
+  assert.deepEqual(await post(x), { status: 409, error: 'busy' });
+  assert.equal(x.job(), null);
+  assert.equal(logs(x).length, 1);
+});
+
+test('blur: a run that outlives its lease does not delete what the next one published', async () => {
+  const w = await world();
+  await post(w);
+  const run = w.fetcher;
+  let raced = false;
+  w.fetcher = async (url: string, init?: RequestInit) => {
+    const r = await run(url, init);
+    // Its picture is in; before it commits, the lease is over and another run
+    // takes the job to the end.
+    if (!raced && url.endsWith('/complete')) {
+      raced = true;
+      assert.equal(await finishBlur(w.env, P, run, later(3), 3), 'done');
+    }
+    return r;
+  };
+  await go(w);
+  assert.ok(raced);
+  assert.equal(w.row().status, 'published');
+  assert.ok(w.pano.pictures.has(w.row().panoramax_id as string), 'the row names a picture Panoramax has');
+  assert.equal(w.pictures.size, 6);
+  assert.equal(logs(w).length, 1);
+  noOriginal(w);
+});
+
+test('blur: hidden again by a new request before the links were back: said so, and no link', async () => {
+  const w = await world();
+  await post(w);
+  assert.equal(await go(w), 'working');
+  assert.equal(w.job()!.step, 'publish');
+  w.db.sql.exec(`UPDATE photos SET status = 'hidden'`);
+  assert.equal(await go(w), 'report');
+  assert.equal(w.job(), null);
+  assert.equal(w.pictures.size, 0);
+});
+
+test('blur: the main photo of a dissolved location keeps its link', async () => {
+  const w = await world({ main: false });
+  w.db.sql.exec(`
+    UPDATE photos SET location_id = 'HUB-w1', part = 'overview', evse_compact = NULL;
+    UPDATE locations SET status = 'dissolved';
+    INSERT INTO selections (target, station_id, photo_id, chosen_at, published_at) VALUES ('HUB-w1', '${STATION}', '${P}', 'x', 'x')`);
+  w.pictures.set('HUB-w1.jpg', jpeg(1024, 768, ORIGINAL));
+  await post(w);
+  assert.deepEqual(w.public(), []);
+  assert.equal(await go(w, 1, 3), 'done');
+  assert.deepEqual([...w.pictures.keys()].sort(), ['HUB-w1.full.jpg', 'HUB-w1.jpg', 'HUB-w1.thumb.jpg']);
+  noOriginal(w);
 });
 
 test('blur: «Manter» waits: it would show the original again', async () => {

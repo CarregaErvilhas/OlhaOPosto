@@ -389,15 +389,15 @@ Como funciona:
 
 ### Desfocar uma foto publicada
 
-Para uma cara ou matrícula que escapou no envio e na moderação, ou que um pedido de remoção aponta (`src/blur.ts`, `/admin/desfocar/{id}`; ligada de cada foto em «Gerir um sítio», da página da foto e do pedido de remoção). O moderador marca as zonas no browser, com o mesmo editor da página de envio (`public/zones.js`), e o browser volta a fazer os ficheiros. A foto fica com o mesmo id, autor, pontos, links estáticos e id no Panoramax (as etiquetas `panoramax=` do OSM apontam para ele). Não se desfaz: o original é apagado de todo o lado.
+Para uma cara ou matrícula que escapou no envio e na moderação, ou que um pedido de remoção aponta (`src/blur.ts`, `/admin/desfocar/{id}`; ligada de cada foto em «Gerir um sítio», da página da foto e do pedido de remoção). O moderador marca as zonas no browser, com o mesmo editor da página de envio (`public/zones.js`), e o browser volta a fazer os ficheiros. A foto fica com o mesmo id, autor, pontos e links estáticos e, salvo a exceção do passo 2, com o mesmo id no Panoramax (as etiquetas `panoramax=` do OSM apontam para ele). Não se desfaz: o original é apagado de todo o lado.
 
 O Panoramax não troca o ficheiro de uma foto: apaga-se e envia-se de novo com o mesmo id, e ele só apaga os ficheiros uns segundos depois, num trabalho em segundo plano. Por isso a troca tem três passos, cada um repetível:
 
 1. **Ocultar:** as nossas cópias saem como num pedido de remoção e a foto é apagada do Panoramax. Antes de a apagar, as denúncias são lidas outra vez: se houver uma que o moderador não viu, nada é trocado e a foto fica oculta, com o pedido por decidir.
-2. **Enviar:** quando o Panoramax já não tem nada por apagar, os ficheiros novos vão para o `pictures-staging` e para a galeria, e a foto volta a `published`. Ao fim de 30 minutos à espera, vai com um id novo.
+2. **Enviar:** quando o Panoramax já não tem nada por apagar, os ficheiros novos vão para o `pictures-staging` e para a galeria, e a foto volta a `published`. Ao fim de 30 minutos à espera, vai com um id novo: a privacidade não espera, mas uma etiqueta `panoramax=` já posta no OSM deixa de apontar para uma foto e tem de ser trocada à mão.
 3. **Publicar:** os links estáticos, e uma última purga.
 
-Os ficheiros novos esperam em `blurring/` no `pictures-staging` e uma linha em `import_state` (`blurring:<id>`) diz em que passo vai. A página pede um passo de cada vez; se a fecharem ou algo falhar, o *cron* horário continua. Até ao fim do segundo passo a foto está oculta, e o original nunca volta a ficar público: «Manter» e a mudança de galeria esperam. O servidor não consegue confirmar que o que está desfocado era o que devia estar; confirma que é um moderador, que os ficheiros são JPEG sem metadados e que têm a forma da foto. Uma foto ainda na fila não se desfoca aqui: recusa-se.
+Os ficheiros novos esperam em `blurring/` no `pictures-staging` e uma linha em `import_state` (`blurring:<id>`) diz em que passo vai. A página pede um passo de cada vez; se a fecharem ou algo falhar, o *cron* horário continua. Até ao fim do segundo passo a foto está oculta, e o original nunca volta a ficar público: «Manter» e a mudança de galeria esperam, e um moderador que tinha a foto aberta de antes tem de a recarregar. O servidor não consegue confirmar que o que está desfocado era o que devia estar; confirma que é um moderador, que os ficheiros são JPEG sem metadados e que têm a forma da foto. Se o browser não conseguir fazer ou enviar o ficheiro até 4096 px, nada muda até o moderador aceitar que a foto fique só com 2048 px, porque o original já não existe para o refazer. Uma foto ainda na fila não se desfoca aqui: recusa-se.
 
 ## Publicação e gestão de fotos
 

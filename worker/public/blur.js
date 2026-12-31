@@ -15,6 +15,8 @@ const ASK_MS = 3000;
 // After this many asks it is taking longer than usual: say so, ask less often.
 const SLOW_AFTER = 40;
 const SLOW_MS = 20_000;
+// A step takes seconds; one that never answers must not stop the asking.
+const STEP_TIMEOUT_MS = 60_000;
 
 const wait = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
 function say(text) {
@@ -26,7 +28,7 @@ function fail(text) {
   error.hidden = !text;
 }
 
-const post = (path, body) => fetch(path, { method: 'POST', body, headers: { accept: 'application/json' } });
+const post = (path, body, signal) => fetch(path, { method: 'POST', body, signal, headers: { accept: 'application/json' } });
 
 function end(state) {
   progress.hidden = true;
@@ -43,7 +45,7 @@ async function follow(state) {
   for (let asked = 1; state === 'working'; asked++) {
     if (asked === SLOW_AFTER) say(M.slow);
     await wait(asked < SLOW_AFTER ? ASK_MS : SLOW_MS);
-    const r = await post(`${M.action}/acabar`).catch(() => null);
+    const r = await post(`${M.action}/acabar`, undefined, AbortSignal.timeout(STEP_TIMEOUT_MS)).catch(() => null);
     // Signed out, or no longer a moderator: the cron ends it.
     if (r && [401, 403].includes(r.status)) {
       progress.hidden = true;
@@ -79,6 +81,8 @@ async function edit() {
     preview: $('preview'), zones: $('zones'), list: $('zone-list'), summary: $('zone-summary'), draw: $('draw'), add: $('add-zone'),
   }, { M, onChange: () => { error.hidden = true; } });
   editor.open(base);
+  // The person was told the photo will be smaller, and pressed again.
+  let smaller = false;
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -98,23 +102,38 @@ async function edit() {
       form.hidden = false;
       fail(text);
     };
+    const body = new FormData();
     try {
       const files = await encodeSizes(shot);
-      const large = side > SIZES[0] ? await makeLarge(openImage, { base, shot, hidden }) : null;
-      say(M.sending);
-      const token = large ? await sendLarge(large) : null;
-      const body = new FormData();
       files.forEach((f, i) => body.append(['full', 'main', 'thumb'][i], f.blob, `${f.px}.jpg`));
-      if (token) body.append('large', token);
+      // The original is deleted: unlike on the upload page, the photo never
+      // goes without its large file unless the person says so.
+      if (side > SIZES[0] && !smaller) {
+        const large = await makeLarge(openImage, { base, shot, hidden });
+        if (!large) {
+          smaller = true;
+          return again(M.smaller);
+        }
+        say(M.sending);
+        const token = await sendLarge(large);
+        if (!token) return again(M.largeFailed);
+        body.append('large', token);
+      }
       body.append('reports', JSON.stringify(M.reports));
-      const r = await post(M.action, body);
-      const answer = await r.json().catch(() => ({}));
-      if (!r.ok) return again(M.errors[answer.error] ?? M.failed);
-      if (answer.state === 'working') return await follow('working');
-      end(answer.state);
+      body.append('version', M.version);
     } catch {
-      again(M.failed);
+      return again(M.failed);
     }
+    say(M.sending);
+    const r = await post(M.action, body).catch(() => null);
+    const answer = await r?.json().catch(() => null);
+    if (r?.ok && answer?.state) return answer.state === 'working' ? follow('working') : end(answer.state);
+    // Without an answer of ours, the swap may have started.
+    if (!answer?.error || answer.error === 'store') {
+      progress.hidden = true;
+      return fail(M.unknown);
+    }
+    again(M.errors[answer.error] ?? M.failed);
   });
 }
 

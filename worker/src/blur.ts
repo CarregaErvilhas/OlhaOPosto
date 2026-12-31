@@ -97,12 +97,19 @@ type Row = GalleryPhoto & {
   station_name: string | null;
   last_move: number | null;
   job: string | null;
+  // The last time it was blurred, 0 when never: files made from an earlier
+  // version would show again what was hidden since.
+  version: number;
 };
+// By the index on (kind, subject).
+const VERSION_SQL = (id: string) =>
+  `(SELECT COALESCE(MAX(b.id), 0) FROM moderation_log b WHERE b.kind IN ('photo', 'takedown') AND b.subject = ${id} AND b.decision = 'blurred')`;
 const read = (env: { DB: unknown }, id: string) => db(env).prepare(
   `SELECT p.id, p.station_id, p.evse_compact, p.kind, p.location_id, p.part, p.credit, p.taken_at, p.created_at, p.status,
           p.panoramax_set, p.panoramax_id, s.name AS station_name,
           (SELECT MAX(m.id) FROM photo_moves m WHERE m.photo_id = p.id) AS last_move,
-          (SELECT i.value FROM import_state i WHERE i.key = ?2 || p.id) AS job
+          (SELECT i.value FROM import_state i WHERE i.key = ?2 || p.id) AS job,
+          ${VERSION_SQL('p.id')} AS version
      FROM photos p LEFT JOIN stations s ON s.id = p.station_id
     WHERE p.id = ?1 AND p.origin = 'olhaoposto' AND p.status IN ('published', 'hidden', 'removed')`,
 ).bind(id, BLURRING).first<Row>();
@@ -160,7 +167,12 @@ async function step(env: TakedownEnv, id: string, fetcher: Fetch, now: Date): Pr
       await drop(env, id, held, job.run);
       return 'gone';
     }
-    if (job.step === 'publish') return await publish(env, row, mine, held, fetcher, now);
+    if (job.step === 'publish') {
+      if (row.status === 'published') return await publish(env, row, mine, held, fetcher, now);
+      // A request hid it since: what is hidden is the blurred photo already.
+      await drop(env, id, held, job.run);
+      return 'report';
+    }
     if (job.step === 'hide' || row.status === 'published') {
       // The exports are ours and private to rebuild; the rest is the original
       // still public somewhere, so nothing goes on without it.
@@ -235,8 +247,11 @@ async function send(
     db(env).prepare('DELETE FROM import_state WHERE key = ? AND changes() > 0').bind(RELOCATING + id),
   ]);
   if ((res?.meta?.changes ?? 0) === 0) {
-    // Removed while it was being sent.
-    await deletePicture(env, fetcher, sent.picture_id);
+    // Removed while it was being sent. Or this run took longer than its lease
+    // and another went on: that one sends the same id, so it is not ours to
+    // delete.
+    const latest = await read(env, id);
+    if (latest?.status === 'removed' || latest?.job === held || sent.picture_id !== job.pic) await deletePicture(env, fetcher, sent.picture_id);
     return false;
   }
   await db(env).prepare(
@@ -289,8 +304,10 @@ export async function finishBlurs(
   ).all<{ key: string; value: string }>();
   if (!results.length) return 0;
   const [first] = results.map((r) => ({ id: r.key.slice(BLURRING.length), tried: (JSON.parse(r.value) as Job).tried })).sort((a, b) => a.tried - b.tried);
+  const started = Date.now();
   for (let steps = 0, waits = 0; steps < CRON_STEPS && waits <= CRON_WAITS;) {
-    const r = await step(env, first.id, fetcher, now);
+    // The time of this step, after the waits: its lease counts from here.
+    const r = await step(env, first.id, fetcher, new Date(now.getTime() + Date.now() - started));
     if (r === 'next') steps++;
     else if (r === 'deleting') {
       if (++waits <= CRON_WAITS) await sleep(CRON_WAIT_MS);
@@ -331,8 +348,9 @@ async function moderatorOf(request: Request, env: TakedownEnv): Promise<SessionU
 }
 
 // POST /admin/desfocar/{id}: the three sizes as multipart (full, main, thumb),
-// `large` with what /api/v1/photos/large answered, and `reports`, the ids of
-// the removal requests the page showed, as JSON. Answers { state }.
+// `large` with what /api/v1/photos/large answered, `reports`, the ids of the
+// removal requests the page showed, as JSON, and `version`, the one of the
+// photo it opened. Answers { state }.
 export async function blurPhoto(request: Request, env: TakedownEnv, id: string, fetcher: Fetch = fetch, now = new Date()): Promise<Response> {
   const user = await moderatorOf(request, env);
   if (user instanceof Response) return user;
@@ -349,6 +367,7 @@ export async function blurPhoto(request: Request, env: TakedownEnv, id: string, 
   const row = await read(env, id);
   if (!row || row.status === 'removed') return reply(404, { error: 'gone' });
   if (row.job) return reply(409, { error: 'busy' });
+  if (form.get('version') !== String(row.version)) return reply(409, { error: 'changed' });
   const got = await readSizes(form);
   if ('error' in got) return reply(got.status, { error: got.error });
   const staging = env.STAGING!;
@@ -390,9 +409,11 @@ export async function blurPhoto(request: Request, env: TakedownEnv, id: string, 
       if (!obj) throw new Error('large missing');
       await staging.put(blurredKey(id, run, 'large'), new Uint8Array(await obj.arrayBuffer()), jpeg);
     }
-    // From this write on it ends by itself, page open or not.
-    won = (await db(env).prepare('INSERT INTO import_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING')
-      .bind(BLURRING + id, JSON.stringify(job)).run()).meta.changes > 0;
+    // From this write on it ends by itself, page open or not. The version is
+    // checked again here: another blurring may have run from end to end.
+    won = (await db(env).prepare(
+      `INSERT INTO import_state (key, value) SELECT ?1, ?2 WHERE ${VERSION_SQL('?3')} = ?4 ON CONFLICT (key) DO NOTHING`,
+    ).bind(BLURRING + id, JSON.stringify(job), id, row.version).run()).meta.changes > 0;
   } catch (err) {
     warn(`blur: store ${id}`)(err);
     return reply(502, { error: 'store' });
@@ -452,8 +473,12 @@ const T = {
       report: 'Entretanto chegou outro pedido de remoção desta foto. Ela ficou oculta e nada foi trocado: lê o pedido em «Por tratar».',
       goneState: 'Esta foto foi removida entretanto.',
       failed: 'Não foi possível enviar a foto. Nada mudou; tenta outra vez.',
+      unknown: 'O servidor não chegou a responder, e a foto pode já estar a ser trocada. Recarrega a página para veres em que ponto está.',
+      largeFailed: 'O ficheiro grande da foto não chegou ao servidor. Nada mudou; espera um minuto e tenta outra vez.',
+      smaller: 'Este dispositivo não conseguiu fazer o ficheiro grande (até 4096 px), ou está a poupar dados. Nada mudou. Carrega outra vez em «Desfocar» para a foto ficar só com 2048 px, ou repete noutro dispositivo.',
       errors: {
         busy: 'Outro moderador já está a desfocar esta foto. Recarrega a página para veres em que ponto está.',
+        changed: 'Outro moderador desfocou esta foto depois de a abrires. Recarrega a página para partires da versão atual. Nada mudou.',
         report: 'Chegou um pedido de remoção que ainda não viste. Recarrega a página para o leres. Nada mudou.',
         login: 'A tua sessão acabou. Entra outra vez e repete.',
         panoramax: 'O Panoramax não respondeu. Nada mudou; tenta outra vez.',
@@ -497,8 +522,12 @@ const T = {
       report: 'Another removal request on this photo came in meanwhile. It is hidden and nothing was replaced: read the request in “To do”.',
       goneState: 'This photo was removed meanwhile.',
       failed: 'The photo could not be sent. Nothing changed; try again.',
+      unknown: 'The server did not answer, and the photo may already be on its way. Reload the page to see how it is going.',
+      largeFailed: 'The large file of the photo did not reach the server. Nothing changed; wait a minute and try again.',
+      smaller: 'This device could not make the large file (up to 4096 px), or it is saving data. Nothing changed. Press “Blur” again to leave the photo at 2048 px only, or repeat on another device.',
       errors: {
         busy: 'Another moderator is already blurring this photo. Reload the page to see how it is going.',
+        changed: 'Another moderator blurred this photo after you opened it. Reload the page to start from the current version. Nothing changed.',
         report: 'A removal request you have not seen came in. Reload the page to read it. Nothing changed.',
         login: 'Your session ended. Sign in again and repeat.',
         panoramax: 'Panoramax did not answer. Nothing changed; try again.',
@@ -519,7 +548,7 @@ export function blurPage(lang: Lang, row: Row, reports: Report[]): string {
   const action = blurPath('pt', row.id);
   const where = `<span lang="pt-PT">${esc(row.station_name ?? row.station_id)}</span>`;
   const msg = {
-    id: row.id, action, finishing, image: `${STAGING_PREFIX}${encodeURIComponent(row.id)}/large.jpg`,
+    id: row.id, version: row.version, action, finishing, image: `${STAGING_PREFIX}${encodeURIComponent(row.id)}/large.jpg`,
     reports: reports.map((r) => r.id), ...t.js,
   };
   const links = `<ul class="plain-list" id="blur-links"${finishing ? '' : ' hidden'}>

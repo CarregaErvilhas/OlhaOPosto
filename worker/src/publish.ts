@@ -293,7 +293,10 @@ async function ownsGeneration(env: PublishEnv, target: string, photoId: string, 
 async function claim(env: PublishEnv, p: Approved, userId: string, now: string): Promise<Claim[]> {
   // A socket photo also stands for its station; a location's overview, for
   // its location only (src/categories.ts).
-  const targets = p.location_id && p.location_status !== 'active' ? [] : mainTargets({ ...p, kind: 'photo' });
+  let targets = mainTargets({ ...p, kind: 'photo' });
+  // A dissolved location gets no new main photo, but keeps the one it had:
+  // hidden and public again, that photo takes its link back.
+  if (p.location_id && p.location_status !== 'active' && await ownerOf(env, p.location_id) !== p.id) targets = [];
   // A photo of the station in general may replace the station's main when a
   // socket photo was only standing in for it (issue #191).
   const stationPhoto = !p.location_id && p.evse_compact === null;

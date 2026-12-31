@@ -114,7 +114,7 @@ Resposta: `{ "evse", "compact", "station": { "id", "name", "operator", "photo" }
 
 ### `GET /locations/{id}`
 
-Um local: um hub (`HUB-w…`, `HUB-r…`) ou uma estação de carregamento (`EST-w…`). Resposta: `{ "id", "level", "name", "kind", "address", "municipality", "floor", "lat", "lon", "status", "successors", "osm", "stallsNotInNap", "hub", "stationAreas": [ { "id", "name", "floor", "page", "stations", "photo", "photos" } ], "stations", "photo", "photos", "page", "updatedAt" }`.
+Um local: um hub (`HUB-w…`, `HUB-r…`) ou uma estação de carregamento (`EST-w…`). Resposta: `{ "id", "level", "name", "kind", "address", "municipality", "floor", "lat", "lon", "status", "successors", "osm", "stallsNotInNap", "hub", "stationAreas": [ { "id", "name", "floor", "page", "stations", "photo", "photos" } ], "stations", "answerAt", "photo", "photos", "page", "updatedAt" }`. `answerAt` são os `id` dos postos do local com perguntas em aberto (uma pergunta sobre vários vem num só).
 
 `photo` é a vista geral do local, com o link estático `pictures.ocarroeletrico.com/<id do local>.jpg` (`target`, `photoId`, `credit`, `license`, `attribution`, `sizes`, `creditPage`), ou `null`. `photos` são as outras fotos do local (vista geral, entrada, sinalética), com a miniatura do Panoramax e a página de crédito. Num hub, cada estação em `stationAreas` traz também as suas `photo` e `photos`: um pedido chega para mostrar as fotos de um hub. Um local desfeito redesenhado responde `301`, com CORS.
 

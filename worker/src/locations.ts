@@ -283,6 +283,8 @@ export function locationBody(f: FoundLocation) {
       photo: mainBody(a.id, f.areaPhotos[a.id]?.main ?? null), photos: photosBody(f.areaPhotos[a.id]?.photos ?? []),
     })),
     stations: f.stations.map(station),
+    // The stations with a question still open, each asked once (as on its page).
+    answerAt: [...new Set(questionsAt(f.stations).map((q) => q.id))],
     photo: mainBody(l.id, f.main),
     photos: photosBody(f.photos),
     page: SITE + locationPath('pt', l.id),

@@ -98,7 +98,7 @@ for (const le of [true, false]) {
 }
 
 test('readExif: nothing to read gives nulls, never a throw', () => {
-  const none = { lat: null, lon: null, takenAt: null, orientation: null };
+  const none = { lat: null, lon: null, takenAt: null, orientation: null, gpsWiped: false };
   assert.deepEqual(readExif(concat(SOI, JFIF, DQT, SCAN)), none);
   assert.deepEqual(readExif(new Uint8Array(0)), none);
   assert.deepEqual(readExif(Uint8Array.from([0x89, 0x50, 0x4e, 0x47])), none);
@@ -129,6 +129,22 @@ test('readExif: refuses 0,0, a zero denominator and a bad date', () => {
   }
 });
 
+test('readExif: tells GPS the phone erased from GPS that was never there', () => {
+  const read = (gps: Entry[]) => readExif(concat(SOI, exifSeg(tiff(true, [], EXIF, gps)), DQT, SCAN));
+  // What Android hands to a browser: the same tags, every value byte zero.
+  const wiped: Entry[] = [
+    { tag: 1, type: 2, values: '\0' }, { tag: 2, type: 5, values: [0, 0, 0, 0, 0, 0] },
+    { tag: 3, type: 2, values: '\0' }, { tag: 4, type: 5, values: [0, 0, 0, 0, 0, 0] },
+  ];
+  const m = read(wiped);
+  assert.deepEqual(m, { lat: null, lon: null, takenAt: '2026-05-17T14:03:09+01:00', orientation: null, gpsWiped: true });
+  // With GPS, without any, with no fix (0/1), and half zeroed: not erased.
+  const noFix = wiped.map((e) => (e.type === 5 ? { ...e, values: [0, 1, 0, 1, 0, 1] } : e));
+  for (const gps of [GPS, [], noFix, [...wiped.slice(0, 2), ...GPS.slice(2)], wiped.slice(0, 2)]) {
+    assert.equal(read(gps).gpsWiped, false);
+  }
+});
+
 test('stripMetadata drops EXIF, XMP, IPTC, MPF and comments, keeps the image', () => {
   const xmp = seg(0xe1, ascii('http://ns.adobe.com/xap/1.0/\0<x:xmpmeta/>'));
   const iptc = seg(0xed, ascii('Photoshop 3.0\0'));
@@ -141,7 +157,7 @@ test('stripMetadata drops EXIF, XMP, IPTC, MPF and comments, keeps the image', (
   const clean = stripMetadata(dirty)!;
   assert.deepEqual(clean, concat(SOI, JFIF, icc, adobe, DQT, SCAN));
   assert.equal(isCleanJpeg(clean), true);
-  assert.deepEqual(readExif(clean), { lat: null, lon: null, takenAt: null, orientation: null });
+  assert.deepEqual(readExif(clean), { lat: null, lon: null, takenAt: null, orientation: null, gpsWiped: false });
   // Already clean: same bytes back.
   assert.deepEqual(stripMetadata(clean), clean);
 });

@@ -589,7 +589,7 @@ function init(form, M) {
 
   async function findNear() {
     if (meta?.lat == null) {
-      say(stationIntro, M.noGps);
+      say(stationIntro, meta?.gpsWiped ? M.gpsWiped : M.noGps);
       nearActions.hidden = !navigator.geolocation;
       return;
     }

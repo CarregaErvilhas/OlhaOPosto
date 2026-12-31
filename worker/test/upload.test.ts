@@ -201,3 +201,16 @@ test('uploadPage: the previous photo’s station is offered by a hidden button, 
     assert.ok(out.includes(`<button type="button" id="use-previous" class="button secondary">${label} <span id="previous-name" lang="pt-PT"></span></button>`), lang);
   }
 });
+
+test('uploadPage: the link to send another photo says it is for the same station or location', () => {
+  for (const [lang, station, location] of [
+    ['pt', 'Enviar outra foto deste posto →', 'Enviar outra foto deste local →'],
+    ['en', 'Send another photo of this station →', 'Send another photo of this location →'],
+  ] as const) {
+    const out = uploadPage(lang, { user, enabled: true, sending: true });
+    assert.match(out, new RegExp(`<a id="another-photo"[^>]*>${station}</a>`));
+    const msg = JSON.parse(out.match(/id="upload-msg">(.*?)<\/script>/s)![1]);
+    assert.equal(msg.another, station);
+    assert.equal(msg.anotherLocal, location);
+  }
+});

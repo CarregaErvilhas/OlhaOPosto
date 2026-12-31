@@ -1395,6 +1395,8 @@ function init(form, M) {
         lastStation = stationPos;
       }
       // Another photo of what was just sent, not the home page (issue #185).
+      // It says so: the station comes chosen, even for a photo without GPS.
+      say(anotherLink, asked.location ? M.anotherLocal : M.another);
       anotherLink.href = anotherHref(location.pathname, {
         ...asked,
         station: finalStation,

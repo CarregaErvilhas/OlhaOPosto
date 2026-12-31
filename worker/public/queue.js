@@ -98,7 +98,7 @@ export function previousStation(sentBefore, metres, radius) {
 }
 
 /**
- * Where «Send another photo» goes after a send: the upload page again, with
+ * Where «Send another photo of this station» goes after a send: the upload page again, with
  * the target of the last photo sent chosen, as the links of a station or
  * location page do. A socket keeps its station; a location keeps the station
  * it was sent with, for when the location is gone by the next visit. With

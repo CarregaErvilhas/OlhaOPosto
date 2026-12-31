@@ -184,6 +184,28 @@ export function openApiSpec() {
           },
         },
       },
+      '/locations': {
+        get: {
+          tags: ['Stations'],
+          operationId: 'searchLocations',
+          summary: 'Search locations',
+          description:
+            'The hubs and charging stations that match a text (`q`) or have a public station near a point (`lat`, `lon`, `radius`). `q` and coordinates cannot be combined. ' +
+            'Only `active` ones. A place search lists the top level alone: a hub, not its station areas, which come in `GET /locations/{id}`.',
+          parameters: [
+            { name: 'q', in: 'query', schema: str, description: 'Words, a location id or an OSM element (`way/…`, `relation/…`): every word must match the id, name, address or town, as a prefix, accents ignored.' },
+            { name: 'lat', in: 'query', schema: { type: 'number', minimum: -90, maximum: 90 } },
+            { name: 'lon', in: 'query', schema: { type: 'number', minimum: -180, maximum: 180 } },
+            { name: 'radius', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 5000, default: 500 }, description: 'Metres.' },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: API_MAX_RESULTS, default: 20 } },
+          ],
+          responses: {
+            200: json(ref('LocationSearchResponse'), 'Active locations, best match or nearest first.'),
+            400: err('`q_or_coordinates`, `bad_coordinates` or `q_required`.'),
+            429: err('`rate_limited`: wait a minute.'),
+          },
+        },
+      },
       '/locations/{id}': {
         get: {
           tags: ['Stations'],
@@ -448,6 +470,19 @@ export function openApiSpec() {
         SearchResponse: {
           type: 'object',
           properties: { q: str, lat: num, lon: num, radius: { type: 'integer' }, results: { type: 'array', items: ref('SearchRow') }, next: { ...nstr, description: 'Filters-only listing: pass as `after` for the next page; null on the last.' } },
+        },
+        LocationRow: {
+          type: 'object',
+          properties: {
+            id: str, level: { enum: ['hub', 'stationArea'] }, name: nstr, address: nstr, municipality: nstr,
+            hub: nullable({ type: 'object', properties: { id: str, name: nstr } }), lat: num, lon: num, page: str,
+            nearest: { type: 'object', description: 'Only in a place search: its station nearest to the point.', properties: { id: str, lat: num, lon: num } },
+            distance_m: { type: 'integer', description: 'Only in a place search: metres to that station, not to the middle of the location.' },
+          },
+        },
+        LocationSearchResponse: {
+          type: 'object',
+          properties: { q: str, lat: num, lon: num, radius: { type: 'integer' }, results: { type: 'array', items: ref('LocationRow') } },
         },
         Sizes: {
           type: 'object',

@@ -7,7 +7,7 @@ import { BRAND, NAP_DASHBOARD, PANORAMAX_URL, PICTURES, SITE, esc, layout, light
 import { PARTS, PART_NAME, isPart } from './categories.ts';
 import { isD1Error } from './data.ts';
 import { openQuestions, type Question } from './questions.ts';
-import { isPublic, listed, LOCATION_LISTED_SQL, locationQuery } from './types.ts';
+import { boundingBox, distanceM, isPublic, listed, LISTED_SQL, LOCATION_LISTED_SQL, locationQuery, PUBLIC_SQL, type NearQuery } from './types.ts';
 
 export const LOCATION_ID = /^(HUB|EST)-[wr]\d{1,15}$/;
 
@@ -176,6 +176,15 @@ export interface LocationHit {
   municipality: string | null;
   hub_id: string | null;
   hub_name: string | null;
+  lat: number;
+  lon: number;
+}
+
+// A location with a station near a point, and the nearest of them: how far a
+// location is depends on its chargers, not on the middle of a large hub.
+export interface NearLocation extends LocationHit {
+  nearest: { id: string; lat: number; lon: number };
+  distance_m: number;
 }
 
 // The id a typed location code names (hub-W123 -> HUB-w123), or null.
@@ -195,7 +204,7 @@ export async function searchLocations(env: { DB: D1Database }, raw: string, limi
   // Twice the limit: the areas left out below must not cut the list short of
   // it, nor hide that there are more (the page says «Primeiros 10» then).
   const fetch = limit * 2;
-  const cols = `l.id, l.level, l.name, l.address, l.municipality, l.hub_id,
+  const cols = `l.id, l.level, l.name, l.address, l.municipality, l.hub_id, l.lat, l.lon,
          (SELECT h.name FROM locations h WHERE h.id = l.hub_id) AS hub_name`;
   try {
     const stmt = 'ids' in q
@@ -232,6 +241,49 @@ export async function searchLocations(env: { DB: D1Database }, raw: string, limi
     return [];
   }
 }
+
+// Active locations with a public station within q.radius metres, nearest
+// first. Read from the stations (stations_lat_lon, as nearStations) and each
+// one's location by primary key: `locations` has no index by position, and
+// needs none. A hub's areas are on the hub's own page, so only the top level
+// is listed here.
+export async function nearLocations(env: { DB: D1Database }, q: NearQuery, limit: number): Promise<NearLocation[]> {
+  const b = boundingBox(q);
+  const { results } = await env.DB.prepare(
+    `SELECT l.id, l.level, l.name, l.address, l.municipality, l.hub_id, NULL AS hub_name, l.lat, l.lon,
+            s.id AS station_id, s.lat AS station_lat, s.lon AS station_lon, s.municipality AS station_municipality
+       FROM stations s JOIN locations l ON l.id = s.location_id
+      WHERE s.lat BETWEEN ? AND ? AND s.lon BETWEEN ? AND ?
+        AND s.status IN ${PUBLIC_SQL} AND ${LISTED_SQL} AND l.status = 'active'`,
+  ).bind(b.minLat, b.maxLat, b.minLon, b.maxLon)
+    .all<LocationHit & { station_id: string; station_lat: number; station_lon: number; station_municipality: string | null }>();
+  const found = new Map<string, NearLocation>();
+  for (const { station_id, station_lat, station_lon, station_municipality, ...l } of results) {
+    const distance_m = Math.round(distanceM(q.lat, q.lon, station_lat, station_lon));
+    const before = found.get(l.id);
+    if (distance_m > q.radius || (before && before.distance_m <= distance_m)) continue;
+    found.set(l.id, {
+      ...l, municipality: l.municipality ?? station_municipality,
+      nearest: { id: station_id, lat: station_lat, lon: station_lon }, distance_m,
+    });
+  }
+  return [...found.values()]
+    .sort((x, y) => x.distance_m - y.distance_m || x.id.localeCompare(y.id))
+    .slice(0, limit);
+}
+
+// One result of GET /api/v1/locations?q= or ?lat=&lon=
+export const locationHitBody = (l: LocationHit) => ({
+  id: l.id,
+  level: l.level === 'hub' ? 'hub' : 'stationArea',
+  name: l.name,
+  address: l.address,
+  municipality: l.municipality,
+  hub: l.hub_id ? { id: l.hub_id, name: l.hub_name } : null,
+  lat: l.lat,
+  lon: l.lon,
+  page: SITE + locationPath('pt', l.id),
+});
 
 // GET /api/v1/locations/{id}, and the MCP tool get_location.
 export function locationBody(f: FoundLocation) {

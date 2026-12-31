@@ -88,6 +88,16 @@ curl 'https://olhaoposto.ocarroeletrico.com/api/v1/stations/EZC-AMD-00051/commen
 
 Resposta: `{ "station", "count", "url", "results": [{ "id", "author", "text", "created_at", "socket" }] }`. `count` conta todos os publicados, também os que ficam fora do `limit`. `url` é a secção de comentários da página do posto. `text` é texto simples: mostra-o escapado, com as quebras de linha. `socket` é a tomada de que o comentário fala (`{ "id", "evse" }`, como em `points` do posto), ou `null` se for do posto em geral. Um id antigo responde `301`, como o posto. Cache de 5 minutos.
 
+### `GET /locations?q=` e `GET /locations?lat=&lon=&radius=`
+
+Locais ativos (hubs e estações de carregamento), por texto (nome, morada, concelho, ID ou elemento OSM) ou pelos postos públicos a menos de `radius` metros de um ponto (1 a 5000, 500 por omissão).
+
+```bash
+curl 'https://olhaoposto.ocarroeletrico.com/api/v1/locations?lat=38.7879&lon=-9.2268&radius=1000'
+```
+
+Resposta: `{ "results": [ { "id", "level", "name", "address", "municipality", "hub": { "id", "name" } | null, "lat", "lon", "page" } ] }`, com `q` ou com `lat`, `lon` e `radius`. Por proximidade, cada local traz ainda `nearest` (`{ "id", "lat", "lon" }`, o posto dele mais perto do ponto) e `distance_m` (a distância a esse posto, não ao centro do local), do mais perto para o mais longe, e um hub aparece uma vez, sem as suas estações. Os erros são os da pesquisa de postos.
+
 ### `GET /locations/{id}/comments`
 
 O mesmo para um local (`EST-…` ou `HUB-…`): `{ "location", "count", "url", "results" }`, sem `socket`. Só os comentários do próprio local, não os dos postos dele. Um local `dissolved` responde com os que tem; um redesenhado responde `301`.

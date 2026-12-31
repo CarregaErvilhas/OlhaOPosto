@@ -14,6 +14,7 @@ import { readExif } from './jpeg.js';
 import { isHeic, readHeicExif } from './heif.js';
 import { locationPreset, operatorCounts } from './codes.js';
 import { parseCoords } from './coords.js';
+import { askedFor, missing, nextToFinish, stopsAll } from './drafts.js';
 import { findPlace, mayAsk } from './nominatim.js';
 import { byDistance, carrierFor, metresBetween, placeQuery, publishedPhotos, rounded } from './place.js';
 import { addPhotos, anotherHref, locationPageHref, nextUnsent, opensAdded, previousStation, removePhoto, stationPageHref } from './queue.js';
@@ -27,6 +28,12 @@ const PT_CENTER = [39.6, -8.0];
 // smaller. The page says so, but never refuses it: it may be all there is.
 const SMALL_SIDE = 1600;
 const RADIUS = 500;
+// The server takes 6 photos a minute (UPLOAD_LIMIT): past them, the page waits
+// for the next minute and goes on by itself, this many times for each photo.
+const WAIT_S = 60;
+const WAITS = 3;
+// Turnstile makes a new token after each photo, in a second or two.
+const TOKEN_MS = 20_000;
 
 const $ = (id) => document.getElementById(id);
 const form = $('upload');
@@ -114,6 +121,11 @@ function init(form, M) {
   const anotherLink = $('another-photo');
   const stationPageLink = $('station-page');
   const skipButton = $('skip-photo');
+  const sendList = $('send-list');
+  const sendCount = $('send-count');
+  const okPrivacy = $('ok-privacy');
+  const okLicense = $('ok-license');
+  const beforeSend = $('before-send');
   const detectButton = $('detect');
   const detectProgress = $('detect-progress');
   const detectStatus = $('detect-status');
@@ -191,12 +203,13 @@ function init(form, M) {
   // The areas to blur (zones.js).
   const editor = zoneEditor({
     preview: $('preview'), zones: $('zones'), list: $('zone-list'), summary: $('zone-summary'), draw: $('draw'), add: $('add-zone'),
-  }, { M, onChange: updateStrip, onUncover: unconfirm });
+  }, { M, onChange: () => { updateStrip(); keepDraft(); }, onUncover: unconfirm });
   // The photo they belong to, and whether its faces were already looked for.
   let openFile = null;
   let detected = false;
-  // Kept for a photo left unsent: coming back must not drop a blurred area.
-  const edits = new WeakMap();
+  // Everything done to each photo opened (drafts.js): opening another one, or
+  // sending them together, loses nothing.
+  const drafts = new WeakMap();
   // Where the open photo goes, or the next one while none is open: a station
   // ({ kind: 'station', id, body }), a location ({ kind: 'location', id, body,
   // carrier }) or a station still to be created ({ kind: 'new', name, ref }),
@@ -320,7 +333,6 @@ function init(form, M) {
     nextButton.hidden = !(sent && more);
     // Leaving the page drops the queue: only once no unsent photo is left.
     anotherEl.hidden = !(sent && !more);
-    skipButton.hidden = !(more && !sent);
     // Moving on mid-send would mark the wrong photo as sent.
     skipButton.disabled = busy;
     nextButton.disabled = busy;
@@ -328,34 +340,96 @@ function init(form, M) {
     showList();
   }
 
+  const draftOf = (file) => drafts.get(file);
+  const isSent = (file) => sentFiles.has(file);
+  const isReady = (file) => !isSent(file) && missing(draftOf(file)) === null;
+
+  // What was done to the photo open, as it is now.
+  function keepDraft() {
+    if (!openFile || sent) return;
+    drafts.set(openFile, {
+      place, category, socket: chosenSocket(), part: partValue(), mode: mode(), note: placeNote.textContent,
+      zones: editor.zones, faces: detected, noPeople: okPrivacy.checked,
+      error: draftOf(openFile)?.error ?? null,
+    });
+    showList();
+  }
+
+  // Where a photo goes, in a few words: seen before sending, a wrong place
+  // is still easy to put right.
+  function destination(d) {
+    if (!d?.place) return '';
+    const what = d.category === 'local' ? M.parts[d.part] : M.categories[d.category];
+    return ['→', [d.place.kind === 'station' ? d.place.id : d.place.name ?? d.place.id, what].filter(Boolean).join(' · ')].join(' ');
+  }
+
+  // Rebuilt whole on every change: the button that had the focus gets it back.
+  function fillList(list, rows) {
+    const had = list.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+    list.replaceChildren(...rows);
+    if (had) [...list.querySelectorAll('button')].find((b) => b.dataset.key === had)?.focus();
+  }
+
+  function row(file, i, tools) {
+    const done = isSent(file);
+    const need = done ? null : missing(draftOf(file));
+    const error = done ? null : draftOf(file)?.error;
+    const canOpen = i !== current && !done;
+    const name = el(canOpen ? 'button' : 'span', { className: `photo-name${canOpen ? ' photo-open' : ''}` }, file.name);
+    if (canOpen) {
+      Object.assign(name, { type: 'button', disabled: busy });
+      name.dataset.key = `open ${i}`;
+      name.setAttribute('aria-label', fill(M.openPhoto, { name: file.name }));
+      name.addEventListener('click', () => openAt(i));
+    }
+    const sending = busy && i === current && !done;
+    const chip = done ? M.itemSent : sending ? M.itemSending : need === 'faces' && i !== current ? M.facesLater : need ? M.missing[need] : error ? M.itemFailed : M.itemReady;
+    const to = destination(draftOf(file));
+    const item = el('li', {}, [
+      ...(tools ? [thumbOf(file)] : []),
+      el('span', { className: 'photo-row' }, [
+        name,
+        ...(to ? [el('span', { className: 'meta' }, to)] : []),
+        ...(error ? [el('span', { className: 'photo-row-error' }, error)] : []),
+      ]),
+      ...(i === current && !done && !sending ? [el('span', { className: 'chip' }, M.itemOpen)] : []),
+      el('span', { className: `chip${need || error ? ' warn' : ' ok'}` }, chip),
+      ...(tools ? [removeButton(file, i)] : []),
+    ]);
+    if (i === current) item.setAttribute('aria-current', 'true');
+    return item;
+  }
+
+  function thumbOf(file) {
+    const shot = thumbFor(file);
+    return typeof shot === 'string'
+      ? el('img', { className: 'photo-thumb', src: shot, alt: '', width: 40, height: 40 })
+      : shot ?? el('span', { className: 'photo-thumb empty', ariaHidden: 'true' });
+  }
+
+  function removeButton(file, i) {
+    const button = el('button', { type: 'button', className: 'linkbtn', disabled: busy }, M.remove);
+    button.dataset.key = `remove ${i}`;
+    button.setAttribute('aria-label', fill(M.removeName, { name: file.name }));
+    button.addEventListener('click', () => remove(file));
+    return button;
+  }
+
   function showList() {
     listEl.hidden = !queue.length;
-    listEl.replaceChildren(...queue.map((file, i) => {
-      const state = sentFiles.has(file) ? M.itemSent : i === current ? M.itemOpen : '';
-      const shot = thumbFor(file);
-      const thumb = typeof shot === 'string'
-        ? el('img', { className: 'photo-thumb', src: shot, alt: '', width: 40, height: 40 })
-        : shot ?? el('span', { className: 'photo-thumb empty', 'aria-hidden': 'true' });
-      const nameNode = i === current || sentFiles.has(file)
-        ? el('span', { className: 'photo-name' }, file.name)
-        : (() => {
-            const openBtn = el('button', { type: 'button', className: 'photo-name photo-open', disabled: busy }, file.name);
-            openBtn.setAttribute('aria-label', fill(M.openPhoto, { name: file.name }));
-            openBtn.addEventListener('click', () => openAt(i));
-            return openBtn;
-          })();
-      const button = el('button', { type: 'button', className: 'linkbtn', disabled: busy && i === current }, M.remove);
-      button.setAttribute('aria-label', fill(M.removeName, { name: file.name }));
-      button.addEventListener('click', () => remove(file));
-      const item = el('li', {}, [
-        thumb,
-        nameNode,
-        ...(state ? [el('span', { className: `chip${sentFiles.has(file) ? ' ok' : ''}` }, state)] : []),
-        button,
-      ]);
-      if (i === current) item.setAttribute('aria-current', 'true');
-      return item;
-    }));
+    fillList(listEl, queue.map((file, i) => row(file, i, true)));
+    // The same list before the button that sends them, once there are several.
+    const several = queue.length > 1;
+    sendList.hidden = !several;
+    if (several) fillList(sendList, queue.map((file, i) => row(file, i, false)));
+    const ready = queue.filter(isReady).length;
+    const left = queue.filter((f) => !isSent(f)).length;
+    sendCount.hidden = !several || !left || busy;
+    // Said and done, or being sent: nothing left to confirm.
+    beforeSend.hidden = busy || sent;
+    say(sendCount, fill(ready === left ? M.readyAll : M.readySome, { n: ready, all: left }));
+    if (M.canSend) say(submitButton, !several ? M.send : ready === 1 ? M.sendOne : ready ? fill(M.sendMany, { n: ready }) : M.sendNone);
+    skipButton.hidden = !base || busy || sent || nextToFinish(queue, current, isSent, draftOf) < 0;
   }
 
   async function openAt(index) {
@@ -368,7 +442,7 @@ function init(form, M) {
 
   function remove(file) {
     const index = queue.indexOf(file);
-    if (index < 0 || (busy && index === current)) return;
+    if (index < 0 || busy) return;
     dropThumb(file);
     const next = removePhoto(queue, current, index);
     queue = next.queue;
@@ -386,7 +460,8 @@ function init(form, M) {
   }
 
   nextButton.addEventListener('click', () => openNext());
-  skipButton.addEventListener('click', () => openNext());
+  // On to the next one with something missing; what was done to this one stays.
+  skipButton.addEventListener('click', () => openAt(nextToFinish(queue, current, isSent, draftOf)));
 
   async function openNext(withCurrent = false) {
     const nextIdx = nextUnsentIndex(withCurrent);
@@ -431,7 +506,8 @@ function init(form, M) {
     sayPhotoError(text);
   }
 
-  async function openPhoto(file) {
+  // `toSend`: only what sending it needs. Answers whether it is open.
+  async function openPhoto(file, toSend = false) {
     const mine = openRun;
     if (file.size > MAX_BYTES) return fail(M.tooBig);
     photoProgress.removeAttribute('value');
@@ -451,18 +527,22 @@ function init(form, M) {
     say(photoSmall, sourceSide < SMALL_SIDE ? fill(M.smallPhoto, { w: image.width, h: image.height }) : '');
     base = drawn(image, SIZES[0]);
     setThumbFromCanvas(file, base);
-    openFile = file;
-    const kept = edits.get(file);
-    if (kept) ({ detected } = kept);
+    const kept = draftOf(file);
     photoProgress.hidden = true;
     sayPhoto('');
     for (const s of sections) s.hidden = false;
     editor.open(base, kept?.zones);
-    showList();
+    if (kept) restore(kept);
+    // From here on, what changes is kept for this photo.
+    openFile = file;
     showPlaceFor();
+    updateStrip();
+    if (toSend) return true;
     // The place chosen before the photo is the photo's. Any other photo starts
     // with none, unless its GPS says it was taken next to the last one's.
-    if (place) {
+    if (kept) {
+      if (!place) findNear();
+    } else if (place) {
       showFar();
       applyTarget();
     } else if (!choosing) {
@@ -481,20 +561,43 @@ function init(form, M) {
     // Without a place, the search says it (findNear). With one, it matters all
     // the same: nothing in the photo confirms the place.
     if (meta?.gpsWiped && (place || choosing)) say(photoSmall, [photoSmall.textContent, M.gpsWipedPlaced].filter(Boolean).join(' '));
-    // The steps appear at once: take the reader to the one that is missing.
-    $(place || choosing ? 'h-category' : 'h-place').focus();
+    if (kept?.error) saySendError(kept.error);
     // Saving data: no 15 MB download unless the person asks for it.
-    if (!detected && !navigator.connection?.saveData) detect();
+    if (!detected && navigator.connection?.saveData) detected = true;
+    keepDraft();
+    // The steps appear at once: take the reader to the place or, once there is
+    // one, to what the photo shows; back at a photo, to what it still needs.
+    focusStep(kept ? missing(draftOf(file)) : place || choosing ? 'category' : 'place');
+    if (!detected) detect();
+    return true;
+  }
+
+  const STEP = { place: 'h-place', category: 'h-category', socket: 'h-category', faces: 'h-blur', privacy: 'h-blur' };
+  const focusStep = (need) => $(STEP[need] ?? 'h-send').focus();
+
+  // A photo opened before, as it was left.
+  function restore(kept) {
+    detected = kept.faces;
+    kindInput(kept.mode).checked = true;
+    showMode();
+    if (kept.place) setPlace(kept.place, { note: kept.note, focus: false });
+    else if (lastPlace) offerPrevious();
+    restoreChoice(kept);
+    partsBox.querySelector(`input[value="${kept.part}"]`).checked = true;
+    okPrivacy.checked = kept.noPeople;
+    applyTarget();
   }
 
   // «No people» holds for what was on screen when ticked: anything that
   // uncovers part of the photo asks for it again.
   function unconfirm() {
-    const privacy = $('ok-privacy');
-    if (privacy) privacy.checked = false;
+    okPrivacy.checked = false;
+    keepDraft();
   }
+  okPrivacy.addEventListener('change', keepDraft);
 
   function reset() {
+    keepDraft();
     openRun++;
     sent = false;
     failed = false;
@@ -509,16 +612,9 @@ function init(form, M) {
     base = null;
     largeSent = null;
     meta = null;
-    // «No people» and «I took this photo» are said about one photo: never
-    // carried to the next.
-    unconfirm();
-    const license = $('ok-license');
-    if (license) license.checked = false;
-    if (openFile) {
-      edits.set(openFile, { zones: editor.zones, detected });
-      leavePlace();
-    }
-    openFile = null;
+    if (openFile) leavePlace();
+    // «No people» is said about one photo: never carried to the next.
+    okPrivacy.checked = false;
     detected = false;
     editor.close();
     detectRun++;
@@ -534,6 +630,7 @@ function init(form, M) {
 
   // The next photo starts with no place and nothing said about what it shows.
   function leavePlace() {
+    openFile = null;
     lastPlace = place ?? lastPlace;
     switched = null;
     lastFind = null;
@@ -1076,6 +1173,7 @@ function init(form, M) {
     say(targetNote, ready && category === 'tomada' && noSockets ? M.noEvse : '');
     targetSummary.hidden = !ready;
     syncLink();
+    keepDraft();
     if (!ready) return;
     say(targetEffect, M.effects[category]);
     // A rating plate goes on the station, in its own gallery: no static link.
@@ -1112,87 +1210,119 @@ function init(form, M) {
     result.hidden = true;
   }
 
+  const NEEDS = {
+    place: () => { openFinder(true); return [M.chooseStation, $('h-place')]; },
+    category: () => [M.chooseTarget, categoryList.querySelector('input')],
+    socket: () => [M.chooseSocket, targetList.querySelector('input') ?? categoryList.querySelector('input')],
+    faces: () => [M.waitFaces, $('h-blur')],
+    privacy: () => [M.confirmPrivacy, okPrivacy],
+  };
+
+  // Every photo that is ready goes with one press, one after the other; the
+  // ones with something missing stay for later. While sending is off, only the
+  // photo open is prepared.
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (!base) return;
+    if (busy || !base) return;
     // One photo, one upload: a second click would send a re-encoded copy.
     if (sent) return saySend(M.sent);
-    if (!target) {
-      if (!category && place) {
-        saySendError(M.chooseTarget);
-        categoryList.querySelector('input')?.focus();
-      } else if (!place) {
-        saySendError(M.chooseStation);
-        openFinder(true);
-        $('h-place').focus();
-      } else {
-        saySendError(M.chooseSocket);
-        targetList.querySelector('input')?.focus();
-      }
+    keepDraft();
+    const files = M.canSend ? queue.filter(isReady) : isReady(openFile) ? [openFile] : [];
+    const problem = !files.length ? NEEDS[missing(draftOf(openFile))]() : okLicense.checked ? null : [M.confirmLicense, okLicense];
+    if (problem) {
+      saySendError(problem[0]);
+      problem[1].focus();
       return;
     }
-    // A lookup finishing while the sizes encode must not change where it goes.
-    const to = place;
-    const consents = { license: $('ok-license').checked, no_people: $('ok-privacy').checked };
-    const asked = to.kind === 'new'
-      ? { new_station: { name: to.name, ref: to.ref ?? null, lat: to.lat, lon: to.lon }, kind, ...consents }
-      : {
-        station: to.kind === 'location' ? to.carrier : to.id,
-        target: to.kind === 'location' ? to.carrier : target,
-        kind,
-        location: to.kind === 'location' ? to.id : null,
-        part: to.kind === 'location' ? partValue() : null,
-        ...consents,
-      };
-    const button = e.submitter ?? submitButton;
-    if (button) button.disabled = true;
-    busy = true;
+    if (!M.canSend) return prepareOpen();
+    await sendAll(files);
+  });
+
+  function setBusy(on, several = false) {
+    busy = on;
+    submitButton.disabled = on;
+    // What is being sent must not change under it.
+    for (const id of ['step-place', 'step-photo', 'photo-steps', 'step-blur']) $(id).inert = on;
+    form.classList.toggle('sending', on && several);
+    sendProgress.hidden = !on;
     showQueue();
+  }
+
+  // The files of the photo open, from what its preview shows. The large one is
+  // kept with its token: trying again after an error does not send it twice.
+  async function prepare(file) {
+    const { shot, hidden } = editor.shot();
+    const out = await encodeSizes(shot, (i) => { sendProgress.value = 25 + (i + 1) * 15; });
+    const areas = JSON.stringify(hidden);
+    if (largeSent?.file !== file || largeSent.areas !== areas) {
+      const large = sourceSide <= SIZES[0] ? null
+        : await makeLarge(async () => (await open(file, -1)).image, { base, shot, hidden });
+      largeSent = { file, areas, large, token: null };
+    }
+    return { out, kept: largeSent };
+  }
+
+  async function prepareOpen() {
+    setBusy(true);
     clearResult();
     sendProgress.value = 10;
-    sendProgress.hidden = false;
     saySend(M.preparing);
     try {
-      if (to.kind === 'location' && photoAt()) {
-        // The location's station nearest to the photo: the server compares the
-        // two. Without an answer, the one it already has.
-        const near = await api(`/api/v1/stations?${rounded(photoAt())}&radius=${RADIUS}&limit=50`).catch(() => null);
-        asked.station = asked.target = carrierFor(to, near?.results ?? []);
-      }
-      const { shot, hidden } = editor.shot();
-      const out = await encodeSizes(shot, (i) => { sendProgress.value = 25 + (i + 1) * 15; });
-      const areas = JSON.stringify(hidden);
-      const already = largeSent?.file === openFile && largeSent.areas === areas;
-      const file = openFile;
-      const large = already ? largeSent.large
-        : sourceSide <= SIZES[0] ? null
-          : await makeLarge(async () => (await open(file, -1)).image, { base, shot, hidden });
-      if (M.canSend) {
-        if (!already) largeSent = { file: openFile, areas, large, token: null };
-        await send(out, asked, largeSent, to);
-      } else {
-        showResult(out, large, asked.target ?? 'novo-posto');
-        saySend(M.ready);
-      }
+      const { out, kept } = await prepare(openFile);
+      showResult(out, kept.large, target ?? 'novo-posto');
+      saySend(M.ready);
     } catch (err) {
       saySendError(err.message === 'metadata' ? M.notClean : M.failed);
     } finally {
-      sendProgress.hidden = true;
-      if (button) button.disabled = false;
-      submitButton.hidden = sent;
-      busy = false;
-      showQueue();
-      if (sent) (nextButton.hidden ? anotherLink : nextButton).focus();
+      setBusy(false);
     }
-  });
+  }
 
-  async function send(out, asked, kept, to) {
+  const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+  // Turnstile puts its token in a hidden input inside the form. Tokens are
+  // single use, so the widget is reset after every attempt, and the next photo
+  // waits for a new one. '' when none comes.
+  async function turnstileToken() {
+    for (let waited = 0; waited < TOKEN_MS; waited += 250) {
+      const token = form.querySelector('[name="cf-turnstile-response"]')?.value;
+      if (token) return token;
+      await pause(250);
+    }
+    return '';
+  }
+
+  // Sends the photo open. `at` says which one it is, when there are several.
+  // Answers with what the server said, or with an `error` code.
+  async function sendOpen(file, at) {
+    const draft = draftOf(file);
+    const to = draft.place;
+    const asked = askedFor(draft, okLicense.checked);
+    const nextMinute = async () => {
+      saySend(at + M.waiting);
+      await pause(WAIT_S * 1000);
+      saySend(at + M.sending);
+    };
+    sendProgress.value = 10;
+    saySend(at + M.preparing);
+    if (to.kind === 'location' && photoAt()) {
+      // The location's station nearest to the photo: the server compares the
+      // two. Without an answer, the one it already has.
+      const near = await api(`/api/v1/stations?${rounded(photoAt())}&radius=${RADIUS}&limit=50`).catch(() => null);
+      asked.station = asked.target = carrierFor(to, near?.results ?? []);
+    }
+    const { out, kept } = await prepare(file);
     sendProgress.removeAttribute('value');
-    saySend(M.sending);
-    const turnstile = () => form.querySelector('[name="cf-turnstile-response"]')?.value ?? '';
+    saySend(at + M.sending);
     // Before the large file: no use sending it without this.
-    if (!turnstile()) return saySendError(M.errors.turnstile);
-    if (kept.large && !kept.token) kept.token = await sendLarge(kept.large);
+    if (!await turnstileToken()) return { error: 'turnstile' };
+    for (let tries = 0; kept.large && !kept.token; tries++) {
+      let refused = 0;
+      kept.token = await sendLarge(kept.large, (status) => { refused = status; });
+      // Any other failure: the photo goes without it.
+      if (refused !== 429 || tries === WAITS) break;
+      await nextMinute();
+    }
     const body = new FormData();
     out.forEach((o, i) => body.append(['full', 'main', 'thumb'][i], o.blob, `${o.px}.jpg`));
     // In the body, never the URL: the Worker logs keep URLs.
@@ -1203,66 +1333,135 @@ function init(form, M) {
       exif_lon: meta?.lon ?? null,
       large: kept.token,
     }));
-    // Turnstile puts its token in a hidden input inside the form. Tokens are
-    // single use, so the widget is reset after every attempt. Read again: it
-    // lasts 5 minutes, and the large file may have taken some of them.
-    const token = turnstile();
-    if (!token) return saySendError(M.errors.turnstile);
-    body.append('turnstile', token);
-    let r;
-    try {
-      r = await fetch('/api/v1/photos', { method: 'POST', body });
-    } catch {
-      return saySendError(M.errors.upload_failed);
-    } finally {
-      window.turnstile?.reset();
-    }
-    if (r.ok) {
-      sent = true;
-      largeSent = null;
-      // Too late to swap it.
-      say(photoSmall, '');
-      sentFiles.add(queue[current]);
-      const body = await r.json().catch(() => ({}));
-      const finalStation = body.station ?? asked.station;
-      if (body.station && to.kind === 'new') {
-        // It exists now: the next photo of it goes to the station, not to a second one.
-        const created = await api(`/api/v1/stations/${encodeURIComponent(finalStation)}`).catch(() => null);
-        const { lat, lon, name } = to;
-        for (const k of Object.keys(to)) delete to[k];
-        Object.assign(to, { kind: 'station', id: finalStation, name, lat, lon, body: created ?? { id: finalStation, name, points: [] } });
-        if (place === to) {
-          updateDraftBanner();
-          showPlace('');
-          syncLink();
-        }
+    for (let tries = 0; ; tries++) {
+      // Read again each time: it lasts 5 minutes, and the large file or the
+      // wait may have taken some of them.
+      const token = await turnstileToken();
+      if (!token) return { error: 'turnstile' };
+      body.set('turnstile', token);
+      let r;
+      try {
+        r = await fetch('/api/v1/photos', { method: 'POST', body });
+      } catch {
+        return { error: 'upload_failed' };
+      } finally {
+        window.turnstile?.reset();
       }
-      // Another photo of what was just sent, not the home page (issue #185).
-      // It says so: the station comes chosen, even for a photo without GPS.
-      say(anotherLink, asked.location ? M.anotherLocal : M.another);
-      anotherLink.href = anotherHref(location.pathname, {
-        ...asked,
-        station: finalStation,
-        target: asked.target ?? finalStation,
-      });
-      // And its page, to see how the photo landed (issue #190).
-      const pageHref = asked.location ? pageOf('location', asked.location) : pageOf('station', finalStation);
-      say(stationPageLink, asked.location ? M.locationPage : M.stationPage);
-      stationPageLink.href = pageHref ?? '#';
-      stationPageLink.hidden = !pageHref;
-      $('sent-links').hidden = false;
-      showResult(out, kept.token ? kept.large : null);
-      saySend(body.status === 'published' ? M.sentPublished : M.sent);
+      const answer = await r.json().catch(() => ({}));
+      if (r.ok) return { answer, asked, to, out, large: kept.token ? kept.large : null };
+      if (answer.error === 'too_fast' && tries < WAITS) {
+        await nextMinute();
+        continue;
+      }
+      // The server no longer has the large file: the next try sends it again.
+      if (answer.error === 'bad_large') {
+        kept.token = null;
+        return { error: 'upload_failed' };
+      }
+      return { error: answer.error ?? 'other' };
+    }
+  }
+
+  // The photo open is on the server.
+  async function markSent(file, { answer, asked, to }) {
+    sent = true;
+    largeSent = null;
+    // Too late to swap it.
+    say(photoSmall, '');
+    sentFiles.add(file);
+    const station = answer.station ?? asked.station;
+    if (answer.station && to.kind === 'new') {
+      // It exists now. The other photos of it hold this same object: they go
+      // to that station, and none makes a second one.
+      const { lat, lon, name } = to;
+      const made = await api(`/api/v1/stations/${encodeURIComponent(station)}`).catch(() => null);
+      delete to.ref;
+      delete to.linked;
+      Object.assign(to, { kind: 'station', id: station, name, lat, lon, body: made ?? { id: station, name, points: [] } });
+      updateDraftBanner();
+      showPlace('');
+      syncLink();
+    }
+    // Another photo of what was just sent, not the home page (issue #185).
+    // It says so: the place comes chosen, even for a photo without GPS.
+    say(anotherLink, asked.location ? M.anotherLocal : M.another);
+    anotherLink.href = anotherHref(location.pathname, { location: null, ...asked, station, target: asked.target ?? station });
+    // And its page, to see how the photo landed (issue #190).
+    const page = asked.location ? pageOf('location', asked.location) : pageOf('station', station);
+    say(stationPageLink, asked.location ? M.locationPage : M.stationPage);
+    stationPageLink.href = page ?? '#';
+    stationPageLink.hidden = !page;
+    $('sent-links').hidden = false;
+  }
+
+  async function sendAll(files) {
+    const several = files.length > 1;
+    const count = { sent: 0, published: 0 };
+    let last = null;
+    let failedFile = null;
+    let awake = null;
+    setBusy(true, several);
+    clearResult();
+    if (several) {
+      $('step-send').scrollIntoView({ block: 'start' });
+      // A long list outlives the screen's own timeout. Not every browser can.
+      awake = await navigator.wakeLock?.request('screen').catch(() => null);
+    }
+    for (const [i, file] of files.entries()) {
+      const at = several ? `${fill(M.sendingOf, { n: i + 1, all: files.length, name: file.name })} ` : '';
+      let result;
+      try {
+        if (file !== openFile || sent) {
+          current = queue.indexOf(file);
+          reset();
+          sendProgress.hidden = false;
+          showQueue();
+          if (!await openPhoto(file, true)) throw new Error('open');
+        }
+        result = await sendOpen(file, at);
+      } catch (err) {
+        result = { error: err.message === 'metadata' ? 'not_clean' : 'other' };
+      }
+      if (result.error) {
+        draftOf(file).error = result.error === 'not_clean' ? M.notClean : M.errors[result.error] ?? M.errors.other;
+        failedFile ??= file;
+        if (stopsAll(result.error)) break;
+        continue;
+      }
+      draftOf(file).error = null;
+      await markSent(file, result);
+      last = result;
+      count.sent++;
+      if (result.answer.status === 'published') count.published++;
+      showQueue();
+    }
+    awake?.release().catch(() => {});
+    setBusy(false);
+    if (failedFile) {
+      // To the first one that did not go, with what to do about it.
+      const { error } = draftOf(failedFile);
+      if (failedFile !== openFile) await openAt(queue.indexOf(failedFile));
+      saySendError(several ? `${fill(M.sentSome, { n: count.sent, all: files.length })} ${failedFile.name}: ${error}` : error);
+      submitButton.focus();
       return;
     }
-    const code = await r.json().then((j) => j.error).catch(() => null);
-    // The server no longer has the large file: the next try sends it again.
-    if (code === 'bad_large') {
-      kept.token = null;
-      return saySendError(M.errors.upload_failed);
+    // Said about these photos: the next ones ask again.
+    okLicense.checked = false;
+    submitButton.hidden = true;
+    if (several) {
+      const { sent: n, published: p } = count;
+      saySend(fill(p === n ? M.sentManyPublished : p ? M.sentManyMixed : M.sentMany, { n, p }));
+    } else {
+      showResult(last.out, last.large);
+      saySend(count.published ? M.sentPublished : M.sent);
     }
-    saySendError(M.errors[code] ?? M.errors.other);
+    (nextButton.hidden ? anotherLink : nextButton).focus();
   }
+
+  // Leaving loses what was done to the photos not sent yet.
+  addEventListener('beforeunload', (e) => {
+    if (busy || queue.some((f) => !isSent(f) && draftOf(f))) e.preventDefault();
+  });
 
   /** `download`: the name for saving the file, while sending is off. */
   function showResult(out, large, download) {
@@ -1296,9 +1495,14 @@ function init(form, M) {
       // Replace the earlier suggestions, keep what the person drew.
       editor.set(editor.zones.filter((z) => !z.auto).concat(faces.map((f) => ({ ...f, on: true, auto: true }))));
       detected = true;
+      keepDraft();
       say(detectStatus, faces.length === 0 ? M.detectedNone : faces.length === 1 ? M.detectedOne : fill(M.detected, { n: faces.length }));
     } catch {
-      if (mine === detectRun) say(detectStatus, M.detectFailed);
+      if (mine !== detectRun) return;
+      // Over all the same: the person looks for them.
+      detected = true;
+      keepDraft();
+      say(detectStatus, M.detectFailed);
     } finally {
       if (mine === detectRun) {
         detectButton.disabled = false;
@@ -1457,6 +1661,8 @@ function init(form, M) {
   let nsGeoGen = 0;
   let nsSearchGen = 0;
   let nsAsking = false;
+  // The station the panel changes, if it was made before.
+  let nsEditing = null;
 
   function closeNewStationPanel() {
     if (!nsPanel) return;
@@ -1499,6 +1705,7 @@ function init(form, M) {
 
   async function openNewStationPanel(prefill) {
     if (!nsPanel || !nsFields) return;
+    nsEditing = prefill;
     const openGen = ++nsSelection;
     nsGeoGen++;
     nsSearchGen++;
@@ -1709,7 +1916,9 @@ function init(form, M) {
         if (nsStatus) say(nsStatus, M.nsOutside);
         return;
       }
-      setPlace({ kind: 'new', name, ref: ref || null, lat: nsPin.lat, lon: nsPin.lon }, { note: M.newStationIntro });
+      // Edited, it is still the same station for the other photos of it.
+      const draft = nsEditing ?? {};
+      setPlace(Object.assign(draft, { kind: 'new', linked: false, name, ref: ref || null, lat: nsPin.lat, lon: nsPin.lon }), { note: M.newStationIntro });
     });
   }
 

@@ -37,7 +37,7 @@ const T = {
     stepPhoto: '2 · Foto',
     photoLabel: 'Escolher a foto',
     photoProgress: 'Progresso da leitura da foto',
-    photoHint: 'JPEG, PNG ou HEIC, até 40 MB. Podes escolher várias, de uma vez ou aos poucos: tratas uma de cada vez, cada uma com o seu sítio. Se ainda não escolheste o sítio e a foto tiver GPS, mostramos os que estão perto.',
+    photoHint: 'JPEG, PNG ou HEIC, até 40 MB. Podes escolher várias, de uma vez ou aos poucos: preenches uma de cada vez, cada uma com o seu sítio, e envias juntas as que estiverem prontas. Se ainda não escolheste o sítio e a foto tiver GPS, mostramos os que estão perto.',
     dropHint: 'Ou arrasta as fotos para aqui.',
     stepCategory: '3 · O que mostra',
     categoryLegend: 'O que mostra esta foto?',
@@ -95,13 +95,15 @@ const T = {
     check1: 'Sai da imagem todo o EXIF: GPS, data, câmara e número de série.',
     check2: 'Vão à parte, só para a moderação e nunca publicados: a data e o GPS da foto.',
     check3: 'Tamanhos gerados: 2048, 1024 e 400 px e, se a foto for maior, um até 4096 px, para o Panoramax.',
-    okPrivacy: 'Confirmo que não há caras nem matrículas legíveis.',
-    okLicense: 'Tirei esta foto, aceito as condições de utilização e publico-a sob CC BY-SA 4.0, com autorização para dados derivados em ODbL.',
+    okPrivacy: 'Confirmo que não há caras nem matrículas legíveis nesta foto.',
+    okLicense: 'Tirei as fotos que vou enviar, aceito as condições de utilização e publico-as sob CC BY-SA 4.0, com autorização para dados derivados em ODbL.',
     readTerms: 'Ler as condições de utilização',
     prepare: 'Preparar a foto',
     send: 'Enviar a foto',
     sendProgress: 'Progresso do envio da foto',
     next: 'Foto seguinte',
+    nextToFill: 'Preencher a foto seguinte',
+    sendListLabel: 'Fotos desta página e para onde vão',
     another: 'Enviar outra foto deste posto →',
     mine: 'Ver os meus envios',
     stationPage: 'Ver a página do posto →',
@@ -115,13 +117,34 @@ const T = {
       heic: 'A converter a foto HEIC no teu dispositivo…',
       queue: 'Foto {n} de {all}.',
       queueDone: 'Já trataste todas as fotos que escolheste.',
-      skip: 'Saltar esta foto',
       repeated: 'Já na lista, não repetida: {names}.',
       remove: 'Remover',
       removeName: 'Remover {name}',
       removed: '{name} saiu da lista.',
       itemOpen: 'aberta',
       itemSent: 'enviada',
+      itemSending: 'a enviar',
+      itemReady: 'pronta',
+      itemFailed: 'não seguiu',
+      missing: {
+        open: 'por abrir', place: 'falta o sítio', category: 'falta o que mostra', socket: 'falta a tomada',
+        faces: 'a procurar caras', privacy: 'falta confirmar a privacidade',
+      },
+      facesLater: 'abre-a para procurar caras',
+      readyAll: 'As {n} fotos por enviar estão prontas.',
+      readySome: '{n} de {all} prontas. As outras ficam na lista, com o que já preencheste.',
+      sendOne: 'Enviar a foto pronta',
+      sendMany: 'Enviar as {n} fotos prontas',
+      sendNone: 'Enviar as fotos prontas',
+      sendingOf: 'Foto {n} de {all} ({name}).',
+      waiting: 'O site aceita 6 fotos por minuto: continua sozinho daqui a um minuto. Deixa a página aberta.',
+      sentMany: '{n} fotos enviadas. Ficam à espera da moderação antes de aparecerem.',
+      sentManyPublished: '{n} fotos enviadas e publicadas.',
+      sentManyMixed: '{n} fotos enviadas: {p} já publicadas, as outras à espera da moderação.',
+      sentSome: '{n} de {all} enviadas.',
+      waitFaces: 'A procura de caras ainda não acabou. Espera um pouco e confirma a foto.',
+      confirmPrivacy: 'Confirma que não há caras nem matrículas legíveis nesta foto (passo 4).',
+      confirmLicense: 'Falta a confirmação de que tiraste as fotos e aceitas as condições.',
       openPhoto: 'Abrir {name}',
       gpsBadge: 'GPS detetado',
       noGpsBadge: 'Sem GPS',
@@ -277,7 +300,7 @@ const T = {
     stepPhoto: '2 · Photo',
     photoLabel: 'Choose the photo',
     photoProgress: 'Photo loading progress',
-    photoHint: 'JPEG, PNG or HEIC, up to 40 MB. You can pick several, all at once or a few at a time: you handle one at a time, each with its own place. If you have not chosen the place yet and the photo has GPS, we show what is nearby.',
+    photoHint: 'JPEG, PNG or HEIC, up to 40 MB. You can pick several, all at once or a few at a time: you fill in one at a time, each with its own place, and send the ones that are ready together. If you have not chosen the place yet and the photo has GPS, we show what is nearby.',
     dropHint: 'Or drag your photos here.',
     stepCategory: '3 · What it shows',
     categoryLegend: 'What does this photo show?',
@@ -335,13 +358,15 @@ const T = {
     check1: 'All EXIF leaves the image: GPS, date, camera and serial number.',
     check2: 'Sent apart, only for moderation and never published: the photo’s date and GPS.',
     check3: 'Sizes made: 2048, 1024 and 400 px and, for a larger photo, one up to 4096 px, for Panoramax.',
-    okPrivacy: 'I confirm there are no readable faces or number plates.',
-    okLicense: 'I took this photo, accept the terms of use and publish it under CC BY-SA 4.0, with permission for derived data under ODbL.',
+    okPrivacy: 'I confirm there are no readable faces or number plates in this photo.',
+    okLicense: 'I took the photos I am sending, accept the terms of use and publish them under CC BY-SA 4.0, with permission for derived data under ODbL.',
     readTerms: 'Read the terms of use',
     prepare: 'Prepare the photo',
     send: 'Send the photo',
     sendProgress: 'Photo upload progress',
     next: 'Next photo',
+    nextToFill: 'Fill in the next photo',
+    sendListLabel: 'Photos on this page and where they go',
     another: 'Send another photo of this station →',
     mine: 'See my uploads',
     stationPage: 'See the station page →',
@@ -354,13 +379,34 @@ const T = {
       heic: 'Converting the HEIC photo on your device…',
       queue: 'Photo {n} of {all}.',
       queueDone: 'You have handled every photo you picked.',
-      skip: 'Skip this photo',
       repeated: 'Already in the list, not added again: {names}.',
       remove: 'Remove',
       removeName: 'Remove {name}',
       removed: '{name} was removed from the list.',
       itemOpen: 'open',
       itemSent: 'sent',
+      itemSending: 'sending',
+      itemReady: 'ready',
+      itemFailed: 'not sent',
+      missing: {
+        open: 'not opened', place: 'needs a place', category: 'needs what it shows', socket: 'needs the socket',
+        faces: 'looking for faces', privacy: 'needs the privacy check',
+      },
+      facesLater: 'open it to look for faces',
+      readyAll: 'The {n} photos left to send are ready.',
+      readySome: '{n} of {all} ready. The others stay in the list, with what you have filled in.',
+      sendOne: 'Send the photo that is ready',
+      sendMany: 'Send the {n} photos that are ready',
+      sendNone: 'Send the photos that are ready',
+      sendingOf: 'Photo {n} of {all} ({name}).',
+      waiting: 'The site takes 6 photos a minute: it goes on by itself in a minute. Keep the page open.',
+      sentMany: '{n} photos sent. They wait for moderation before they appear.',
+      sentManyPublished: '{n} photos sent and published.',
+      sentManyMixed: '{n} photos sent: {p} already published, the others waiting for moderation.',
+      sentSome: '{n} of {all} sent.',
+      waitFaces: 'Still looking for faces. Wait a moment and check the photo.',
+      confirmPrivacy: 'Confirm there are no readable faces or number plates in this photo (step 4).',
+      confirmLicense: 'Confirm that you took the photos and accept the terms.',
       openPhoto: 'Open {name}',
       gpsBadge: 'GPS found',
       noGpsBadge: 'No GPS',
@@ -541,6 +587,9 @@ export const TURNSTILE_ACTION = 'upload';
 // must not close the element.
 const scriptJson = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
 
+const names = <K extends string>(lang: Lang, keys: readonly K[], of: (key: K) => Record<Lang, string>) =>
+  Object.fromEntries(keys.map((k) => [k, of(k)[lang]]));
+
 const card = (name: string, value: string, attrs: string, icon: Category, title: string, hint: string) =>
   `<label class="choice cat-card"><input type="radio" name="${name}" value="${value}"${attrs}>` +
   `${categoryIcon(icon)}<span class="choice-text"><strong>${title}</strong><span class="meta">${hint}</span></span></label>`;
@@ -576,7 +625,7 @@ function form(
     : role === 'trusted' ? t.moderatedTrusted : t.moderated;
   return `${sending ? `<p class="hint">${moderated}</p>` : `<p class="notice">${t.building}</p>`}
 <noscript><p class="notice">${t.noScript}</p></noscript>
-<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, another: t.another, stationPage: t.stationPage, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, newStation: newStation ?? null, effects, connectors: CONNECTORS[lang], farM: FAR_M, ...t.js })}</script>
+<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, another: t.another, stationPage: t.stationPage, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, newStation: newStation ?? null, effects, connectors: CONNECTORS[lang], farM: FAR_M, send: t.send, categories: names(lang, MOVABLE, (c) => CATEGORY[c].name), parts: names(lang, PARTS, (x) => PART_NAME[x]), ...t.js })}</script>
 <div id="upload-failed" class="notice" role="alert" hidden><p>${t.loadFailed}</p><p><a class="button" href="${esc(here)}">${t.retry}</a></p></div>
 <script src="/upload-guard.js" async></script>
 <div id="new-station-banner" class="notice" role="status"${newStation ? '' : ' hidden'}>
@@ -584,7 +633,7 @@ function form(
   <p class="hint">${t.newStationBannerHint}</p>
   <p class="zone-tools"><a id="new-station-edit" class="button secondary" href="${esc(nsEditHref)}">${t.newStationEdit}</a> <a id="new-station-discard" class="button secondary" href="${uploadPath(lang)}">${t.newStationDiscard}</a></p>
 </div>
-<form id="upload" class="upload" hidden>
+<form id="upload" class="upload" novalidate hidden>
 <section class="card" id="step-place" aria-labelledby="h-place">
   <h2 id="h-place" tabindex="-1">${t.stepPlace}</h2>
   <p id="place-for" class="hint" hidden></p>
@@ -675,7 +724,7 @@ function form(
   </div>
   </div>
 </section>
-<section class="card" aria-labelledby="h-photo">
+<section class="card" id="step-photo" aria-labelledby="h-photo">
   <h2 id="h-photo">${t.stepPhoto}</h2>
   <div id="photo-drop" class="drop-zone">
     <label for="photo">${t.photoLabel}</label>
@@ -690,7 +739,7 @@ function form(
   <p id="photo-status" class="status" role="status"></p>
   <p id="photo-error" class="status error" role="alert"></p>
 </section>
-<div class="photo-steps">
+<div class="photo-steps" id="photo-steps">
 <div id="photo-strip" class="photo-strip" hidden>
   <canvas id="strip-thumb" class="photo-thumb" aria-hidden="true"></canvas>
   <div class="photo-strip-info">
@@ -730,7 +779,7 @@ function form(
 </section>
 </div>
 <section class="card" id="step-blur" aria-labelledby="h-blur" hidden>
-  <h2 id="h-blur">${t.stepBlur}</h2>
+  <h2 id="h-blur" tabindex="-1">${t.stepBlur}</h2>
   <div class="stage" id="stage">
     <canvas id="preview" role="img" aria-label="${esc(t.preview)}"></canvas>
     <div class="zones" id="zones"></div>
@@ -745,18 +794,23 @@ function form(
   <p id="zone-summary" class="status" role="status"></p>
   <ul id="zone-list" class="zone-list" role="list" aria-label="${esc(t.zoneListLabel)}" hidden></ul>
   <p class="hint">${t.blurHint}</p>
+  <label class="choice confirm"><input type="checkbox" id="ok-privacy" name="ok_privacy" required> <span>${t.okPrivacy}</span></label>
+  <p class="zone-tools"><button type="button" id="skip-photo" class="button secondary" hidden>${t.nextToFill}</button></p>
 </section>
 <section class="card" id="step-send" aria-labelledby="h-send" hidden>
-  <h2 id="h-send">${t.stepSend}</h2>
+  <h2 id="h-send" tabindex="-1">${t.stepSend}</h2>
+  <ul id="send-list" class="photo-list" role="list" aria-label="${esc(t.sendListLabel)}" hidden></ul>
+  <p id="send-count" class="hint" hidden></p>
+  <div id="before-send">
   <h3>${t.checklist}</h3>
   <ul class="plain-list">
     <li>${t.check1}</li>
     <li>${t.check2}</li>
     <li>${t.check3}</li>
   </ul>
-  <label class="choice confirm"><input type="checkbox" id="ok-privacy" name="ok_privacy" required> <span>${t.okPrivacy}</span></label>
   <label class="choice confirm"><input type="checkbox" id="ok-license" name="ok_license" required> <span>${t.okLicense}</span></label>
   <p class="confirm-terms"><a href="${termsPath(lang)}" target="_blank" rel="noopener">${t.readTerms}</a></p>
+  </div>
   ${sending && sitekey ? `<div class="cf-turnstile" data-sitekey="${esc(sitekey)}" data-action="${TURNSTILE_ACTION}" data-language="${lang === 'pt' ? 'pt-pt' : 'en'}" data-size="flexible" data-appearance="interaction-only"></div>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ''}
   <button type="submit" id="submit-photo" class="button">${sending ? t.send : t.prepare}</button>
@@ -764,8 +818,7 @@ function form(
   <p id="send-status" class="status" role="status"></p>
   <p id="send-error" class="status error" role="alert"></p>
   <div id="result" class="result-photo" hidden></div>
-  <p class="zone-tools"><button type="button" id="next-photo" class="button" hidden>${t.next}</button>
-  <button type="button" id="skip-photo" class="button secondary" hidden>${t.js.skip}</button></p>
+  <p class="zone-tools"><button type="button" id="next-photo" class="button" hidden>${t.next}</button></p>
   <p id="send-another" class="zone-tools" hidden><a id="station-page" class="button secondary" href="#">${t.stationPage}</a> <a id="another-photo" class="button" href="${esc(here)}">${t.another}</a></p>
   <p id="sent-links" hidden><a href="${uploadsPath(lang)}">${t.mine}</a></p>
 </section>

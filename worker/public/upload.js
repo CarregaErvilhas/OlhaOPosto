@@ -478,6 +478,9 @@ function init(form, M) {
         findNear();
       }
     }
+    // Without a place, the search says it (findNear). With one, it matters all
+    // the same: nothing in the photo confirms the place.
+    if (meta?.gpsWiped && (place || choosing)) say(photoSmall, [photoSmall.textContent, M.gpsWipedPlaced].filter(Boolean).join(' '));
     // The steps appear at once: take the reader to the one that is missing.
     $(place || choosing ? 'h-category' : 'h-place').focus();
     // Saving data: no 15 MB download unless the person asks for it.

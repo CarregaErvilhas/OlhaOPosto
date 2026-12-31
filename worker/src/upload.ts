@@ -156,6 +156,7 @@ const T = {
       linkUnknown: 'O sítio do link não existe ou já não tem postos. Procura outro.',
       noGps: 'A foto não tem GPS: não sabemos onde foi tirada. Escolhe o sítio.',
       gpsWiped: 'A foto chegou sem GPS: por privacidade, o Android não incluiu a localização. Escolhe o sítio.',
+      gpsWipedPlaced: 'A foto chegou sem GPS: por privacidade, o Android não incluiu a localização. Não dá para a comparar com o sítio escolhido: confirma se é o certo.',
       placeFor: 'Para a foto {n} de {all}: {name}',
       kind: { station: 'Posto', hub: 'Local · hub', stationArea: 'Local · estação de carregamento', new: 'Posto novo' },
       find: {
@@ -394,6 +395,7 @@ const T = {
       linkUnknown: 'The place in the link does not exist or has no stations any more. Look for another.',
       noGps: 'The photo has no GPS: we do not know where it was taken. Choose the place.',
       gpsWiped: 'The photo arrived without GPS: for privacy, Android did not include its location. Choose the place.',
+      gpsWipedPlaced: 'The photo arrived without GPS: for privacy, Android did not include its location. It cannot be compared with the place chosen: check that it is the right one.',
       placeFor: 'For photo {n} of {all}: {name}',
       kind: { station: 'Station', hub: 'Location · hub', stationArea: 'Location · charging station', new: 'New station' },
       find: {

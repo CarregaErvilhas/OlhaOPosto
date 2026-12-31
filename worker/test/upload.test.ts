@@ -46,7 +46,7 @@ test('uploadPage: the messages for the script are valid JSON that cannot close t
   const msg = JSON.parse(m[1]);
   assert.equal(msg.lang, 'en');
   assert.equal(msg.host, 'pictures.ocarroeletrico.com');
-  for (const key of ['far', 'noGps', 'gpsWiped', 'zonesCount', 'ready', 'chooseStation', 'notClean']) assert.equal(typeof msg[key], 'string', key);
+  for (const key of ['far', 'noGps', 'gpsWiped', 'gpsWipedPlaced', 'zonesCount', 'ready', 'chooseStation', 'notClean']) assert.equal(typeof msg[key], 'string', key);
 });
 
 test('uploadPage: pt and en carry the same script messages', () => {

@@ -81,7 +81,7 @@ function applyFilter() {
   map.setFilter('ask-dots', layerFilter(null, filter, true));
   map.setFilter('ask-stations', layerFilter(0, filter, true));
   map.setFilter('ask-locations', layerFilter(1, filter, true));
-  map.setFilter('ask-marks', layerFilter(null, filter, true));
+  for (const id of ['ask-dot-marks', 'ask-marks']) map.setFilter(id, layerFilter(null, filter, true));
 }
 
 function applyContrast() {
@@ -94,7 +94,7 @@ function applyContrast() {
   for (const [k, v] of Object.entries(squareLayout(contrast))) map.setLayoutProperty('site-locations', k, v);
   for (const [k, v] of Object.entries(squarePaint(contrast))) map.setPaintProperty('site-locations', k, v);
   for (const id of ['ask-dots', 'ask-stations', 'ask-locations']) map.setLayoutProperty(id, 'visibility', contrast ? 'none' : 'visible');
-  map.setLayoutProperty('ask-marks', 'visibility', contrast ? 'visible' : 'none');
+  for (const id of ['ask-dot-marks', 'ask-marks']) map.setLayoutProperty(id, 'visibility', contrast ? 'visible' : 'none');
   drawRing();
 }
 
@@ -257,7 +257,8 @@ function draw({ maplibregl, bm, url }, list) {
       map.addLayer({ id, type: 'circle', source: 'chosen', paint: { 'circle-radius': 12, 'circle-opacity': 0, 'circle-stroke-width': 3, 'circle-stroke-color': color } });
     }
     // Over the chosen site's ring too.
-    map.addLayer({ id: 'ask-marks', type: 'symbol', source: 'sites', layout: askMarkLayout(), paint: askMarkPaint });
+    map.addLayer({ id: 'ask-dot-marks', type: 'symbol', source: 'sites', maxzoom: FULL_Z, layout: askMarkLayout(true), paint: askMarkPaint });
+    map.addLayer({ id: 'ask-marks', type: 'symbol', source: 'sites', minzoom: FULL_Z, layout: askMarkLayout(false), paint: askMarkPaint });
     applyFilter();
     applyContrast();
     state(null);

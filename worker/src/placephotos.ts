@@ -22,7 +22,7 @@ import { deletePhoto } from './photoapi.ts';
 import type { PhotoEnv } from './photos.ts';
 import { chooseMain, type PublishEnv } from './publish.ts';
 import { canModerate, STAGING_PREFIX } from './moderation.ts';
-import { modLabels, modNav, placePhotosPath } from './modnav.ts';
+import { blurPath, modLabels, modNav, placePhotosPath } from './modnav.ts';
 import { movePhoto } from './move.ts';
 import { isReason, reasonOptions } from './reasons.ts';
 import type { TakedownEnv } from './takedown.ts';
@@ -140,7 +140,7 @@ const T = {
     removeWhat: 'Apaga a foto do Panoramax e tira os pontos ao autor.',
     main: 'Principal', mainOf: (t: string) => `Principal de ${t}`, noMain: 'Sem foto principal: escolhe uma.', never: 'Nunca são a foto principal.',
     overviewOnly: 'Só uma vista geral pode ser a principal.', gone: 'Local desfeito: já não pode ter outra foto principal. Passa as fotos para o local novo em «Por tratar».',
-    sentBy: 'Foto de',
+    sentBy: 'Foto de', blur: 'Desfocar',
     stepTitle: 'É a foto principal', stepPick: (t: string) => `Que foto fica como principal de ${t}?`,
     stepNobody: 'Nenhuma destas: o link estático passa a dar 404', stepAlone: (t: string) => `${t}: não há outra foto para o lugar dela. O link estático passa a dar 404 até chegar uma.`,
     stepFrozen: (t: string) => `${t} é um local desfeito: o link estático dele passa a dar 404 e já não pode ter outra foto.`,
@@ -178,7 +178,7 @@ const T = {
     removeWhat: 'Deletes the photo from Panoramax and takes the points from its author.',
     main: 'Main', mainOf: (t: string) => `Main photo of ${t}`, noMain: 'No main photo: choose one.', never: 'Never the main photo.',
     overviewOnly: 'Only an overview can be the main one.', gone: 'Dissolved location: it cannot take another main photo. Move its photos to the new location in “To do”.',
-    sentBy: 'Photo by',
+    sentBy: 'Photo by', blur: 'Blur',
     stepTitle: 'It is the main photo', stepPick: (t: string) => `Which photo becomes the main one of ${t}?`,
     stepNobody: 'None of these: the static link starts answering 404', stepAlone: (t: string) => `${t}: there is no other photo to take its place. The static link answers 404 until one arrives.`,
     stepFrozen: (t: string) => `${t} is a dissolved location: its static link starts answering 404 and cannot take another photo.`,
@@ -323,7 +323,7 @@ ${removeFields(lang, '-retry')}
 </label>
 <div class="place-card-body">
   ${badge ? `<p class="place-mains">${badge}</p>` : ''}
-  <p class="hint"><a href="${thumb(x.id, 'main')}" target="_blank" rel="noopener">${t.sentBy} <span lang="">${esc(x.credit ?? BRAND)}</span></a></p>
+  <p class="hint"><a href="${thumb(x.id, 'main')}" target="_blank" rel="noopener">${t.sentBy} <span lang="">${esc(x.credit ?? BRAND)}</span></a> · <a href="${blurPath(lang, x.id)}">${t.blur}</a></p>
 </div>
 </li>`;
   };

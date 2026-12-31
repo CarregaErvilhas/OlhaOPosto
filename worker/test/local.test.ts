@@ -68,7 +68,7 @@ function world() {
   const staged = (k: string) => (k.endsWith('main.jpg') ? jpeg(1024, 768) : jpeg(400, 300));
   const env = {
     DB: db, PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test',
-    PICTURES: { async put(k: string) { r2.add(k); }, async delete(ks: string[]) { for (const k of ks) r2.delete(k); } },
+    PICTURES: { async head() { return null; }, async put(k: string) { r2.add(k); }, async delete(ks: string[]) { for (const k of ks) r2.delete(k); } },
     STAGING: { async get(k: string) { const b = staged(k); return { arrayBuffer: async () => b.buffer } as unknown; }, async delete() {} },
   } as unknown as PublishEnv;
   const row = (id: string) => ({ ...db.sql.prepare('SELECT station_id, evse_compact, kind, location_id, part FROM photos WHERE id = ?').get(id) });

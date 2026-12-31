@@ -585,18 +585,37 @@ export async function stagingImage(request: Request, env: PhotoEnv, rest: string
   if (!(await moderator(request, env))) return noStore('forbidden', 403);
   if (!env.STAGING) return noStore('not found', 404);
   const headers = { 'content-type': 'image/jpeg', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' };
-  const obj = m[2] === 'large'
-    ? await staging(env).get(largeKey(m[1])) ?? await staging(env).get(fullKey(m[1]))
-    : await staging(env).get(`${m[1]}/${m[2]}.jpg`);
-  if (obj) return new Response(obj.body, { headers: { ...headers, etag: obj.httpEtag } });
-  // A pending photo sent before the galleries has no 2048 px copy here: it
-  // went to Panoramax on upload. Served from there and never written back: a
-  // refusal landing while it downloads would find its copy restored.
+  const staged = (o: NonNullable<Awaited<ReturnType<ReturnType<typeof staging>['get']>>>) =>
+    new Response(o.body, { headers: { ...headers, etag: o.httpEtag } });
+  if (m[2] !== 'large') {
+    const obj = await staging(env).get(`${m[1]}/${m[2]}.jpg`);
+    if (obj) return staged(obj);
+  }
   if (m[2] !== 'full' && m[2] !== 'large') return noStore('not found', 404);
   const row = await (env.DB as unknown as { prepare(q: string): { bind(...v: unknown[]): { first<T>(): Promise<T | null> } } })
-    .prepare(`SELECT panoramax_id FROM photos WHERE id = ? AND status = 'pending'`).bind(m[1]).first<{ panoramax_id: string | null }>();
-  const bytes = row?.panoramax_id ? await hdBytes(env, fetcher, row.panoramax_id).catch(() => null) : null;
-  return bytes ? new Response(bytes, { headers }) : noStore('not found', 404);
+    .prepare(`SELECT status, panoramax_id, large_sha256 FROM photos WHERE id = ? AND status IN ('pending', 'published', 'hidden')`)
+    .bind(m[1]).first<{ status: string; panoramax_id: string | null; large_sha256: string | null }>();
+  // Panoramax's file, never written back: a refusal or a removal landing while
+  // it downloads would find its copy restored.
+  const hd = async () => {
+    const bytes = row?.panoramax_id ? await hdBytes(env, fetcher, row.panoramax_id).catch(() => null) : null;
+    return bytes ? new Response(bytes, { headers }) : null;
+  };
+  if (m[2] === 'large') {
+    // Only when the row says there is one: a move may have left a copy of the
+    // original behind when the photo was blurred at 2048 px (src/relocate.ts).
+    const kept = row?.large_sha256 ? await staging(env).get(largeKey(m[1])) : null;
+    if (kept) return staged(kept);
+    // Once approved, the larger file is only on Panoramax (sweepLarge in
+    // src/photos.ts). Never the smaller one in its place without saying so:
+    // the page that blurs would then replace the larger one for good.
+    if (row?.large_sha256 && row.status !== 'pending') return await hd() ?? noStore('panoramax', 502);
+    const full = await staging(env).get(fullKey(m[1]));
+    if (full) return staged(full);
+  }
+  // A photo sent before the galleries has no 2048 px copy here: it went to
+  // Panoramax on upload.
+  return await hd() ?? noStore('not found', 404);
 }
 
 export async function decide(request: Request, env: PhotoEnv, fetcher: Fetch = fetch, now = new Date()): Promise<Response> {

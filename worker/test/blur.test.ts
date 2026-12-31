@@ -7,10 +7,12 @@ import { test } from 'node:test';
 
 import { tokenHash } from '../src/auth.ts';
 import { blurHtml, blurPhoto, continueBlur, finishBlur, finishBlurs, sweepBlurred, type BlurState } from '../src/blur.ts';
-import { BLURRING, ORPHAN, dropOrphans } from '../src/galleries.ts';
+import { BLURRING, ORPHAN, dropOrphans, dropPicture } from '../src/galleries.ts';
 import { relocatePhotos } from '../src/relocate.ts';
 import { movePhoto } from '../src/move.ts';
 import { decideTakedown, removePhoto, type TakedownEnv } from '../src/takedown.ts';
+import worker from '../src/index.ts';
+import { SITES_CRON } from '../src/sites.ts';
 import { d1 } from './d1.ts';
 import { callList, fakePanoramax } from './pano.ts';
 
@@ -37,6 +39,9 @@ function jpeg(width: number, height: number, mark: number): Uint8Array<ArrayBuff
   ]);
 }
 const markOf = (b: Uint8Array | undefined) => b?.[b.length - 3];
+const jpegPicture = (id: string) => ({
+  id, set: 'set-g1', name: `${id}.jpg`, lat: 38.5, lon: -9.25, takenAt: '', semantics: [], visibility: 'owner-only', bytes: Array.from(jpeg(2048, 1536, ORIGINAL)).join(','),
+});
 const etag = (b: Uint8Array) => createHash('md5').update(b).digest('hex');
 
 // A published photo of a socket, the main one of the socket and of its station,
@@ -369,6 +374,23 @@ test('blur: a run that outlives its lease does not delete what the next one publ
   assert.ok(raced);
   assert.equal(w.row().status, 'published');
   assert.ok(w.pano.pictures.has(w.row().panoramax_id as string), 'the row names a picture Panoramax has');
+  // The same, and by then a new request had hidden the photo: deleting the
+  // picture would delete the request.
+  const x = await world();
+  await post(x);
+  const send = x.fetcher;
+  let again = false;
+  x.fetcher = async (url: string, init?: RequestInit) => {
+    const r = await send(url, init);
+    if (!again && url.endsWith('/complete')) {
+      again = true;
+      assert.equal(await finishBlur(x.env, P, send, later(3), 3), 'done');
+      x.db.sql.exec(`UPDATE photos SET status = 'hidden'`);
+    }
+    return r;
+  };
+  await go(x);
+  assert.ok(again && x.pano.pictures.has(PIC));
   assert.equal(w.pictures.size, 6);
   assert.equal(logs(w).length, 1);
   noOriginal(w);
@@ -629,6 +651,20 @@ test('blur: the original a move sent, and Panoramax would not delete, is hidden 
   assert.equal(await dropOrphans(w.env, w.fetcher), 1);
   assert.deepEqual(orphans(), []);
   assert.ok(!w.pano.pictures.has(left[0]));
+  // Three that Panoramax keeps refusing do not hold back a fourth.
+  const y = await world();
+  for (const id of ['stuck-1', 'stuck-2', 'stuck-3', 'free']) y.db.sql.exec(`INSERT INTO import_state (key, value) VALUES ('${ORPHAN}${id}', '1')`);
+  y.pano.fail = (m, p) => (m === 'DELETE' && p.includes('stuck') ? 503 : null);
+  let freed = 0;
+  for (let i = 0; i < 60 && !freed; i++) freed = await dropOrphans(y.env, y.fetcher);
+  assert.equal(freed, 1);
+  // The note that cannot be cleared is not a failure: the picture is gone.
+  const z = await world();
+  const zdb = z.db as unknown as { prepare(q: string): unknown };
+  const { prepare } = zdb;
+  const broken = { bind: () => broken, run: async () => { throw new Error('D1 down'); } };
+  zdb.prepare = (q) => (q.startsWith('DELETE FROM import_state WHERE key = ?') ? broken : prepare(q));
+  assert.equal(await dropPicture(z.env, z.fetcher, 'left'), true);
   // One a photo names after all stays; with none, no request.
   const x = await world();
   x.db.sql.exec(`INSERT INTO import_state (key, value) VALUES ('${ORPHAN}${PIC}', '1')`);
@@ -719,6 +755,26 @@ test('finishBlurs: one run stays well under the Free plan\'s 50 queries and 50 r
   x.pano.calls.length = 0;
   assert.equal(await finishBlurs(x.env, x.fetcher, later(60), async () => {}), 0);
   assert.equal(callList(x.pano).filter((c) => c.endsWith('/files')).length, 2, 'the same id, then a new one');
+});
+
+test('the hourly cron: a photo that waited for long keeps its id, also with a picture to delete', async (t) => {
+  const w = await world();
+  await post(w);
+  w.db.sql.exec(`UPDATE import_state SET value = json_set(value, '$.since', ${Date.now() - 3_600_000}, '$.lease', 0) WHERE key = '${BLURRING}${P}'`);
+  w.db.sql.exec(`INSERT INTO import_state (key, value) VALUES ('${ORPHAN}left', '1')`);
+  w.pano.pictures.set('left', { ...jpegPicture('left') });
+  // Panoramax deletes the files in a job.
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (init?.method === 'DELETE') w.state.jobs = 1;
+    return w.fetcher(url, init);
+  });
+  t.mock.method(console, 'error', () => {});
+  const waits: Promise<unknown>[] = [];
+  await worker.scheduled({ cron: SITES_CRON, scheduledTime: Date.now() } as never, w.env as never, { waitUntil: (p: Promise<unknown>) => waits.push(p) } as never);
+  await Promise.all(waits);
+  assert.equal(w.row().status, 'published');
+  assert.equal(w.row().panoramax_id, PIC);
+  assert.deepEqual([...w.pano.pictures.keys()], [PIC]);
 });
 
 test('sweepBlurred: files no row names go after an hour; the others stay', async () => {

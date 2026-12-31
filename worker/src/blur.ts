@@ -125,8 +125,9 @@ const reportsOf = (reports: Report[], pictureId: string | null) =>
 // --- Going on ------------------------------------------------------------------
 
 // working: not there yet, ask again. done: public, blurred. report: a removal
-// request the moderator had not seen came in, so nothing was replaced and the
-// photo waits, hidden, for a decision. gone: removed meanwhile.
+// request the moderator had not seen came in, so the photo waits, hidden, for a
+// decision: the original when it came before anything was replaced, the blurred
+// one when it came just before the links. gone: removed meanwhile.
 export type BlurState = 'working' | 'done' | 'report' | 'gone';
 
 // Only over the value read: a run that lost its turn writes nothing.
@@ -264,7 +265,7 @@ async function send(
     // the photo has by now.
     const latest = await read(env, id);
     const theirs = latest?.job && latest.job !== held && (JSON.parse(latest.job) as Job).run === job.run;
-    const named = latest?.status === 'published' && latest.panoramax_id === sent.picture_id;
+    const named = latest?.panoramax_id === sent.picture_id && (latest.status === 'published' || (latest.status === 'hidden' && !latest.job));
     if (latest?.status === 'removed' || !(theirs || named)) await dropPicture(env, fetcher, sent.picture_id);
     return false;
   }
@@ -484,7 +485,7 @@ const T = {
       working: 'A foto está oculta enquanto é trocada. Costuma levar menos de um minuto; se fechares a página, acaba sozinha dentro de cerca de uma hora.',
       slow: 'Está a demorar mais do que o costume. A foto continua oculta e a troca acaba sozinha: podes fechar a página.',
       done: 'Feito: a foto está publicada com as zonas desfocadas. Um browser que já a tinha aberto pode mostrar a antiga até um dia.',
-      report: 'Entretanto chegou outro pedido de remoção desta foto. Ela ficou oculta e nada foi trocado: lê o pedido em «Por tratar».',
+      report: 'Entretanto chegou outro pedido de remoção desta foto. Ela está oculta à espera de uma decisão: lê o pedido em «Por tratar» e vê aí se a foto já aparece desfocada.',
       goneState: 'Esta foto foi removida entretanto.',
       failed: 'Não foi possível enviar a foto. Nada mudou; tenta outra vez.',
       unknown: 'O servidor não chegou a responder, e a foto pode já estar a ser trocada. Recarrega a página para veres em que ponto está.',
@@ -533,7 +534,7 @@ const T = {
       working: 'The photo is hidden while it is replaced. It usually takes less than a minute; if you close the page, it finishes by itself within about an hour.',
       slow: 'It is taking longer than usual. The photo stays hidden and the replacement finishes by itself: you can close the page.',
       done: 'Done: the photo is public with the areas blurred. A browser that had it open before may show the old one for up to a day.',
-      report: 'Another removal request on this photo came in meanwhile. It is hidden and nothing was replaced: read the request in “To do”.',
+      report: 'Another removal request on this photo came in meanwhile. It is hidden until someone decides: read the request in “To do”, and check there whether the photo is already blurred.',
       goneState: 'This photo was removed meanwhile.',
       failed: 'The photo could not be sent. Nothing changed; try again.',
       unknown: 'The server did not answer, and the photo may already be on its way. Reload the page to see how it is going.',

@@ -356,11 +356,14 @@ export async function dropPicture(env: GalleryEnv, fetcher: Fetch, pictureId: st
     await hidePicture(env, fetcher, pictureId);
     return false;
   }
-  await db(env).prepare('DELETE FROM import_state WHERE key = ?').bind(ORPHAN + pictureId).run();
+  // Left behind, the next run finds the picture gone (a 404) and clears it.
+  await db(env).prepare('DELETE FROM import_state WHERE key = ?').bind(ORPHAN + pictureId).run()
+    .catch(warn(`galleries: forget the picture ${pictureId}`));
   return true;
 }
 
 // Never one that a photo names after all: a blurring sends the same id again.
+// In no order, so the ones Panoramax keeps refusing never hold back the others.
 const ORPHANS_BATCH = 3; // Three requests each at most, of the 50 of the Free plan.
 export async function dropOrphans(env: GalleryEnv, fetcher: Fetch = fetch): Promise<number> {
   if (!env.PANORAMAX_TOKEN) return 0;
@@ -369,7 +372,7 @@ export async function dropOrphans(env: GalleryEnv, fetcher: Fetch = fetch): Prom
       WHERE i.key >= '${ORPHAN}' AND i.key < 'orphan;'
         AND NOT EXISTS (SELECT 1 FROM photos p WHERE p.panoramax_id = substr(i.key, ${ORPHAN.length + 1})
                            AND p.panoramax_id IS NOT NULL AND p.status IN ('published', 'hidden'))
-      LIMIT ${ORPHANS_BATCH}`,
+      ORDER BY random() LIMIT ${ORPHANS_BATCH}`,
   ).all<{ id: string }>();
   let dropped = 0;
   for (const { id } of results) if (await dropPicture(env, fetcher, id)) dropped++;

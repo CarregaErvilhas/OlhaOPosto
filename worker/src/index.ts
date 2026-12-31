@@ -884,8 +884,10 @@ export default {
       ctx.waitUntil(runTasks([
         ['refreshSites', () => refreshSites(env, at)],
         ['refreshExports', () => refreshExports(env, at, fetch)],
-        ['dropOrphans', () => dropOrphans(env, fetch)],
+        // Before dropOrphans: a delete job of its own on Panoramax would make
+        // a photo that waited for long go back with another id.
         ['finishBlurs', () => finishBlurs(env, fetch)],
+        ['dropOrphans', () => dropOrphans(env, fetch)],
       ]));
       return;
     }

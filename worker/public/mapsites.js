@@ -212,11 +212,14 @@ export const askSquareLayout = () => {
  * hides, nor hides a location's number. */
 export const askMarkLayout = () => {
   const corner = (/** @type {number} */ n) => ['literal', [squareSide(n) * pins(true).scale / 2 / 15, -squareSide(n) * pins(true).scale / 2 / 15]];
+  const dot = ['literal', [0.55, -0.55]];
   return {
     'text-field': '?',
     'text-font': ['Noto Sans Medium'],
     'text-size': ['step', ['zoom'], 12, FULL_Z, 15],
-    'text-offset': ['case', ['==', ['get', 'loc'], 0], ['literal', [0.55, -0.55]], ['step', ['get', 'n'], corner(1), 5, corner(5), 10, corner(10)]],
+    // Every site is a dot below FULL_Z, a location too.
+    'text-offset': ['step', ['zoom'], dot, FULL_Z,
+      ['case', ['==', ['get', 'loc'], 0], dot, ['step', ['get', 'n'], corner(1), 5, corner(5), 10, corner(10)]]],
     'text-allow-overlap': true,
     'text-ignore-placement': true,
   };

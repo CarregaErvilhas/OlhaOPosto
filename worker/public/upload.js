@@ -13,7 +13,7 @@ import { isHeic, readHeicExif } from './heif.js';
 import { groupCodes, locationPreset, offeredLocation, operatorCounts } from './codes.js';
 import { parseCoords } from './coords.js';
 import { findPlace, mayAsk } from './nominatim.js';
-import { addPhotos, anotherHref, nextUnsent, opensAdded, removePhoto, stationPageHref } from './queue.js';
+import { addPhotos, anotherHref, nextUnsent, opensAdded, previousStation, removePhoto, stationPageHref } from './queue.js';
 import { SIZES, drawn, encodeSizes, makeLarge, sendLarge, zoneEditor } from './zones.js';
 
 const MAX_BYTES = 40 * 1024 * 1024;
@@ -50,6 +50,9 @@ function init(form, M) {
   const sections = ['step-category', 'step-station', 'step-blur', 'step-send'].map($);
   const categoryList = $('category-list');
   const stationIntro = $('station-intro');
+  const previousBox = $('previous-station');
+  const previousButton = $('use-previous');
+  const previousName = $('previous-name');
   const nearActions = $('near-actions');
   const nearMeButton = $('near-me');
   const stationsBox = $('stations');
@@ -208,7 +211,7 @@ function init(form, M) {
   let linkedLocation = null;
   let wantLocal = false;
   let lookup = 0;
-  /** Where the chosen station is, for the next photo. */
+  /** The chosen station's name and where it is, for the next photo. */
   let stationPos = null;
   let urls = [];
   let sent = false;
@@ -221,7 +224,7 @@ function init(form, M) {
   let busy = false;
   // Goes up when the open photo changes: a slower one still opening is dropped.
   let openRun = 0;
-  /** The station of the last photo sent, suggested for the next one. */
+  /** The station of the last photo sent, for the next one (previousStation). */
   let lastStation = null;
 
   form.hidden = false;
@@ -452,9 +455,11 @@ function init(form, M) {
     showList();
     // The five steps appear at once: take the reader to the next one.
     $('h-category').focus();
-    const keep = lastStation && (meta?.lat == null || distance(meta.lat, meta.lon, lastStation.lat, lastStation.lon) < RADIUS);
+    const away = lastStation && meta?.lat != null ? distance(meta.lat, meta.lon, lastStation.lat, lastStation.lon) : null;
+    const previous = previousStation(Boolean(lastStation), away, RADIUS);
     if (draftStation) selectDraftStation(draftStation);
-    else if (keep) preset(lastStation.id, M.previous);
+    else if (previous === 'keep') preset(lastStation.id, M.previous);
+    else if (previous === 'offer') offerPrevious();
     else if (M.location && current === 0) presetFromLocation(M.location);
     else presetFromStation();
     // Saving data: no 15 MB download unless the person asks for it.
@@ -477,6 +482,7 @@ function init(form, M) {
     sendProgress.hidden = true;
     photoStrip.hidden = true;
     say(photoSmall, '');
+    previousBox.hidden = true;
     nearActions.hidden = true;
     nearMeButton.disabled = false;
     detectButton.disabled = false;
@@ -591,6 +597,27 @@ function init(form, M) {
     );
   });
 
+  // A photo without GPS, after another was sent: no station is chosen, so one
+  // nobody looked at never goes out. The last one is a tap away.
+  function offerPrevious() {
+    findNear();
+    // The code too: several stations can share a name.
+    say(previousName, [lastStation.id, lastStation.name].filter(Boolean).join(' · '));
+    previousBox.hidden = false;
+  }
+
+  previousButton.addEventListener('click', async () => {
+    const mine = openRun;
+    const asked = lastStation;
+    const ok = await listStations(`/api/v1/stations/${encodeURIComponent(asked.id)}`, M.previous, M.errors.bad_target, true);
+    // Another photo open, or this one sent meanwhile: that station is not the last any more.
+    if (ok !== true || mine !== openRun || lastStation !== asked) return;
+    // Merged since that photo: from now on it is the station the API answered with.
+    lastStation = { ...asked, id: station };
+    // The button goes once the station is in (pickStation): go on from there.
+    stationList.querySelector('input')?.focus();
+  });
+
   // ?posto=<id>: the station the link came from goes first; the search and
   // the photo's GPS stay there to pick another. Unknown id: as if absent.
   async function preset(id, intro) {
@@ -661,7 +688,10 @@ function init(form, M) {
       addStationBox.hidden = false;
     }
     const found = one ? (body?.id ? [body] : []) : (body?.results ?? []);
-    if (one && found.length === 0) return false;
+    if (one && found.length === 0) {
+      say(stationIntro, empty);
+      return false;
+    }
     const rows = found.map((s) => ({
       ...s,
       // From the exact GPS, which stays on the device.
@@ -741,6 +771,7 @@ function init(form, M) {
     targetList.replaceChildren();
     noSockets = true;
     stationReady = true;
+    previousBox.hidden = true;
     nearActions.hidden = true;
     const d = meta?.lat != null ? distance(meta.lat, meta.lon, draft.lat, draft.lon) : null;
     const details = [
@@ -783,7 +814,7 @@ function init(form, M) {
     // A merged station under construction redirects to its NAP station: the
     // photo goes to the id the API answered with, not the one in the link.
     station = s.id;
-    stationPos = { id: s.id, lat: s.lat, lon: s.lon };
+    stationPos = { id: s.id, name: s.name, lat: s.lat, lon: s.lon };
     // Numbered as on the station page (every socket counts), with the plug,
     // the power and the EVSE code of its sticker to tell them apart.
     const points = s.points ?? [];
@@ -815,6 +846,11 @@ function init(form, M) {
       category = null;
     }
     stationReady = true;
+    // Only now: after an error both are still there, to try again.
+    if (station === lastStation?.id) {
+      previousBox.hidden = true;
+      nearActions.hidden = true;
+    }
     applyTarget();
   }
 
@@ -1044,6 +1080,8 @@ function init(form, M) {
     if (r.ok) {
       sent = true;
       largeSent = null;
+      // It names the station before this one.
+      previousBox.hidden = true;
       // Too late to swap it.
       say(photoSmall, '');
       sentFiles.add(queue[current]);
@@ -1055,7 +1093,7 @@ function init(form, M) {
           && (draftStation.ref ?? null) === (asked.new_station.ref ?? null)
           && draftStation.lat === asked.new_station.lat
           && draftStation.lon === asked.new_station.lon;
-        const created = { id: body.station, lat: asked.new_station.lat, lon: asked.new_station.lon };
+        const created = { id: body.station, name: asked.new_station.name, lat: asked.new_station.lat, lon: asked.new_station.lon };
         lastStation = created;
         if (sameDraft) {
           draftStation = null;
@@ -1070,6 +1108,8 @@ function init(form, M) {
         lastStation = stationPos;
       }
       // Another photo of what was just sent, not the home page (issue #185).
+      // It says so: the station comes chosen, even for a photo without GPS.
+      say(anotherLink, asked.location ? M.anotherLocal : M.another);
       anotherLink.href = anotherHref(location.pathname, {
         ...asked,
         station: finalStation,
@@ -1418,7 +1458,8 @@ function init(form, M) {
       history.replaceState(null, '', location.pathname);
       setLangLinks('');
       applyTarget();
-      findNear();
+      if (lastStation && meta?.lat == null) offerPrevious();
+      else findNear();
     });
   }
 

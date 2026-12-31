@@ -287,6 +287,8 @@ main { flex: 1 0 auto; padding: 24px 0 64px; }
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
   .brand:has(+ .header-search) { min-width: 44px; min-height: 44px; justify-content: center; }
+  /* Narrow enough to stay beside the mascot down to 320px. */
+  .header-search { flex-basis: 10rem; min-width: 0; }
 }
 @media (forced-colors: active) { .header-search button { border-color: ButtonText; } }
 @media (pointer: coarse) {

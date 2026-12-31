@@ -686,7 +686,7 @@ function locationParts(l) {
   return [
     l.photo ? figure(l.photo, l.name ?? l.id) : empty(n.ownPhotos || n.withPhoto ? t.noMain : t.noPhotos, missing),
     l.photo && missing ? h('p', {}, missing) : null,
-    actions(cta(upload('local', l.id), t.sendLocation), answer(l.id, sites.get(l.id)?.[7])),
+    actions(cta(upload('local', l.id), t.sendLocation), answer(l.id, l.answerAt)),
     h('p', {}, counts),
     n.ownPhotos ? h('p', {}, plural(t.locationPhotos, n.ownPhotos)) : null,
     rows.length ? h('ul', { class: 'panel-rows', role: 'list' }, ...rows) : null,

@@ -81,18 +81,19 @@ export function removePhoto(queue, current, index) {
 }
 
 /**
- * What the photo being opened does with the station of the last photo sent.
- * «keep»: its GPS says it was taken next to that station, which comes chosen.
- * «offer»: it has no GPS, as most photos sent from an Android, so nothing says
- * where it was taken: the station is one tap away, but only the person chooses
- * it. null: there is no such station, or the photo was taken elsewhere.
- * @param {boolean} sentBefore a photo was already sent in this visit
- * @param {number | null} metres from the photo to that station; null without GPS
+ * What the photo being opened does with the place (station or location) of the
+ * photo before it. «keep»: its GPS says it was taken there, so the place comes
+ * chosen. «offer»: it has no GPS, as most photos sent from an Android, so
+ * nothing says where it was taken: the place is one tap away, but only the
+ * person chooses it. null: there is no such place, or the photo was taken
+ * elsewhere.
+ * @param {boolean} hadPlace a photo before this one had a place, in this visit
+ * @param {number | null} metres from the photo to that place; null without GPS
  * @param {number} radius
  * @returns {'keep' | 'offer' | null}
  */
-export function previousStation(sentBefore, metres, radius) {
-  if (!sentBefore) return null;
+export function previousStation(hadPlace, metres, radius) {
+  if (!hadPlace) return null;
   if (metres === null) return 'offer';
   return metres < radius ? 'keep' : null;
 }
@@ -126,4 +127,14 @@ export function stationPageHref(path, station) {
   if (!station) return null;
   const base = path.startsWith('/en/') ? '/en/stations/' : '/postos/';
   return base + encodeURIComponent(station);
+}
+
+/**
+ * The page of the location a photo was sent for, as stationPageHref.
+ * @param {string} path the upload page (pt or en)
+ * @param {string | null} location
+ */
+export function locationPageHref(path, location) {
+  if (!location) return null;
+  return (path.startsWith('/en/') ? '/en/locations/' : '/locais/') + encodeURIComponent(location);
 }

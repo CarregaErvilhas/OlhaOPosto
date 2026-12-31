@@ -174,3 +174,39 @@ test('foundAllText: locations and stations in one heading, pt and en', () => {
   assert.equal(foundAllText(en, 1, 1), '1 location; 1 station found');
   assert.equal(foundAllText(pt, 20, 10), '10 locais; primeiros 20 postos encontrados');
 });
+
+test('GET /api/v1/locations: by words, and by the stations near a point', async () => {
+  const { db, env } = seeded();
+  db.sql.exec(`
+    INSERT INTO stations (id, name, municipality, lat, lon, source, status, access, location_id, updated_at) VALUES
+      ('EDP-LSB-00002', 'Colombo P2', 'Lisboa', 38.752, -9.19, 'nap', 'active', NULL, 'HUB-w100', 'x'),
+      ('EDP-LSB-00003', 'Colombo Antigo', 'Lisboa', 38.75, -9.19, 'nap', 'active', NULL, 'HUB-w300', 'x'),
+      ('EDP-LSB-00004', 'Solto', 'Lisboa', 38.75, -9.19, 'nap', 'active', NULL, NULL, 'x'),
+      ('EDP-AVR-00001', 'Aveiras', 'Azambuja', 38.7501, -9.19, 'nap', 'active', 'customers', 'EST-w400', 'x');
+  `);
+  const ctx = { waitUntil() {} } as never;
+  const get = (query: string) => worker.fetch(new Request(`https://olhaoposto.ocarroeletrico.com/api/v1/locations?${query}`), env, ctx);
+  type Row = { id: string; level: string; municipality: string | null; hub: unknown; page: string; nearest?: { id: string }; distance_m?: number };
+  const results = async (query: string) => (await (await get(query)).json() as { results: Row[] }).results;
+
+  const [colombo, ...more] = await results('q=colombo');
+  assert.deepEqual(more, []);
+  assert.equal(colombo.id, 'HUB-w100');
+  assert.equal(colombo.level, 'hub');
+  assert.equal(new URL(colombo.page).pathname, '/locais/HUB-w100');
+  assert.ok(!('nearest' in colombo) && !('distance_m' in colombo));
+  assert.deepEqual((await results('q=piso'))[0].hub, { id: 'HUB-w100', name: 'Centro Comercial Colombo' });
+
+  // The hub once, at its nearest station, with that station's town; not its area,
+  // a dissolved location, a station in none or one only for customers.
+  const near = await results('lat=38.752&lon=-9.19&radius=500');
+  assert.deepEqual(near.map((r) => [r.id, r.nearest?.id, r.distance_m, r.municipality]), [['HUB-w100', 'EDP-LSB-00002', 0, 'Lisboa']]);
+  assert.equal((await results('lat=38.75&lon=-9.19'))[0].nearest?.id, 'EDP-LSB-00001');
+  assert.deepEqual(await results('lat=38.76&lon=-9.19&radius=500'), []);
+
+  for (const [query, error] of [['', 'q_required'], ['q=a', 'q_required'], ['lat=38.7', 'bad_coordinates'], ['q=colombo&lat=38.7&lon=-9.1', 'q_or_coordinates']]) {
+    const res = await get(query);
+    assert.equal(res.status, 400, query);
+    assert.equal((await res.json() as { error: string }).error, error, query);
+  }
+});

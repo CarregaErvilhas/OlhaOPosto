@@ -437,7 +437,7 @@ a.button { display: inline-flex; align-items: center; text-decoration: none; }
 /* Upload: one column of cards, one per step. */
 .upload-page { max-width: 48rem; }
 .upload-page h1 { font-size: 1.875rem; margin: 0 0 8px; }
-.upload { display: flex; flex-direction: column; gap: 16px; accent-color: var(--accent); }
+.upload { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; accent-color: var(--accent); }
 .upload h3 { font-size: 1rem; margin: 16px 0 4px; }
 label[for="photo"], .station-search label, .place-search label { font-weight: 600; }
 .upload input[type="file"] { display: block; margin: 6px 0; font: inherit; font-size: max(1rem, 1em); max-width: 100%; }
@@ -457,11 +457,20 @@ label[for="photo"], .station-search label, .place-search label { font-weight: 60
 .upload fieldset { border: 0; margin: 12px 0 0; padding: 0; min-width: 0; }
 .upload legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
 .photo-list { margin: 8px 0 0; padding: 0; list-style: none; }
-.photo-list li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.photo-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 0; border-top: 1px solid var(--line); }
 .photo-list li[aria-current] .photo-name { font-weight: 600; }
 .photo-thumb { width: 40px; height: 40px; flex: none; object-fit: cover; border-radius: 6px; background: var(--empty); display: block; }
 .photo-thumb.empty { border: 1px dashed var(--dashed); }
 .photo-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* Its name, where it goes and what went wrong, one under the other. */
+.photo-row { flex: 1 1 10rem; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.photo-row .photo-name { flex: none; max-width: 100%; }
+.photo-row .meta { font-size: 0.875rem; color: var(--muted); overflow-wrap: anywhere; }
+.photo-row-error { font-size: 0.875rem; font-weight: 500; color: var(--alert); }
+.photo-list .chip { flex: none; padding: 2px 8px; font-size: 0.75rem; }
+/* While several are sent, each is opened in turn: only the list and the progress stay on screen. */
+.sending > :not(#step-send) { display: none; }
+.sending > #step-send { display: block; }
 .photo-open {
   font: inherit; color: var(--accent); background: none; border: 0; padding: 0;
   text-align: start; text-decoration: underline; cursor: pointer; min-height: 24px;
@@ -541,12 +550,29 @@ label[for="photo"], .station-search label, .place-search label { font-weight: 60
 .cat-chapa { color: var(--cat-chapa); }
 .target-summary { margin-top: 12px; padding: 10px 12px; border-left: 3px solid var(--accent); border-radius: 6px; background: var(--accent-soft); }
 .target-summary p { margin: 0 0 4px; }
-/* «Local» on the upload page: the location the photo goes to, above the station it was taken next to. */
-.location-card { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 10px; background: var(--accent-soft); }
-.location-card[hidden] { display: none; }
-.location-card p { margin: 0 0 4px; overflow-wrap: anywhere; }
-.location-card p:last-child { margin: 0; }
-.location-card .meta { font-size: 0.875rem; color: var(--muted); }
+/* Step 1 of the upload page: the results, and the place chosen with what is there. */
+.place-list { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
+.place-list[hidden] { display: none; }
+.place-result { width: 100%; font: inherit; color: inherit; text-align: start; }
+.place-result:hover { border-color: var(--accent); background: var(--accent-soft); }
+.chosen-place { margin: 16px 0 0; padding: 12px 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--accent-soft); }
+.chosen-place[hidden] { display: none; }
+.upload .chosen-place h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; overflow-wrap: anywhere; }
+.chosen-place h3 .chip { padding: 2px 8px; font-size: 0.75rem; background: var(--surface); border-color: var(--accent); }
+.chosen-place h3:focus:not(:focus-visible) { outline: none; }
+.chosen-place p { margin: 6px 0 0; overflow-wrap: anywhere; }
+.chosen-place .meta, .chosen-place .hint { font-size: 0.875rem; color: var(--text-2); }
+.chosen-place .plain-list { margin: 6px 0 0; font-size: 0.9375rem; }
+.chosen-place .plain-list li { margin: 4px 0; overflow-wrap: anywhere; }
+.chosen-place .plain-list .chip { padding: 1px 8px; font-size: 0.75rem; white-space: nowrap; }
+.chosen-place details { margin-top: 6px; }
+.chosen-place summary { min-height: 44px; display: list-item; padding: 10px 0; cursor: pointer; font-size: 0.9375rem; font-weight: 600; }
+.chosen-place details .plain-list { max-height: 16rem; overflow-y: auto; }
+.place-areas { font-weight: 600; font-size: 0.9375rem; }
+.place-shots { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+.place-shots img { display: block; width: 72px; height: 72px; object-fit: cover; border-radius: 8px; background: var(--empty); }
+.place-far:not(:empty) { margin-top: 10px; padding: 10px 12px; border-radius: 8px; color: var(--warn); background: var(--warn-soft); border: 1px solid currentColor; }
+.place-far p { margin: 0 0 8px; }
 .target-summary p:last-child { margin-bottom: 0; }
 #target-link { overflow-wrap: anywhere; }
 .button.secondary { color: var(--accent-strong); background: var(--surface); border-color: var(--control); }
@@ -597,7 +623,7 @@ label[for="photo"], .station-search label, .place-search label { font-weight: 60
 .confirm:has(input:checked) { box-shadow: inset 0 0 0 1px var(--accent); }
 .confirm:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
 .confirm input:focus-visible { outline: none; }
-.card > .confirm-terms { margin: 0 0 8px; }
+.card .confirm-terms { margin: 0 0 8px; font-size: 0.875rem; }
 .confirm-terms a { display: flex; align-items: center; min-height: 44px; }
 .upload button[type="submit"] { min-height: 56px; margin-top: 8px; width: 100%; }
 .upload button:disabled { opacity: 0.6; cursor: progress; }

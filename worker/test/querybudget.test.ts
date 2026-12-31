@@ -20,6 +20,7 @@ import { missingStationsWithPhotos } from '../src/aliases.ts';
 import { awardApproval } from '../src/points.ts';
 import { lostTargets, missingTargets } from '../src/mains.ts';
 import { flaggedPhotos } from '../src/flags.ts';
+import { nearLocations, searchLocations } from '../src/locations.ts';
 import { redrawnLocations } from '../src/locationaliases.ts';
 import { sweepStaging } from '../src/photos.ts';
 import { stationFeedback } from '../src/feedback.ts';
@@ -322,6 +323,19 @@ test('hot-path and admin queries use their indexes on a 2,000-station analyzed D
     assert.deepEqual(checkQueryPlan(r.query), [], `${r.query}\n${r.plan.join('\n')}`);
     if (r.fullscanStep !== undefined) assert.equal(r.fullscanStep, 0, r.query);
   }
+});
+
+test('GET /api/v1/locations reads the stations by position and each location by its key', async () => {
+  const { db } = buildAnalyzedDb();
+  const traced = tracedDb(db);
+  const env = { DB: traced } as never;
+  await nearLocations(env, { lat: 38.7, lon: -9.1, radius: 5000 }, 50);
+  assert.equal(traced.ran.length, 1);
+  const plan = traced.ran[0].plan.join('\n');
+  assert.ok(plan.includes('stations_lat_lon'), plan);
+  assert.match(plan, /SEARCH l USING INDEX sqlite_autoindex_locations_1/);
+  await searchLocations(env, 'centro', 20);
+  for (const r of traced.ran) assert.deepEqual(checkQueryPlan(r.query), [], `${r.query}\n${r.plan.join('\n')}`);
 });
 
 test('uploads page (/conta/envios) uses selections_photo covering index for prolific uploader', async () => {

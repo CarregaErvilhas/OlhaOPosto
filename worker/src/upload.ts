@@ -4,7 +4,7 @@
 // open (src/photos.ts), the page prepares the photo and stops there.
 import { BRAND, CONNECTORS, accountPath, esc, helpPath, layout, privacyPath, termsPath, uploadPath, withoutPhotoPath, type AccountView, type Lang } from './pages.ts';
 import { uploadsPath } from './uploads.ts';
-import { CATEGORY, MOVABLE, PARTS, PART_HINT, PART_NAME, categoryIcon } from './categories.ts';
+import { CATEGORY, MOVABLE, PARTS, PART_HINT, PART_NAME, categoryIcon, type Category } from './categories.ts';
 import { LOCATION_ID } from './locations.ts';
 import { MAX_STATION_NAME, MAX_STATION_REF, editNewStationPath, type ManualStationInput } from './addstation.ts';
 import { FAR_M } from './types.ts';
@@ -34,17 +34,20 @@ const T = {
     noScript: 'Esta página precisa de JavaScript: a foto é tratada no teu dispositivo, não no servidor.',
     loadFailed: 'Não foi possível abrir o formulário de envio. Verifica a ligação, ou experimenta um browser mais recente.',
     retry: 'Tentar de novo',
-    stepPhoto: '1 · Foto',
+    stepPhoto: '2 · Foto',
     photoLabel: 'Escolher a foto',
     photoProgress: 'Progresso da leitura da foto',
-    photoHint: 'JPEG, PNG ou HEIC, até 40 MB. Podes escolher várias, de uma vez ou aos poucos: tratas uma de cada vez. Se o GPS da seguinte mostrar que foi tirada perto do posto da anterior, esse posto já vem escolhido; sem GPS, tens um botão para o usar.',
+    photoHint: 'JPEG, PNG ou HEIC, até 40 MB. Podes escolher várias, de uma vez ou aos poucos: preenches uma de cada vez, cada uma com o seu sítio, e envias juntas as que estiverem prontas. Se ainda não escolheste o sítio e a foto tiver GPS, mostramos os que estão perto.',
     dropHint: 'Ou arrasta as fotos para aqui.',
-    stepCategory: '2 · Categoria',
+    stepCategory: '3 · O que mostra',
     categoryLegend: 'O que mostra esta foto?',
-    stepStation: '3 · Ligar a',
-    stationsLegend: 'Escolher posto',
-    searchLabel: 'Procurar outro posto',
-    searchHint: 'Código do posto, localidade, morada ou operador.',
+    stepPlace: '1 · Sítio',
+    placeLegend: 'De que é a foto?',
+    placeStation: 'Posto',
+    placeStationHint: 'Um carregador: inteiro, uma tomada ou a chapa.',
+    changePlace: 'Mudar de sítio',
+    nearPhoto: 'Ver o que está perto da foto',
+    resultsLabel: 'Resultados',
     searchButton: 'Procurar',
     addMissing: 'Não encontras o posto? Adicionar posto em falta',
     newStationBanner: 'Novo posto por criar:',
@@ -65,16 +68,16 @@ const T = {
     nsPinCenter: 'Pôr pino no centro do mapa',
     nsUse: 'Usar este posto',
     nsCancel: 'Cancelar',
-    usePrevious: 'Usar o posto da foto anterior:',
+    usePrevious: 'Usar o sítio da foto anterior:',
     nearMe: 'Usar a minha localização',
-    nearMeNote: 'Pede o GPS ao browser, arredonda a cerca de 100 m e lista os postos num raio de 500 m, sem abrir o mapa.',
+    nearMeNote: 'Pede a localização ao browser e arredonda-a a cerca de 100 m antes de procurar num raio de 500 m.',
     mapOpen: 'Escolher no mapa',
-    mapNote: 'O mapa carrega os mosaicos do OpenStreetMap, que recebe o teu endereço IP, como qualquer site que os mostre. Só abre se tocares no botão. Não precisas do mapa: a pesquisa de postos funciona sem ele, também com o teclado.',
+    mapNote: 'O mapa carrega os mosaicos do OpenStreetMap, que recebe o teu endereço IP, como qualquer site que os mostre. Só abre se tocares no botão. Não precisas do mapa: a pesquisa funciona sem ele, também com o teclado.',
     locate: 'Ir para a minha localização',
     placeLabel: 'Ir para um local',
     placeHint: 'Morada, localidade ou coordenadas GPS (38.72, -9.14). A morada é procurada no Nominatim do OpenStreetMap; as coordenadas são lidas no teu dispositivo e não vão para o Nominatim.',
     placeButton: 'Ir',
-    mapLabel: 'Mapa dos postos. Toca num posto para o escolher.',
+    mapLabel: 'Mapa dos postos ou dos locais. Toca num para o escolher.',
     partsLegend: 'Que parte do local?',
     targetsLegend: 'Qual é a tomada?',
     targetsHint: 'A do código EVSE no autocolante, que é o mesmo do NAP.',
@@ -92,13 +95,15 @@ const T = {
     check1: 'Sai da imagem todo o EXIF: GPS, data, câmara e número de série.',
     check2: 'Vão à parte, só para a moderação e nunca publicados: a data e o GPS da foto.',
     check3: 'Tamanhos gerados: 2048, 1024 e 400 px e, se a foto for maior, um até 4096 px, para o Panoramax.',
-    okPrivacy: 'Confirmo que não há caras nem matrículas legíveis.',
-    okLicense: 'Tirei esta foto, aceito as condições de utilização e publico-a sob CC BY-SA 4.0, com autorização para dados derivados em ODbL.',
+    okPrivacy: 'Confirmo que não há caras nem matrículas legíveis nesta foto.',
+    okLicense: 'Tirei as fotos que vou enviar, aceito as condições de utilização e publico-as sob CC BY-SA 4.0, com autorização para dados derivados em ODbL.',
     readTerms: 'Ler as condições de utilização',
     prepare: 'Preparar a foto',
     send: 'Enviar a foto',
     sendProgress: 'Progresso do envio da foto',
     next: 'Foto seguinte',
+    nextToFill: 'Preencher a foto seguinte',
+    sendListLabel: 'Fotos desta página e para onde vão',
     another: 'Enviar outra foto deste posto →',
     mine: 'Ver os meus envios',
     stationPage: 'Ver a página do posto →',
@@ -112,24 +117,46 @@ const T = {
       heic: 'A converter a foto HEIC no teu dispositivo…',
       queue: 'Foto {n} de {all}.',
       queueDone: 'Já trataste todas as fotos que escolheste.',
-      skip: 'Saltar esta foto',
       repeated: 'Já na lista, não repetida: {names}.',
       remove: 'Remover',
       removeName: 'Remover {name}',
       removed: '{name} saiu da lista.',
       itemOpen: 'aberta',
       itemSent: 'enviada',
+      itemSending: 'a enviar',
+      itemReady: 'pronta',
+      itemFailed: 'não seguiu',
+      missing: {
+        open: 'por abrir', place: 'falta o sítio', category: 'falta o que mostra', socket: 'falta a tomada',
+        faces: 'a procurar caras', privacy: 'falta confirmar a privacidade',
+      },
+      facesLater: 'abre-a para procurar caras',
+      readyLast: 'A foto que falta enviar está pronta.',
+      readyAll: 'As {n} fotos por enviar estão prontas.',
+      readySome: '{n} de {all} prontas. As outras ficam na lista, com o que já preencheste.',
+      sendOne: 'Enviar a foto pronta',
+      sendMany: 'Enviar as {n} fotos prontas',
+      sendNone: 'Enviar as fotos prontas',
+      sendingOf: 'Foto {n} de {all} ({name}).',
+      waiting: 'O site aceita 6 fotos por minuto: continua sozinho daqui a um minuto. Deixa a página aberta.',
+      sentMany: '{n} fotos enviadas. Ficam à espera da moderação antes de aparecerem.',
+      sentManyPublished: '{n} fotos enviadas e publicadas.',
+      sentManyMixed: '{n} fotos enviadas. Já publicadas: {p}. À espera da moderação: {w}.',
+      sentSome: '{n} de {all} enviadas.',
+      waitPlace: 'O sítio que escolheste ainda está a carregar. Espera um pouco e volta a enviar.',
+      notMade: 'Não foi possível preparar a foto neste dispositivo. Tenta outra vez.',
+      waitFaces: 'A procura de caras ainda não acabou. Espera um pouco e confirma a foto.',
+      confirmPrivacy: 'Confirma que não há caras nem matrículas legíveis nesta foto (passo 4).',
+      confirmLicense: 'Falta a confirmação de que tiraste as fotos e aceitas as condições.',
       openPhoto: 'Abrir {name}',
       gpsBadge: 'GPS detetado',
       noGpsBadge: 'Sem GPS',
-      nearMeFound: 'Localização arredondada a cerca de 100 m. Postos num raio de 500 m:',
-      socketHasPhoto: 'Já tem foto',
-      socketNeedsPhoto: 'Falta foto',
       zoneDelete: 'Apagar',
       zoneDeleteName: 'Apagar zona {n}',
       zonesShort: '{on}/{all} zonas',
       zonesShortZero: 'Sem zonas',
-      previous: 'Posto da foto anterior:',
+      previous: 'O sítio da foto anterior: esta foi tirada perto.',
+      previousPicked: 'O sítio da foto anterior.',
       anotherLocal: 'Enviar outra foto deste local →',
       detecting: 'A procurar caras na foto…',
       detected: '{n} caras encontradas e desfocadas. Confirma se não falta nenhuma, e marca as matrículas.',
@@ -138,8 +165,7 @@ const T = {
       detectFailed: 'A procura automática de caras não funcionou neste dispositivo. Marca tu cada cara e cada matrícula.',
       mapLoading: 'A abrir o mapa…',
       mapFailed: 'Não foi possível abrir o mapa.',
-      mapZoom: 'Aproxima o mapa para veres os postos.',
-      mapStations: '{n} postos nesta zona. Toca num para o escolher.',
+      mapZoom: 'Aproxima o mapa para veres o que há.',
       locating: 'A procurar a tua localização…',
       locateFailed: 'Não foi possível saber a tua localização.',
       placeSearching: 'A procurar o local…',
@@ -150,24 +176,60 @@ const T = {
       placeFound: 'Mapa em: {name}.',
       tooBig: 'A foto tem mais de 40 MB. Escolhe outra.',
       smallPhoto: 'Esta foto é pequena ({w} × {h} px) e vai ficar com pouca definição. Se for uma cópia reduzida, junta o original em «Escolher a foto» e remove esta da lista.',
-      gps: 'GPS lido da foto e arredondado a cerca de 100 m. Postos num raio de 500 m:',
-      preset: 'Posto do link que abriste:',
-      presetHub: 'Local do link que abriste: hub {name}. O posto só diz junto a qual foi tirada a foto.',
-      presetArea: 'Local do link que abriste: estação de carregamento {name}. O posto só diz junto a qual foi tirada a foto.',
-      floor: 'piso {f}',
+      preset: 'Do link que abriste.',
       redrawn: 'O link tinha o código antigo {id}: o local foi redesenhado no OSM.',
-      linkFailed: 'Não deu para abrir o local do link. Recarrega a página para tentar de novo, ou procura o posto.',
-      noGps: 'A foto não tem GPS. Procura o posto pelo código, localidade ou operador.',
-      gpsWiped: 'A foto chegou sem GPS: por privacidade, o Android não incluiu a localização. Procura o posto pelo código, localidade ou operador.',
-      noneNear: 'Não há postos num raio de 500 m. Procura o posto pelo código, localidade ou operador.',
+      linkFailed: 'Não deu para abrir o sítio do link. Recarrega a página para tentar de novo, ou procura-o.',
+      linkUnknown: 'O sítio do link não existe ou já não tem postos. Procura outro.',
+      noGps: 'A foto não tem GPS: não sabemos onde foi tirada. Escolhe o sítio.',
+      gpsWiped: 'A foto chegou sem GPS: por privacidade, o Android não incluiu a localização. Escolhe o sítio.',
+      gpsWipedPlaced: 'A foto chegou sem GPS: por privacidade, o Android não incluiu a localização. Não dá para a comparar com o sítio escolhido: confirma se é o certo.',
+      placeFor: 'Para a foto {n} de {all}: {name}',
+      kind: { station: 'Posto', hub: 'Local · hub', stationArea: 'Local · estação de carregamento', new: 'Posto novo' },
+      find: {
+        station: {
+          search: 'Procurar um posto', hint: 'Código do posto, localidade, morada ou operador.',
+          fromPhoto: 'Postos num raio de 500 m da foto:', fromDevice: 'Postos num raio de 500 m de ti:',
+          noneNear: 'Não há postos num raio de 500 m. Procura o posto pelo código, localidade ou operador.',
+          none: 'Nenhum posto encontrado.', found: 'Postos encontrados:', map: 'Postos nesta zona: {n}. Toca num para o escolher.',
+        },
+        location: {
+          search: 'Procurar um local', hint: 'Nome do centro comercial, da área de serviço ou do parque, morada ou localidade.',
+          fromPhoto: 'Locais num raio de 500 m da foto:', fromDevice: 'Locais num raio de 500 m de ti:',
+          noneNear: 'Não há locais num raio de 500 m. Um posto sozinho não é um local: escolhe «Posto», ou procura o local pelo nome.',
+          none: 'Nenhum local encontrado. Se só sabes o código de um posto, procura-o em «Posto» e muda depois para «Local».',
+          found: 'Locais encontrados:', map: 'Locais nesta zona: {n}. Toca num para o escolher.',
+        },
+      },
+      ofLocation: 'Postos deste local. Escolhe o da foto:',
+      noLocation: 'O posto {id} não faz parte de nenhum local. Procura o local, ou volta a «Posto».',
+      newNoLocation: 'Um posto novo não faz parte de nenhum local. Procura o local, ou volta a «Posto».',
+      far: 'O GPS desta foto diz que foi tirada a {d} deste sítio. Confirma que é o certo.',
+      partOf: 'Faz parte de',
+      alone: 'Não faz parte de nenhum local.',
+      thisStation: 'este posto',
+      otherStations: 'Outros {n} postos neste local',
+      otherStation: 'Outro posto neste local',
+      allStations: 'Postos neste local ({n})',
+      areas: 'Zonas',
+      useArea: 'Escolher só esta zona',
+      useHub: 'Escolher o local todo',
+      floor: 'piso {f}',
+      hasPhoto: 'Já tem foto',
+      needsPhoto: 'Falta foto',
+      photosCount: '{n} fotos publicadas',
+      photosCountOne: '1 foto publicada',
+      photosNone: 'Ainda sem fotos: a tua pode ser a primeira.',
+      photoMain: 'Foto principal',
+      photoOther: 'Outra foto',
+      openStation: 'Abrir a página do posto',
+      openLocation: 'Abrir a página do local',
+      locationPage: 'Ver a página do local →',
       searching: 'A procurar…',
-      noResults: 'Nenhum posto encontrado.',
       tooShort: 'Escreve pelo menos duas letras ou dois números.',
       failed: 'Não foi possível falar com o servidor. Tenta outra vez.',
       building: 'Em construção',
       unconfirmed: 'Por confirmar: pode não haver lá nenhum posto',
-      newStationIntro: 'Novo posto (só é criado quando enviares a foto; se saíres sem enviar, é descartado):',
-      newStationBadge: 'Novo posto · criado ao enviar a foto',
+      newStationIntro: 'Só é criado quando enviares a foto. Se saíres sem enviar, é descartado.',
       newStationNoLink: 'Ainda sem link: o posto é criado ao enviar a foto e fica à espera de revisão.',
       nsNeedName: 'Escreve o nome do posto.',
       nsTooLong: 'O nome ou a referência é demasiado longo.',
@@ -182,22 +244,15 @@ const T = {
       chooseSocket: 'Escolhe a tomada da foto.',
       plateNoLink: 'As chapas ficam na galeria do posto, sem link estático.',
       partNoLink: 'A entrada e a sinalética ficam na página do local, sem link estático.',
-      stepLocal: '3 · Local',
-      stationsLocal: 'Foto tirada junto a',
-      localStations: '{n} postos',
-      localStation: '1 posto',
-      localCodes: 'Postos:',
-      moreCodes: '+{n}',
       noOperator: 'operador desconhecido',
-      localNote: 'A foto fica no local. O posto só diz onde foi tirada.',
-      noEvse: 'As tomadas deste posto não têm código EVSE no NAP: escolhe «Posto» ou «Chapa».',
+      noEvse: 'Este posto não tem tomadas com código EVSE no NAP: escolhe «Posto» ou «Chapa».',
       zone: 'Zona {n}',
       zoneOn: 'desfocada',
       zoneOff: 'desligada',
       zonesNone: 'Sem zonas. Desenha uma por cima de cada cara ou matrícula legível.',
       zonesCount: '{on} de {all} zonas desfocadas',
       drawing: 'Arrasta por cima da cara ou da matrícula.',
-      chooseStation: 'Escolhe o posto antes de preparar a foto.',
+      chooseStation: 'Falta o sítio da foto: escolhe-o no passo 1.',
       preparing: 'A preparar…',
       ready: 'Pronta. O envio ainda não está ligado: nada saiu do teu dispositivo.',
       notClean: 'A foto preparada ainda tinha metadados e foi posta de lado. Tenta outra vez.',
@@ -245,17 +300,20 @@ const T = {
     noScript: 'This page needs JavaScript: the photo is handled on your device, not on the server.',
     loadFailed: 'Couldn’t open the upload form. Check your connection, or try a newer browser.',
     retry: 'Try again',
-    stepPhoto: '1 · Photo',
+    stepPhoto: '2 · Photo',
     photoLabel: 'Choose the photo',
     photoProgress: 'Photo loading progress',
-    photoHint: 'JPEG, PNG or HEIC, up to 40 MB. You can pick several, all at once or a few at a time: you handle one at a time. If the next photo’s GPS shows it was taken near the previous one’s station, that station comes already chosen; without GPS, there is a button to use it.',
+    photoHint: 'JPEG, PNG or HEIC, up to 40 MB. You can pick several, all at once or a few at a time: you fill in one at a time, each with its own place, and send the ones that are ready together. If you have not chosen the place yet and the photo has GPS, we show what is nearby.',
     dropHint: 'Or drag your photos here.',
-    stepCategory: '2 · Category',
+    stepCategory: '3 · What it shows',
     categoryLegend: 'What does this photo show?',
-    stepStation: '3 · Attach to',
-    stationsLegend: 'Choose the station',
-    searchLabel: 'Find another station',
-    searchHint: 'Station code, town, address or operator.',
+    stepPlace: '1 · Place',
+    placeLegend: 'What is the photo of?',
+    placeStation: 'Station',
+    placeStationHint: 'One charger: the whole of it, a socket or the rating plate.',
+    changePlace: 'Change the place',
+    nearPhoto: 'See what is near the photo',
+    resultsLabel: 'Results',
     searchButton: 'Search',
     addMissing: 'Station not listed? Add a missing station',
     newStationBanner: 'New station draft:',
@@ -276,16 +334,16 @@ const T = {
     nsPinCenter: 'Put pin at map centre',
     nsUse: 'Use this station',
     nsCancel: 'Cancel',
-    usePrevious: 'Use the previous photo’s station:',
+    usePrevious: 'Use the previous photo’s place:',
     nearMe: 'Use my location',
-    nearMeNote: 'Asks the browser for your GPS, rounds it to about 100 m and lists stations within 500 m, without opening the map.',
+    nearMeNote: 'Asks the browser for your location and rounds it to about 100 m before looking within 500 m.',
     mapOpen: 'Choose on the map',
-    mapNote: 'The map loads its tiles from OpenStreetMap, which receives your IP address, like any site that shows them. It only opens if you tap the button. You don’t need the map: the station search works without it, with the keyboard too.',
+    mapNote: 'The map loads its tiles from OpenStreetMap, which receives your IP address, like any site that shows them. It only opens if you tap the button. You don’t need the map: the search works without it, with the keyboard too.',
     locate: 'Go to my location',
     placeLabel: 'Go to a place',
     placeHint: 'Address, town or GPS coordinates (38.72, -9.14). Addresses are looked up on OpenStreetMap’s Nominatim; coordinates are read on your device and never sent to Nominatim.',
     placeButton: 'Go',
-    mapLabel: 'Map of the stations. Tap a station to choose it.',
+    mapLabel: 'Map of the stations or the locations. Tap one to choose it.',
     partsLegend: 'Which part of the location?',
     targetsLegend: 'Which socket?',
     targetsHint: 'The one with the EVSE code on its sticker, the same as in the NAP.',
@@ -303,13 +361,15 @@ const T = {
     check1: 'All EXIF leaves the image: GPS, date, camera and serial number.',
     check2: 'Sent apart, only for moderation and never published: the photo’s date and GPS.',
     check3: 'Sizes made: 2048, 1024 and 400 px and, for a larger photo, one up to 4096 px, for Panoramax.',
-    okPrivacy: 'I confirm there are no readable faces or number plates.',
-    okLicense: 'I took this photo, accept the terms of use and publish it under CC BY-SA 4.0, with permission for derived data under ODbL.',
+    okPrivacy: 'I confirm there are no readable faces or number plates in this photo.',
+    okLicense: 'I took the photos I am sending, accept the terms of use and publish them under CC BY-SA 4.0, with permission for derived data under ODbL.',
     readTerms: 'Read the terms of use',
     prepare: 'Prepare the photo',
     send: 'Send the photo',
     sendProgress: 'Photo upload progress',
     next: 'Next photo',
+    nextToFill: 'Fill in the next photo',
+    sendListLabel: 'Photos on this page and where they go',
     another: 'Send another photo of this station →',
     mine: 'See my uploads',
     stationPage: 'See the station page →',
@@ -322,24 +382,46 @@ const T = {
       heic: 'Converting the HEIC photo on your device…',
       queue: 'Photo {n} of {all}.',
       queueDone: 'You have handled every photo you picked.',
-      skip: 'Skip this photo',
       repeated: 'Already in the list, not added again: {names}.',
       remove: 'Remove',
       removeName: 'Remove {name}',
       removed: '{name} was removed from the list.',
       itemOpen: 'open',
       itemSent: 'sent',
+      itemSending: 'sending',
+      itemReady: 'ready',
+      itemFailed: 'not sent',
+      missing: {
+        open: 'not opened', place: 'needs a place', category: 'needs what it shows', socket: 'needs the socket',
+        faces: 'looking for faces', privacy: 'needs the privacy check',
+      },
+      facesLater: 'open it to look for faces',
+      readyLast: 'The last photo left to send is ready.',
+      readyAll: 'The {n} photos left to send are ready.',
+      readySome: '{n} of {all} ready. The others stay in the list, with what you have filled in.',
+      sendOne: 'Send the photo that is ready',
+      sendMany: 'Send the {n} photos that are ready',
+      sendNone: 'Send the photos that are ready',
+      sendingOf: 'Photo {n} of {all} ({name}).',
+      waiting: 'The site takes 6 photos a minute: it goes on by itself in a minute. Keep the page open.',
+      sentMany: '{n} photos sent. They wait for moderation before they appear.',
+      sentManyPublished: '{n} photos sent and published.',
+      sentManyMixed: '{n} photos sent. Already published: {p}. Waiting for moderation: {w}.',
+      sentSome: '{n} of {all} sent.',
+      waitPlace: 'The place you chose is still loading. Wait a moment and send again.',
+      notMade: 'Couldn’t prepare the photo on this device. Try again.',
+      waitFaces: 'Still looking for faces. Wait a moment and check the photo.',
+      confirmPrivacy: 'Confirm there are no readable faces or number plates in this photo (step 4).',
+      confirmLicense: 'Confirm that you took the photos and accept the terms.',
       openPhoto: 'Open {name}',
       gpsBadge: 'GPS found',
       noGpsBadge: 'No GPS',
-      nearMeFound: 'Location rounded to about 100 m. Stations within 500 m:',
-      socketHasPhoto: 'Has photo',
-      socketNeedsPhoto: 'Needs photo',
       zoneDelete: 'Delete',
       zoneDeleteName: 'Delete area {n}',
       zonesShort: '{on}/{all} areas',
       zonesShortZero: 'No areas',
-      previous: 'Station of the previous photo:',
+      previous: 'The previous photo’s place: this one was taken nearby.',
+      previousPicked: 'The previous photo’s place.',
       anotherLocal: 'Send another photo of this location →',
       detecting: 'Looking for faces in the photo…',
       detected: '{n} faces found and blurred. Check that none is missing, and mark the number plates.',
@@ -348,8 +430,7 @@ const T = {
       detectFailed: 'Automatic face detection did not work on this device. Mark every face and number plate yourself.',
       mapLoading: 'Opening the map…',
       mapFailed: 'Couldn’t open the map.',
-      mapZoom: 'Zoom in to see the stations.',
-      mapStations: '{n} stations in this area. Tap one to choose it.',
+      mapZoom: 'Zoom in to see what is there.',
       locating: 'Finding your location…',
       locateFailed: 'Couldn’t get your location.',
       placeSearching: 'Looking up the place…',
@@ -360,24 +441,60 @@ const T = {
       placeFound: 'Map at: {name}.',
       tooBig: 'The photo is over 40 MB. Choose another.',
       smallPhoto: 'This photo is small ({w} × {h} px) and will look soft. If it is a reduced copy, add the original with “Choose the photo” and remove this one from the list.',
-      gps: 'GPS read from the photo and rounded to about 100 m. Stations within 500 m:',
-      preset: 'Station from the link you opened:',
-      presetHub: 'Location from the link you opened: hub {name}. The station only says which one the photo was taken next to.',
-      presetArea: 'Location from the link you opened: charging station {name}. The station only says which one the photo was taken next to.',
-      floor: 'level {f}',
+      preset: 'From the link you opened.',
       redrawn: 'The link had the old code {id}: the location was redrawn in OSM.',
-      linkFailed: 'Could not open the location from the link. Reload the page to try again, or search for the station.',
-      noGps: 'The photo has no GPS. Find the station by code, town or operator.',
-      gpsWiped: 'The photo arrived without GPS: for privacy, Android did not include its location. Find the station by code, town or operator.',
-      noneNear: 'No stations within 500 m. Find the station by code, town or operator.',
+      linkFailed: 'Could not open the place from the link. Reload the page to try again, or search for it.',
+      linkUnknown: 'The place in the link does not exist or has no stations any more. Look for another.',
+      noGps: 'The photo has no GPS: we do not know where it was taken. Choose the place.',
+      gpsWiped: 'The photo arrived without GPS: for privacy, Android did not include its location. Choose the place.',
+      gpsWipedPlaced: 'The photo arrived without GPS: for privacy, Android did not include its location. It cannot be compared with the place chosen: check that it is the right one.',
+      placeFor: 'For photo {n} of {all}: {name}',
+      kind: { station: 'Station', hub: 'Location · hub', stationArea: 'Location · charging station', new: 'New station' },
+      find: {
+        station: {
+          search: 'Find a station', hint: 'Station code, town, address or operator.',
+          fromPhoto: 'Stations within 500 m of the photo:', fromDevice: 'Stations within 500 m of you:',
+          noneNear: 'No stations within 500 m. Find the station by code, town or operator.',
+          none: 'No stations found.', found: 'Stations found:', map: 'Stations in this area: {n}. Tap one to choose it.',
+        },
+        location: {
+          search: 'Find a location', hint: 'Name of the shopping centre, service area or car park, address or town.',
+          fromPhoto: 'Locations within 500 m of the photo:', fromDevice: 'Locations within 500 m of you:',
+          noneNear: 'No locations within 500 m. A station on its own is not a location: choose “Station”, or search for the location by name.',
+          none: 'No locations found. If you only know a station’s code, find it under “Station” and then switch to “Location”.',
+          found: 'Locations found:', map: 'Locations in this area: {n}. Tap one to choose it.',
+        },
+      },
+      ofLocation: 'Stations of this location. Choose the one in the photo:',
+      noLocation: 'Station {id} is not part of any location. Search for the location, or go back to “Station”.',
+      newNoLocation: 'A new station is not part of any location. Search for the location, or go back to “Station”.',
+      far: 'This photo’s GPS says it was taken {d} from this place. Check that it is the right one.',
+      partOf: 'Part of',
+      alone: 'Not part of any location.',
+      thisStation: 'this station',
+      otherStations: '{n} other stations at this location',
+      otherStation: 'Another station at this location',
+      allStations: 'Stations at this location ({n})',
+      areas: 'Zones',
+      useArea: 'Choose only this zone',
+      useHub: 'Choose the whole location',
+      floor: 'level {f}',
+      hasPhoto: 'Has photo',
+      needsPhoto: 'Needs photo',
+      photosCount: '{n} published photos',
+      photosCountOne: '1 published photo',
+      photosNone: 'No photos yet: yours can be the first.',
+      photoMain: 'Main photo',
+      photoOther: 'Another photo',
+      openStation: 'Open the station page',
+      openLocation: 'Open the location page',
+      locationPage: 'See the location page →',
       searching: 'Searching…',
-      noResults: 'No stations found.',
       tooShort: 'Type at least two letters or numbers.',
       failed: 'Couldn’t reach the server. Try again.',
       building: 'Under construction',
       unconfirmed: 'To confirm: there may be no charger there',
-      newStationIntro: 'New station (only created when you send the photo; if you leave without sending, it is discarded):',
-      newStationBadge: 'New station · created on photo upload',
+      newStationIntro: 'Only created when you send the photo. If you leave without sending, it is discarded.',
       newStationNoLink: 'No link yet: the station is created when you send the photo and waits for review.',
       nsNeedName: 'Write the station’s name.',
       nsTooLong: 'The name or the reference is too long.',
@@ -392,22 +509,15 @@ const T = {
       chooseSocket: 'Choose the socket in the photo.',
       plateNoLink: 'Rating plates go to the station’s gallery, with no static link.',
       partNoLink: 'The entrance and the signs go to the location’s page, with no static link.',
-      stepLocal: '3 · Location',
-      stationsLocal: 'Photo taken next to',
-      localStations: '{n} stations',
-      localStation: '1 station',
-      localCodes: 'Stations:',
-      moreCodes: '+{n}',
       noOperator: 'unknown operator',
-      localNote: 'The photo goes on the location. The station only says where it was taken.',
-      noEvse: 'This station’s sockets have no EVSE code in the NAP: choose “Station” or “Plate”.',
+      noEvse: 'This station has no sockets with an EVSE code in the NAP: choose “Station” or “Plate”.',
       zone: 'Area {n}',
       zoneOn: 'blurred',
       zoneOff: 'off',
       zonesNone: 'No areas. Draw one over every readable face or number plate.',
       zonesCount: '{on} of {all} areas blurred',
       drawing: 'Drag over the face or the number plate.',
-      chooseStation: 'Choose the station before preparing the photo.',
+      chooseStation: 'The photo’s place is missing: choose it in step 1.',
       preparing: 'Preparing…',
       ready: 'Ready. Sending is not wired up yet: nothing has left your device.',
       notClean: 'The prepared photo still had metadata and was set aside. Try again.',
@@ -483,15 +593,28 @@ export const TURNSTILE_ACTION = 'upload';
 // must not close the element.
 const scriptJson = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
 
-// The categories a photo can be sent as, one card each (src/categories.ts).
-// «Local» shows only once the station is known to be in a hub or station
-// area (public/upload.js).
+const names = <K extends string>(lang: Lang, keys: readonly K[], of: (key: K) => Record<Lang, string>) =>
+  Object.fromEntries(keys.map((k) => [k, of(k)[lang]]));
+
+const card = (name: string, value: string, attrs: string, icon: Category, title: string, hint: string) =>
+  `<label class="choice cat-card"><input type="radio" name="${name}" value="${value}"${attrs}>` +
+  `${categoryIcon(icon)}<span class="choice-text"><strong>${title}</strong><span class="meta">${hint}</span></span></label>`;
+
+// Step 1 asks first whether the photo is of a station or of a location: what
+// the search lists, and what step 3 asks, follow from it (issue #277).
+function placeCards(lang: Lang, location: boolean): string {
+  const t = T[lang];
+  return [
+    card('place', 'station', location ? '' : ' checked', 'posto', t.placeStation, t.placeStationHint),
+    card('place', 'location', location ? ' checked' : '', 'local', CATEGORY.local.name[lang], CATEGORY.local.hint[lang]),
+  ].join('\n      ');
+}
+
+// The categories of a station's photo, one card each (src/categories.ts).
+// «Local» is not one of them here: it was the choice of step 1.
 function categoryCards(lang: Lang): string {
-  return MOVABLE.map((c) => {
-    const info = CATEGORY[c];
-    return `<label class="choice cat-card"${c === 'local' ? ' hidden' : ''}><input type="radio" name="category" value="${c}" required>` +
-      `${categoryIcon(c)}<span class="choice-text"><strong>${info.name[lang]}</strong><span class="meta">${info.hint[lang]}</span></span></label>`;
-  }).join('\n    ');
+  return MOVABLE.filter((c) => c !== 'local')
+    .map((c) => card('category', c, ' required', c, CATEGORY[c].name[lang], CATEGORY[c].hint[lang])).join('\n    ');
 }
 
 // `here`: this page with its link's target, where «Send another photo of this station» goes
@@ -508,7 +631,7 @@ function form(
     : role === 'trusted' ? t.moderatedTrusted : t.moderated;
   return `${sending ? `<p class="hint">${moderated}</p>` : `<p class="notice">${t.building}</p>`}
 <noscript><p class="notice">${t.noScript}</p></noscript>
-<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, another: t.another, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, newStation: newStation ?? null, effects, connectors: CONNECTORS[lang], stepStation: t.stepStation, stationsLegend: t.stationsLegend, ...t.js })}</script>
+<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, another: t.another, stationPage: t.stationPage, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, newStation: newStation ?? null, effects, connectors: CONNECTORS[lang], farM: FAR_M, send: t.send, categories: names(lang, MOVABLE, (c) => CATEGORY[c].name), parts: names(lang, PARTS, (x) => PART_NAME[x]), ...t.js })}</script>
 <div id="upload-failed" class="notice" role="alert" hidden><p>${t.loadFailed}</p><p><a class="button" href="${esc(here)}">${t.retry}</a></p></div>
 <script src="/upload-guard.js" async></script>
 <div id="new-station-banner" class="notice" role="status"${newStation ? '' : ' hidden'}>
@@ -516,71 +639,43 @@ function form(
   <p class="hint">${t.newStationBannerHint}</p>
   <p class="zone-tools"><a id="new-station-edit" class="button secondary" href="${esc(nsEditHref)}">${t.newStationEdit}</a> <a id="new-station-discard" class="button secondary" href="${uploadPath(lang)}">${t.newStationDiscard}</a></p>
 </div>
-<form id="upload" class="upload" hidden>
-<section class="card" aria-labelledby="h-photo">
-  <h2 id="h-photo">${t.stepPhoto}</h2>
-  <div id="photo-drop" class="drop-zone">
-    <label for="photo">${t.photoLabel}</label>
-    <input id="photo" name="photo" type="file" accept="image/jpeg,image/png,image/heic,image/heif,.heic,.heif,.jpg,.jpeg,.png" multiple required aria-describedby="photo-hint">
-    <p class="drop-hint">${t.dropHint}</p>
-  </div>
-  <p id="photo-hint" class="hint">${t.photoHint}</p>
-  <p id="drop-note" class="status" role="status"></p>
-  <p id="photo-queue" class="hint" hidden></p>
-  <ul id="photo-list" class="photo-list" role="list" hidden></ul>
-  <progress id="photo-progress" class="upload-progress" aria-label="${esc(t.photoProgress)}" hidden></progress>
-  <p id="photo-status" class="status" role="status"></p>
-  <p id="photo-error" class="status error" role="alert"></p>
-</section>
-<div class="photo-steps">
-<div id="photo-strip" class="photo-strip" hidden>
-  <canvas id="strip-thumb" class="photo-thumb" aria-hidden="true"></canvas>
-  <div class="photo-strip-info">
-    <strong id="strip-name"></strong>
-    <div class="photo-strip-meta">
-      <span id="strip-gps" class="chip"></span>
-      <span id="strip-zones" class="chip"></span>
-    </div>
-  </div>
-</div>
-<p id="photo-small" class="photo-small" role="status"></p>
-<section class="card" id="step-category" aria-labelledby="h-category" hidden>
-  <h2 id="h-category" tabindex="-1">${t.stepCategory}</h2>
-  <fieldset id="categories">
-    <legend>${t.categoryLegend}</legend>
-    <div class="choices cat-cards" id="category-list">
-    ${categoryCards(lang)}
+<form id="upload" class="upload" novalidate hidden>
+<section class="card" id="step-place" aria-labelledby="h-place">
+  <h2 id="h-place" tabindex="-1">${t.stepPlace}</h2>
+  <p id="place-for" class="hint" hidden></p>
+  <fieldset id="place-kinds">
+    <legend>${t.placeLegend}</legend>
+    <div class="choices cat-cards">
+      ${placeCards(lang, Boolean(location))}
     </div>
   </fieldset>
-</section>
-<section class="card" id="step-station" aria-labelledby="h-station" hidden>
-  <h2 id="h-station">${t.stepStation}</h2>
-  <div id="location-card" class="location-card" hidden>
-    <p><strong id="location-name" lang="pt-PT"></strong> <span id="location-meta" class="meta"></span></p>
-    <p id="location-operators"></p>
-    <p id="location-codes" class="hint mono"></p>
-    <p class="hint">${t.js.localNote}</p>
+  <div id="place-card" class="chosen-place" hidden>
+    <h3 id="place-name" tabindex="-1"><span id="place-kind" class="chip ok"></span> <span id="place-title" lang="pt-PT"></span></h3>
+    <p id="place-meta" class="meta" lang="pt-PT"></p>
+    <p id="place-note" class="hint"></p>
+    <div id="place-far" class="place-far" role="status"></div>
+    <div id="place-tree" class="place-tree"></div>
+    <div id="place-photos" class="place-photos"></div>
+    <p class="zone-tools"><button type="button" id="place-change" class="button secondary" aria-expanded="false" aria-controls="place-find">${t.changePlace}</button></p>
   </div>
-  <p id="station-intro" class="hint" role="status"></p>
+  <p id="station-intro" class="status" role="status"></p>
+  <div id="place-find">
   <div id="previous-station" class="near-actions" hidden>
     <button type="button" id="use-previous" class="button secondary">${t.usePrevious} <span id="previous-name" lang="pt-PT"></span></button>
   </div>
+  <ul id="place-list" class="place-list" role="list" aria-label="${esc(t.resultsLabel)}" hidden></ul>
   <div id="near-actions" class="near-actions" hidden>
-    <button type="button" id="near-me" class="button secondary">${t.nearMe}</button>
+    <button type="button" id="near-me" class="button">${t.nearMe}</button>
     <p class="hint">${t.nearMeNote}</p>
   </div>
-  <fieldset id="stations" hidden>
-    <legend id="stations-legend">${t.stationsLegend}</legend>
-    <div class="choices" id="station-list"></div>
-  </fieldset>
   <div class="station-search">
-    <label for="station-q">${t.searchLabel}</label>
+    <label for="station-q" id="station-q-label">${t.js.find[location ? 'location' : 'station'].search}</label>
     <div class="search-row">
       <input id="station-q" type="search" minlength="2" autocomplete="off" autocapitalize="off" spellcheck="false"
         enterkeyhint="search" aria-describedby="station-q-hint">
-      <button type="button" id="station-search" class="button">${t.searchButton}</button>
+      <button type="button" id="station-search" class="button secondary">${t.searchButton}</button>
     </div>
-    <p id="station-q-hint" class="hint">${t.searchHint}</p>
+    <p id="station-q-hint" class="hint">${t.js.find[location ? 'location' : 'station'].hint}</p>
   </div>
   <p id="station-add" class="hint" hidden><a id="station-add-link" href="${lang === 'pt' ? '/postos/adicionar' : '/en/stations/add'}" data-base="${lang === 'pt' ? '/postos/adicionar' : '/en/stations/add'}">${t.addMissing}</a></p>
   <div id="new-station-panel" class="add-station-form" hidden>
@@ -633,6 +728,43 @@ function form(
       <p id="map-status" class="status" role="status"></p>
     </div>
   </div>
+  </div>
+</section>
+<section class="card" id="step-photo" aria-labelledby="h-photo">
+  <h2 id="h-photo">${t.stepPhoto}</h2>
+  <div id="photo-drop" class="drop-zone">
+    <label for="photo">${t.photoLabel}</label>
+    <input id="photo" name="photo" type="file" accept="image/jpeg,image/png,image/heic,image/heif,.heic,.heif,.jpg,.jpeg,.png" multiple required aria-describedby="photo-hint">
+    <p class="drop-hint">${t.dropHint}</p>
+  </div>
+  <p id="photo-hint" class="hint">${t.photoHint}</p>
+  <p id="drop-note" class="status" role="status"></p>
+  <p id="photo-queue" class="hint" hidden></p>
+  <ul id="photo-list" class="photo-list" role="list" hidden></ul>
+  <progress id="photo-progress" class="upload-progress" aria-label="${esc(t.photoProgress)}" hidden></progress>
+  <p id="photo-status" class="status" role="status"></p>
+  <p id="photo-error" class="status error" role="alert"></p>
+</section>
+<div class="photo-steps" id="photo-steps">
+<div id="photo-strip" class="photo-strip" hidden>
+  <canvas id="strip-thumb" class="photo-thumb" aria-hidden="true"></canvas>
+  <div class="photo-strip-info">
+    <strong id="strip-name"></strong>
+    <div class="photo-strip-meta">
+      <span id="strip-gps" class="chip"></span>
+      <span id="strip-zones" class="chip"></span>
+    </div>
+  </div>
+</div>
+<p id="photo-small" class="photo-small" role="status"></p>
+<section class="card" id="step-category" aria-labelledby="h-category" hidden>
+  <h2 id="h-category" tabindex="-1">${t.stepCategory}</h2>
+  <fieldset id="categories">
+    <legend>${t.categoryLegend}</legend>
+    <div class="choices cat-cards" id="category-list">
+    ${categoryCards(lang)}
+    </div>
+  </fieldset>
   <fieldset id="parts" hidden>
     <legend>${t.partsLegend}</legend>
     <div class="choices">
@@ -653,7 +785,7 @@ function form(
 </section>
 </div>
 <section class="card" id="step-blur" aria-labelledby="h-blur" hidden>
-  <h2 id="h-blur">${t.stepBlur}</h2>
+  <h2 id="h-blur" tabindex="-1">${t.stepBlur}</h2>
   <div class="stage" id="stage">
     <canvas id="preview" role="img" aria-label="${esc(t.preview)}"></canvas>
     <div class="zones" id="zones"></div>
@@ -668,18 +800,23 @@ function form(
   <p id="zone-summary" class="status" role="status"></p>
   <ul id="zone-list" class="zone-list" role="list" aria-label="${esc(t.zoneListLabel)}" hidden></ul>
   <p class="hint">${t.blurHint}</p>
+  <label class="choice confirm"><input type="checkbox" id="ok-privacy" name="ok_privacy" required> <span>${t.okPrivacy}</span></label>
+  <p class="zone-tools"><button type="button" id="skip-photo" class="button secondary" hidden>${t.nextToFill}</button></p>
 </section>
 <section class="card" id="step-send" aria-labelledby="h-send" hidden>
-  <h2 id="h-send">${t.stepSend}</h2>
+  <h2 id="h-send" tabindex="-1">${t.stepSend}</h2>
+  <ul id="send-list" class="photo-list" role="list" aria-label="${esc(t.sendListLabel)}" hidden></ul>
+  <p id="send-count" class="hint" hidden></p>
+  <div id="before-send">
   <h3>${t.checklist}</h3>
   <ul class="plain-list">
     <li>${t.check1}</li>
     <li>${t.check2}</li>
     <li>${t.check3}</li>
   </ul>
-  <label class="choice confirm"><input type="checkbox" id="ok-privacy" name="ok_privacy" required> <span>${t.okPrivacy}</span></label>
   <label class="choice confirm"><input type="checkbox" id="ok-license" name="ok_license" required> <span>${t.okLicense}</span></label>
   <p class="confirm-terms"><a href="${termsPath(lang)}" target="_blank" rel="noopener">${t.readTerms}</a></p>
+  </div>
   ${sending && sitekey ? `<div class="cf-turnstile" data-sitekey="${esc(sitekey)}" data-action="${TURNSTILE_ACTION}" data-language="${lang === 'pt' ? 'pt-pt' : 'en'}" data-size="flexible" data-appearance="interaction-only"></div>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ''}
   <button type="submit" id="submit-photo" class="button">${sending ? t.send : t.prepare}</button>
@@ -687,8 +824,7 @@ function form(
   <p id="send-status" class="status" role="status"></p>
   <p id="send-error" class="status error" role="alert"></p>
   <div id="result" class="result-photo" hidden></div>
-  <p class="zone-tools"><button type="button" id="next-photo" class="button" hidden>${t.next}</button>
-  <button type="button" id="skip-photo" class="button secondary" hidden>${t.js.skip}</button></p>
+  <p class="zone-tools"><button type="button" id="next-photo" class="button" hidden>${t.next}</button></p>
   <p id="send-another" class="zone-tools" hidden><a id="station-page" class="button secondary" href="#">${t.stationPage}</a> <a id="another-photo" class="button" href="${esc(here)}">${t.another}</a></p>
   <p id="sent-links" hidden><a href="${uploadsPath(lang)}">${t.mine}</a></p>
 </section>

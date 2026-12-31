@@ -3,7 +3,7 @@
 // served before this code runs. Static photo links are served by the R2
 // bucket on pictures.ocarroeletrico.com, never by this Worker (Docs/arquitetura.md).
 import { homeCsp } from './homemap.ts';
-import { LOCATION_ID, getLocation, locationBody, locationIdOf, locationMessages, locationPage, locationPath, searchLocations } from './locations.ts';
+import { LOCATION_ID, getLocation, locationBody, locationHitBody, locationIdOf, locationMessages, locationPage, locationPath, nearLocations, searchLocations } from './locations.ts';
 import { ROLE_ACTION, setRole, usersHtml } from './admin.ts';
 import { decisionsHtml } from './decisions.ts';
 import { OWN_THUMB_PREFIX, ownThumbnail, uploadsHtml } from './uploads.ts';
@@ -71,7 +71,7 @@ import type { OAuthEnv } from './oauth.ts';
 const oauth = () => import('./oauth.ts');
 const agentGrants = async (env: OAuthEnv) => (env.OAUTH_KV ? (await oauth()).agentGrants(env) : undefined);
 import {
-  API_MAX_RESULTS, compactCode, ftsQuery, hasFilters, isPublic, MAX_QUERY, NEAR_MAX_M, osmStationId, parseFilters, parseNear, STATION_ID,
+  API_MAX_RESULTS, compactCode, ftsQuery, locationQuery, hasFilters, isPublic, MAX_QUERY, NEAR_MAX_M, osmStationId, parseFilters, parseNear, STATION_ID,
 } from './types.ts';
 
 // The API is for apps and agents, not for search results.
@@ -107,12 +107,14 @@ const HTML_HEADERS = {
 // its iframe), compiles WebAssembly (libheif for HEIC, MediaPipe for faces:
 // 'wasm-unsafe-eval' allows compiling wasm, not eval of JavaScript) and,
 // only when the person opens the map, shows OpenStreetMap tiles and, when
-// they search an address there, asks Nominatim. Only that
-// page gets these.
+// they search an address there, asks Nominatim. The photos a place already
+// has come from pictures.* and, the ones that are not a main photo, from
+// Panoramax. Only that page gets these.
+const PANORAMAX_IMAGES = 'https://panoramax.ocarroeletrico.com';
 const UPLOAD_HEADERS = {
   ...HTML_HEADERS,
   'content-security-policy': HTML_HEADERS['content-security-policy']
-    .replace("img-src 'self'", "img-src 'self' blob: https://tile.openstreetmap.org")
+    .replace("img-src 'self'", `img-src 'self' blob: https://tile.openstreetmap.org ${PANORAMAX_IMAGES}`)
     // The map's place search asks Nominatim for addresses (public/nominatim.js).
     .replace("connect-src 'self'", "connect-src 'self' https://nominatim.openstreetmap.org")
     .replace("default-src 'none';", "default-src 'none'; frame-src https://challenges.cloudflare.com;")
@@ -138,7 +140,6 @@ const TURNSTILE_HEADERS = {
 
 // The credit page may show a published photo that is not the main one, which
 // only Panoramax serves (the sizes in pictures.* are the main photos').
-const PANORAMAX_IMAGES = 'https://panoramax.ocarroeletrico.com';
 const CREDIT_HEADERS = {
   ...HTML_HEADERS,
   'content-security-policy': HTML_HEADERS['content-security-policy']
@@ -554,6 +555,33 @@ async function searchJson(env: Env, url: URL): Promise<Response> {
   return json({ q, results: (await searchStations(env, q, limitOf(url), filters)).map(searchBody) });
 }
 
+// GET /api/v1/locations: the hubs and station areas that match words (?q=) or
+// have a station near a point (?lat=&lon=&radius=), for choosing one, as
+// searchJson does for the stations.
+async function searchLocationsJson(env: Env, url: URL): Promise<Response> {
+  const near = parseNear(url.searchParams);
+  const q = queryOf(url);
+  if (near !== null) {
+    if (url.searchParams.has('q')) {
+      return json({ error: 'q_or_coordinates', detail: 'use either q or lat/lon, not both' }, 400, 'no-store');
+    }
+    if (near === 'bad') {
+      return json({
+        error: 'bad_coordinates',
+        detail: `lat and lon in decimal degrees; radius in whole metres, 1 to ${NEAR_MAX_M}`,
+      }, 400, 'no-store');
+    }
+    const results = await nearLocations(env, near, limitOf(url));
+    return json({ ...near, results: results.map((l) => ({ ...locationHitBody(l), nearest: l.nearest, distance_m: l.distance_m })) });
+  }
+  if (!locationQuery(q)) {
+    return json({
+      error: 'q_required', detail: 'q needs a word of at least two letters or digits, or search by place with lat and lon',
+    }, 400, 'no-store');
+  }
+  return json({ q, results: (await searchLocations(env, q, limitOf(url))).map(locationHitBody) });
+}
+
 // A typed station or socket code goes straight to its page; anything else is
 // a word search. Both lookups are on primary keys or indexes.
 async function searchHtml(lang: Lang, env: Env, url: URL): Promise<Response> {
@@ -773,8 +801,9 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (pathname === '/api/v1/photos.json') return photosExportJson(request, env, ctx);
     if (pathname === '/api/v1/openapi.json') return json(openApiSpec(), 200, 'public, max-age=3600');
     if (pathname === '/api/v1/ranking') return rankingJson(env, url);
-    if (pathname === '/api/v1/stations' || pathname === '/pesquisa' || pathname === '/en/search') {
+    if (pathname === '/api/v1/stations' || pathname === '/api/v1/locations' || pathname === '/pesquisa' || pathname === '/en/search') {
       if (!(await allowed(env.SEARCH_LIMIT, clientIp(request)))) return tooMany(pathname);
+      if (pathname === '/api/v1/locations') return searchLocationsJson(env, url);
       if (pathname === '/api/v1/stations') return searchJson(env, url);
       return searchHtml(pathname === '/pesquisa' ? 'pt' : 'en', env, url);
     }

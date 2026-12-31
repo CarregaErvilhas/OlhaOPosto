@@ -11,7 +11,8 @@ import worker from '../src/index.ts';
 import { CHANGES_SQL } from '../src/locationchanges.ts';
 import { REDRAWN_SQL, confirmRedrawn } from '../src/locationaliases.ts';
 import { forgetPhoto, photoUrls, placeMemoUrls, placeUrls, placesOfPhoto } from '../src/placecache.ts';
-import { locationPreset, offeredLocation } from '../public/codes.js';
+import { locationPreset } from '../public/codes.js';
+import { carrierFor } from '../public/place.js';
 import { d1 } from './d1.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
@@ -501,7 +502,7 @@ test('the location page sends to the upload page with that exact location', asyn
   assert.doesNotMatch(await (await get(db, '/locais/HUB-w100')).text(), /\?local=/);
 });
 
-test('?local= on the upload page: the API body gives the location, its stations and what «Local» offers', async () => {
+test('?local= on the upload page: the API body gives the location, its stations and the one to send with', async () => {
   const db = world();
   importInto(db);
   const body = async (path: string) => await (await get(db, path)).json() as any;
@@ -514,13 +515,13 @@ test('?local= on the upload page: the API body gives the location, its stations 
   assert.equal(whole.level, 'hub');
   assert.equal(whole.stations.size, 3);
 
-  // The station's own JSON names the hub; the link keeps the station area.
-  const inZone = await body('/api/v1/stations/EDP-LSB-00001');
-  assert.equal(offeredLocation(inZone, null)!.id, 'HUB-w100');
-  assert.equal(offeredLocation(inZone, zone)!.id, 'EST-w200');
-  // Outside the linked area, and outside any location.
-  assert.equal(offeredLocation(await body('/api/v1/stations/CPW-LSB-00005'), zone)!.id, 'HUB-w100');
-  assert.equal(offeredLocation(await body('/api/v1/stations/EDP-PRT-00001'), zone), null);
+  // «Local» from a station: its JSON names the hub, sent with that station
+  // unless the photo was taken nearer to another one of the hub's.
+  const { location } = await body('/api/v1/stations/EDP-LSB-00001');
+  assert.equal(location.id, 'HUB-w100');
+  assert.equal(carrierFor(whole, [{ id: 'EDP-PRT-00001' }, { id: 'CPW-LSB-00005' }, { id: 'EDP-LSB-00001' }]), 'CPW-LSB-00005');
+  assert.equal(carrierFor(whole, [{ id: 'EDP-PRT-00001' }]), whole.carrier);
+  assert.equal((await body('/api/v1/stations/EDP-PRT-00001')).location, null);
 
   // In service first.
   const closed = await body('/api/v1/locations/EST-w200');

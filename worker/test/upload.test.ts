@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { presetLocation, presetSocket, presetStation, uploadPage } from '../src/upload.ts';
+import { uploadMsg, uploadMsgText } from './uploadmsg.ts';
 
 const user = { name: '<b>x</b>', role: 'contributor' };
 
@@ -22,13 +23,13 @@ test('uploadPage: signed out gets the sign-in link back to this page', () => {
 test('uploadPage: signed in gets the form, the script and an escaped name', () => {
   const out = uploadPage('pt', { user, enabled: true });
   assert.ok(out.includes('<script type="module" src="/upload.js"></script>'));
-  assert.ok(out.includes('<form id="upload" class="upload" hidden>'));
+  assert.ok(out.includes('<form id="upload" class="upload" novalidate hidden>'));
   // If upload.js never runs, upload-guard.js shows this.
   assert.ok(out.includes('<script src="/upload-guard.js" async></script>'));
   assert.match(out, /id="upload-failed"[^>]*hidden>[\s\S]*?Tentar de novo/);
   assert.ok(out.includes('&lt;b&gt;x&lt;/b&gt;'));
   assert.ok(!out.includes('<b>x</b>'));
-  // Both consents are required by the browser before the form submits.
+  // Both consents are marked as required; upload.js checks them, photo by photo.
   assert.match(out, /id="ok-privacy" name="ok_privacy" required/);
   assert.match(out, /id="ok-license" name="ok_license" required/);
   // Each consent is one full-width target; the terms link sits outside it, so a tap never does both.
@@ -40,19 +41,17 @@ test('uploadPage: signed in gets the form, the script and an escaped name', () =
 
 test('uploadPage: the messages for the script are valid JSON that cannot close the script element', () => {
   const out = uploadPage('en', { user, enabled: true });
-  const m = out.match(/<script type="application\/json" id="upload-msg">(.*?)<\/script>/s);
-  assert.ok(m);
-  assert.ok(!m[1].includes('<'));
-  const msg = JSON.parse(m[1]);
+  assert.ok(!uploadMsgText(out).includes('<'));
+  const msg = uploadMsg(out);
   assert.equal(msg.lang, 'en');
   assert.equal(msg.host, 'pictures.ocarroeletrico.com');
-  for (const key of ['gps', 'noGps', 'gpsWiped', 'zonesCount', 'ready', 'chooseStation', 'notClean']) assert.equal(typeof msg[key], 'string', key);
+  for (const key of ['far', 'noGps', 'gpsWiped', 'gpsWipedPlaced', 'zonesCount', 'ready', 'chooseStation', 'notClean']) assert.equal(typeof msg[key], 'string', key);
 });
 
 test('uploadPage: pt and en carry the same script messages', () => {
   const keys = (lang: 'pt' | 'en') => {
     const out = uploadPage(lang, { user, enabled: true });
-    return Object.keys(JSON.parse(out.match(/id="upload-msg">(.*?)<\/script>/s)![1])).sort();
+    return Object.keys(uploadMsg(out)).sort();
   };
   assert.deepEqual(keys('pt'), keys('en'));
 });
@@ -84,7 +83,7 @@ test('uploadPage: with uploads open the button sends and the page says so', () =
   assert.match(closed, /Ainda em construção/);
   assert.match(open, />Enviar a foto</);
   assert.ok(!open.includes('Ainda em construção'));
-  const msg = JSON.parse(open.match(/id="upload-msg">(.*?)<\/script>/s)![1]);
+  const msg = uploadMsg(open);
   assert.equal(msg.canSend, true);
   assert.equal(typeof msg.errors.daily_limit, 'string');
 });
@@ -114,10 +113,8 @@ test('uploadPage: ?posto= reaches the script, the sign-in link and the language 
   assert.ok(out.includes('href="/auth/osm/login?next=%2Fenviar%3Fposto%3DABT-00026"'));
   assert.ok(out.includes('/en/upload?posto=ABT-00026'));
   const signed = uploadPage('en', { user, enabled: true, station: 'ABT-00026' });
-  const m = signed.match(/<script type="application\/json" id="upload-msg">(.*?)<\/script>/s);
-  assert.ok(m);
-  assert.equal(JSON.parse(m[1]).station, 'ABT-00026');
-  assert.equal(JSON.parse(uploadPage('en', { user, enabled: true }).match(/id="upload-msg">(.*?)<\/script>/s)![1]).station, null);
+  assert.equal(uploadMsg(signed).station, 'ABT-00026');
+  assert.equal(uploadMsg(uploadPage('en', { user, enabled: true })).station, null);
 });
 
 test('presetSocket: either EVSE form becomes the compact code, anything else is dropped', () => {
@@ -157,9 +154,8 @@ test('uploadPage: ?local= reaches the script, the sign-in link and the language 
   const out = uploadPage('pt', { user: null, enabled: true, location: 'EST-w200', station: 'ABT-00026' });
   assert.ok(out.includes('href="/auth/osm/login?next=%2Fenviar%3Flocal%3DEST-w200%26posto%3DABT-00026"'));
   assert.ok(out.includes('/en/upload?local=EST-w200&amp;posto=ABT-00026'));
-  const msg = (html: string) => JSON.parse(html.match(/<script type="application\/json" id="upload-msg">(.*?)<\/script>/s)![1]);
-  assert.equal(msg(uploadPage('en', { user, enabled: true, location: 'HUB-w100' })).location, 'HUB-w100');
-  assert.equal(msg(uploadPage('en', { user, enabled: true })).location, null);
+  assert.equal(uploadMsg(uploadPage('en', { user, enabled: true, location: 'HUB-w100' })).location, 'HUB-w100');
+  assert.equal(uploadMsg(uploadPage('en', { user, enabled: true })).location, null);
 });
 
 test('uploadPage: mobile upload controls, progress bars, near-me GPS button and role=alert error regions', () => {
@@ -185,21 +181,41 @@ test('uploadPage: the small photo warning starts empty, before the steps it is a
     const out = uploadPage(lang, { user, enabled: true });
     const at = out.indexOf('<p id="photo-small" class="photo-small" role="status"></p>');
     assert.ok(at > out.indexOf('id="photo-strip"') && at < out.indexOf('id="step-category"'), lang);
-    const { smallPhoto } = JSON.parse(out.match(/id="upload-msg">(.*?)<\/script>/s)![1]);
+    const { smallPhoto } = uploadMsg(out);
     assert.ok(smallPhoto.includes('{w} × {h} px') && smallPhoto.includes(button), lang);
     // The label the message quotes is the one on the page.
     assert.ok(out.includes(`<label for="photo">${button.slice(1, -1)}</label>`), lang);
   }
 });
 
-test('uploadPage: the previous photo’s station is offered by a hidden button, before the other ways to find one', () => {
-  for (const [lang, label] of [['pt', 'Usar o posto da foto anterior:'], ['en', 'Use the previous photo’s station:']] as const) {
+test('uploadPage: the previous photo’s place is offered by a hidden button, before the other ways to find one', () => {
+  for (const [lang, label] of [['pt', 'Usar o sítio da foto anterior:'], ['en', 'Use the previous photo’s place:']] as const) {
     const out = uploadPage(lang, { user, enabled: true, sending: true });
     const at = out.indexOf('<div id="previous-station" class="near-actions" hidden>');
     assert.ok(at > out.indexOf('id="station-intro"') && at < out.indexOf('id="near-actions"'), lang);
     // type="button": a tap never sends the form. The name is Portuguese in both languages.
     assert.ok(out.includes(`<button type="button" id="use-previous" class="button secondary">${label} <span id="previous-name" lang="pt-PT"></span></button>`), lang);
   }
+});
+
+test('uploadPage: the place is the first step, and asks for a station or a location before anything else', () => {
+  for (const lang of ['pt', 'en'] as const) {
+    const out = uploadPage(lang, { user, enabled: true, sending: true });
+    const order = ['id="step-place"', 'name="place" value="station" checked', 'name="place" value="location"', 'id="near-me"', 'id="station-q"', 'id="map-open"', 'id="photo"', 'id="step-category"', 'id="step-blur"', 'id="step-send"'];
+    const at = order.map((x) => out.indexOf(x));
+    assert.ok(at.every((x) => x > 0), `${lang} ${at}`);
+    assert.deepEqual([...at].sort((a, b) => a - b), at, lang);
+    // Step 1 shows from the start; «Local» is a choice of that step, not a category.
+    assert.match(out, /<section class="card" id="step-place" aria-labelledby="h-place">/);
+    assert.deepEqual([...out.matchAll(/name="category" value="(\w+)"/g)].map((m) => m[1]), ['posto', 'tomada', 'chapa']);
+    // Each kind has its own words for the search and its results.
+    const { find } = uploadMsg(out);
+    assert.deepEqual(Object.keys(find.station), Object.keys(find.location));
+    assert.ok(out.includes(`<label for="station-q" id="station-q-label">${find.station.search}</label>`));
+  }
+  const local = uploadPage('pt', { user, enabled: true, location: 'HUB-w100' });
+  assert.ok(local.includes('name="place" value="location" checked') && !local.includes('name="place" value="station" checked'));
+  assert.ok(local.includes('>Procurar um local</label>'));
 });
 
 test('uploadPage: the link to send another photo says it is for the same station or location', () => {
@@ -209,8 +225,9 @@ test('uploadPage: the link to send another photo says it is for the same station
   ] as const) {
     const out = uploadPage(lang, { user, enabled: true, sending: true });
     assert.match(out, new RegExp(`<a id="another-photo"[^>]*>${station}</a>`));
-    const msg = JSON.parse(out.match(/id="upload-msg">(.*?)<\/script>/s)![1]);
+    const msg = uploadMsg(out);
     assert.equal(msg.another, station);
     assert.equal(msg.anotherLocal, location);
+    assert.equal(typeof msg.stationPage, 'string');
   }
 });

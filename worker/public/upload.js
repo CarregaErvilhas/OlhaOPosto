@@ -534,8 +534,7 @@ function init(form, M) {
     lastPlace = place ?? lastPlace;
     switched = null;
     lastFind = null;
-    category = null;
-    for (const i of categoryList.querySelectorAll('input')) i.checked = false;
+    noCategory();
     partsBox.querySelector('input').checked = true;
     say(stationIntro, '');
     previousBox.hidden = true;
@@ -594,6 +593,12 @@ function init(form, M) {
     const from = place;
     const before = switched;
     switched = null;
+    // The person's choice wins over a place still on its way.
+    lookup++;
+    choosing = false;
+    say(stationIntro, '');
+    // Changed back before the other place arrived: nothing moved.
+    if (from && modeOf(from) === mode()) return applyTarget();
     // Back to what it was before the switch, with nothing lost.
     if (before && modeOf(before.place) === mode()) {
       setPlace(before.place, { focus: false });
@@ -819,7 +824,7 @@ function init(form, M) {
     closeNewStationPanel();
     updateDraftBanner();
     if (next.kind === 'location') category = 'local';
-    else if (category === 'local') category = null;
+    else if (category === 'local') noCategory();
     showSockets();
     showPlace(note);
     applyTarget();
@@ -832,13 +837,19 @@ function init(form, M) {
     choosing = false;
     place = null;
     placeCard.hidden = true;
-    if (category === 'local') category = null;
+    if (category === 'local') noCategory();
     showSockets();
     placeList.replaceChildren();
     placeList.hidden = true;
     updateDraftBanner();
     openFinder(true);
     applyTarget();
+  }
+
+  // Nothing said, and no card that looks chosen.
+  function noCategory() {
+    category = null;
+    for (const i of categoryList.querySelectorAll('input')) i.checked = false;
   }
 
   function openFinder(open) {
@@ -908,7 +919,9 @@ function init(form, M) {
   }
 
   // The location, its stations and, for the station chosen, its sockets.
+  let treeRun = 0;
   async function showTree() {
+    const run = ++treeRun;
     const mine = place;
     const { kind, body } = mine;
     placeTree.replaceChildren();
@@ -926,7 +939,7 @@ function init(form, M) {
     if (!at) return;
     // Its neighbours come with the location: without them the rest still stands.
     const all = await locationBody(at.id).catch(() => null);
-    if (place !== mine || !all) return;
+    if (run !== treeRun || place !== mine || !all) return;
     const others = (all.stations ?? []).filter((s) => s.id !== mine.id);
     if (others.length) placeTree.append(stationList(others, others.length === 1 ? M.otherStation : fill(M.otherStations, { n: others.length })));
   }

@@ -5,7 +5,8 @@
 // tests, and later the Worker's upload check, import the same file.
 
 /**
- * @typedef {{ lat: number | null, lon: number | null, takenAt: string | null, orientation: number | null }} PhotoMeta
+ * gpsWiped: the photo had GPS and the phone erased it before the browser got the file.
+ * @typedef {{ lat: number | null, lon: number | null, takenAt: string | null, orientation: number | null, gpsWiped: boolean }} PhotoMeta
  */
 
 const SOS = 0xda;
@@ -144,7 +145,7 @@ const TYPE_SIZE = /** @type {Record<number, number>} */ ({ 1: 1, 2: 1, 3: 2, 4: 
  */
 export function readExifTiff(t) {
   /** @type {PhotoMeta} */
-  const out = { lat: null, lon: null, takenAt: null, orientation: null };
+  const out = { lat: null, lon: null, takenAt: null, orientation: null, gpsWiped: false };
   try {
     readTiff(t, out);
   } catch {
@@ -161,7 +162,7 @@ export function readExifTiff(t) {
  */
 export function readExif(b) {
   /** @type {PhotoMeta} */
-  const out = { lat: null, lon: null, takenAt: null, orientation: null };
+  const out = { lat: null, lon: null, takenAt: null, orientation: null, gpsWiped: false };
   let done = false;
   walk(b, (m, start, length) => {
     if (done || m !== 0xe1 || !startsWith(b, start + 4, 'Exif\0\0')) return;
@@ -254,7 +255,17 @@ function readTiff(t, out) {
   if (lat !== null && lon !== null && (lat !== 0 || lon !== 0)) {
     out.lat = lat;
     out.lon = lon;
+    return;
   }
+  // When the app that opens a photo may not see where it was taken (Chrome and
+  // Firefox ask for no such access), Android keeps the GPS tags and fills their
+  // values with zeros, denominators included. A plain 0,0 has denominators.
+  /** @param {number} tag */
+  const zeroed = (tag) => {
+    const e = gps.get(tag);
+    return Boolean(e && e.count > 0 && t.subarray(e.at, e.at + TYPE_SIZE[e.type] * e.count).every((x) => x === 0));
+  };
+  out.gpsWiped = [1, 2, 3, 4].every(zeroed);
 }
 
 /**

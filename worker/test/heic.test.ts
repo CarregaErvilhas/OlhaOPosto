@@ -17,7 +17,7 @@ test('readHeicExif: GPS, date and orientation from the Exif item', () => {
 });
 
 test('readHeicExif: not HEIC, truncated or hostile input reads as no metadata', () => {
-  const none = { lat: null, lon: null, takenAt: null, orientation: null };
+  const none = { lat: null, lon: null, takenAt: null, orientation: null, gpsWiped: false };
   assert.equal(isHeic(new Uint8Array([0xff, 0xd8, 0xff])), false);
   assert.deepEqual(readHeicExif(new Uint8Array(0)), none);
   for (const cut of [20, 100, 300, fixture.length - 50]) {

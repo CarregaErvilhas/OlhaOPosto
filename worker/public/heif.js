@@ -120,7 +120,7 @@ function itemExtent(b, iloc, wanted) {
  */
 export function readHeicExif(b) {
   /** @type {import('./jpeg.js').PhotoMeta} */
-  const none = { lat: null, lon: null, takenAt: null, orientation: null };
+  const none = { lat: null, lon: null, takenAt: null, orientation: null, gpsWiped: false };
   try {
     const meta = boxes(b, 0, b.length).find((x) => x.type === 'meta');
     if (!meta) return none;

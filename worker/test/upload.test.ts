@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { presetLocation, presetSocket, presetStation, uploadPage } from '../src/upload.ts';
+import { uploadMsg, uploadMsgText } from './uploadmsg.ts';
 
 const user = { name: '<b>x</b>', role: 'contributor' };
 
@@ -40,10 +41,8 @@ test('uploadPage: signed in gets the form, the script and an escaped name', () =
 
 test('uploadPage: the messages for the script are valid JSON that cannot close the script element', () => {
   const out = uploadPage('en', { user, enabled: true });
-  const m = out.match(/<script type="application\/json" id="upload-msg">(.*?)<\/script>/s);
-  assert.ok(m);
-  assert.ok(!m[1].includes('<'));
-  const msg = JSON.parse(m[1]);
+  assert.ok(!uploadMsgText(out).includes('<'));
+  const msg = uploadMsg(out);
   assert.equal(msg.lang, 'en');
   assert.equal(msg.host, 'pictures.ocarroeletrico.com');
   for (const key of ['far', 'noGps', 'gpsWiped', 'gpsWipedPlaced', 'zonesCount', 'ready', 'chooseStation', 'notClean']) assert.equal(typeof msg[key], 'string', key);
@@ -52,7 +51,7 @@ test('uploadPage: the messages for the script are valid JSON that cannot close t
 test('uploadPage: pt and en carry the same script messages', () => {
   const keys = (lang: 'pt' | 'en') => {
     const out = uploadPage(lang, { user, enabled: true });
-    return Object.keys(JSON.parse(out.match(/id="upload-msg">(.*?)<\/script>/s)![1])).sort();
+    return Object.keys(uploadMsg(out)).sort();
   };
   assert.deepEqual(keys('pt'), keys('en'));
 });
@@ -84,7 +83,7 @@ test('uploadPage: with uploads open the button sends and the page says so', () =
   assert.match(closed, /Ainda em construção/);
   assert.match(open, />Enviar a foto</);
   assert.ok(!open.includes('Ainda em construção'));
-  const msg = JSON.parse(open.match(/id="upload-msg">(.*?)<\/script>/s)![1]);
+  const msg = uploadMsg(open);
   assert.equal(msg.canSend, true);
   assert.equal(typeof msg.errors.daily_limit, 'string');
 });
@@ -114,10 +113,8 @@ test('uploadPage: ?posto= reaches the script, the sign-in link and the language 
   assert.ok(out.includes('href="/auth/osm/login?next=%2Fenviar%3Fposto%3DABT-00026"'));
   assert.ok(out.includes('/en/upload?posto=ABT-00026'));
   const signed = uploadPage('en', { user, enabled: true, station: 'ABT-00026' });
-  const m = signed.match(/<script type="application\/json" id="upload-msg">(.*?)<\/script>/s);
-  assert.ok(m);
-  assert.equal(JSON.parse(m[1]).station, 'ABT-00026');
-  assert.equal(JSON.parse(uploadPage('en', { user, enabled: true }).match(/id="upload-msg">(.*?)<\/script>/s)![1]).station, null);
+  assert.equal(uploadMsg(signed).station, 'ABT-00026');
+  assert.equal(uploadMsg(uploadPage('en', { user, enabled: true })).station, null);
 });
 
 test('presetSocket: either EVSE form becomes the compact code, anything else is dropped', () => {
@@ -157,9 +154,8 @@ test('uploadPage: ?local= reaches the script, the sign-in link and the language 
   const out = uploadPage('pt', { user: null, enabled: true, location: 'EST-w200', station: 'ABT-00026' });
   assert.ok(out.includes('href="/auth/osm/login?next=%2Fenviar%3Flocal%3DEST-w200%26posto%3DABT-00026"'));
   assert.ok(out.includes('/en/upload?local=EST-w200&amp;posto=ABT-00026'));
-  const msg = (html: string) => JSON.parse(html.match(/<script type="application\/json" id="upload-msg">(.*?)<\/script>/s)![1]);
-  assert.equal(msg(uploadPage('en', { user, enabled: true, location: 'HUB-w100' })).location, 'HUB-w100');
-  assert.equal(msg(uploadPage('en', { user, enabled: true })).location, null);
+  assert.equal(uploadMsg(uploadPage('en', { user, enabled: true, location: 'HUB-w100' })).location, 'HUB-w100');
+  assert.equal(uploadMsg(uploadPage('en', { user, enabled: true })).location, null);
 });
 
 test('uploadPage: mobile upload controls, progress bars, near-me GPS button and role=alert error regions', () => {
@@ -185,7 +181,7 @@ test('uploadPage: the small photo warning starts empty, before the steps it is a
     const out = uploadPage(lang, { user, enabled: true });
     const at = out.indexOf('<p id="photo-small" class="photo-small" role="status"></p>');
     assert.ok(at > out.indexOf('id="photo-strip"') && at < out.indexOf('id="step-category"'), lang);
-    const { smallPhoto } = JSON.parse(out.match(/id="upload-msg">(.*?)<\/script>/s)![1]);
+    const { smallPhoto } = uploadMsg(out);
     assert.ok(smallPhoto.includes('{w} × {h} px') && smallPhoto.includes(button), lang);
     // The label the message quotes is the one on the page.
     assert.ok(out.includes(`<label for="photo">${button.slice(1, -1)}</label>`), lang);
@@ -213,7 +209,7 @@ test('uploadPage: the place is the first step, and asks for a station or a locat
     assert.match(out, /<section class="card" id="step-place" aria-labelledby="h-place">/);
     assert.deepEqual([...out.matchAll(/name="category" value="(\w+)"/g)].map((m) => m[1]), ['posto', 'tomada', 'chapa']);
     // Each kind has its own words for the search and its results.
-    const { find } = JSON.parse(out.match(/id="upload-msg">(.*?)<\/script>/s)![1]);
+    const { find } = uploadMsg(out);
     assert.deepEqual(Object.keys(find.station), Object.keys(find.location));
     assert.ok(out.includes(`<label for="station-q" id="station-q-label">${find.station.search}</label>`));
   }
@@ -229,7 +225,7 @@ test('uploadPage: the link to send another photo says it is for the same station
   ] as const) {
     const out = uploadPage(lang, { user, enabled: true, sending: true });
     assert.match(out, new RegExp(`<a id="another-photo"[^>]*>${station}</a>`));
-    const msg = JSON.parse(out.match(/id="upload-msg">(.*?)<\/script>/s)![1]);
+    const msg = uploadMsg(out);
     assert.equal(msg.another, station);
     assert.equal(msg.anotherLocal, location);
     assert.equal(typeof msg.stationPage, 'string');

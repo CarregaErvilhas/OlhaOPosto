@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { askedFor, missing, nextToFinish, stopsAll } from '../public/drafts.js';
+import { askedFor, errorCode, missing, nextToFinish, stopsAll } from '../public/drafts.js';
 import { parseMeta } from '../src/photos.ts';
 import { uploadPage } from '../src/upload.ts';
+import { uploadMsg } from './uploadmsg.ts';
 
 const station = { kind: 'station', id: 'EZC-AMD-00051', name: 'X', lat: 38.7, lon: -9.2 };
 const location = { kind: 'location', id: 'HUB-w100', name: 'Y', lat: 38.7, lon: -9.2, carrier: 'EDP-LSB-00001' };
@@ -25,8 +26,7 @@ test('missing: one thing at a time, in the order of the page; null once it can b
 
 test('missing: the page has words for each, in both languages', () => {
   for (const lang of ['pt', 'en'] as const) {
-    const msg = JSON.parse(uploadPage(lang, { user: { name: 'Ana', role: 'contributor' }, enabled: true, sending: true })
-      .match(/id="upload-msg">(.*?)<\/script>/s)![1]);
+    const msg = uploadMsg(uploadPage(lang, { user: { name: 'Ana', role: 'contributor' }, enabled: true, sending: true }));
     assert.deepEqual(Object.keys(msg.missing).sort(), ['category', 'faces', 'open', 'place', 'privacy', 'socket']);
     assert.deepEqual(Object.keys(msg.categories).sort(), ['chapa', 'local', 'posto', 'tomada']);
     assert.deepEqual(Object.keys(msg.parts).sort(), ['entrance', 'overview', 'signs']);
@@ -65,4 +65,17 @@ test('askedFor: what the server takes, for a station, a socket, a plate, a locat
 test('stopsAll: an error about the account or the service stops the rest, one about a photo does not', () => {
   for (const code of ['sign_in_required', 'daily_limit', 'uploads_closed', 'unavailable', 'turnstile', 'too_fast', 'upload_failed']) assert.ok(stopsAll(code), code);
   for (const code of ['duplicate', 'bad_target', 'bad_station', 'bad_photo', 'other']) assert.ok(!stopsAll(code), code);
+});
+
+test('errorCode: a failing service stops the list, and is never blamed on the photo', () => {
+  // The Worker's own database errors (errorResponse in src/index.ts), and a gateway with no JSON.
+  for (const [status, code, want] of [
+    [503, 'db_unavailable', 'unavailable'], [503, 'db_quota_exceeded', 'unavailable'], [503, undefined, 'unavailable'],
+    [502, undefined, 'upload_failed'], [500, 'boom', 'upload_failed'], [502, 'upload_failed', 'upload_failed'], [503, 'uploads_closed', 'uploads_closed'],
+  ] as const) {
+    assert.equal(errorCode(status, code), want, `${status} ${code}`);
+    assert.ok(stopsAll(want), want);
+  }
+  assert.equal(errorCode(409, 'duplicate'), 'duplicate');
+  assert.equal(errorCode(400, undefined), 'other');
 });

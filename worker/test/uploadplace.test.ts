@@ -59,6 +59,11 @@ test('carrierFor: the station nearest to the photo, if it is in the location', (
   assert.equal(carrierFor(location, [{ id: 'X' }, { id: 'B' }, { id: 'A' }]), 'B');
   assert.equal(carrierFor(location, [{ id: 'X' }]), 'A');
   assert.equal(carrierFor(location, []), 'A');
+  // The API orders by the rounded position; the exact one can say otherwise.
+  const photo = { lat: 38.72049, lon: -9.1 };
+  const near = [{ id: 'B', lat: 38.7177, lon: -9.1 }, { id: 'A', lat: 38.7231, lon: -9.1 }];
+  assert.equal(carrierFor(location, near), 'B');
+  assert.equal(carrierFor(location, byDistance(near, photo)), 'A');
 });
 
 test('locationPageHref: the location page, in the upload page’s language', () => {

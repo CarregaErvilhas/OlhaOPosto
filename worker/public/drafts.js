@@ -66,6 +66,18 @@ export function askedFor({ place, category, socket, part, noPeople }, license) {
   };
 }
 
+/**
+ * The page's code for an answer that is not a success. The service failing
+ * (the database, or a gateway that answers with no JSON) is not the photo's
+ * fault: it reads as that, whatever the answer says.
+ * @param {number} status
+ * @param {string | undefined} code `error` in the answer, if it had one
+ */
+export function errorCode(status, code) {
+  if (code && (status < 500 || FOR_ALL.has(code))) return code;
+  return status === 503 ? 'unavailable' : status >= 500 ? 'upload_failed' : 'other';
+}
+
 // Errors about the account or the service, not the photo: the next one would
 // get the same answer, so the rest of the photos wait.
 const FOR_ALL = new Set(['uploads_closed', 'turnstile', 'sign_in_required', 'daily_limit', 'too_fast', 'unavailable', 'upload_failed']);

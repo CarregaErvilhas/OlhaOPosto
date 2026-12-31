@@ -269,7 +269,7 @@ O sino (`src/alerts.ts`) é só para moderação e administração. Mostra quant
 Tudo o que mexe na foto original acontece no browser: o servidor nunca recebe o original nem os metadados. A página `/enviar`:
 
 1. Abre uma ou várias fotos, JPEG ou HEIC (o HEIC pelo browser ou pelo libheif em WebAssembly), que se vão juntando a uma lista de onde também se podem tirar, e trata-as uma de cada vez.
-2. Lê o GPS e a data do EXIF e sugere os postos a 500 m. Sem GPS: pesquisa por texto ou mapa (OpenStreetMap, só se a pessoa o abrir). O posto da foto anterior fica sugerido para a seguinte.
+2. Lê o GPS e a data do EXIF e sugere os postos a 500 m. Sem GPS: pesquisa por texto ou mapa (OpenStreetMap, só se a pessoa o abrir). O posto da foto anterior só vem escolhido na seguinte se o GPS desta o confirmar (menos de 500 m); sem GPS, nenhum vem escolhido e um botão oferece-o, para uma foto não ir parar ao posto errado sem ninguém reparar.
 3. Procura caras no dispositivo (MediaPipe, BlazeFace) e pré-desenha as zonas; a pessoa confirma, desliga ou acrescenta zonas, também para as matrículas, e cada zona leva um mosaico.
 4. Gera 2048, 1024 e 400 px sem metadados e envia-os, com a data e o GPS à parte. De uma foto maior do que 2048 px faz ainda um ficheiro até 4096 px, só para o Panoramax, que envia primeiro e sozinho. O Worker volta a verificar tudo (também que o mesmo ficheiro de 2048 px não foi já enviado, pelo SHA-256 em `photos.full_sha256`) e guarda-os em `pictures-staging`. O maior só vai para o Panoramax quando a foto é aprovada (*Galerias no Panoramax*, abaixo).
 

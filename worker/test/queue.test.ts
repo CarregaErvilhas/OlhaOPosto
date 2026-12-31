@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addPhotos, anotherHref, nextUnsent, opensAdded, removePhoto, stationPageHref } from '../public/queue.js';
+import { addPhotos, anotherHref, nextUnsent, opensAdded, previousStation, removePhoto, stationPageHref } from '../public/queue.js';
 
 const f = (name: string, size = 1, lastModified = 1) => ({ name, size, lastModified });
 
@@ -65,4 +65,18 @@ test('stationPageHref: the station page in the language of the upload page (issu
   // An id that needs escaping is escaped, and no station means no link.
   assert.equal(stationPageHref('/enviar', 'OPC-1 2'), '/postos/OPC-1%202');
   assert.equal(stationPageHref('/enviar', null), null);
+});
+
+test('previousStation: only the GPS of the photo chooses it; without GPS the person does', () => {
+  assert.equal(previousStation(true, 0, 500), 'keep');
+  assert.equal(previousStation(true, 499.9, 500), 'keep');
+  assert.equal(previousStation(true, 500, 500), null);
+  assert.equal(previousStation(true, 12_000, 500), null);
+  // No GPS, or wiped by Android: never chosen, only offered.
+  assert.equal(previousStation(true, null, 500), 'offer');
+});
+
+test('previousStation: nothing to offer before the first send', () => {
+  assert.equal(previousStation(false, null, 500), null);
+  assert.equal(previousStation(false, 10, 500), null);
 });

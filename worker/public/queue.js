@@ -81,6 +81,23 @@ export function removePhoto(queue, current, index) {
 }
 
 /**
+ * What the photo being opened does with the station of the last photo sent.
+ * «keep»: its GPS says it was taken next to that station, which comes chosen.
+ * «offer»: it has no GPS, as most photos sent from an Android, so nothing says
+ * where it was taken: the station is one tap away, but only the person chooses
+ * it. null: there is no such station, or the photo was taken elsewhere.
+ * @param {boolean} sentBefore a photo was already sent in this visit
+ * @param {number | null} metres from the photo to that station; null without GPS
+ * @param {number} radius
+ * @returns {'keep' | 'offer' | null}
+ */
+export function previousStation(sentBefore, metres, radius) {
+  if (!sentBefore) return null;
+  if (metres === null) return 'offer';
+  return metres < radius ? 'keep' : null;
+}
+
+/**
  * Where «Send another photo» goes after a send: the upload page again, with
  * the target of the last photo sent chosen, as the links of a station or
  * location page do. A socket keeps its station; a location keeps the station

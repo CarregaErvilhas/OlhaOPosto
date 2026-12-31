@@ -261,7 +261,7 @@ test('submitPhoto: the same file twice is refused at once', async () => {
   assert.deepEqual(await run(f, upload()), { status: 409, body: { error: 'duplicate' } });
 });
 
-test('submitPhoto: moderators and admins publish at once, into the gallery, even without GPS; trusted only on site', async () => {
+test('submitPhoto: moderators and admins publish at once, into the gallery, even without GPS; trusted unless the GPS is far', async () => {
   const noGps = { ...goodMeta, exif_lat: null, exif_lon: null };
   for (const role of ['moderator', 'admin']) {
     const f = await fakes({ role });
@@ -275,10 +275,48 @@ test('submitPhoto: moderators and admins publish at once, into the gallery, even
     assert.equal(row.panoramax_set, 'set-1', role);
     assert.equal(row.panoramax_id, 'pic-2', role);
   }
-  for (const [role, meta, want] of [['trusted', goodMeta, 'published'], ['trusted', noGps, 'pending'], ['contributor', goodMeta, 'pending']] as const) {
+  const far = { ...goodMeta, exif_lat: goodMeta.exif_lat + 0.01 }; // about 1.1 km
+  for (const [role, meta, want] of [
+    ['trusted', goodMeta, 'published'], ['trusted', noGps, 'published'], ['trusted', far, 'pending'],
+    ['contributor', goodMeta, 'pending'], ['contributor', noGps, 'pending'],
+  ] as const) {
     const { body } = await run(await fakes({ role }), upload({ meta }));
-    assert.equal(body.status, want, role);
+    assert.equal(body.status, want, `${role} ${meta.exif_lat}`);
   }
+});
+
+test('submitPhoto: a trusted photo without GPS waits for a moderator where the station is not active', async () => {
+  const noGps = { ...goodMeta, exif_lat: null, exif_lon: null };
+  for (const status of ['missing_from_nap', 'missing_from_osm']) {
+    const f = await fakes({ role: 'trusted' });
+    f.db.sql.exec(`UPDATE stations SET status = '${status}'`);
+    assert.deepEqual((await run(f, upload({ meta: noGps }))).body.status, 'pending', status);
+    assert.equal(f.pano.pictures.size, 0, status);
+  }
+});
+
+test('submitPhoto: a direct publish that fails leaves the photo pending, and says why in the logs', async (t) => {
+  const warned = t.mock.method(console, 'warn', () => {});
+  const said = () => warned.mock.calls.map((c) => String(c.arguments[0])).filter((m) => m.startsWith('upload: direct publish'));
+  // Panoramax says no.
+  const f = await fakes({ role: 'trusted' });
+  f.pano.fail = (_m, path) => (path.endsWith('/files') ? 503 : null);
+  const { status, body } = await run(f, upload());
+  assert.deepEqual([status, body.status], [201, 'pending']);
+  assert.deepEqual(said(), [`upload: direct publish ${body.id} left pending: panoramax`]);
+  // D1 stops halfway: an error, not an answer.
+  warned.mock.resetCalls();
+  const g = await fakes({ role: 'trusted' });
+  const DB = g.env.DB as unknown as { prepare(sql: string): unknown };
+  const { prepare } = DB;
+  let sent = false;
+  DB.prepare = (sql) => { if (sent) throw new Error('D1 down'); return prepare.call(DB, sql); };
+  const fetcher = g.pano.fetch;
+  g.pano.fetch = async (url, init) => { const r = await fetcher(url, init); if (url.endsWith('/complete')) sent = true; return r; };
+  const second = await run(g, upload());
+  assert.equal(second.body.status, 'pending');
+  assert.equal(said().length, 1);
+  assert.match(said()[0], /^upload: direct publish .* failed:/);
 });
 
 test('submitPhoto: a direct publish stays pending when Panoramax refuses', async () => {

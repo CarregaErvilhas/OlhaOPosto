@@ -774,9 +774,13 @@ function start() {
 // form goes to the search page as it always does.
 function searchOnMap() {
   const form = searchForm();
-  // Escape empties the field; with nothing to empty, it puts the hint away.
-  form.elements.q.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !e.target.value) form.classList.add('hint-off');
+  // The first Escape puts the hint away, from the field or the button. In a
+  // filled field the browser may empty it too (Firefox does not); otherwise that
+  // Escape ends here, and the next one goes back in the panel as it always does.
+  form.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || form.classList.contains('hint-off')) return;
+    form.classList.add('hint-off');
+    if (e.target !== form.elements.q || !e.target.value) e.preventDefault();
   });
   form.addEventListener('focusout', (e) => {
     if (!form.contains(e.relatedTarget)) form.classList.remove('hint-off');

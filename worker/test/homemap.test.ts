@@ -108,8 +108,15 @@ test('sites with questions: their filter, their ring outside the point, and wher
   assert.equal(ASK, '#7C5CE0');
   assert.ok((askSquareLayout()['icon-size'][2] as number) > (squareLayout(false)['icon-size'] as unknown[] as number[])[2]);
   // High contrast says it with a character, not a colour, that hides nothing.
-  const mark = askMarkLayout();
-  assert.deepEqual([mark['text-field'], mark['text-allow-overlap'], mark['text-ignore-placement']], ['?', true, true]);
+  for (const dot of [true, false]) {
+    const mark = askMarkLayout(dot);
+    assert.deepEqual([mark['text-field'], mark['text-allow-overlap'], mark['text-ignore-placement']], ['?', true, true]);
+    // MapLibre works a layout's zoom out at the tile's whole zoom: FULL_Z is not one.
+    assert.ok(!JSON.stringify(mark).includes('"zoom"'));
+  }
+  assert.deepEqual(askMarkLayout(true)['text-offset'], ['literal', [0.55, -0.55]]);
+  // From FULL_Z a location's is at the corner of its square, clear of its number.
+  assert.equal(askMarkLayout(false)['text-offset'][0], 'case');
   assert.ok(ringRadius(asking, false) > ringRadius(SITES[0], false));
   const paths = { station: '/postos/', location: '/locais/' };
   assert.equal(answerPath('A-1', ['A-1'], paths), `/postos/A-1#${QUESTIONS_ANCHOR}`);

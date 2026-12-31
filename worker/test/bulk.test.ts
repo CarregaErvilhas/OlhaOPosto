@@ -92,7 +92,7 @@ async function world(n: number, opts: {
     PANORAMAX_URL: 'https://pano.test',
     CF_ZONE_ID: 'zone',
     CF_CACHE_PURGE_TOKEN: 'purge',
-    PICTURES: {
+    PICTURES: { async head() { return null; },
       async put(k: string) { r2.add(k); },
       async delete(keys: string[]) { for (const k of keys) r2.delete(k); },
     },

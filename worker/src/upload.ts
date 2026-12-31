@@ -37,7 +37,7 @@ const T = {
     stepPhoto: '1 · Foto',
     photoLabel: 'Escolher a foto',
     photoProgress: 'Progresso da leitura da foto',
-    photoHint: 'JPEG, PNG ou HEIC, até 40 MB. Podes escolher várias, de uma vez ou aos poucos: tratas uma de cada vez, e o posto da anterior fica sugerido para a seguinte.',
+    photoHint: 'JPEG, PNG ou HEIC, até 40 MB. Podes escolher várias, de uma vez ou aos poucos: tratas uma de cada vez. Se o GPS da seguinte mostrar que foi tirada perto do posto da anterior, esse posto já vem escolhido; sem GPS, tens um botão para o usar.',
     dropHint: 'Ou arrasta as fotos para aqui.',
     stepCategory: '2 · Categoria',
     categoryLegend: 'O que mostra esta foto?',
@@ -65,6 +65,7 @@ const T = {
     nsPinCenter: 'Pôr pino no centro do mapa',
     nsUse: 'Usar este posto',
     nsCancel: 'Cancelar',
+    usePrevious: 'Usar o posto da foto anterior:',
     nearMe: 'Usar a minha localização',
     nearMeNote: 'Pede o GPS ao browser, arredonda a cerca de 100 m e lista os postos num raio de 500 m, sem abrir o mapa.',
     mapOpen: 'Escolher no mapa',
@@ -98,7 +99,7 @@ const T = {
     send: 'Enviar a foto',
     sendProgress: 'Progresso do envio da foto',
     next: 'Foto seguinte',
-    another: 'Enviar outra foto →',
+    another: 'Enviar outra foto deste posto →',
     mine: 'Ver os meus envios',
     stationPage: 'Ver a página do posto →',
     // Read by upload.js; {name} is replaced there.
@@ -129,6 +130,7 @@ const T = {
       zonesShort: '{on}/{all} zonas',
       zonesShortZero: 'Sem zonas',
       previous: 'Posto da foto anterior:',
+      anotherLocal: 'Enviar outra foto deste local →',
       detecting: 'A procurar caras na foto…',
       detected: '{n} caras encontradas e desfocadas. Confirma se não falta nenhuma, e marca as matrículas.',
       detectedOne: '1 cara encontrada e desfocada. Confirma se não falta nenhuma, e marca as matrículas.',
@@ -246,7 +248,7 @@ const T = {
     stepPhoto: '1 · Photo',
     photoLabel: 'Choose the photo',
     photoProgress: 'Photo loading progress',
-    photoHint: 'JPEG, PNG or HEIC, up to 40 MB. You can pick several, all at once or a few at a time: you handle one at a time, and the previous photo’s station is suggested for the next.',
+    photoHint: 'JPEG, PNG or HEIC, up to 40 MB. You can pick several, all at once or a few at a time: you handle one at a time. If the next photo’s GPS shows it was taken near the previous one’s station, that station comes already chosen; without GPS, there is a button to use it.',
     dropHint: 'Or drag your photos here.',
     stepCategory: '2 · Category',
     categoryLegend: 'What does this photo show?',
@@ -274,6 +276,7 @@ const T = {
     nsPinCenter: 'Put pin at map centre',
     nsUse: 'Use this station',
     nsCancel: 'Cancel',
+    usePrevious: 'Use the previous photo’s station:',
     nearMe: 'Use my location',
     nearMeNote: 'Asks the browser for your GPS, rounds it to about 100 m and lists stations within 500 m, without opening the map.',
     mapOpen: 'Choose on the map',
@@ -307,7 +310,7 @@ const T = {
     send: 'Send the photo',
     sendProgress: 'Photo upload progress',
     next: 'Next photo',
-    another: 'Send another photo →',
+    another: 'Send another photo of this station →',
     mine: 'See my uploads',
     stationPage: 'See the station page →',
     js: {
@@ -337,6 +340,7 @@ const T = {
       zonesShort: '{on}/{all} areas',
       zonesShortZero: 'No areas',
       previous: 'Station of the previous photo:',
+      anotherLocal: 'Send another photo of this location →',
       detecting: 'Looking for faces in the photo…',
       detected: '{n} faces found and blurred. Check that none is missing, and mark the number plates.',
       detectedOne: '1 face found and blurred. Check that none is missing, and mark the number plates.',
@@ -490,7 +494,7 @@ function categoryCards(lang: Lang): string {
   }).join('\n    ');
 }
 
-// `here`: this page with its link's target, where «Send another photo» goes
+// `here`: this page with its link's target, where «Send another photo of this station» goes
 // until a send sets the target of the photo sent (public/upload.js).
 function form(
   lang: Lang, here: string, role: string, sending: boolean, sitekey?: string,
@@ -504,7 +508,7 @@ function form(
     : role === 'trusted' ? t.moderatedTrusted : t.moderated;
   return `${sending ? `<p class="hint">${moderated}</p>` : `<p class="notice">${t.building}</p>`}
 <noscript><p class="notice">${t.noScript}</p></noscript>
-<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, newStation: newStation ?? null, effects, connectors: CONNECTORS[lang], stepStation: t.stepStation, stationsLegend: t.stationsLegend, ...t.js })}</script>
+<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, another: t.another, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, newStation: newStation ?? null, effects, connectors: CONNECTORS[lang], stepStation: t.stepStation, stationsLegend: t.stationsLegend, ...t.js })}</script>
 <div id="upload-failed" class="notice" role="alert" hidden><p>${t.loadFailed}</p><p><a class="button" href="${esc(here)}">${t.retry}</a></p></div>
 <script src="/upload-guard.js" async></script>
 <div id="new-station-banner" class="notice" role="status"${newStation ? '' : ' hidden'}>
@@ -558,6 +562,9 @@ function form(
     <p class="hint">${t.js.localNote}</p>
   </div>
   <p id="station-intro" class="hint" role="status"></p>
+  <div id="previous-station" class="near-actions" hidden>
+    <button type="button" id="use-previous" class="button secondary">${t.usePrevious} <span id="previous-name" lang="pt-PT"></span></button>
+  </div>
   <div id="near-actions" class="near-actions" hidden>
     <button type="button" id="near-me" class="button secondary">${t.nearMe}</button>
     <p class="hint">${t.nearMeNote}</p>

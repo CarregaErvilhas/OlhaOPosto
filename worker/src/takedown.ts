@@ -28,14 +28,14 @@
 
 import { reasonForReport, type Reason as RefusalReason } from './reasons.ts';
 import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
-import { removeFromPanoramax, stagedKeys, type GalleryPhoto } from './galleries.ts';
+import { BLURRING, bounded, holdPhoto, isBlurring, releaseHold, removeFromPanoramax, stagedKeys, type GalleryPhoto } from './galleries.ts';
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, esc, layout, privacyPath, stationPath, type Lang } from './pages.ts';
 import { PHOTO_ID } from './photopage.ts';
 import { turnstileOk, type PhotoEnv } from './photos.ts';
 import { pictureUrls, publishMain, purgeUrls, queuePurge, type PublishEnv } from './publish.ts';
 import { retireLive } from './credit.ts';
 import { canModerate, STAGING_PREFIX } from './moderation.ts';
-import { dangerDrawer, type InboxRow } from './modnav.ts';
+import { blurPath, dangerDrawer, type InboxRow } from './modnav.ts';
 import { noteDecision } from './modlog.ts';
 import { allowed, clientIp, type RateLimiter } from './ratelimit.ts';
 import { HOME_RECENT_MEMO, MAIN_PHOTOS_MEMO, memoUrl } from './memo.ts';
@@ -103,7 +103,7 @@ interface Buckets {
 const T = {
   pt: {
     title: 'Pedir a remoção de uma foto',
-    intro: `Se uma foto do ${BRAND} mostra a tua cara, a matrícula do teu carro, a tua casa ou outra coisa tua que não queres ali, pede aqui que a retiremos. Não precisas de conta nem de deixar contacto. A foto fica oculta logo que o pedido chega e um moderador decide em ${DEADLINE_H} horas se a apaga de vez.`,
+    intro: `Se uma foto do ${BRAND} mostra a tua cara, a matrícula do teu carro, a tua casa ou outra coisa tua que não queres ali, pede aqui que a retiremos. Não precisas de conta nem de deixar contacto. A foto fica oculta logo que o pedido chega e um moderador decide em ${DEADLINE_H} horas se a apaga de vez, a desfoca ou a mantém.`,
     asked: 'Que foto?',
     askedHint: 'O código do posto ou da tomada (por exemplo EZC-AMD-00051), ou o link da foto, da página do posto ou do Panoramax.',
     reason: 'Porquê?',
@@ -120,13 +120,14 @@ const T = {
     privacy: 'O que guardamos com este pedido está na',
     privacyLink: 'política de privacidade',
     closed: 'O formulário ainda não está disponível. Escreve para info@ocarroeletrico.com com o link da foto e o motivo.',
-    ok: `Pedido recebido. A foto já está oculta; pode levar alguns minutos a desaparecer de todos os sítios. Um moderador decide em ${DEADLINE_H} horas se a apaga de vez.`,
+    ok: `Pedido recebido. A foto já está oculta; pode levar alguns minutos a desaparecer de todos os sítios. Um moderador decide em ${DEADLINE_H} horas se a apaga de vez, a desfoca ou a mantém.`,
     already: 'Essa foto já está oculta, à espera da decisão de um moderador.',
     errors: {
       turnstile: 'A verificação de segurança falhou ou ainda não terminou. Espera uns segundos e volta a enviar.',
       bad: 'Falta dizer que foto é e porquê.',
       limit: 'Demasiados pedidos seguidos. Tenta outra vez daqui a um minuto.',
       notfound: 'Não encontrámos nenhuma foto publicada com esse código ou link. Confirma-o, ou escreve para info@ocarroeletrico.com.',
+      blurring: 'Esta foto está oculta neste momento, enquanto um moderador a troca por uma versão desfocada. Se daqui a uns minutos ainda mostrar o que não queres, volta a pedir.',
       panoramax: 'Não conseguimos registar o pedido agora. Tenta outra vez daqui a pouco, ou escreve para info@ocarroeletrico.com.',
     } as Record<string, string>,
     // Admin panel
@@ -149,6 +150,7 @@ const T = {
     } as Record<string, string>,
     remove: 'Remover',
     keep: 'Manter',
+    blur: 'Desfocar',
     view: 'Ver no Panoramax',
     done: { remove: 'Foto removida.', keep: 'Denúncia fechada; a foto fica publicada.' } as Record<string, string>,
     adminErrors: {
@@ -158,11 +160,12 @@ const T = {
       closed: 'A ligação ao Panoramax não está configurada.',
       bad: 'Pedido inválido.',
       publish: 'Foto mantida, mas a cópia para o link estático falhou.',
+      blurring: 'Outro moderador desfocou esta foto e ela está a ser trocada. Nada mudou; espera um minuto.',
     } as Record<string, string>,
   },
   en: {
     title: 'Ask for a photo to be removed',
-    intro: `If a photo on ${BRAND} shows your face, your car's number plate, your home or anything else of yours you do not want there, ask us here to take it down. You need no account and leave no contact. The photo is hidden as soon as the request arrives, and a moderator decides within ${DEADLINE_H} hours whether to delete it for good.`,
+    intro: `If a photo on ${BRAND} shows your face, your car's number plate, your home or anything else of yours you do not want there, ask us here to take it down. You need no account and leave no contact. The photo is hidden as soon as the request arrives, and a moderator decides within ${DEADLINE_H} hours whether to delete it for good, blur it or keep it.`,
     asked: 'Which photo?',
     askedHint: 'The station or socket code (for example EZC-AMD-00051), or the link to the photo, the station page or Panoramax.',
     reason: 'Why?',
@@ -179,13 +182,14 @@ const T = {
     privacy: 'What we keep with this request is in the',
     privacyLink: 'privacy policy',
     closed: 'The form is not available yet. Write to info@ocarroeletrico.com with the photo link and the reason.',
-    ok: `Request received. The photo is hidden already; it can take a few minutes to disappear everywhere. A moderator decides within ${DEADLINE_H} hours whether to delete it for good.`,
+    ok: `Request received. The photo is hidden already; it can take a few minutes to disappear everywhere. A moderator decides within ${DEADLINE_H} hours whether to delete it for good, blur it or keep it.`,
     already: 'That photo is hidden already, waiting for a moderator\'s decision.',
     errors: {
       turnstile: 'The security check failed or has not finished yet. Wait a few seconds and send again.',
       bad: 'Say which photo it is and why.',
       limit: 'Too many requests in a row. Try again in a minute.',
       notfound: 'We found no published photo with that code or link. Check it, or write to info@ocarroeletrico.com.',
+      blurring: 'This photo is hidden right now, while a moderator replaces it with a blurred version. If in a few minutes it still shows what you do not want, ask again.',
       panoramax: 'We could not record the request just now. Try again shortly, or write to info@ocarroeletrico.com.',
     } as Record<string, string>,
     adminTitle: 'Removal',
@@ -207,6 +211,7 @@ const T = {
     } as Record<string, string>,
     remove: 'Remove',
     keep: 'Keep',
+    blur: 'Blur',
     view: 'See on Panoramax',
     done: { remove: 'Photo removed.', keep: 'Report closed; the photo stays published.' } as Record<string, string>,
     adminErrors: {
@@ -216,6 +221,7 @@ const T = {
       closed: 'The Panoramax connection is not configured.',
       bad: 'Invalid request.',
       publish: 'Photo kept, but copying it to the static link failed.',
+      blurring: 'Another moderator blurred this photo and it is being replaced. Nothing changed; wait a minute.',
     } as Record<string, string>,
   },
 };
@@ -609,10 +615,30 @@ export async function submitTakedown(request: Request, env: TakedownEnv, fetcher
   }
   const found = await resolvePhoto(env, parseAsked(asked));
   if (!found?.panoramax_id) return back('erro=notfound');
+  // Being blurred: its picture is about to be deleted, and a request filed on it
+  // would go with it. Said so, also when it is hidden for that, since no
+  // moderator will be deciding on it.
+  const hold = await holdPhoto(env, found.id, { sent: true });
+  if (!hold) return back('erro=blurring');
+  const { fetcher: ask, unsure } = bounded(fetcher);
+  try {
+    return await fileRequest(env, found.id, { asked, reason, details: str('detalhes', MAX_DETAILS) }, ask, back);
+  } finally {
+    if (!unsure()) await releaseHold(env, hold);
+  }
+}
+
+// The report on Panoramax and our copies hidden, under the hold of submitTakedown.
+async function fileRequest(
+  env: TakedownEnv, id: string, { asked, reason, details }: { asked: string; reason: Reason; details: string }, fetcher: Fetch,
+  back: (q: string) => Response,
+): Promise<Response> {
+  // Read again: a blurring that ended just before may have given it a new id.
+  const found = await resolvePhoto(env, { picture: id });
+  if (!found?.panoramax_id) return back('erro=notfound');
   if (found.status === 'hidden') return back('ok=2');
 
   // Anonymous on purpose (see the top of this file).
-  const details = str('detalhes', MAX_DETAILS);
   const r = await fetcher(`${panoBase(env)}/api/reports`, {
     method: 'POST',
     headers: {
@@ -638,6 +664,13 @@ export interface PanelItem {
   photo: { id: string; station_id: string; station_name: string | null; evse_compact: string | null; status: string; uncleared: number } | null;
 }
 
+// What the open requests on a photo say, for the page that blurs it (src/blur.ts).
+export function reportList(lang: Lang, reports: Report[]): string {
+  const t = T[lang];
+  return `<ul class="plain-list">${reports.map((r) =>
+    `<li><strong>${esc(Object.hasOwn(t.issues, r.issue) ? t.issues[r.issue] : r.issue)}</strong>${r.reporter_comments ? `: <span lang="">${esc(r.reporter_comments)}</span>` : ''}</li>`).join('')}</ul>`;
+}
+
 const hoursLeft = (openedAt: string, now: Date) =>
   Math.floor((Date.parse(openedAt) + DEADLINE_H * 3_600_000 - now.getTime()) / 3_600_000);
 
@@ -661,7 +694,7 @@ export function takedownItem(lang: Lang, { report: r, photo }: PanelItem, now: D
     state = `<p><strong>${t.station}:</strong> <a href="${stationPath(lang, photo.station_id)}" target="_blank" rel="noopener">${esc(photo.station_name ?? photo.station_id)}</a> <span class="muted">${esc(photo.station_id)}${photo.evse_compact ? ` · ${esc(photo.evse_compact)}` : ''}</span> · ${photo.status === 'published' ? t.visible : t.hidden} · ${viewer}</p>` +
       (photo.uncleared && photo.status !== 'published' ? `<p class="notice">${t.pending}</p>` : '');
   }
-  const actions = photo ? button('keep', t.keep, 'button secondary') + dangerDrawer(lang, t.remove, t.removeWhat, button('remove', t.remove, 'button danger')) : '';
+  const actions = photo ? button('keep', t.keep, 'button secondary') + `<a class="button secondary" href="${blurPath(lang, photo.id)}">${t.blur}</a>` + dangerDrawer(lang, t.remove, t.removeWhat, button('remove', t.remove, 'button danger')) : '';
   return `<article class="queue-item">
 ${photo ? `<a href="${img}main.jpg" target="_blank" rel="noopener"><img src="${img}thumb.jpg" alt="" loading="lazy"></a>` : '<div></div>'}
 <div>
@@ -754,14 +787,31 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
 
   // Panoramax already changed before this runs, so a failed log cannot undo it
   // and must not tell the moderator the decision failed (noteDecision warns).
-  const logged = (decision: 'removed' | 'kept') =>
-    noteDecision(env, { kind: 'takedown', subject: photo.id, place: photo.station_id, decision, detail: report.issue }, user.id, now);
   if (action === 'remove') {
     const r = await removePhoto(env, photo, fetcher, now, { reason: reasonForReport(report.issue) });
-    if (r === 'ok') await logged('removed');
+    if (r === 'ok') await noteDecision(env, { kind: 'takedown', subject: photo.id, place: photo.station_id, decision: 'removed', detail: report.issue }, user.id, now);
     return back(r === 'ok' ? 'ok=remove' : 'erro=panoramax');
   }
 
+  // A moderator blurred it and the original is still being replaced: showing
+  // the picture again would bring the original back (src/blur.ts). Nor may a
+  // blurring start before this ends.
+  const hold = await holdPhoto(env, photo.id);
+  if (!hold) return back('erro=blurring');
+  const { fetcher: ask, unsure } = bounded(fetcher);
+  try {
+    return await keepPhoto(env, photo, report, user, ask, now, back);
+  } finally {
+    if (!unsure()) await releaseHold(env, hold);
+  }
+}
+
+// The «Keep» of decideTakedown, under its hold.
+async function keepPhoto(
+  env: TakedownEnv, photo: { id: string; station_id: string }, report: Report, user: SessionUser, fetcher: Fetch, now: Date,
+  back: (q: string) => Response,
+): Promise<Response> {
+  const base = panoBase(env);
   // keep: close every open report on this picture first, or the next
   // reconcile() would hide it again; then make it public. Without the list
   // (Panoramax slow or down) another report that hides it may still be open:
@@ -775,13 +825,15 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
     }).catch(() => null);
     if (!res?.ok) return back('erro=panoramax');
   }
-  const vis = await fetcher(`${base}/api/pictures/${encodeURIComponent(report.picture_id)}`, {
+  const vis = await fetcher(`${base}/api/pictures/${encodeURIComponent(report.picture_id!)}`, {
     method: 'PATCH', headers: { ...authed(env), ...json }, body: JSON.stringify({ visibility: 'anyone' }),
   }).catch(() => null);
   if (!vis?.ok) return back('erro=panoramax');
-  await logged('kept');
   const [res] = await db(env).batch([
-    db(env).prepare(`UPDATE photos SET status = 'published' WHERE id = ? AND status = 'hidden'`).bind(photo.id),
+    db(env).prepare(
+      `UPDATE photos SET status = 'published' WHERE id = ?1 AND status = 'hidden'
+          AND NOT EXISTS (SELECT 1 FROM import_state WHERE key = ?2 || ?1)`,
+    ).bind(photo.id, BLURRING),
     // A merge or alias may have moved this photo while it was hidden; schedule
     // relocatePhotos and advance export_gen in the same transaction (only when
     // status actually changed) so galleries, photos.json and sitemap refresh.
@@ -793,7 +845,10 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
     db(env).prepare(EXPORT_GEN_IF_CHANGED_SQL),
   ]);
   // > 0, not === 1: D1 counts the published-photo trigger's write too.
-  if ((res?.meta?.changes ?? 0) > 0) {
+  const shown = (res?.meta?.changes ?? 0) > 0;
+  if (!shown && await isBlurring(env, photo.id)) return back('erro=blurring');
+  await noteDecision(env, { kind: 'takedown', subject: photo.id, place: photo.station_id, decision: 'kept', detail: report.issue }, user.id, now);
+  if (shown) {
     // A hide that half-failed leaves selection rows (lost_at NULL) whose files
     // may or may not be gone. Each goes out under the publishers' cleanup
     // lease (retireLive, src/credit.ts): lost, its files deleted, then free,

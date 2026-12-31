@@ -209,17 +209,20 @@ export const askSquareLayout = () => {
 };
 
 /** The «?» of high contrast, at the top right corner of the point; it never
- * hides, nor hides a location's number. */
-export const askMarkLayout = () => {
+ * hides, nor hides a location's number. A layer for the dots and one from
+ * FULL_Z: MapLibre works `text-offset` out at the tile's whole zoom, so a step
+ * at FULL_Z inside it would only come at 11.
+ * @param {boolean} dot */
+export const askMarkLayout = (dot) => {
   const corner = (/** @type {number} */ n) => ['literal', [squareSide(n) * pins(true).scale / 2 / 15, -squareSide(n) * pins(true).scale / 2 / 15]];
-  const dot = ['literal', [0.55, -0.55]];
+  const near = ['literal', [0.55, -0.55]];
   return {
     'text-field': '?',
     'text-font': ['Noto Sans Medium'],
-    'text-size': ['step', ['zoom'], 12, FULL_Z, 15],
+    'text-size': dot ? 12 : 15,
     // Every site is a dot below FULL_Z, a location too.
-    'text-offset': ['step', ['zoom'], dot, FULL_Z,
-      ['case', ['==', ['get', 'loc'], 0], dot, ['step', ['get', 'n'], corner(1), 5, corner(5), 10, corner(10)]]],
+    'text-offset': dot ? near
+      : ['case', ['==', ['get', 'loc'], 0], near, ['step', ['get', 'n'], corner(1), 5, corner(5), 10, corner(10)]],
     'text-allow-overlap': true,
     'text-ignore-placement': true,
   };

@@ -2,9 +2,8 @@
 // move where, and the SQL that records it (Docs/arquitetura.md, *Galerias no
 // Panoramax*).
 import {
-  galleryOf, placeGallery, type GalleryEnv, type GalleryKey, type GalleryKind, type GalleryPhoto,
+  deletesPending, galleryOf, placeGallery, type GalleryEnv, type GalleryKey, type GalleryKind, type GalleryPhoto,
 } from '../../src/galleries.ts';
-import { PANORAMAX_URL } from '../../src/pages.ts';
 import { sqlValue } from './stations.ts';
 
 // The photos of our own on Panoramax whose upload set is no gallery: each
@@ -87,11 +86,8 @@ export function photoInGallery(photoId: string, pictureId: string, uploadSet: st
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
-// Panoramax deletes a picture's files in a background job keyed by the
-// picture id, after the row is gone. A picture sent again with the same id
-// before that job ran would lose its files to it, so wait until no delete
-// job is left (panoramax/tests/test_galleries.py checks the route and the
-// task name). Throws after the timeout.
+// A picture sent again with the same id must wait until Panoramax has no
+// delete job left (deletesPending). Throws after the timeout.
 export async function waitForDeletes(
   env: GalleryEnv, fetcher: Fetch, opts: { timeoutMs?: number; everyMs?: number; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<void> {
@@ -99,11 +95,7 @@ export async function waitForDeletes(
   const every = opts.everyMs ?? 2000;
   const deadline = Date.now() + (opts.timeoutMs ?? 120_000);
   for (;;) {
-    const r = await fetcher(`${env.PANORAMAX_URL ?? PANORAMAX_URL}/api/jobs/stats`, {
-      headers: { authorization: `Bearer ${env.PANORAMAX_TOKEN}`, 'user-agent': 'OlhaOPosto' },
-    }).catch(() => null);
-    const body = r?.ok ? await r.json().catch(() => null) as { jobs_groups?: { task?: string; nb_jobs?: number }[] } | null : null;
-    if (body && !(body.jobs_groups ?? []).some((g) => g.task === 'delete' && (g.nb_jobs ?? 0) > 0)) return;
+    if (!(await deletesPending(env, fetcher))) return;
     if (Date.now() >= deadline) throw new Error('Panoramax still has delete jobs waiting; run the script again later');
     await sleep(every);
   }

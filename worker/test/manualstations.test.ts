@@ -283,7 +283,7 @@ test('keeping a manual station with an approved photo publishes it as main right
   const env = {
     DB: db,
     STAGING: { get: async (k: string) => (staged.has(k) ? { arrayBuffer: async () => staged.get(k)!.buffer } : null) },
-    PICTURES: { put: async (k: string, b: Uint8Array) => { published.set(k, b); } },
+    PICTURES: { async head() { return null; }, put: async (k: string, b: Uint8Array) => { published.set(k, b); } },
   };
   const res = await keepManualStation(post('/admin/postos-manuais/manter', { lang: 'pt', id: 'MAN-CCCCCCCCCC' }),
     env as never, new Date('2026-12-12T11:00:00Z'), async () => new Response('{}'));
@@ -308,7 +308,7 @@ test('keeping a manual station reports when publishing its main photo fails and 
   const env = {
     DB: db,
     STAGING: { get: async () => null },
-    PICTURES: { put: async () => {} },
+    PICTURES: { async head() { return null; }, put: async () => {} },
   };
   const res = await keepManualStation(post('/admin/postos-manuais/manter', { lang: 'pt', id: 'MAN-DDDDDDDDDD' }),
     env as never, new Date('2026-12-12T11:00:00Z'), async () => new Response('{}'));

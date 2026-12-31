@@ -32,7 +32,7 @@ import { jpegSize } from '../public/jpeg.js';
 import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
 import { EXPORT_GEN_IF_CHANGED_SQL } from './exports.ts';
 import {
-  BLURRING, RELOCATING, deletesPending, dropPicture, fullKey, incomingKey, largeKey, leftoversGone, removeFromPanoramax,
+  BLURRING, RELOCATING, VERSION_SQL, deletesPending, dropPicture, fullKey, incomingKey, largeKey, leftoversGone, removeFromPanoramax,
   sendToGallery, stagedKeys, type GalleryPhoto,
 } from './galleries.ts';
 import { canModerate, STAGING_PREFIX } from './moderation.ts';
@@ -101,9 +101,6 @@ type Row = GalleryPhoto & {
   // version would show again what was hidden since.
   version: number;
 };
-// By the index on (kind, subject).
-const VERSION_SQL = (id: string) =>
-  `(SELECT COALESCE(MAX(b.id), 0) FROM moderation_log b WHERE b.kind IN ('photo', 'takedown') AND b.subject = ${id} AND b.decision = 'blurred')`;
 const read = (env: { DB: unknown }, id: string) => db(env).prepare(
   `SELECT p.id, p.station_id, p.evse_compact, p.kind, p.location_id, p.part, p.credit, p.taken_at, p.created_at, p.status,
           p.panoramax_set, p.panoramax_id, s.name AS station_name,
@@ -223,7 +220,8 @@ async function send(
   // longer than its lease must not write over the files of a later blurring,
   // which hides more. The order matters: the files first, the job after.
   const etags = await Promise.all(copies.map(async ([key]) => (await staging.head(key))?.etag));
-  if (!(await db(env).prepare('SELECT 1 AS x FROM import_state WHERE key = ? AND value = ?').bind(BLURRING + id, held).first())) return false;
+  const ours = async () => (await db(env).prepare('SELECT 1 AS x FROM import_state WHERE key = ? AND value = ?').bind(BLURRING + id, held).first()) !== null;
+  if (!(await ours())) return false;
   for (const [i, [key, bytes]] of copies.entries()) {
     const etag = etags[i];
     const put = await staging.put(key, bytes, {
@@ -234,8 +232,10 @@ async function send(
   if (!large) await staging.delete(largeKey(id));
 
   const sendAs = (pictureId?: string) => sendToGallery(env, fetcher, row, now, { bytes: large ?? full, pictureId });
+  // Asked again before each send: by now a later blurring may be under way.
+  if (!(await ours())) return false;
   const sent = pending || !job.pic ? await sendAs()
-    : await sendAs(job.pic).catch((err) => { if (keepId) throw err; return sendAs(); });
+    : await sendAs(job.pic).catch(async (err) => { if (keepId || !(await ours())) throw err; return sendAs(); });
   const value = JSON.stringify({ ...job, step: 'publish', lease: 0 } satisfies Job);
   const at = now.toISOString();
   const [res] = await db(env).batch([
@@ -280,6 +280,9 @@ async function send(
 // chosen meanwhile stays), and what the edge may have kept in the seconds
 // between the first purge and the end of the original.
 async function publish(env: TakedownEnv, row: Row, job: Job, held: string, fetcher: Fetch, now: Date): Promise<BlurState> {
+  // Only the picture the row names: a move cut short may have left the
+  // original in the gallery, and completing ours took it along.
+  if (!(await leftoversGone(env, fetcher, row, { keep: row.panoramax_id }))) throw new Error('pictures left in the gallery');
   await publishMain(env, row.id, job.user, fetcher, now);
   const { results } = await db(env).prepare('SELECT target FROM selections WHERE photo_id = ? AND lost_at IS NULL').bind(row.id).all<{ target: string }>();
   const pictures = [...new Set([job.pic, row.panoramax_id])].filter((x) => x !== null)
@@ -317,8 +320,10 @@ export async function finishBlurs(
   const { results } = await db(env).prepare(
     `SELECT key, value FROM import_state WHERE key >= '${BLURRING}' AND key < 'blurring;'`,
   ).all<{ key: string; value: string }>();
-  if (!results.length) return 0;
-  const [first] = results.map((r) => ({ id: r.key.slice(BLURRING.length), tried: (JSON.parse(r.value) as Job).tried })).sort((a, b) => a.tried - b.tried);
+  // One that a page holds right now is not waiting for this.
+  const [first] = results.map((r) => ({ id: r.key.slice(BLURRING.length), job: JSON.parse(r.value) as Job }))
+    .filter((x) => x.job.lease <= now.getTime()).sort((a, b) => a.job.tried - b.job.tried);
+  if (!first) return 0;
   const started = Date.now();
   for (let steps = 0, waits = 0; steps < CRON_STEPS && waits <= CRON_WAITS;) {
     // The time of this step, after the waits: its lease counts from here.
@@ -434,8 +439,8 @@ export async function blurPhoto(request: Request, env: TakedownEnv, id: string, 
     return reply(502, { error: 'store' });
   }
   if (!won) {
-    await staging.delete(FILES.map((f) => blurredKey(id, run, f))).catch(warn(`blur: delete the files of ${id}`));
-    return reply(409, { error: 'busy' });
+    await staging.delete([...FILES, 'large' as const].map((f) => blurredKey(id, run, f))).catch(warn(`blur: delete the files of ${id}`));
+    return reply(409, { error: (await read(env, id))?.job ? 'busy' : 'changed' });
   }
   if (large) await staging.delete(incomingKey(token as string)).catch(warn(`blur: delete incoming ${id}`));
   return reply(200, { state: await finishBlur(env, id, fetcher, now) });

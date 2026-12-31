@@ -797,13 +797,18 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
   // A blurring that started since the check above. Its row is written before
   // it hides anything, so with none here it hides the picture after this; with
   // one, still to delete the original, this may have shown it again.
-  const blurring = await db(env).prepare('SELECT value FROM import_state WHERE key = ?')
-    .bind(BLURRING + photo.id).first<{ value: string }>();
-  if (blurring) {
-    if ((JSON.parse(blurring.value) as { step?: string }).step === 'hide') await hidePicture(env, fetcher, report.picture_id);
-    return back('erro=blurring');
-  }
-  await logged('kept');
+  const blurring = async (): Promise<boolean> => {
+    const job = await db(env).prepare('SELECT value FROM import_state WHERE key = ?')
+      .bind(BLURRING + photo.id).first<{ value: string }>();
+    if (!job) return false;
+    if ((JSON.parse(job.value) as { step?: string }).step === 'hide') await hidePicture(env, fetcher, report.picture_id!);
+    // The edge may have kept it in those moments.
+    const pic = `${PANORAMAX_URL}/api/pictures/${encodeURIComponent(report.picture_id!)}`;
+    const urls = [`${pic}/hd.jpg`, `${pic}/sd.jpg`, `${pic}/thumb.jpg`];
+    if (!(await purgeUrls(env, urls, fetcher))) await queuePurge(env, urls, now);
+    return true;
+  };
+  if (await blurring()) return back('erro=blurring');
   const [res] = await db(env).batch([
     db(env).prepare(
       `UPDATE photos SET status = 'published' WHERE id = ?1 AND status = 'hidden'
@@ -820,7 +825,10 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
     db(env).prepare(EXPORT_GEN_IF_CHANGED_SQL),
   ]);
   // > 0, not === 1: D1 counts the published-photo trigger's write too.
-  if ((res?.meta?.changes ?? 0) > 0) {
+  const shown = (res?.meta?.changes ?? 0) > 0;
+  if (!shown && await blurring()) return back('erro=blurring');
+  await logged('kept');
+  if (shown) {
     // A hide that half-failed leaves selection rows (lost_at NULL) whose files
     // may or may not be gone. Each goes out under the publishers' cleanup
     // lease (retireLive, src/credit.ts): lost, its files deleted, then free,
@@ -841,6 +849,6 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
       return back('ok=keep&erro=publish');
     }
     if (!clean) return back('ok=keep&erro=publish');
-  } else if (await isBlurring(env, photo.id)) return back('erro=blurring');
+  }
   return back('ok=keep');
 }

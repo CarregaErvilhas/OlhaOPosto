@@ -148,7 +148,7 @@ async function fakes(opts: { readOnly?: boolean; count?: number; role?: string; 
     DB,
     OSM_CLIENT_ID: 'id', OSM_CLIENT_SECRET: 'secret', PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test',
     TURNSTILE_SITEKEY: 'site-key', TURNSTILE_SECRET: 'ts-secret',
-    PICTURES: { async put() {}, async delete() {} },
+    PICTURES: { async head() { return null; }, async put() {}, async delete() {} },
     STAGING: {
       async get(k: string) { const b = r2.get(k); return b ? { arrayBuffer: async () => b.buffer } : null; },
       async put(k: string, v: Uint8Array, o?: { customMetadata?: Record<string, string> }) { r2.set(k, v); r2meta.set(k, o?.customMetadata ?? {}); },

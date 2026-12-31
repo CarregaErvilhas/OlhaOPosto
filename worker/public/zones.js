@@ -144,11 +144,15 @@ export async function makeLarge(openImage, { base, shot, hidden }) {
 
 /** Sends the large file, on its own and before the photo. The token that names
  * it, or null: the photo then goes without it. */
-export async function sendLarge(large) {
+export async function sendLarge(large, refused = () => {}) {
   const r = await fetch('/api/v1/photos/large', {
     method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: large.blob, signal: AbortSignal.timeout(LARGE_TIMEOUT_MS),
   }).catch(() => null);
-  return r?.ok ? (await r.json().catch(() => null))?.large ?? null : null;
+  if (!r?.ok) {
+    refused(r?.status ?? 0);
+    return null;
+  }
+  return (await r.json().catch(() => null))?.large ?? null;
 }
 
 // ---- The editor ----

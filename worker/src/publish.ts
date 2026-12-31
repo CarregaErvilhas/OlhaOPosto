@@ -34,7 +34,11 @@ import { warn } from './tasks.ts';
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 interface PublicBucket {
-  put(key: string, value: Uint8Array, options: { httpMetadata: { contentType: string; cacheControl: string } }): Promise<unknown>;
+  head(key: string): Promise<{ etag: string } | null>;
+  // null when onlyIf refused it.
+  put(key: string, value: Uint8Array, options: {
+    httpMetadata: { contentType: string; cacheControl: string }; onlyIf: { etagMatches: string } | { etagDoesNotMatch: string };
+  }): Promise<unknown>;
   delete(keys: string[]): Promise<void>;
 }
 interface StagingBucket {
@@ -276,6 +280,21 @@ async function ownsClaim(env: PublishEnv, c: Claim, photoId: string): Promise<bo
   return Boolean(row);
 }
 
+// What the target's three keys hold. Read before the last look at the claim, so
+// writeOver only writes over what was there while the target was ours: a
+// publisher held up between the two must not write over a later one's files. The
+// same photo may have others by then: a moderator blurred it (src/blur.ts), and
+// ours are the original.
+const etagsOf = (pictures: PublicBucket, target: string) =>
+  Promise.all(SIZES.map(async (size) => (await pictures.head(`${target}${size.suffix}.jpg`))?.etag));
+async function writeOver(pictures: PublicBucket, key: string, bytes: Uint8Array, etag: string | undefined): Promise<void> {
+  const put = await pictures.put(key, bytes, {
+    httpMetadata: { contentType: 'image/jpeg', cacheControl: CACHE_CONTROL },
+    onlyIf: etag ? { etagMatches: etag } : { etagDoesNotMatch: '*' },
+  });
+  if (put === null) throw new Error(`publish: ${key} changed meanwhile`);
+}
+
 // Whether the target's row still holds this exact generation of this photo.
 // False for a successor, and for a newer generation of the same photo (a
 // moderator's keep after a takedown): neither may be cleaned up by us.
@@ -363,14 +382,13 @@ async function publishMainNow(
     for (const c of claims) {
       // A takedown (or a successor, once it marked the row lost) may have
       // taken the target while the bytes were loading: write nothing then.
+      const etags = await etagsOf(pictures, c.target);
       if (!(await ownsClaim(env, c, p.id))) continue;
       const keys: string[] = [];
       touched.add(c.target);
-      for (const size of SIZES) {
+      for (const [i, size] of SIZES.entries()) {
         const key = `${c.target}${size.suffix}.jpg`;
-        await pictures.put(key, withXmp(bytes[size.suffix], packet), {
-          httpMetadata: { contentType: 'image/jpeg', cacheControl: CACHE_CONTROL },
-        });
+        await writeOver(pictures, key, withXmp(bytes[size.suffix], packet), etags[i]);
         keys.push(key);
         written.push(key);
       }
@@ -516,13 +534,12 @@ export async function chooseMain(
     }
     const packet = xmpPacket({ author: p.credit ?? 'olh\'o\'posto', photoId: p.id });
     // A takedown or a successor may have taken the target while loading.
+    const etags = await etagsOf(pictures, target);
     if (!(await ownsClaim(env, reserved, photoId))) return { ...none, stale: true };
     for (const t of targets) {
-      for (const size of SIZES) {
+      for (const [i, size] of SIZES.entries()) {
         const key = `${t}${size.suffix}.jpg`;
-        await pictures.put(key, withXmp(bytes[size.suffix], packet), {
-          httpMetadata: { contentType: 'image/jpeg', cacheControl: CACHE_CONTROL },
-        });
+        await writeOver(pictures, key, withXmp(bytes[size.suffix], packet), etags[i]);
         written.push(key);
       }
     }

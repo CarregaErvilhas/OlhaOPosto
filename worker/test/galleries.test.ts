@@ -69,7 +69,7 @@ function world(opts: { large?: boolean } = {}) {
   const staging = new Map<string, Uint8Array>([[`${P}/full.jpg`, new Uint8Array([9, 9])]]);
   const env = {
     DB: db, PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test',
-    PICTURES: { async put() {}, async delete() {} },
+    PICTURES: { async head() { return null; }, async put() {}, async delete() {} },
     STAGING: {
       async get(k: string) { const b = staging.get(k); return b ? { arrayBuffer: async () => b.buffer } : null; },
       async put(k: string, v: Uint8Array) { staging.set(k, v); },

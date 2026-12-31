@@ -24,7 +24,7 @@
 // moves keeps the blurred picture: the file sent here is the original. Small
 // batches: the cron shares the 50 external requests of the Free plan.
 import {
-  BLURRING, BLURRING_IDS_SQL, RELOCATING, RELOCATING_IDS_SQL, deletePicture, dropPicture, largestBytes, markRelocating, sendToGallery, type GalleryEnv, type GalleryPhoto,
+  BLURRING, BLURRING_IDS_SQL, RELOCATING, RELOCATING_IDS_SQL, PanoramaxError, VERSION_SQL, deletePicture, dropPicture, largestBytes, markRelocating, sendToGallery, type GalleryEnv, type GalleryPhoto,
 } from './galleries.ts';
 import { REPORTS_LIMIT, hideCopies, openReports } from './takedown.ts';
 import type { TakedownEnv } from './takedown.ts';
@@ -51,7 +51,7 @@ export { RELOCATE_PENDING_SQL } from './galleries.ts';
 export const RELOCATE_BATCH = 2;
 // last_move: the photo's latest move when it was read, so a move made while
 // it is sent again stays for syncMoveTags (src/move.ts).
-type Misplaced = GalleryPhoto & { panoramax_set: string; panoramax_id: string | null; last_move: number | null };
+type Misplaced = GalleryPhoto & { panoramax_set: string; panoramax_id: string | null; last_move: number | null; version: number };
 
 // The photos to move. Starts from the published photos (the cron runs this
 // four times a day: a few thousand rows read, of the 5 million a day of D1
@@ -75,23 +75,19 @@ export async function misplacedPhotos(env: GalleryEnv, limit: number, reported: 
      )
      SELECT f.id, f.station_id, f.evse_compact, f.kind, f.location_id, f.part, f.credit, f.taken_at, f.created_at,
             f.panoramax_set, f.panoramax_id, f.large_sha256,
-            (SELECT MAX(m.id) FROM photo_moves m WHERE m.photo_id = f.id) AS last_move
+            (SELECT MAX(m.id) FROM photo_moves m WHERE m.photo_id = f.id) AS last_move, ${VERSION_SQL('f.id')} AS version
        FROM found f
       ORDER BY f.approved_at, f.id`,
   ).bind(limit, JSON.stringify(reported)).all<Misplaced>();
   return results;
 }
 
-// Not blurred, nor being blurred, since `?6` (the start of the run): both logs
-// are read by their index on (kind, subject).
-const NOT_BLURRED_SQL = `NOT EXISTS (SELECT 1 FROM import_state WHERE key = '${BLURRING}' || ?3)
-              AND NOT EXISTS (SELECT 1 FROM moderation_log WHERE kind IN ('photo', 'takedown') AND subject = ?3 AND decision = 'blurred' AND decided_at >= ?6)`;
-
-const blurredSince = async (env: GalleryEnv, photoId: string, since: Date): Promise<boolean> =>
+// Not being blurred, nor blurred since the row was read (its version, `?6`).
+const NOT_BLURRED_SQL = `NOT EXISTS (SELECT 1 FROM import_state WHERE key = '${BLURRING}' || ?3) AND ${VERSION_SQL('?3')} = ?6`;
+const blurredSince = async (env: GalleryEnv, p: { id: string; version: number }): Promise<boolean> =>
   (await db(env).prepare(
-    `SELECT 1 AS x FROM photos WHERE id = ?1 AND (EXISTS (SELECT 1 FROM import_state WHERE key = ?2 || ?1)
-        OR EXISTS (SELECT 1 FROM moderation_log WHERE kind IN ('photo', 'takedown') AND subject = ?1 AND decision = 'blurred' AND decided_at >= ?3))`,
-  ).bind(photoId, BLURRING, since.toISOString()).first()) !== null;
+    `SELECT 1 AS x FROM photos WHERE id = ?1 AND (EXISTS (SELECT 1 FROM import_state WHERE key = ?2 || ?1) OR ${VERSION_SQL('?1')} <> ?3)`,
+  ).bind(p.id, BLURRING, p.version).first()) !== null;
 
 // Returns how many photos are now in their gallery.
 export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fetch = fetch, now = new Date()): Promise<number> {
@@ -128,11 +124,19 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
         if (!now2 || now2.length >= REPORTS_LIMIT || now2.some((r) => r.picture_id?.toLowerCase() === p.panoramax_id!.toLowerCase())) continue;
         // Blurred since, from end to end or not: the bytes read above are the
         // original's, and the picture there may be the blurred one.
-        if (await blurredSince(env, p.id, now)) continue;
+        if (await blurredSince(env, p)) continue;
         await markRelocating(env, p.id);
         if (!(await deletePicture(env, fetcher, p.panoramax_id))) continue;
       }
-      const sent = await sendToGallery(env, fetcher, p, now, { bytes });
+      const sent = await sendToGallery(env, fetcher, p, now, { bytes }).catch(async (err) => {
+        // The original, in the gallery without its completion: the next run
+        // sends it again, unless the photo was blurred meanwhile.
+        if (err instanceof PanoramaxError && err.pictureId && await blurredSince(env, p)) {
+          await dropPicture(env, fetcher, err.pictureId);
+          await markRelocating(env, p.id);
+        }
+        throw err;
+      });
       // The new picture carries the tags of where the photo was when it was
       // read: nothing is left for the tag swaps of moves, merges and credits
       // made before then. One made since keeps its swap, from those tags.
@@ -144,14 +148,14 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
                   site_tag_old = CASE WHEN station_id IS ?4 THEN NULL ELSE ?4 END,
                   author_tag_old = CASE WHEN credit IS ?5 THEN NULL ELSE ?5 END
             WHERE id = ?3 AND status = 'published' AND ${NOT_BLURRED_SQL}`,
-        ).bind(sent.upload_set, sent.picture_id, p.id, p.station_id, p.credit, now.toISOString()),
+        ).bind(sent.upload_set, sent.picture_id, p.id, p.station_id, p.credit, p.version),
         db(env).prepare(EXPORT_GEN_IF_CHANGED_SQL),
         db(env).prepare(
           `DELETE FROM import_state WHERE key = ?1 || ?2 AND EXISTS (SELECT 1 FROM photos WHERE id = ?2 AND panoramax_id = ?3)`,
         ).bind(RELOCATING, p.id, sent.picture_id),
       ]);
       if ((res?.meta?.changes ?? 0) !== 1) {
-        if (await blurredSince(env, p.id, now)) {
+        if (await blurredSince(env, p)) {
           // The row names the blurred picture, or will: this one, the
           // original, never, so it goes even if Panoramax refuses now. The
           // delete above may have hit the blurred one, so the photo is sent

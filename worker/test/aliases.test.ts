@@ -121,7 +121,7 @@ test('rekey on missing_from_nap station moves photos/comments and cron publishes
   const env = {
     DB: db, PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test',
     CF_ZONE_ID: 'z', CF_CACHE_PURGE_TOKEN: 'c',
-    PICTURES: { async put(k: string) { r2.add(k); }, async delete() {} },
+    PICTURES: { async head() { return null; }, async put(k: string) { r2.add(k); }, async delete() {} },
     STAGING: { async get() { const b = jpeg(1024, 768); return { arrayBuffer: async () => b.buffer }; } },
   };
   const res = await rekey(new Request(`${SITE}/admin/rekey`, {

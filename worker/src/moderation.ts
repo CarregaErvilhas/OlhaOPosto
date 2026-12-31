@@ -587,8 +587,10 @@ export async function stagingImage(request: Request, env: PhotoEnv, rest: string
   const headers = { 'content-type': 'image/jpeg', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' };
   const staged = (o: NonNullable<Awaited<ReturnType<ReturnType<typeof staging>['get']>>>) =>
     new Response(o.body, { headers: { ...headers, etag: o.httpEtag } });
-  const obj = await staging(env).get(m[2] === 'large' ? largeKey(m[1]) : `${m[1]}/${m[2]}.jpg`);
-  if (obj) return staged(obj);
+  if (m[2] !== 'large') {
+    const obj = await staging(env).get(`${m[1]}/${m[2]}.jpg`);
+    if (obj) return staged(obj);
+  }
   if (m[2] !== 'full' && m[2] !== 'large') return noStore('not found', 404);
   const row = await (env.DB as unknown as { prepare(q: string): { bind(...v: unknown[]): { first<T>(): Promise<T | null> } } })
     .prepare(`SELECT status, panoramax_id, large_sha256 FROM photos WHERE id = ? AND status IN ('pending', 'published', 'hidden')`)
@@ -600,9 +602,14 @@ export async function stagingImage(request: Request, env: PhotoEnv, rest: string
     return bytes ? new Response(bytes, { headers }) : null;
   };
   if (m[2] === 'large') {
-    // Once approved, the larger file is only there (sweepLarge in src/photos.ts).
-    const larger = row?.large_sha256 && row.status !== 'pending' ? await hd() : null;
-    if (larger) return larger;
+    // Only when the row says there is one: a move may have left a copy of the
+    // original behind when the photo was blurred at 2048 px (src/relocate.ts).
+    const kept = row?.large_sha256 ? await staging(env).get(largeKey(m[1])) : null;
+    if (kept) return staged(kept);
+    // Once approved, the larger file is only on Panoramax (sweepLarge in
+    // src/photos.ts). Never the smaller one in its place without saying so:
+    // the page that blurs would then replace the larger one for good.
+    if (row?.large_sha256 && row.status !== 'pending') return await hd() ?? noStore('panoramax', 502);
     const full = await staging(env).get(fullKey(m[1]));
     if (full) return staged(full);
   }

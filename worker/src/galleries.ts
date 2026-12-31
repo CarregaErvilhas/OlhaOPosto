@@ -74,9 +74,12 @@ export const incomingKey = (token: string) => `${INCOMING}${token}.jpg`;
 
 export class PanoramaxError extends Error {
   readonly status: number;
-  constructor(status: number, what = 'panoramax') {
+  // The picture a request that failed halfway left on Panoramax.
+  readonly pictureId?: string;
+  constructor(status: number, what = 'panoramax', pictureId?: string) {
     super(`${what} ${status}`);
     this.status = status;
+    this.pictureId = pictureId;
   }
 }
 
@@ -176,7 +179,13 @@ export async function addPicture(
   else if (r.status === 409 && body.existing_item?.id) out = { id: String(body.existing_item.id), existing: true };
   else throw new PanoramaxError(r.status);
   if (!out.id) throw new PanoramaxError(502);
-  await json(env, fetcher, `${set(setId)}/complete`, { method: 'POST' });
+  // The file is in the set: the next one completed there, of any photo, takes
+  // it along. So a caller that will not send it again must know its id.
+  try {
+    await json(env, fetcher, `${set(setId)}/complete`, { method: 'POST' });
+  } catch (err) {
+    throw new PanoramaxError(err instanceof PanoramaxError ? err.status : 502, 'panoramax complete', out.id);
+  }
   return out;
 }
 
@@ -339,6 +348,11 @@ export const RELOCATE_PENDING_SQL =
 export const BLURRING = 'blurring:';
 export const BLURRING_IDS_SQL =
   `SELECT substr(key, ${BLURRING.length + 1}) FROM import_state WHERE key >= '${BLURRING}' AND key < 'blurring;'`;
+// The last time it was blurred, 0 when never: the bytes read under another
+// version are not the photo's any more. An id, not a date: two Workers' clocks
+// need not agree. By the index on (kind, subject).
+export const VERSION_SQL = (id: string) =>
+  `(SELECT COALESCE(MAX(b.id), 0) FROM moderation_log b WHERE b.kind IN ('photo', 'takedown') AND b.subject = ${id} AND b.decision = 'blurred')`;
 export const isBlurring = async (env: GalleryEnv, photoId: string): Promise<boolean> =>
   (await db(env).prepare('SELECT 1 AS x FROM import_state WHERE key = ?').bind(BLURRING + photoId).first()) !== null;
 
@@ -536,16 +550,16 @@ export async function isGallerySet(env: GalleryEnv, setId: string | null): Promi
   return (await db(env).prepare('SELECT 1 AS x FROM galleries WHERE upload_set = ?').bind(setId).first()) !== null;
 }
 
-// The picture a gallery holds for this photo, by the end of its file name
+// The pictures a gallery holds for this photo, by the end of its file name
 // (`-<photo id>.jpg`, whatever its category was then): an approval that
-// failed halfway can leave one the row does not know about. Null when there
-// is none; throws when Panoramax cannot say.
-async function pictureInGallery(env: GalleryEnv, fetcher: Fetch, setId: string, photoId: string): Promise<string | null> {
+// failed halfway can leave one the row does not know about, and a move
+// another. Throws when Panoramax cannot say.
+async function picturesInGallery(env: GalleryEnv, fetcher: Fetch, setId: string, photoId: string): Promise<string[]> {
   const body = await json(env, fetcher, `${set(setId)}/files`) as { files?: { file_name?: string; picture_id?: string | null }[] };
   // An answer without the list is not "no picture": the caller must not
   // take it as nothing left.
   if (!Array.isArray(body.files)) throw new PanoramaxError(502, 'panoramax files list');
-  return body.files.find((f) => f.file_name?.endsWith(`-${photoId}.jpg`) && f.picture_id)?.picture_id ?? null;
+  return body.files.flatMap((f) => (f.file_name?.endsWith(`-${photoId}.jpg`) && f.picture_id ? [f.picture_id] : []));
 }
 
 // Pictures of this photo that an approval which failed halfway left in a
@@ -553,12 +567,13 @@ async function pictureInGallery(env: GalleryEnv, fetcher: Fetch, setId: string, 
 // moderator moved it from (photo_moves), since a move does not touch
 // Panoramax. former: only the galleries it was moved from (an approval does
 // this before it sends the file, or Panoramax would refuse the same file in
-// a second gallery). gone: the ids deleted are added to it. true when none
+// a second gallery). gone: the ids deleted are added to it. keep: the picture
+// the photo has, left alone. true when none
 // is left; false when Panoramax could not say or did not delete one. No
 // request for a photo never moved to another gallery, with former.
 export async function leftoversGone(
   env: GalleryEnv, fetcher: Fetch, p: { id: string; station_id: string; location_id?: string | null },
-  opts: { former?: boolean; gone?: string[] } = {},
+  opts: { former?: boolean; gone?: string[]; keep?: string | null } = {},
 ): Promise<boolean> {
   const { results: moves } = await db(env).prepare(
     'SELECT from_station AS station_id, from_location AS location_id FROM photo_moves WHERE photo_id = ?',
@@ -571,10 +586,11 @@ export async function leftoversGone(
   for (const key of keys.values()) {
     const gallery = await findGallery(env, key);
     if (!gallery) continue;
-    const left = await pictureInGallery(env, fetcher, gallery.upload_set, p.id).catch(() => undefined);
-    if (left === undefined) ok = false;
-    else if (left) {
-      if (await deletePicture(env, fetcher, left)) opts.gone?.push(left);
+    const left = await picturesInGallery(env, fetcher, gallery.upload_set, p.id).catch(() => null);
+    if (!left) ok = false;
+    for (const pic of left ?? []) {
+      if (pic === opts.keep) continue;
+      if (await deletePicture(env, fetcher, pic)) opts.gone?.push(pic);
       else ok = false;
     }
   }

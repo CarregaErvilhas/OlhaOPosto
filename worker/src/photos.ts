@@ -338,9 +338,12 @@ export async function readCappedBody(request: Request, max: number): Promise<Uin
 // photo id, so a photo in the queue never changes after a moderator saw it; one
 // whose photo never came is deleted by the cron (sweepIncoming).
 export async function uploadLarge(request: Request, env: PhotoEnv, now = new Date()): Promise<Response> {
-  if (!uploadsOpen(env)) return reply(503, { error: 'uploads_closed' });
+  if (!env.STAGING) return reply(503, { error: 'uploads_closed' });
   const caller = await apiCaller(request, env, 'photos:write', now);
   if ('error' in caller) return reply(caller.status, { error: caller.error });
+  // A moderator who blurs a published photo needs it with uploads closed too
+  // (src/blur.ts).
+  if (!uploadsOpen(env) && caller.user.role !== 'moderator' && caller.user.role !== 'admin') return reply(503, { error: 'uploads_closed' });
   // Its own count: the same limit as the photos, without halving theirs.
   const ip = request.headers.get('cf-connecting-ip');
   if (!(await allowed(env.UPLOAD_LIMIT, `large:${caller.user.id}`)) || (ip && !(await allowed(env.UPLOAD_LIMIT, `large-ip:${ip}`)))) {

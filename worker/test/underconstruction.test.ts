@@ -57,7 +57,7 @@ async function world() {
   };
   const env = {
     DB: db, PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test',
-    PICTURES: { async put(k: string) { r2.add(k); }, async delete(keys: string[]) { for (const k of keys) r2.delete(k); } },
+    PICTURES: { async head() { return null; }, async put(k: string) { r2.add(k); }, async delete(keys: string[]) { for (const k of keys) r2.delete(k); } },
     STAGING: { async get(k: string) { const b = staging.get(k); return b ? { arrayBuffer: async () => b.buffer } : null; }, async delete() {} },
   } as unknown as PublishEnv;
   const merge = (from: string, to: string) => {

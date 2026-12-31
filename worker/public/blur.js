@@ -117,8 +117,9 @@ async function edit() {
           return again(M.smaller);
         }
         say(M.sending);
-        const token = await sendLarge(large);
-        if (!token) return again(M.largeFailed);
+        let status = 0;
+        const token = await sendLarge(large, (s) => { status = s; });
+        if (!token) return again(status === 401 ? M.errors.login : M.largeFailed);
         body.append('large', token);
       }
       body.append('reports', JSON.stringify(M.reports));

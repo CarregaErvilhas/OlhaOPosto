@@ -82,7 +82,7 @@ function world(opts: { evse?: string | null; taken?: string[]; hd?: Uint8Array |
     DB: { prepare: stmt },
     PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test',
     STAGING: { async get(k: string) { const b = staged.get(k); return b ? { arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) } : null; } },
-    PICTURES: {
+    PICTURES: { async head() { return null; },
       async put(k: string, bytes: Uint8Array, meta: unknown) { r2.set(k, { bytes, meta }); },
       async delete(keys: string[]) { for (const k of keys) r2.delete(k); },
     },
@@ -109,7 +109,7 @@ test('publishMain: socket photo becomes main of the socket and of a station with
   assert.deepEqual(jpegSize(full.bytes), { width: 2048, height: 1536 });
   assert.ok(!text(full.bytes).includes('Exif\0'));            // Panoramax's EXIF is gone
   assert.ok(text(full.bytes).includes('<rdf:li>Ana</rdf:li>'));
-  assert.deepEqual(full.meta, { httpMetadata: { contentType: 'image/jpeg', cacheControl: 'public, max-age=86400' } });
+  assert.deepEqual(full.meta, { httpMetadata: { contentType: 'image/jpeg', cacheControl: 'public, max-age=86400' }, onlyIf: { etagDoesNotMatch: '*' } });
   assert.deepEqual(jpegSize(w.r2.get('EZC-AMD-00051.thumb.jpg')!.bytes), { width: 400, height: 300 });
 });
 
@@ -173,7 +173,7 @@ function realWorld(opts: { stationMain?: string; missingHd?: boolean; failPutAft
     PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test',
     CF_ZONE_ID: 'zone', CF_CACHE_PURGE_TOKEN: 'purge',
     STAGING: { async get(k: string) { const b = staging.get(k); return b ? { arrayBuffer: async () => b.buffer } : null; } },
-    PICTURES: {
+    PICTURES: { async head() { return null; },
       async put(k: string, b: Uint8Array) {
         if (opts.failPutAfter !== undefined && ++puts > opts.failPutAfter) throw new Error('R2 failed');
         pictures.set(k, b);

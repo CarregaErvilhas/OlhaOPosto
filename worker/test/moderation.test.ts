@@ -103,7 +103,7 @@ async function real(opts: { location?: boolean; legacy?: boolean } = {}) {
   const pictures = new Set<string>();
   const env = {
     DB: db, PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test',
-    PICTURES: { async put(k: string) { pictures.add(k); }, async delete(keys: string[]) { for (const k of keys) pictures.delete(k); } },
+    PICTURES: { async head() { return null; }, async put(k: string) { pictures.add(k); }, async delete(keys: string[]) { for (const k of keys) pictures.delete(k); } },
     STAGING: {
       async get(k: string) { const b = staging.get(k); return b ? { arrayBuffer: async () => b.buffer, body: new Blob([b]).stream(), httpEtag: '"e"' } : null; },
       async put(k: string, v: Uint8Array) { staging.set(k, v); },
@@ -252,8 +252,12 @@ test('staging images: moderators only, strict paths', async () => {
   const get = (both.env.STAGING as unknown as { get(k: string): Promise<unknown> }).get;
   (both.env.STAGING as unknown as { get: unknown }).get = async (k: string) => { asked.push(k); return get(k); };
   assert.equal((await stagingImage(req, both.env, `${ID}/large.jpg`)).status, 200);
-  assert.deepEqual(asked, [`large/${ID}.jpg`, `${ID}/full.jpg`]);
+  assert.deepEqual(asked, [`${ID}/full.jpg`]);
   both.r2.add(`large/${ID}.jpg`);
+  const { DB } = both.env as unknown as { DB: { prepare(q: string): unknown } };
+  const { prepare } = DB;
+  DB.prepare = (q: string) => (q.startsWith('SELECT status, panoramax_id, large_sha256')
+    ? { bind: () => ({ first: async () => ({ status: 'pending', panoramax_id: null, large_sha256: 'x' }) }) } : prepare(q));
   asked.length = 0;
   assert.equal((await stagingImage(req, both.env, `${ID}/large.jpg`)).status, 200);
   assert.deepEqual(asked, [`large/${ID}.jpg`]);

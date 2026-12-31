@@ -280,6 +280,17 @@ export function nearest(candidates, at) {
   return best;
 }
 
+/** What a key does to the hint of the search, which covers the page: the first
+ * Escape hides it, wherever in the form it is pressed, and ends there. Only in a
+ * filled field is it left to the browser, which may empty it.
+ * @param {{ key: string, target: unknown }} e
+ * @param {boolean} hidden
+ * @param {{ value: string }} field */
+export function hintEscape(e, hidden, field) {
+  const hide = e.key === 'Escape' && !hidden;
+  return { hide, stop: hide && !(e.target === field && field.value) };
+}
+
 export const fill = (/** @type {string} */ text, /** @type {Record<string, string | number>} */ values) =>
   text.replace(/\{(\w+)\}/g, (all, k) => String(values[k] ?? all));
 /** @param {readonly string[]} pair @param {number} n */

@@ -245,6 +245,8 @@ const T = {
     searchLabel: 'Procurar um posto ou local',
     searchHint: 'Código do posto ou da tomada, referência OSM (way/…, node/…), nome do local (centro comercial, área de serviço), localidade, morada ou operador.',
     searchButton: 'Procurar',
+    searchPlaceholder: 'Posto, local ou morada',
+    searchCoords: 'Com o mapa, também coordenadas, como 38.72, -9.14.',
     searchH1: 'Pesquisar postos e locais',
     searchTitle: (q: string) => `Pesquisa: ${q}`,
     searchDesc: 'Pesquisa de postos de carregamento e locais em Portugal por código, nome, localidade, morada ou operador.',
@@ -459,6 +461,8 @@ const T = {
     searchLabel: 'Find a station or location',
     searchHint: 'Station or socket code, OSM reference (way/…, node/…), location name (shopping centre, service area), town, address or operator.',
     searchButton: 'Search',
+    searchPlaceholder: 'Station, place or address',
+    searchCoords: 'With the map, coordinates too, like 38.72, -9.14.',
     searchH1: 'Search stations and locations',
     searchTitle: (q: string) => `Search: ${q}`,
     searchDesc: 'Search EV charging stations and locations in Portugal by code, name, town, address or operator.',
@@ -568,6 +572,7 @@ export function osmEditUrl(row: { evse_compact: string | null; osm_ref: string |
 
 const ICON_CAMERA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="3.5"/><path d="M8 6l1.5-2h5L16 6"/></svg>';
 const ICON_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
+const ICON_SEARCH = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>';
 const ICON_PLUS = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 // The alert bell in the header (src/alerts.ts); alerts.js shows it.
 const ICON_BELL = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -599,6 +604,8 @@ interface Layout {
   jsonld?: string;
   // The page's photo for link previews (Open Graph): the mascot when absent.
   image?: { url: string; alt: string };
+  // The search in the top bar (the home page's, headerSearch).
+  search?: string;
   // Keep #install-bar hidden on load on active-task pages like /enviar.
   installDefer?: boolean;
 }
@@ -691,7 +698,7 @@ ${p.script ? '<script src="/site.js" defer></script>\n' : ''}${p.module ? `<scri
     <a class="brand" href="${homePath(p.lang)}">
       <img src="/pic-icon.svg" alt="" width="34" height="34">
       <span class="brand-name"><span aria-hidden="true">${BRAND}</span><span class="sr-only" lang="pt-PT">${BRAND_SPOKEN}</span></span>
-    </a>
+    </a>${p.search ? `\n    ${p.search}` : ''}
     <div class="header-right">
       <nav class="site-nav" aria-label="${esc(t.navLabel)}">
         <a class="header-cta" href="${uploadPath(p.lang)}">${ICON_PLUS}<span>${t.uploadLink}</span></a>
@@ -1242,17 +1249,31 @@ export function accountPage(
   });
 }
 
-// The search box: a plain GET form, so it works without JavaScript.
-function searchForm(lang: Lang, q = '', notice = ''): string {
+const SEARCH_ATTRS = `name="q" type="search" required minlength="2" maxlength="${MAX_QUERY}"
+      autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"`;
+
+// The home page's search, in the top bar: one line, and its hint only while it
+// is in use (site.css). Also a plain GET form; with the map, homemap.js answers.
+function headerSearch(lang: Lang): string {
+  const t = T[lang];
+  return `<form class="header-search" action="${searchPath(lang)}" method="get" role="search">
+      <label class="sr-only" for="q">${t.searchLabel}</label>
+      <input id="q" ${SEARCH_ATTRS} placeholder="${t.searchPlaceholder}" aria-describedby="q-hint">
+      <button type="submit" aria-label="${t.searchButton}">${ICON_SEARCH}</button>
+      <p id="q-hint" class="hint">${t.searchHint} <span class="map-hint">${t.searchCoords}</span>${searchNotice(lang)}</p>
+    </form>`;
+}
+
+// The search box of its own page: a plain GET form, so it works without JavaScript.
+function searchForm(lang: Lang, q = ''): string {
   const t = T[lang];
   return `<form class="search" action="${searchPath(lang)}" method="get" role="search">
   <label for="q">${t.searchLabel}</label>
   <div class="search-row">
-    <input id="q" name="q" type="search" value="${esc(q)}" required minlength="2" maxlength="${MAX_QUERY}"
-      autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-describedby="q-hint">
+    <input id="q" value="${esc(q)}" ${SEARCH_ATTRS} aria-describedby="q-hint">
     <button type="submit">${t.searchButton}</button>
   </div>
-  <p id="q-hint" class="hint">${t.searchHint}${notice}</p>
+  <p id="q-hint" class="hint">${t.searchHint}</p>
 </form>`;
 }
 
@@ -1291,11 +1312,10 @@ export function homePage(lang: Lang, recent: RecentStation[] = [], lightMode: fa
     path: homePath(lang),
     alternates: { pt: homePath('pt'), en: homePath('en') },
     module: '/homemap.js',
+    search: headerSearch(lang),
     body: `<div class="page-msg">
 <h1>${t.homeH1}</h1>
-${notice}<p>${t.homeText}</p>
-${searchForm(lang, '', searchNotice(lang))}
-<p>${t.homeExample} <a href="${stationPath(lang, 'EZC-AMD-00051')}">${t.homeExampleLink}</a>.</p>
+${notice}<p>${t.homeText} ${t.homeExample} <a href="${stationPath(lang, 'EZC-AMD-00051')}">${t.homeExampleLink}</a>.</p>
 </div>
 ${homeMap(lang, recentList(lang, recent), stats)}
 <div class="page-msg">

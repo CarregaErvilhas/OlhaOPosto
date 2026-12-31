@@ -28,8 +28,10 @@ export const LISTED = 20;
 /** From this zoom the points take their full shapes; below it, small dots. */
 export const FULL_Z = 10.5;
 /** The side of the square image of a location, and the empty border around it
- * that holds its distance field. */
-export const SQUARE = 48;
+ * that holds its distance field. The field ends 6 px outside the shape, and a
+ * border is drawn in it at the image's own scale: a larger image leaves less
+ * room for one, and the widest (high contrast) would fill the whole square. */
+export const SQUARE = 32;
 export const SQUARE_BUFFER = 8;
 export const FILTERS = ['all', 'photo', 'missing', 'asks'];
 
@@ -240,7 +242,7 @@ export function answerPath(id, asks, paths) {
 /** The rounded square as a signed distance field (MapLibre's SDF images: the
  * edge at alpha 191, 8 px of gradient), so one image takes any colour and
  * border. */
-export function squareImage(radius = 13) {
+export function squareImage(radius = SQUARE * 0.27) {
   const size = SQUARE + 2 * SQUARE_BUFFER;
   const data = new Uint8ClampedArray(size * size * 4);
   const inner = SQUARE / 2 - radius;

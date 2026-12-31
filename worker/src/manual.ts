@@ -269,7 +269,7 @@ ${reasons('pt')}
 <li>Espera pela mensagem «Feito». Costuma levar menos de um minuto, e a foto está oculta até lá. Se fechares a página, acaba sozinha dentro de cerca de uma hora.</li>
 </ol>
 <ul>
-<li>Se entretanto chegar outro pedido de remoção, nada é trocado: a foto fica oculta e o pedido aparece em «Por tratar».</li>
+<li>Se entretanto chegar outro pedido de remoção, a foto fica oculta e o pedido aparece em «Por tratar». Ela pode já estar desfocada: vê aí a versão atual antes de decidires.</li>
 <li>Um browser que já tinha aberto a foto pode mostrar a antiga até um dia. Quem a descarregou antes fica com ela.</li>
 </ul>
 
@@ -494,7 +494,7 @@ ${reasons('en')}
 <li>Wait for the “Done” message. It usually takes less than a minute, and the photo is hidden until then. If you close the page, it finishes by itself within about an hour.</li>
 </ol>
 <ul>
-<li>If another removal request comes in meanwhile, nothing is replaced: the photo stays hidden and the request shows in “To do”.</li>
+<li>If another removal request comes in meanwhile, the photo stays hidden and the request shows in “To do”. It may already be blurred: check its current version there before you decide.</li>
 <li>A browser that had the photo open may show the old one for up to a day. Whoever downloaded it before still has it.</li>
 </ul>
 

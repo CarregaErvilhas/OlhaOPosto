@@ -32,14 +32,14 @@ import { jpegSize } from '../public/jpeg.js';
 import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
 import { EXPORT_GEN_IF_CHANGED_SQL } from './exports.ts';
 import {
-  BLURRING, RELOCATING, VERSION_SQL, deletesPending, dropPicture, fullKey, incomingKey, largeKey, leftoversGone, removeFromPanoramax,
+  BLURRING, HELD_SQL, LEASE_MS, RELOCATING, VERSION_SQL, bounded, deletesPending, dropPicture, fullKey, incomingKey, largeKey, leftoversGone, removeFromPanoramax,
   sendToGallery, stagedKeys, type GalleryPhoto,
 } from './galleries.ts';
 import { canModerate, STAGING_PREFIX } from './moderation.ts';
 import { blurPath, inboxPath, modLabels, modNav, placePhotosPath } from './modnav.ts';
 import { BRAND, PANORAMAX_URL, accountPath, esc, layout, photoPath, type Lang } from './pages.ts';
 import { MAX_BODY, oldFiles, readCappedBody, readSizes, sameShape, sentLarge, type PhotoEnv } from './photos.ts';
-import { pictureUrls, publishMain, purgeUrls, queuePurge } from './publish.ts';
+import { pictureUrls, publishMain, purgeUrls, queuePurge, unsettledMain } from './publish.ts';
 import { REPORTS_LIMIT, hideCopies, openReports, reportList, type Report, type TakedownEnv } from './takedown.ts';
 import { warn } from './tasks.ts';
 
@@ -84,8 +84,6 @@ interface Job {
   // Since when it waits for Panoramax to delete the old files (ms).
   since: number;
 }
-// Longer than any run takes, so two never delete and send at the same time.
-const LEASE_MS = 90_000;
 // Another picture's delete job can be stuck on Panoramax for as long as it
 // likes: after this, the photo goes back with a new id, which no job can touch.
 const KEEP_ID_MS = 30 * 60_000;
@@ -141,7 +139,10 @@ async function drop(env: TakedownEnv, id: string, held: string, run: string): Pr
 
 // One step. next: done, go on with the one after. deleting: Panoramax still has
 // files to delete, worth asking again in a few seconds.
-async function step(env: TakedownEnv, id: string, fetcher: Fetch, now: Date): Promise<BlurState | 'next' | 'deleting'> {
+// Its requests to Panoramax end long before its lease (LEASE_MS), so a run held
+// up never deletes what the next one sent.
+async function step(env: TakedownEnv, id: string, fetch: Fetch, now: Date): Promise<BlurState | 'next' | 'deleting'> {
+  const { fetcher, unsure } = bounded(fetch);
   const row = await read(env, id);
   if (!row) return 'gone';
   if (!row.job) return row.status === 'published' ? 'done' : row.status === 'hidden' ? 'report' : 'gone';
@@ -150,9 +151,10 @@ async function step(env: TakedownEnv, id: string, fetcher: Fetch, now: Date): Pr
   const mine: Job = { ...job, lease: now.getTime() + LEASE_MS, tried: now.getTime() };
   const held = await swap(env, id, row.job, mine);
   if (!held) return 'working';
-  // Given back with the lease off, for the next run.
+  // Given back with the lease off, for the next run. Not when Panoramax may
+  // still be deleting or sending for this one: the lease runs out first.
   const wait = async (): Promise<BlurState> => {
-    await swap(env, id, held, { ...mine, lease: 0 });
+    if (!unsure()) await swap(env, id, held, { ...mine, lease: 0 });
     return 'working';
   };
   const next = async (to: Partial<Job>): Promise<'next' | 'working'> =>
@@ -168,6 +170,9 @@ async function step(env: TakedownEnv, id: string, fetcher: Fetch, now: Date): Pr
     if (job.step === 'publish') {
       if (row.status === 'published') return await publish(env, row, mine, held, fetcher, now);
       // A request hid it since: what is hidden is the blurred photo already.
+      // The original a move left in the gallery goes all the same: nothing
+      // looks for it once the job is gone.
+      if (!(await leftoversGone(env, fetcher, row, { keep: row.panoramax_id }))) return await wait();
       await drop(env, id, held, job.run);
       return 'report';
     }
@@ -176,7 +181,8 @@ async function step(env: TakedownEnv, id: string, fetcher: Fetch, now: Date): Pr
       // still public somewhere, so nothing goes on without it.
       if ((await hideCopies(env, id, fetcher, now)).some((f) => f !== 'exports')) return await wait();
       // Deleting the picture deletes the requests on it: one nobody read stops
-      // here, before anything was replaced.
+      // here, before anything was replaced. None can come in after this read:
+      // the form files none while the job is here (holdPhoto).
       const open = await openReports(env, fetcher);
       if (!open || open.length >= REPORTS_LIMIT) return await wait();
       if (reportsOf(open, row.panoramax_id).some((r) => !job.seen.includes(r.id))) {
@@ -284,6 +290,10 @@ async function publish(env: TakedownEnv, row: Row, job: Job, held: string, fetch
   // original in the gallery, and completing ours took it along.
   if (!(await leftoversGone(env, fetcher, row, { keep: row.panoramax_id }))) throw new Error('pictures left in the gallery');
   await publishMain(env, row.id, job.user, fetcher, now);
+  // Another run is at a link of this photo (a choice of it as main photo, or
+  // the cleanup of one that failed), which publishMain leaves alone. Should it
+  // fail, only this job brings the link back.
+  if (await unsettledMain(env, row.id, now)) throw new Error('a static link is still being written');
   const { results } = await db(env).prepare('SELECT target FROM selections WHERE photo_id = ? AND lost_at IS NULL').bind(row.id).all<{ target: string }>();
   const pictures = [...new Set([job.pic, row.panoramax_id])].filter((x) => x !== null)
     .map((x) => `${PANORAMAX_URL}/api/pictures/${encodeURIComponent(x)}`);
@@ -296,8 +306,10 @@ async function publish(env: TakedownEnv, row: Row, job: Job, held: string, fetch
 // Up to `steps` steps. One per request of the page: each has the size of an
 // approval, and the Free plan gives a request 10 ms of CPU.
 export async function finishBlur(env: TakedownEnv, id: string, fetcher: Fetch = fetch, now = new Date(), steps = 1): Promise<BlurState> {
+  const started = Date.now();
   for (let left = steps; left > 0; left--) {
-    const r = await step(env, id, fetcher, now);
+    // The time of this step: its lease counts from here.
+    const r = await step(env, id, fetcher, new Date(now.getTime() + Date.now() - started));
     if (r === 'deleting') return 'working';
     if (r !== 'next') return r;
   }
@@ -372,6 +384,7 @@ async function moderatorOf(request: Request, env: TakedownEnv): Promise<SessionU
 // removal requests the page showed, as JSON, and `version`, the one of the
 // photo it opened. Answers { state }.
 export async function blurPhoto(request: Request, env: TakedownEnv, id: string, fetcher: Fetch = fetch, now = new Date()): Promise<Response> {
+  const started = Date.now();
   const user = await moderatorOf(request, env);
   if (user instanceof Response) return user;
   if (!blurOpen(env)) return reply(503, { error: 'closed' });
@@ -430,20 +443,23 @@ export async function blurPhoto(request: Request, env: TakedownEnv, id: string, 
       await staging.put(blurredKey(id, run, 'large'), new Uint8Array(await obj.arrayBuffer()), jpeg);
     }
     // From this write on it ends by itself, page open or not. The version is
-    // checked again here: another blurring may have run from end to end.
+    // checked again here: another blurring may have run from end to end. Nor
+    // while a request is being filed or a «Keep» is under way (holdPhoto).
     won = (await db(env).prepare(
-      `INSERT INTO import_state (key, value) SELECT ?1, ?2 WHERE ${VERSION_SQL('?3')} = ?4 ON CONFLICT (key) DO NOTHING`,
-    ).bind(BLURRING + id, JSON.stringify(job), id, row.version).run()).meta.changes > 0;
+      `INSERT INTO import_state (key, value) SELECT ?1, ?2 WHERE ${VERSION_SQL('?3')} = ?4 AND NOT ${HELD_SQL('?3', '?5')} ON CONFLICT (key) DO NOTHING`,
+    ).bind(BLURRING + id, JSON.stringify(job), id, row.version, Date.now()).run()).meta.changes > 0;
   } catch (err) {
     warn(`blur: store ${id}`)(err);
     return reply(502, { error: 'store' });
   }
   if (!won) {
     await staging.delete([...FILES, 'large' as const].map((f) => blurredKey(id, run, f))).catch(warn(`blur: delete the files of ${id}`));
-    return reply(409, { error: (await read(env, id))?.job ? 'busy' : 'changed' });
+    const latest = await read(env, id);
+    return reply(409, { error: latest?.job ? 'busy' : latest?.version === row.version ? 'held' : 'changed' });
   }
   if (large) await staging.delete(incomingKey(token as string)).catch(warn(`blur: delete incoming ${id}`));
-  return reply(200, { state: await finishBlur(env, id, fetcher, now) });
+  // The files may have taken minutes to come up: the lease counts from now.
+  return reply(200, { state: await finishBlur(env, id, fetcher, new Date(now.getTime() + Date.now() - started)) });
 }
 
 // POST /admin/desfocar/{id}/acabar: one more step. Answers { state }.
@@ -470,6 +486,7 @@ const T = {
     listLabel: 'Zonas a desfocar',
     hint: 'Toca numa zona ou usa a lista para a ligar, desligar ou apagar. Com o teclado: as setas movem a zona, Shift e setas mudam o tamanho, Delete apaga-a.',
     submit: 'Desfocar',
+    small: 'Publicar só com 2048 px, sem o ficheiro grande. O original é apagado, por isso não se pode refazer depois.',
     what: 'Troca a foto no Panoramax, nos links estáticos e no armazenamento privado. O original é apagado de todos.',
     progress: 'Progresso da troca da foto',
     photoPage: 'Página da foto', place: 'Gerir este sítio', inbox: 'Por tratar',
@@ -494,11 +511,12 @@ const T = {
       goneState: 'Esta foto foi removida entretanto.',
       failed: 'Não foi possível enviar a foto. Nada mudou; tenta outra vez.',
       unknown: 'O servidor não chegou a responder, e a foto pode já estar a ser trocada. Recarrega a página para veres em que ponto está.',
-      largeFailed: 'O ficheiro grande da foto não chegou ao servidor. Nada mudou; espera um minuto e tenta outra vez.',
-      smaller: 'Este dispositivo não conseguiu fazer o ficheiro grande (até 4096 px), ou está a poupar dados. Nada mudou. Carrega outra vez em «Desfocar» para a foto ficar só com 2048 px, ou repete noutro dispositivo.',
+      largeFailed: 'O ficheiro grande da foto não chegou ao servidor. Nada mudou. Espera um minuto e carrega outra vez em «Desfocar», ou marca a opção de a publicar só com 2048 px.',
+      smaller: 'Este dispositivo não conseguiu fazer o ficheiro grande (até 4096 px), ou está a poupar dados. Nada mudou. Repete noutro dispositivo, ou marca a opção de publicar a foto só com 2048 px.',
       errors: {
         busy: 'Outro moderador já está a desfocar esta foto. Recarrega a página para veres em que ponto está.',
         changed: 'Outro moderador desfocou esta foto depois de a abrires. Recarrega a página para partires da versão atual. Nada mudou.',
+        held: 'Está a chegar um pedido de remoção desta foto, ou outro moderador está a decidir um. Espera um minuto e recarrega a página. Nada mudou.',
         report: 'Chegou um pedido de remoção que ainda não viste. Recarrega a página para o leres. Nada mudou.',
         login: 'A tua sessão acabou. Entra outra vez e repete.',
         panoramax: 'O Panoramax não respondeu. Nada mudou; tenta outra vez.',
@@ -519,6 +537,7 @@ const T = {
     listLabel: 'Areas to blur',
     hint: 'Tap an area or use the list to turn it on or off, or to delete it. With the keyboard: the arrows move it, Shift and the arrows resize it, Delete removes it.',
     submit: 'Blur',
+    small: 'Publish at 2048 px only, without the large file. The original is deleted, so it cannot be made later.',
     what: 'Replaces the photo on Panoramax, on the static links and in the private storage. The original is deleted from all of them.',
     progress: 'Progress of the replacement',
     photoPage: 'Photo page', place: 'Manage this place', inbox: 'To do',
@@ -543,11 +562,12 @@ const T = {
       goneState: 'This photo was removed meanwhile.',
       failed: 'The photo could not be sent. Nothing changed; try again.',
       unknown: 'The server did not answer, and the photo may already be on its way. Reload the page to see how it is going.',
-      largeFailed: 'The large file of the photo did not reach the server. Nothing changed; wait a minute and try again.',
-      smaller: 'This device could not make the large file (up to 4096 px), or it is saving data. Nothing changed. Press “Blur” again to leave the photo at 2048 px only, or repeat on another device.',
+      largeFailed: 'The large file of the photo did not reach the server. Nothing changed. Wait a minute and press “Blur” again, or tick the option to publish it at 2048 px only.',
+      smaller: 'This device could not make the large file (up to 4096 px), or it is saving data. Nothing changed. Repeat on another device, or tick the option to publish the photo at 2048 px only.',
       errors: {
         busy: 'Another moderator is already blurring this photo. Reload the page to see how it is going.',
         changed: 'Another moderator blurred this photo after you opened it. Reload the page to start from the current version. Nothing changed.',
+        held: 'A removal request on this photo is coming in, or another moderator is deciding one. Wait a minute and reload the page. Nothing changed.',
         report: 'A removal request you have not seen came in. Reload the page to read it. Nothing changed.',
         login: 'Your session ended. Sign in again and repeat.',
         panoramax: 'Panoramax did not answer. Nothing changed; try again.',
@@ -589,6 +609,7 @@ export function blurPage(lang: Lang, row: Row, reports: Report[]): string {
 <p id="zone-summary" class="status" role="status"></p>
 <ul id="zone-list" class="zone-list" role="list" aria-label="${esc(t.listLabel)}" hidden></ul>
 <p class="hint">${t.hint}</p>
+<p class="check" id="small-row" hidden><input type="checkbox" id="small"> <label for="small">${t.small}</label></p>
 <div class="zone-tools"><details class="photo-drawer danger"><summary class="button">${t.submit}…</summary>
 <div class="drawer-body"><p>${t.what} <strong>${modLabels(lang).noUndo}</strong></p>
 <button type="submit" class="button danger">${t.submit}</button></div></details></div>

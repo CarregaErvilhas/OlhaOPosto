@@ -28,7 +28,7 @@
 
 import { reasonForReport, type Reason as RefusalReason } from './reasons.ts';
 import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
-import { BLURRING, hidePicture, isBlurring, removeFromPanoramax, stagedKeys, type GalleryPhoto } from './galleries.ts';
+import { BLURRING, bounded, holdPhoto, isBlurring, releaseHold, removeFromPanoramax, stagedKeys, type GalleryPhoto } from './galleries.ts';
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, esc, layout, privacyPath, stationPath, type Lang } from './pages.ts';
 import { PHOTO_ID } from './photopage.ts';
 import { turnstileOk, type PhotoEnv } from './photos.ts';
@@ -127,6 +127,7 @@ const T = {
       bad: 'Falta dizer que foto é e porquê.',
       limit: 'Demasiados pedidos seguidos. Tenta outra vez daqui a um minuto.',
       notfound: 'Não encontrámos nenhuma foto publicada com esse código ou link. Confirma-o, ou escreve para info@ocarroeletrico.com.',
+      blurring: 'Esta foto está oculta neste momento, enquanto um moderador a troca por uma versão desfocada. Se daqui a uns minutos ainda mostrar o que não queres, volta a pedir.',
       panoramax: 'Não conseguimos registar o pedido agora. Tenta outra vez daqui a pouco, ou escreve para info@ocarroeletrico.com.',
     } as Record<string, string>,
     // Admin panel
@@ -188,6 +189,7 @@ const T = {
       bad: 'Say which photo it is and why.',
       limit: 'Too many requests in a row. Try again in a minute.',
       notfound: 'We found no published photo with that code or link. Check it, or write to info@ocarroeletrico.com.',
+      blurring: 'This photo is hidden right now, while a moderator replaces it with a blurred version. If in a few minutes it still shows what you do not want, ask again.',
       panoramax: 'We could not record the request just now. Try again shortly, or write to info@ocarroeletrico.com.',
     } as Record<string, string>,
     adminTitle: 'Removal',
@@ -613,10 +615,30 @@ export async function submitTakedown(request: Request, env: TakedownEnv, fetcher
   }
   const found = await resolvePhoto(env, parseAsked(asked));
   if (!found?.panoramax_id) return back('erro=notfound');
+  // Being blurred: its picture is about to be deleted, and a request filed on it
+  // would go with it. Said so, also when it is hidden for that, since no
+  // moderator will be deciding on it.
+  const hold = await holdPhoto(env, found.id, { sent: true });
+  if (!hold) return back('erro=blurring');
+  const { fetcher: ask, unsure } = bounded(fetcher);
+  try {
+    return await fileRequest(env, found.id, { asked, reason, details: str('detalhes', MAX_DETAILS) }, ask, back);
+  } finally {
+    if (!unsure()) await releaseHold(env, hold);
+  }
+}
+
+// The report on Panoramax and our copies hidden, under the hold of submitTakedown.
+async function fileRequest(
+  env: TakedownEnv, id: string, { asked, reason, details }: { asked: string; reason: Reason; details: string }, fetcher: Fetch,
+  back: (q: string) => Response,
+): Promise<Response> {
+  // Read again: a blurring that ended just before may have given it a new id.
+  const found = await resolvePhoto(env, { picture: id });
+  if (!found?.panoramax_id) return back('erro=notfound');
   if (found.status === 'hidden') return back('ok=2');
 
   // Anonymous on purpose (see the top of this file).
-  const details = str('detalhes', MAX_DETAILS);
   const r = await fetcher(`${panoBase(env)}/api/reports`, {
     method: 'POST',
     headers: {
@@ -765,18 +787,31 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
 
   // Panoramax already changed before this runs, so a failed log cannot undo it
   // and must not tell the moderator the decision failed (noteDecision warns).
-  const logged = (decision: 'removed' | 'kept') =>
-    noteDecision(env, { kind: 'takedown', subject: photo.id, place: photo.station_id, decision, detail: report.issue }, user.id, now);
   if (action === 'remove') {
     const r = await removePhoto(env, photo, fetcher, now, { reason: reasonForReport(report.issue) });
-    if (r === 'ok') await logged('removed');
+    if (r === 'ok') await noteDecision(env, { kind: 'takedown', subject: photo.id, place: photo.station_id, decision: 'removed', detail: report.issue }, user.id, now);
     return back(r === 'ok' ? 'ok=remove' : 'erro=panoramax');
   }
 
   // A moderator blurred it and the original is still being replaced: showing
-  // the picture again would bring the original back (src/blur.ts).
-  if (await isBlurring(env, photo.id)) return back('erro=blurring');
+  // the picture again would bring the original back (src/blur.ts). Nor may a
+  // blurring start before this ends.
+  const hold = await holdPhoto(env, photo.id);
+  if (!hold) return back('erro=blurring');
+  const { fetcher: ask, unsure } = bounded(fetcher);
+  try {
+    return await keepPhoto(env, photo, report, user, ask, now, back);
+  } finally {
+    if (!unsure()) await releaseHold(env, hold);
+  }
+}
 
+// The «Keep» of decideTakedown, under its hold.
+async function keepPhoto(
+  env: TakedownEnv, photo: { id: string; station_id: string }, report: Report, user: SessionUser, fetcher: Fetch, now: Date,
+  back: (q: string) => Response,
+): Promise<Response> {
+  const base = panoBase(env);
   // keep: close every open report on this picture first, or the next
   // reconcile() would hide it again; then make it public. Without the list
   // (Panoramax slow or down) another report that hides it may still be open:
@@ -790,25 +825,10 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
     }).catch(() => null);
     if (!res?.ok) return back('erro=panoramax');
   }
-  const vis = await fetcher(`${base}/api/pictures/${encodeURIComponent(report.picture_id)}`, {
+  const vis = await fetcher(`${base}/api/pictures/${encodeURIComponent(report.picture_id!)}`, {
     method: 'PATCH', headers: { ...authed(env), ...json }, body: JSON.stringify({ visibility: 'anyone' }),
   }).catch(() => null);
   if (!vis?.ok) return back('erro=panoramax');
-  // A blurring that started since the check above. Its row is written before
-  // it hides anything, so with none here it hides the picture after this; with
-  // one, still to delete the original, this may have shown it again.
-  const blurring = async (): Promise<boolean> => {
-    const job = await db(env).prepare('SELECT value FROM import_state WHERE key = ?')
-      .bind(BLURRING + photo.id).first<{ value: string }>();
-    if (!job) return false;
-    if ((JSON.parse(job.value) as { step?: string }).step === 'hide') await hidePicture(env, fetcher, report.picture_id!);
-    // The edge may have kept it in those moments.
-    const pic = `${PANORAMAX_URL}/api/pictures/${encodeURIComponent(report.picture_id!)}`;
-    const urls = [`${pic}/hd.jpg`, `${pic}/sd.jpg`, `${pic}/thumb.jpg`];
-    if (!(await purgeUrls(env, urls, fetcher))) await queuePurge(env, urls, now);
-    return true;
-  };
-  if (await blurring()) return back('erro=blurring');
   const [res] = await db(env).batch([
     db(env).prepare(
       `UPDATE photos SET status = 'published' WHERE id = ?1 AND status = 'hidden'
@@ -826,8 +846,8 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
   ]);
   // > 0, not === 1: D1 counts the published-photo trigger's write too.
   const shown = (res?.meta?.changes ?? 0) > 0;
-  if (!shown && await blurring()) return back('erro=blurring');
-  await logged('kept');
+  if (!shown && await isBlurring(env, photo.id)) return back('erro=blurring');
+  await noteDecision(env, { kind: 'takedown', subject: photo.id, place: photo.station_id, decision: 'kept', detail: report.issue }, user.id, now);
   if (shown) {
     // A hide that half-failed leaves selection rows (lost_at NULL) whose files
     // may or may not be gone. Each goes out under the publishers' cleanup

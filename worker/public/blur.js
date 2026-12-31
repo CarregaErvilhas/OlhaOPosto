@@ -83,9 +83,6 @@ async function edit() {
     preview: $('preview'), zones: $('zones'), list: $('zone-list'), summary: $('zone-summary'), draw: $('draw'), add: $('add-zone'),
   }, { M, onChange: () => { error.hidden = true; } });
   editor.open(base);
-  // The person was told the photo will be smaller, and pressed again.
-  let smaller = false;
-
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const { shot, hidden } = editor.shot();
@@ -99,7 +96,8 @@ async function edit() {
     say(M.preparing);
     status.focus();
     // Back to the photo, with the areas as they were.
-    const again = (text) => {
+    const again = (text, offerSmall = false) => {
+      if (offerSmall) $('small-row').hidden = false;
       progress.hidden = true;
       form.hidden = false;
       fail(text);
@@ -109,17 +107,15 @@ async function edit() {
       const files = await encodeSizes(shot);
       files.forEach((f, i) => body.append(['full', 'main', 'thumb'][i], f.blob, `${f.px}.jpg`));
       // The original is deleted: unlike on the upload page, the photo never
-      // goes without its large file unless the person says so.
-      if (side > SIZES[0] && !smaller) {
+      // goes without its large file unless the person ticks the box, which only
+      // shows once that file could not be made or sent.
+      if (side > SIZES[0] && !$('small').checked) {
         const large = await makeLarge(openImage, { base, shot, hidden });
-        if (!large) {
-          smaller = true;
-          return again(M.smaller);
-        }
+        if (!large) return again(M.smaller, true);
         say(M.sending);
         let status = 0;
         const token = await sendLarge(large, (s) => { status = s; });
-        if (!token) return again(status === 401 ? M.errors.login : M.largeFailed);
+        if (!token) return [401, 403].includes(status) ? again(M.errors.login) : again(M.largeFailed, true);
         body.append('large', token);
       }
       body.append('reports', JSON.stringify(M.reports));

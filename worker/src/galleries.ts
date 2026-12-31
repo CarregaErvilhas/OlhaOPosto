@@ -99,6 +99,36 @@ async function json(env: GalleryEnv, fetcher: Fetch, path: string, init: Request
   if (!r.ok) throw new PanoramaxError(r.status);
   return await r.json().catch(() => ({})) as Record<string, unknown>;
 }
+
+// Panoramax asked from inside a lease (a step of src/blur.ts, or a hold, below):
+// every request ends by a deadline well before the lease does, so none that
+// this run started can delete or hide what the next one put there. unsure():
+// a request that changes something was sent and nobody said how it ended (no
+// answer, or a gateway's); Panoramax may still be at it, so the lease must run
+// out by itself.
+export const LEASE_MS = 120_000;
+export const DEADLINE_MS = 60_000;
+const GATEWAY = [502, 504, 520, 521, 522, 523, 524];
+export function bounded(fetcher: Fetch, ms = DEADLINE_MS): { fetcher: Fetch; unsure: () => boolean } {
+  const deadline = AbortSignal.timeout(ms);
+  let unsure = false;
+  return {
+    unsure: () => unsure,
+    fetcher: async (url, init = {}) => {
+      deadline.throwIfAborted();
+      // The cache purge changes nothing on Panoramax.
+      const changes = (init.method ?? 'GET') !== 'GET' && !new URL(url).pathname.endsWith('/purge_cache');
+      try {
+        const r = await fetcher(url, { ...init, signal: init.signal ? AbortSignal.any([init.signal, deadline]) : deadline });
+        if (changes && GATEWAY.includes(r.status)) unsure = true;
+        return r;
+      } catch (err) {
+        if (changes) unsure = true;
+        throw err;
+      }
+    },
+  };
+}
 const set = (id: string) => `/api/upload_sets/${encodeURIComponent(id)}`;
 
 // A new gallery: public from the start (its pictures are all approved), one
@@ -356,15 +386,47 @@ export const VERSION_SQL = (id: string) =>
 export const isBlurring = async (env: GalleryEnv, photoId: string): Promise<boolean> =>
   (await db(env).prepare('SELECT 1 AS x FROM import_state WHERE key = ?').bind(BLURRING + photoId).first()) !== null;
 
+// While a removal request on a photo is being filed, or a moderator's «Keep» is
+// under way (src/takedown.ts), no blurring may start, and neither starts during
+// a blurring: it deletes the picture, and with it a request filed meanwhile,
+// and sends another with the same id, which a late «hide» would hit. One row in
+// import_state each, `hold:<photo>:<uuid>`, with until when it counts (ms).
+export const HOLD = 'hold:';
+export const HELD_SQL = (id: string, now: string) =>
+  `EXISTS (SELECT 1 FROM import_state h WHERE h.key >= '${HOLD}' || ${id} || ':' AND h.key < '${HOLD}' || ${id} || ';' AND CAST(h.value AS INTEGER) > ${now})`;
+// Null while the photo is being blurred. sent: a blurring that already
+// published the new picture, and only has its links left, does not count.
+export async function holdPhoto(env: GalleryEnv, photoId: string, opts: { sent?: boolean } = {}): Promise<string | null> {
+  const key = `${HOLD}${photoId}:${crypto.randomUUID()}`;
+  const now = Date.now();
+  const [, r] = await db(env).batch([
+    // What a Worker that stopped halfway left.
+    db(env).prepare(`DELETE FROM import_state WHERE key >= '${HOLD}' AND key < 'hold;' AND CAST(value AS INTEGER) <= ?`).bind(now),
+    db(env).prepare(
+      `INSERT INTO import_state (key, value) SELECT ?1, ?2
+        WHERE NOT EXISTS (SELECT 1 FROM import_state WHERE key = ?3${opts.sent ? ` AND json_extract(value, '$.step') <> 'publish'` : ''})`,
+    ).bind(key, String(now + LEASE_MS), BLURRING + photoId),
+  ]) as { meta: { changes: number } }[];
+  return r.meta.changes > 0 ? key : null;
+}
+export const releaseHold = (env: GalleryEnv, key: string) =>
+  db(env).prepare('DELETE FROM import_state WHERE key = ?').bind(key).run().catch(warn('galleries: release a hold'));
+
 // --- A picture no photo names --------------------------------------------------
 
 // Sent by a run that a blurring overtook: no row will ever name it, so no
 // removal would find it. One row in import_state per picture, written before
 // the delete and removed after it; the hourly cron (dropOrphans) tries again
-// the ones Panoramax would not delete.
+// the ones Panoramax would not delete. The value is until when to leave it alone
+// (ms): a move between galleries (src/relocate.ts) writes the row before it
+// sends the picture, and takes it back when the photo's row names it.
 export const ORPHAN = 'orphan:';
+const SENDING_MS = 30 * 60_000; // Longer than a cron run may take.
+export const noteSending = (env: GalleryEnv, pictureId: string) => db(env).prepare(
+  `INSERT INTO import_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+).bind(ORPHAN + pictureId, String(Date.now() + SENDING_MS)).run();
 export async function dropPicture(env: GalleryEnv, fetcher: Fetch, pictureId: string): Promise<boolean> {
-  await db(env).prepare(`INSERT INTO import_state (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING`)
+  await db(env).prepare(`INSERT INTO import_state (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = '1'`)
     .bind(ORPHAN + pictureId).run().catch(warn(`galleries: note the picture ${pictureId}`));
   if (!(await deletePicture(env, fetcher, pictureId))) {
     await hidePicture(env, fetcher, pictureId);
@@ -379,15 +441,15 @@ export async function dropPicture(env: GalleryEnv, fetcher: Fetch, pictureId: st
 // Never one that a photo names after all: a blurring sends the same id again.
 // In no order, so the ones Panoramax keeps refusing never hold back the others.
 const ORPHANS_BATCH = 3; // Three requests each at most, of the 50 of the Free plan.
-export async function dropOrphans(env: GalleryEnv, fetcher: Fetch = fetch): Promise<number> {
+export async function dropOrphans(env: GalleryEnv, fetcher: Fetch = fetch, now = Date.now()): Promise<number> {
   if (!env.PANORAMAX_TOKEN) return 0;
   const { results } = await db(env).prepare(
     `SELECT substr(i.key, ${ORPHAN.length + 1}) AS id FROM import_state i
-      WHERE i.key >= '${ORPHAN}' AND i.key < 'orphan;'
+      WHERE i.key >= '${ORPHAN}' AND i.key < 'orphan;' AND CAST(i.value AS INTEGER) <= ?
         AND NOT EXISTS (SELECT 1 FROM photos p WHERE p.panoramax_id = substr(i.key, ${ORPHAN.length + 1})
                            AND p.panoramax_id IS NOT NULL AND p.status IN ('published', 'hidden'))
       ORDER BY random() LIMIT ${ORPHANS_BATCH}`,
-  ).all<{ id: string }>();
+  ).bind(now).all<{ id: string }>();
   let dropped = 0;
   for (const { id } of results) if (await dropPicture(env, fetcher, id)) dropped++;
   return dropped;

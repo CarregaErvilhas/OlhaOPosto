@@ -24,7 +24,7 @@
 // moves keeps the blurred picture: the file sent here is the original. Small
 // batches: the cron shares the 50 external requests of the Free plan.
 import {
-  BLURRING, BLURRING_IDS_SQL, RELOCATING, RELOCATING_IDS_SQL, PanoramaxError, VERSION_SQL, deletePicture, dropPicture, largestBytes, markRelocating, sendToGallery, type GalleryEnv, type GalleryPhoto,
+  BLURRING, BLURRING_IDS_SQL, RELOCATING, RELOCATING_IDS_SQL, PanoramaxError, VERSION_SQL, deletePicture, dropPicture, largestBytes, markRelocating, noteSending, sendToGallery, ORPHAN, type GalleryEnv, type GalleryPhoto,
 } from './galleries.ts';
 import { REPORTS_LIMIT, hideCopies, openReports } from './takedown.ts';
 import type { TakedownEnv } from './takedown.ts';
@@ -110,6 +110,15 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
   const reported = reports.map((r) => r.picture_id?.toLowerCase()).filter((x): x is string => Boolean(x));
   const todo = await misplacedPhotos(env, RELOCATE_BATCH, reported);
   let moved = 0;
+  // The original, sent and named by no row: gone, or hidden and noted for
+  // dropOrphans. When D1 cannot say whether the row names it, the note written
+  // before it was sent stays, and dropOrphans asks again.
+  const undo = async (p: Misplaced, pictureId: string) => {
+    const named = await db(env).prepare('SELECT 1 AS x FROM photos WHERE id = ? AND panoramax_id = ?').bind(p.id, pictureId).first();
+    if (named) return;
+    await dropPicture(env, fetcher, pictureId);
+    if (await blurredSince(env, p)) await markRelocating(env, p.id);
+  };
   for (const p of todo) {
     try {
       // The file first, in staging: once the old picture is gone, that is the
@@ -128,15 +137,18 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
         await markRelocating(env, p.id);
         if (!(await deletePicture(env, fetcher, p.panoramax_id))) continue;
       }
-      const sent = await sendToGallery(env, fetcher, p, now, { bytes }).catch(async (err) => {
-        // The original, in the gallery without its completion: the next run
-        // sends it again, unless the photo was blurred meanwhile.
-        if (err instanceof PanoramaxError && err.pictureId && await blurredSince(env, p)) {
-          await dropPicture(env, fetcher, err.pictureId);
-          await markRelocating(env, p.id);
-        }
+      // Its id is ours and noted before it is sent: if this stops anywhere
+      // before the row names it, dropOrphans deletes it. A blurring may have
+      // ended meanwhile, and nothing else would look for the original.
+      const pictureId = crypto.randomUUID();
+      await noteSending(env, pictureId);
+      const sent = await sendToGallery(env, fetcher, p, now, { bytes, pictureId }).catch(async (err) => {
+        // In the gallery without its completion: the next run sends it again.
+        if (err instanceof PanoramaxError && err.pictureId) await undo(p, err.pictureId);
         throw err;
       });
+      // The same file was there already, under the id it had.
+      if (sent.picture_id !== pictureId) await noteSending(env, sent.picture_id).catch(async (err) => { await undo(p, sent.picture_id); throw err; });
       // The new picture carries the tags of where the photo was when it was
       // read: nothing is left for the tag swaps of moves, merges and credits
       // made before then. One made since keeps its swap, from those tags.
@@ -153,7 +165,10 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
         db(env).prepare(
           `DELETE FROM import_state WHERE key = ?1 || ?2 AND EXISTS (SELECT 1 FROM photos WHERE id = ?2 AND panoramax_id = ?3)`,
         ).bind(RELOCATING, p.id, sent.picture_id),
-      ]);
+        db(env).prepare(
+          `DELETE FROM import_state WHERE key = ?1 || ?3 AND EXISTS (SELECT 1 FROM photos WHERE id = ?2 AND panoramax_id = ?3)`,
+        ).bind(ORPHAN, p.id, sent.picture_id),
+      ]).catch(async (err) => { await undo(p, sent.picture_id); throw err; });
       if ((res?.meta?.changes ?? 0) !== 1) {
         if (await blurredSince(env, p)) {
           // The row names the blurred picture, or will: this one, the
@@ -164,14 +179,14 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
           await markRelocating(env, p.id);
           continue;
         }
-        if (await deletePicture(env, fetcher, sent.picture_id)) continue;
+        if (await dropPicture(env, fetcher, sent.picture_id)) continue;
         // Panoramax kept the new picture, and the old one is gone: the row
         // names the new one, so a removal deletes it and a «Keep» shows it,
         // and a hidden photo's is hidden like its old one was.
         await db(env).prepare(
           `UPDATE photos SET panoramax_set = ?, panoramax_id = ? WHERE id = ? AND panoramax_id IS ?`,
         ).bind(sent.upload_set, sent.picture_id, p.id, p.panoramax_id).run();
-        await db(env).prepare('DELETE FROM import_state WHERE key = ?').bind(RELOCATING + p.id).run();
+        await db(env).prepare('DELETE FROM import_state WHERE key IN (?, ?)').bind(RELOCATING + p.id, ORPHAN + sent.picture_id).run();
         await hideCopies(env, p.id, fetcher, now);
         continue;
       }

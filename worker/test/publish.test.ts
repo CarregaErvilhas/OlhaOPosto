@@ -3,6 +3,8 @@ import { test } from 'node:test';
 
 import { isCleanJpeg, jpegSize } from '../public/jpeg.js';
 import { chooseMain, publishMain, withXmp, xmpPacket, type PublishEnv } from '../src/publish.ts';
+import { syncCredits } from '../src/credit.ts';
+import { bucket } from './bucket.ts';
 import { d1 } from './d1.ts';
 
 function jpeg(width: number, height: number, extra: number[] = []): Uint8Array {
@@ -50,9 +52,9 @@ function world(opts: { evse?: string | null; taken?: string[]; hd?: Uint8Array |
     const s = {
       bind(...x: unknown[]) { a = x; return s; },
       async first() {
-        if (sql.startsWith('SELECT photo_id, chosen_at FROM selections')) {
+        if (sql.startsWith('SELECT lost_at FROM selections')) {
           const photo = selections.get(a[0] as string);
-          return photo === a[1] ? { photo_id: photo, chosen_at: a[2] } : null;
+          return photo === a[1] ? { lost_at: null } : null;
         }
         if (sql.startsWith('SELECT photo_id FROM selections')) {
           const photo = selections.get(a[0] as string);
@@ -65,6 +67,7 @@ function world(opts: { evse?: string | null; taken?: string[]; hd?: Uint8Array |
         if (sql.includes('FROM selections')) return null;   // no lost rows here (test/mains.test.ts has them)
         return { id: 'p1', station_id: 'EZC-AMD-00051', evse_compact: opts.evse === undefined ? 'PTEZCEAMD000511' : opts.evse, credit: 'Ana', panoramax_id: 'pic-1' };
       },
+      async all() { return { results: [] }; },
       async run() {
         if (sql.startsWith('INSERT OR IGNORE INTO selections')) {
           if (selections.has(a[0] as string)) return { meta: { changes: 0 } };
@@ -173,14 +176,10 @@ function realWorld(opts: { stationMain?: string; missingHd?: boolean; failPutAft
     PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test',
     CF_ZONE_ID: 'zone', CF_CACHE_PURGE_TOKEN: 'purge',
     STAGING: { async get(k: string) { const b = staging.get(k); return b ? { arrayBuffer: async () => b.buffer } : null; } },
-    PICTURES: { async head() { return null; },
-      async put(k: string, b: Uint8Array) {
-        if (opts.failPutAfter !== undefined && ++puts > opts.failPutAfter) throw new Error('R2 failed');
-        pictures.set(k, b);
-        opts.onPut?.(puts);
-      },
-      async delete(keys: string[]) { for (const k of keys) pictures.delete(k); },
-    },
+    PICTURES: bucket(pictures, {
+      before: () => { if (opts.failPutAfter !== undefined && ++puts > opts.failPutAfter) throw new Error('R2 failed'); },
+      after: () => opts.onPut?.(puts),
+    }),
   } as unknown as PublishEnv;
   const main = (target: string) =>
     db.sql.prepare('SELECT photo_id, published_at, lost_at, credit_pending FROM selections WHERE target = ?').get(target) as
@@ -308,18 +307,23 @@ for (const [name, run] of [
   ['publishMain', (w: ReturnType<typeof realWorld>) => publishMain(w.env, 'p-station', 'mod', w.fetcher, NOW)],
   ['chooseMain', (w: ReturnType<typeof realWorld>) => chooseMain(w.env, 'EZC-AMD-00051', 'p-station', 'mod', w.fetcher, NOW, { reserve: true })],
 ] as const) {
-  test(`${name}: copies of a photo hidden before the claim that cannot be deleted keep the row for reconcile`, async () => {
+  test(`${name}: copies of a photo hidden before the claim that cannot be deleted leave the target closed until the credit cron deletes them`, async () => {
     const w = realWorld({
       onHd: () => { w.env.DB.prepare(`UPDATE photos SET status = 'hidden' WHERE id = 'p-station'`).bind().run(); },
     });
     (w.env.PICTURES as unknown as { delete(): Promise<void> }).delete = async () => { throw new Error('R2 down'); };
     await run(w);
     assert.ok(w.pictures.has('EZC-AMD-00051.jpg'));
-    // Still names the hidden photo, not lost: what reconcile looks for.
+    // Under the cleanup lease: nobody writes there until they are gone.
     const row = w.main('EZC-AMD-00051');
     assert.equal(row?.photo_id, 'p-station');
-    assert.equal(row?.lost_at, null);
+    assert.equal(row?.credit_pending, 1);
     assert.equal(row?.published_at, null);
+    assert.equal((await chooseMain(w.env, 'EZC-AMD-00051', 'p-other', 'mod', w.fetcher, NOW)).stale, true);
+    (w.env.PICTURES as unknown as { delete: unknown }).delete = bucket(w.pictures).delete;
+    await syncCredits(w.env, w.fetcher);
+    assert.equal(w.pictures.size, 0);
+    assert.equal(w.main('EZC-AMD-00051')?.credit_pending, 0);
   });
 }
 
@@ -340,12 +344,35 @@ for (const [name, run] of [
       url.includes('/purge_cache') ? new Response('{"success":false}', { status: 500 }) : inner(url, init);
     await run(w);
     assert.equal([...w.pictures.keys()].filter((k) => k.startsWith('EZC-AMD-00051')).length, 0);
-    // The only record of the purge still owed: reconcile purges from it.
+    // The only record of the purge still owed: the credit cron purges from it.
     const row = w.main('EZC-AMD-00051');
     assert.equal(row?.photo_id, 'p-station');
-    assert.equal(row?.lost_at, null);
+    assert.equal(row?.credit_pending, 1);
   });
 }
+
+test('publishMain: a copy that fails while a newer one of the same photo waits: the late delete never takes the newer files', async () => {
+  // Hidden (a blurring, or a removal kept later) after the first file went in.
+  let tries = 0;
+  let first = true;
+  const w = realWorld({ onPut: () => {
+    if (!first) return;
+    first = false;
+    w.env.DB.prepare(`UPDATE selections SET lost_at = 'x' WHERE target = 'EZC-AMD-00051'`).bind().run();
+    w.pictures.set('EZC-AMD-00051.thumb.jpg', jpeg(1, 1));   // the next write is refused
+  } });
+  const pictures = w.env.PICTURES as unknown as { delete(k: string[]): Promise<void> };
+  const really = pictures.delete;
+  pictures.delete = async (keys) => {
+    // Public again before the delete lands: its links must wait for it.
+    if (!tries++) assert.deepEqual(await publishMain(w.env, 'p-station', 'mod', w.fetcher, new Date(NOW.getTime() + 60_000)), []);
+    return really(keys);
+  };
+  await assert.rejects(publishMain(w.env, 'p-station', 'mod', w.fetcher, NOW), /changed meanwhile/);
+  assert.equal(tries, 1);
+  assert.deepEqual(await publishMain(w.env, 'p-station', 'mod', w.fetcher, new Date(NOW.getTime() + 120_000)), ['EZC-AMD-00051']);
+  assert.equal([...w.pictures.keys()].filter((k) => k.startsWith('EZC-AMD-00051')).length, 3);
+});
 
 test('publishMain: an abandoned claim of a photo since hidden is left to reconcile', async () => {
   // A claim kept for a purge owed (or copies not deleted) of p-other, hidden.

@@ -11,6 +11,7 @@ import { movePlacePhotos, promotePlaceMain, removePlacePhoto } from '../src/plac
 import { chooseMain, drainPurgeQueue } from '../src/publish.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { bucket } from './bucket.ts';
 import { d1 } from './d1.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
@@ -52,7 +53,7 @@ async function world() {
     INSERT INTO selections (target, station_id, photo_id, chosen_at, published_at) VALUES
       ('EZC-AMD-00051', 'EZC-AMD-00051', '${A}', 'x', 'x');
   `);
-  const r2 = new Map<string, number>();
+  const r2 = new Map<string, Uint8Array>();
   const staging = new Map<string, Uint8Array>();
   for (const id of [A, B, S, P, L]) {
     staging.set(`${id}/main.jpg`, jpeg(1024, 768));
@@ -62,7 +63,7 @@ async function world() {
   const env = {
     DB: db, PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test',
     CF_ZONE_ID: 'zone', CF_CACHE_PURGE_TOKEN: 'purge' as string | undefined,
-    PICTURES: { async head() { return null; }, async put(k: string) { r2.set(k, (r2.get(k) ?? 0) + 1); }, async delete(keys: string[]) { for (const k of keys) r2.delete(k); } },
+    PICTURES: bucket(r2),
     STAGING: { async get(k: string) { const b = staging.get(k); return b ? { arrayBuffer: async () => b.buffer } : null; }, async delete() {} },
   };
   return { db, env, r2, fetcher };

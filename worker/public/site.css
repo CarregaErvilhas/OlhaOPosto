@@ -259,6 +259,36 @@ main { flex: 1 0 auto; padding: 24px 0 64px; }
 }
 .footer-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
 .footer-nav a, .site-footer .linkbtn { display: inline-flex; align-items: center; min-height: 24px; }
+/* The home page's search: one line in the top bar, beside the mascot alone on a
+   phone, in the order it is reached with Tab. What it takes, and where the text goes, shows under the
+   field while it is in use; Escape puts it away (homemap.js). */
+.header-search { position: relative; z-index: 30; display: flex; flex: 1 1 16rem; max-width: 32rem; }
+.header-search input {
+  flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 8px 12px; font: inherit; color: var(--text);
+  background: var(--bg); border: 1px solid var(--control); border-inline-end: 0; border-radius: 10px 0 0 10px;
+}
+.header-search input::placeholder { color: var(--muted); opacity: 1; }
+.header-search button {
+  flex: none; display: grid; place-items: center; width: 48px; min-height: 44px; padding: 0; cursor: pointer;
+  color: var(--on-accent); background: var(--accent); border: 1px solid var(--accent); border-radius: 0 10px 10px 0;
+}
+.header-search button:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
+.header-search :focus-visible { z-index: 1; }
+.header-search .hint {
+  display: none; position: absolute; inset: calc(100% + 6px) 0 auto; margin: 0; padding: 10px 12px;
+  color: var(--text-2); background: var(--surface); border: 1px solid var(--control); border-radius: 10px;
+  box-shadow: 0 8px 24px rgb(21 27 34 / .18);
+}
+.header-search:focus-within:not(.hint-off) .hint { display: block; }
+.header-search .map-hint { margin-top: 6px; }
+@media (max-width: 56em) { .header-search { max-width: none; } }
+@media (max-width: 30em) {
+  .brand:has(+ .header-search) .brand-name {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .brand:has(+ .header-search) { min-width: 44px; min-height: 44px; justify-content: center; }
+}
+@media (forced-colors: active) { .header-search button { border-color: ButtonText; } }
 @media (pointer: coarse) {
   .header-cta, .header-link, .lang-switch a { min-height: 44px; min-width: 44px; justify-content: center; }
   .theme-btn:not([hidden]), .alerts-bell:not([hidden]) { width: 44px; height: 44px; }

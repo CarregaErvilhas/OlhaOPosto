@@ -774,6 +774,13 @@ function start() {
 // form goes to the search page as it always does.
 function searchOnMap() {
   const form = searchForm();
+  // Escape empties the field; with nothing to empty, it puts the hint away.
+  form.elements.q.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !e.target.value) form.classList.add('hint-off');
+  });
+  form.addEventListener('focusout', (e) => {
+    if (!form.contains(e.relatedTarget)) form.classList.remove('hint-off');
+  });
   const initial = new URLSearchParams(location.search).get('q')?.trim() ?? '';
   if (initial) {
     form.elements.q.value = initial;

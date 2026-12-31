@@ -226,10 +226,14 @@ test('search page: escapes the query, links each language, is not indexed', () =
   assert.ok(searchPage('pt', 'x', Array(20).fill(r), 20).includes('Primeiros 20 postos'));
 });
 
-test('home page has a search form with a visible label', () => {
+test('the search: in the top bar of the home page, with a visible label on its own page', () => {
   const home = homePage('pt');
-  assert.ok(home.includes('<form class="search" action="/pesquisa" method="get" role="search">'));
-  assert.ok(home.includes('<label for="q">Procurar um posto ou local</label>'));
+  assert.ok(home.includes('<form class="header-search" action="/pesquisa" method="get" role="search">'));
+  assert.ok(home.includes('<label class="sr-only" for="q">Procurar um posto ou local</label>'));
+  const own = searchPage('pt', 'x', [], 20);
+  assert.ok(own.includes('<form class="search" action="/pesquisa" method="get" role="search">'));
+  assert.ok(own.includes('<label for="q">Procurar um posto ou local</label>'));
+  assert.ok(!own.includes('header-search'));
 });
 
 test('every page has the theme picker, hidden until theme.js shows it', () => {

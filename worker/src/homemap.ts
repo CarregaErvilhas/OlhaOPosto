@@ -108,7 +108,7 @@ const S = {
   },
 } as const;
 
-// Said by the home page's search box, only where its script runs.
+// Said in the hint of the home page's search, only where its script runs.
 export const searchNotice = (lang: Lang) => ` <span class="map-hint">${esc(S[lang].searchNotice)}</span>`;
 
 export const mapConfig = (lang: Lang) => ({

@@ -55,6 +55,7 @@ import { REDRAWN_ACTION, confirmRedrawn, getLocationAlias } from './locationalia
 import { DISSOLVED_ACTION, moveDissolved } from './dissolved.ts';
 import { currentUser } from './auth.ts';
 import { canModerate } from './moderation.ts';
+import { blurHtml, blurPhoto, continueBlur, finishBlurs, sweepBlurred } from './blur.ts';
 import { TAKEDOWN_DECIDE, decideTakedown, reconcile, submitTakedown, takedownHtml, type TakedownEnv } from './takedown.ts';
 import { SITES_CRON, readHomeStats, refreshSites, sitesResponse, type SitesEnv } from './sites.ts';
 import { runTasks } from './tasks.ts';
@@ -706,6 +707,10 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (request.method === 'POST' && pathname === PLACE_MOVE_ACTION) return movePlacePhotos(request, env, fetch, new Date(), HTML_HEADERS);
     if (request.method === 'POST' && pathname === PLACE_MAIN_ACTION) return promotePlaceMain(request, env);
     if (request.method === 'POST' && pathname === PLACE_REMOVE_ACTION) return removePlacePhoto(request, env, fetch, new Date(), HTML_HEADERS);
+    if (request.method === 'POST') {
+      const m = pathname.match(/^\/admin\/desfocar\/([0-9a-f-]{36})(\/acabar)?$/);
+      if (m) return m[2] ? continueBlur(request, env, m[1]) : blurPhoto(request, env, m[1]);
+    }
     if (request.method === 'POST' && pathname === FLAG_MOVE) return moveFlagged(request, env);
     if (request.method === 'POST' && pathname === NOT_SAME_ACTION) return markNotSame(request, env);
     if (request.method === 'PUT') {
@@ -824,6 +829,8 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (pathname === '/en/report') return takedownHtml('en', request, env, TURNSTILE_HEADERS);
     if (pathname === '/admin/fotos') return placePhotosHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/photos') return placePhotosHtml('en', request, env, HTML_HEADERS);
+    const blur = pathname.match(/^(?:\/admin\/desfocar|(\/en)\/admin\/blur)\/([^/]+)$/);
+    if (blur) return blurHtml(blur[1] ? 'en' : 'pt', request, env, param(blur[2]) ?? '', HTML_HEADERS);
     if (pathname === '/admin/locais-mudados') return changesHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/changed-locations') return changesHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/enviar') return uploadHtml('pt', request, env, UPLOAD_HEADERS);
@@ -858,8 +865,9 @@ export default {
       return errorResponse(new URL(request.url).pathname, err);
     }
   },
-  // Two crons (wrangler.json). Every hour (SITES_CRON), only the map's file,
-  // rebuilt when it changed (src/sites.ts). Every 6 hours: retries the hides
+  // Two crons (wrangler.json). Every hour (SITES_CRON), the map's file, rebuilt
+  // when it changed (src/sites.ts), and a photo being blurred whose page was
+  // closed (src/blur.ts): it is hidden until that ends. Every 6 hours: retries the hides
   // that half-failed, and follows any auto-hide report that did not come from
   // our form (src/takedown.ts); then a batch of what is left of credit changes
   // (src/credit.ts); then what merges of stations under construction left
@@ -873,6 +881,7 @@ export default {
       ctx.waitUntil(runTasks([
         ['refreshSites', () => refreshSites(env, at)],
         ['refreshExports', () => refreshExports(env, at, fetch)],
+        ['finishBlurs', () => finishBlurs(env, fetch)],
       ]));
       return;
     }
@@ -887,6 +896,7 @@ export default {
       ['purgeDeletedCheckins', () => purgeDeletedCheckins(env)],
       ['sweepStaging', () => sweepStaging(env as unknown as PhotoEnv)],
       ['sweepIncoming', () => sweepIncoming(env as unknown as PhotoEnv)],
+      ['sweepBlurred', () => sweepBlurred(env as unknown as PhotoEnv)],
       ['sweepLarge', () => sweepLarge(env as unknown as PhotoEnv)],
       ['purgeOAuth', async () => { if (env.OAUTH_KV) await (await oauth()).purgeOAuth(env); }],
     ]));

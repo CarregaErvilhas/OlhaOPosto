@@ -1,0 +1,587 @@
+// Blurring a photo that is already published (Docs/arquitetura.md, *Moderação*):
+// a number plate or a face the sender and the moderator missed, or one a
+// removal request points at. The moderator marks the areas on the photo, the
+// browser makes the files again with them hidden (public/blur.js, with the same
+// editor as the upload page, public/zones.js), and this replaces the photo
+// everywhere, keeping its id, its credit, its points and its links.
+//
+// The original is in four places: Panoramax, the static links in pictures.*,
+// the edge cache in front of both, and pictures-staging. Panoramax cannot
+// change the file of a picture, so the picture is deleted and sent again with
+// the same id (panoramax=<id> tags in OpenStreetMap point at it). Its files go
+// in a background job a few seconds later, so this cannot all happen in one
+// request:
+//
+//   POST        the checks, the new files under blurring/, and one row in
+//               import_state (BLURRING in src/galleries.ts): from here on it
+//               ends by itself;
+//   finishBlur  one step at a time, each safe to repeat, called by the page
+//               every few seconds and by the hourly cron (finishBlurs):
+//     hide      hides our copies, as a removal request does, then deletes the
+//               picture on Panoramax;
+//     send      once Panoramax has no file left to delete: the new files into
+//               pictures-staging, the picture into its gallery, and the photo
+//               published again;
+//     publish   its static links, and one last purge.
+//
+// Whatever fails, the photo stays hidden with its row, and the next run goes
+// on from that step: the original is never public again. The files it sends are
+// always the ones under blurring/, which only this module writes, never
+// Panoramax's (largestBytes), which until `hide` is done is the original.
+import { jpegSize } from '../public/jpeg.js';
+import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
+import { EXPORT_GEN_IF_CHANGED_SQL } from './exports.ts';
+import {
+  BLURRING, RELOCATING, deletePicture, deletesPending, fullKey, incomingKey, largeKey, leftoversGone, removeFromPanoramax,
+  sendToGallery, stagedKeys, type GalleryPhoto,
+} from './galleries.ts';
+import { canModerate, STAGING_PREFIX } from './moderation.ts';
+import { blurPath, inboxPath, modLabels, modNav, placePhotosPath } from './modnav.ts';
+import { BRAND, PANORAMAX_URL, accountPath, esc, layout, photoPath, type Lang } from './pages.ts';
+import { MAX_BODY, oldFiles, readCappedBody, readSizes, sameShape, sentLarge, type PhotoEnv } from './photos.ts';
+import { pictureUrls, publishMain, purgeUrls, queuePurge } from './publish.ts';
+import { REPORTS_LIMIT, hideCopies, openReports, reportList, type Report, type TakedownEnv } from './takedown.ts';
+import { warn } from './tasks.ts';
+
+type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+interface Stmt {
+  bind(...values: unknown[]): Stmt;
+  first<T>(): Promise<T | null>;
+  all<T>(): Promise<{ results: T[] }>;
+  run(): Promise<{ meta: { changes: number } }>;
+}
+const db = (env: { DB: unknown }) => env.DB as unknown as {
+  prepare(sql: string): Stmt;
+  batch(stmts: Stmt[]): Promise<{ meta?: { changes?: number } }[]>;
+};
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// The new files wait here, apart from pictures-staging's own copies, which stay
+// the original until Panoramax no longer has it: giving up before that leaves
+// everything as it was.
+export const BLURRED = 'blurring/';
+type File = 'full' | 'main' | 'thumb' | 'large';
+const blurredKey = (photoId: string, run: string, file: File) => `${BLURRED}${photoId}/${run}-${file}.jpg`;
+const FILES = ['full', 'main', 'thumb'] as const;
+
+// The row in import_state, as JSON.
+interface Job {
+  // Names the files of this blurring, and tells it from a later one.
+  run: string;
+  step: 'hide' | 'send' | 'publish';
+  user: string;
+  // The picture's id on Panoramax, to send the new one with.
+  pic: string | null;
+  // sha256 of the file up to 4096 px, when there is one.
+  large: string | null;
+  // The removal requests the moderator had in front of them.
+  seen: string[];
+  issue: string | null;
+  // Until when a run holds it (ms), and when it was last tried.
+  lease: number;
+  tried: number;
+  // Since when it waits for Panoramax to delete the old files (ms).
+  since: number;
+}
+// Longer than any run takes, so two never delete and send at the same time.
+const LEASE_MS = 90_000;
+// Another picture's delete job can be stuck on Panoramax for as long as it
+// likes: after this, the photo goes back with a new id, which no job can touch.
+const KEEP_ID_MS = 30 * 60_000;
+
+type Row = GalleryPhoto & {
+  status: string;
+  panoramax_set: string | null;
+  panoramax_id: string | null;
+  station_name: string | null;
+  last_move: number | null;
+  job: string | null;
+};
+const read = (env: { DB: unknown }, id: string) => db(env).prepare(
+  `SELECT p.id, p.station_id, p.evse_compact, p.kind, p.location_id, p.part, p.credit, p.taken_at, p.created_at, p.status,
+          p.panoramax_set, p.panoramax_id, s.name AS station_name,
+          (SELECT MAX(m.id) FROM photo_moves m WHERE m.photo_id = p.id) AS last_move,
+          (SELECT i.value FROM import_state i WHERE i.key = ?2 || p.id) AS job
+     FROM photos p LEFT JOIN stations s ON s.id = p.station_id
+    WHERE p.id = ?1 AND p.origin = 'olhaoposto' AND p.status IN ('published', 'hidden', 'removed')`,
+).bind(id, BLURRING).first<Row>();
+
+// Closed until the original can really go: without the purge the edge would
+// keep serving it for up to 30 days.
+export const blurOpen = (env: TakedownEnv) =>
+  Boolean(env.PANORAMAX_TOKEN && env.STAGING && env.PICTURES && env.CF_ZONE_ID && env.CF_CACHE_PURGE_TOKEN);
+
+const reportsOf = (reports: Report[], pictureId: string | null) =>
+  reports.filter((r) => pictureId && r.picture_id?.toLowerCase() === pictureId.toLowerCase());
+
+// --- Going on ------------------------------------------------------------------
+
+// working: not there yet, ask again. done: public, blurred. report: a removal
+// request the moderator had not seen came in, so nothing was replaced and the
+// photo waits, hidden, for a decision. gone: removed meanwhile.
+export type BlurState = 'working' | 'done' | 'report' | 'gone';
+
+// Only over the value read: a run that lost its turn writes nothing.
+async function swap(env: TakedownEnv, id: string, from: string, job: Job): Promise<string | null> {
+  const value = JSON.stringify(job);
+  const r = await db(env).prepare('UPDATE import_state SET value = ?1 WHERE key = ?2 AND value = ?3').bind(value, BLURRING + id, from).run();
+  return r.meta.changes > 0 ? value : null;
+}
+
+async function drop(env: TakedownEnv, id: string, held: string, run: string): Promise<void> {
+  await db(env).prepare('DELETE FROM import_state WHERE key = ? AND value = ?').bind(BLURRING + id, held).run();
+  await env.STAGING!.delete([...FILES, 'large' as const].map((f) => blurredKey(id, run, f))).catch(warn(`blur: delete the files of ${id}`));
+}
+
+// One step. next: done, go on with the one after. deleting: Panoramax still has
+// files to delete, worth asking again in a few seconds.
+async function step(env: TakedownEnv, id: string, fetcher: Fetch, now: Date): Promise<BlurState | 'next' | 'deleting'> {
+  const row = await read(env, id);
+  if (!row) return 'gone';
+  if (!row.job) return row.status === 'published' ? 'done' : row.status === 'hidden' ? 'report' : 'gone';
+  const job = JSON.parse(row.job) as Job;
+  if (job.lease > now.getTime()) return 'working';
+  const mine: Job = { ...job, lease: now.getTime() + LEASE_MS, tried: now.getTime() };
+  const held = await swap(env, id, row.job, mine);
+  if (!held) return 'working';
+  // Given back with the lease off, for the next run.
+  const wait = async (): Promise<BlurState> => {
+    await swap(env, id, held, { ...mine, lease: 0 });
+    return 'working';
+  };
+  const next = async (to: Partial<Job>): Promise<'next' | 'working'> =>
+    (await swap(env, id, held, { ...mine, ...to, lease: 0 })) ? 'next' : 'working';
+  try {
+    if (row.status === 'removed') {
+      // The removal may not have seen what was being sent just then.
+      if (job.step !== 'hide' && !(await leftoversGone(env, fetcher, row))) return await wait();
+      await env.STAGING!.delete(stagedKeys(id));
+      await drop(env, id, held, job.run);
+      return 'gone';
+    }
+    if (job.step === 'publish') return await publish(env, row, mine, held, fetcher, now);
+    if (job.step === 'hide' || row.status === 'published') {
+      // The exports are ours and private to rebuild; the rest is the original
+      // still public somewhere, so nothing goes on without it.
+      if ((await hideCopies(env, id, fetcher, now)).some((f) => f !== 'exports')) return await wait();
+      // Deleting the picture deletes the requests on it: one nobody read stops
+      // here, before anything was replaced.
+      const open = await openReports(env, fetcher);
+      if (!open || open.length >= REPORTS_LIMIT) return await wait();
+      if (reportsOf(open, row.panoramax_id).some((r) => !job.seen.includes(r.id))) {
+        await drop(env, id, held, job.run);
+        return 'report';
+      }
+      // Also a copy that a move between galleries left halfway (src/relocate.ts).
+      if (!(await removeFromPanoramax(env, fetcher, row)) || !(await leftoversGone(env, fetcher, row))) return await wait();
+      return await next({ step: 'send', since: now.getTime() });
+    }
+    const pending = await deletesPending(env, fetcher);
+    const keepId = now.getTime() - mine.since < KEEP_ID_MS;
+    if (pending && keepId) {
+      await wait();
+      return 'deleting';
+    }
+    return await send(env, row, mine, held, { pending, keepId }, fetcher, now) ? 'next' : await wait();
+  } catch (err) {
+    warn(`blur: ${job.step} ${id}`)(err);
+    return wait().catch(() => 'working' as const);
+  }
+}
+
+// The new files in, and the photo public again. False: not this time.
+async function send(
+  env: TakedownEnv, row: Row, job: Job, held: string, { pending, keepId }: { pending: boolean; keepId: boolean }, fetcher: Fetch, now: Date,
+): Promise<boolean> {
+  const { id } = row;
+  const staging = env.STAGING!;
+  const file = async (name: File) => {
+    const obj = await staging.get(blurredKey(id, job.run, name));
+    if (!obj) throw new Error(`${name} missing`);
+    return new Uint8Array(await obj.arrayBuffer());
+  };
+  const jpeg = { httpMetadata: { contentType: 'image/jpeg' } };
+  const full = await file('full');
+  await staging.put(fullKey(id), full, jpeg);
+  for (const name of ['main', 'thumb'] as const) await staging.put(`${id}/${name}.jpg`, await file(name), jpeg);
+  const large = job.large ? await file('large') : null;
+  if (large) await staging.put(largeKey(id), large, jpeg);
+  else await staging.delete(largeKey(id));
+
+  const sendAs = (pictureId?: string) => sendToGallery(env, fetcher, row, now, { bytes: large ?? full, pictureId });
+  const sent = pending || !job.pic ? await sendAs()
+    : await sendAs(job.pic).catch((err) => { if (keepId) throw err; return sendAs(); });
+  const value = JSON.stringify({ ...job, step: 'publish', lease: 0 } satisfies Job);
+  const at = now.toISOString();
+  const [res] = await db(env).batch([
+    // The tags sent are those of the row as it was read: a merge or a new
+    // credit since then swaps them later, as after a move (src/relocate.ts).
+    // full_sha256 stays the original's: sending that file again is still a
+    // duplicate.
+    db(env).prepare(
+      `UPDATE photos SET status = 'published', panoramax_set = ?1, panoramax_id = ?2, large_sha256 = ?3,
+              site_tag_old = CASE WHEN station_id IS ?4 THEN NULL ELSE ?4 END,
+              author_tag_old = CASE WHEN credit IS ?5 THEN NULL ELSE ?5 END
+        WHERE id = ?6 AND status = 'hidden' AND EXISTS (SELECT 1 FROM import_state WHERE key = ?7 AND value = ?8)`,
+    ).bind(sent.upload_set, sent.picture_id, job.large, row.station_id, row.credit, id, BLURRING + id, held),
+    db(env).prepare(EXPORT_GEN_IF_CHANGED_SQL),
+    db(env).prepare(
+      `INSERT INTO moderation_log (kind, subject, place, decision, detail, decided_by, decided_at)
+       SELECT ?1, ?2, ?3, 'blurred', ?4, ?5, ?6 WHERE changes() > 0`,
+    ).bind(job.seen.length ? 'takedown' : 'photo', id, row.location_id ?? row.station_id, job.issue, job.user, at),
+    db(env).prepare('UPDATE import_state SET value = ?1 WHERE key = ?2 AND value = ?3 AND changes() > 0').bind(value, BLURRING + id, held),
+    // It is in its gallery now, whatever a move had left to do.
+    db(env).prepare('DELETE FROM import_state WHERE key = ? AND changes() > 0').bind(RELOCATING + id),
+  ]);
+  if ((res?.meta?.changes ?? 0) === 0) {
+    // Removed while it was being sent.
+    await deletePicture(env, fetcher, sent.picture_id);
+    return false;
+  }
+  await db(env).prepare(
+    `UPDATE photo_moves SET tags_synced_at = CASE WHEN id <= ?3 THEN COALESCE(tags_synced_at, ?1) ELSE NULL END
+      WHERE photo_id = ?2`,
+  ).bind(at, id, row.last_move ?? 0).run();
+  return true;
+}
+
+// The static links it had (only those still without a main photo: another one
+// chosen meanwhile stays), and what the edge may have kept in the seconds
+// between the first purge and the end of the original.
+async function publish(env: TakedownEnv, row: Row, job: Job, held: string, fetcher: Fetch, now: Date): Promise<BlurState> {
+  await publishMain(env, row.id, job.user, fetcher, now);
+  const { results } = await db(env).prepare('SELECT target FROM selections WHERE photo_id = ? AND lost_at IS NULL').bind(row.id).all<{ target: string }>();
+  const pictures = [...new Set([job.pic, row.panoramax_id])].filter((x) => x !== null)
+    .map((x) => `${PANORAMAX_URL}/api/pictures/${encodeURIComponent(x)}`);
+  const urls = [...results.flatMap((r) => pictureUrls(r.target)), ...pictures.flatMap((x) => [`${x}/hd.jpg`, `${x}/sd.jpg`, `${x}/thumb.jpg`])];
+  if (!(await purgeUrls(env, urls, fetcher))) await queuePurge(env, urls, now);
+  await drop(env, row.id, held, job.run);
+  return 'done';
+}
+
+// Up to `steps` steps. One per request of the page: each has the size of an
+// approval, and the Free plan gives a request 10 ms of CPU.
+export async function finishBlur(env: TakedownEnv, id: string, fetcher: Fetch = fetch, now = new Date(), steps = 1): Promise<BlurState> {
+  for (let left = steps; left > 0; left--) {
+    const r = await step(env, id, fetcher, now);
+    if (r === 'deleting') return 'working';
+    if (r !== 'next') return r;
+  }
+  return 'working';
+}
+
+// The hourly cron: a blurring whose page was closed, or that failed. One per
+// run, the one tried longest ago, so one that keeps failing holds back no
+// other. Reads one range of keys when there is nothing to do. It waits a few
+// seconds for Panoramax's jobs: waiting is not CPU time. Two steps at most: all
+// three are 37 queries, and the Free plan gives the run 50, shared with the
+// tasks before it. A page closed after the first is what it usually finds.
+const CRON_STEPS = 2;
+const CRON_WAITS = 3;
+const CRON_WAIT_MS = 5000;
+export async function finishBlurs(
+  env: TakedownEnv, fetcher: Fetch = fetch, now = new Date(), sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
+): Promise<number> {
+  if (!blurOpen(env)) return 0;
+  const { results } = await db(env).prepare(
+    `SELECT key, value FROM import_state WHERE key >= '${BLURRING}' AND key < 'blurring;'`,
+  ).all<{ key: string; value: string }>();
+  if (!results.length) return 0;
+  const [first] = results.map((r) => ({ id: r.key.slice(BLURRING.length), tried: (JSON.parse(r.value) as Job).tried })).sort((a, b) => a.tried - b.tried);
+  for (let steps = 0, waits = 0; steps < CRON_STEPS && waits <= CRON_WAITS;) {
+    const r = await step(env, first.id, fetcher, now);
+    if (r === 'next') steps++;
+    else if (r === 'deleting') {
+      if (++waits <= CRON_WAITS) await sleep(CRON_WAIT_MS);
+    } else if (r === 'working') break;
+    else return 1;
+  }
+  console.warn(`blur: ${first.id} is not finished; it stays hidden and the next run goes on`);
+  return 0;
+}
+
+// Files under blurring/ that no row names: a POST that died before writing it.
+export async function sweepBlurred(env: Pick<PhotoEnv, 'DB' | 'STAGING'>, now = new Date()): Promise<number> {
+  if (!env.STAGING) return 0;
+  let swept = 0;
+  for await (const old of oldFiles(env.STAGING, BLURRED, now)) {
+    const { results } = await db(env).prepare(
+      `SELECT value FROM import_state WHERE key >= '${BLURRING}' AND key < 'blurring;'`,
+    ).all<{ value: string }>();
+    const runs = results.map((r) => (JSON.parse(r.value) as Job).run);
+    const dead = old.filter((k) => !runs.some((run) => k.includes(`/${run}-`)));
+    if (dead.length) await env.STAGING.delete(dead);
+    swept += dead.length;
+  }
+  return swept;
+}
+
+// --- The two POSTs ---------------------------------------------------------------
+
+const reply = (status: number, body: Record<string, unknown>) => new Response(JSON.stringify(body), {
+  status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+});
+
+async function moderatorOf(request: Request, env: TakedownEnv): Promise<SessionUser | Response> {
+  if (!sameOrigin(request)) return reply(403, { error: 'forbidden' });
+  const user = await currentUser(request, env).catch(() => null);
+  if (!user) return reply(401, { error: 'login' });
+  return canModerate(user.role) ? user : reply(403, { error: 'forbidden' });
+}
+
+// POST /admin/desfocar/{id}: the three sizes as multipart (full, main, thumb),
+// `large` with what /api/v1/photos/large answered, and `reports`, the ids of
+// the removal requests the page showed, as JSON. Answers { state }.
+export async function blurPhoto(request: Request, env: TakedownEnv, id: string, fetcher: Fetch = fetch, now = new Date()): Promise<Response> {
+  const user = await moderatorOf(request, env);
+  if (user instanceof Response) return user;
+  if (!blurOpen(env)) return reply(503, { error: 'closed' });
+  if (!UUID.test(id)) return reply(404, { error: 'gone' });
+  const body = await readCappedBody(request, MAX_BODY);
+  if (body === null) return reply(413, { error: 'too_large' });
+  let form: FormData;
+  try {
+    form = await new Response(body, { headers: request.headers }).formData();
+  } catch {
+    return reply(400, { error: 'bad_form' });
+  }
+  const row = await read(env, id);
+  if (!row || row.status === 'removed') return reply(404, { error: 'gone' });
+  if (row.job) return reply(409, { error: 'busy' });
+  const got = await readSizes(form);
+  if ('error' in got) return reply(got.status, { error: got.error });
+  const staging = env.STAGING!;
+  // The same photo, as far as can be told here: the page made these files from it.
+  const old = await staging.get(`${id}/main.jpg`);
+  const shape = old ? jpegSize(new Uint8Array(await old.arrayBuffer())) : null;
+  if (shape && !sameShape(got.shapes.full, shape)) return reply(400, { error: 'bad_photo' });
+  const token = form.get('large');
+  const large = typeof token === 'string' && token ? await sentLarge(env, token, user.id, got.shapes.full) : null;
+  if (large && 'error' in large) return reply(large.status, { error: large.error });
+
+  let seen: string[];
+  try {
+    const list: unknown = JSON.parse(String(form.get('reports') ?? '[]'));
+    if (!Array.isArray(list)) return reply(400, { error: 'bad_form' });
+    seen = list.map(String).slice(0, REPORTS_LIMIT);
+  } catch {
+    return reply(400, { error: 'bad_form' });
+  }
+  const open = await openReports(env, fetcher);
+  // A full page may leave some out.
+  if (!open || open.length >= REPORTS_LIMIT) return reply(502, { error: 'panoramax' });
+  const reports = reportsOf(open, row.panoramax_id);
+  if (reports.some((r) => !seen.includes(r.id))) return reply(409, { error: 'report' });
+  // Hidden without a request: its removal stopped halfway (src/placephotos.ts).
+  if (row.status === 'hidden' && !reports.length) return reply(409, { error: 'removing' });
+
+  const run = crypto.randomUUID();
+  const jpeg = { httpMetadata: { contentType: 'image/jpeg' } };
+  const job: Job = {
+    run, step: 'hide', user: user.id, pic: row.panoramax_id, large: large?.sha256 ?? null,
+    seen: reports.map((r) => r.id), issue: reports[0]?.issue ?? null, lease: 0, tried: 0, since: 0,
+  };
+  let won = false;
+  try {
+    for (const name of FILES) await staging.put(blurredKey(id, run, name), got.files[name], jpeg);
+    if (large) {
+      const obj = await staging.get(incomingKey(token as string));
+      if (!obj) throw new Error('large missing');
+      await staging.put(blurredKey(id, run, 'large'), new Uint8Array(await obj.arrayBuffer()), jpeg);
+    }
+    // From this write on it ends by itself, page open or not.
+    won = (await db(env).prepare('INSERT INTO import_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING')
+      .bind(BLURRING + id, JSON.stringify(job)).run()).meta.changes > 0;
+  } catch (err) {
+    warn(`blur: store ${id}`)(err);
+    return reply(502, { error: 'store' });
+  }
+  if (!won) {
+    await staging.delete(FILES.map((f) => blurredKey(id, run, f))).catch(warn(`blur: delete the files of ${id}`));
+    return reply(409, { error: 'busy' });
+  }
+  if (large) await staging.delete(incomingKey(token as string)).catch(warn(`blur: delete incoming ${id}`));
+  return reply(200, { state: await finishBlur(env, id, fetcher, now) });
+}
+
+// POST /admin/desfocar/{id}/acabar: one more step. Answers { state }.
+export async function continueBlur(request: Request, env: TakedownEnv, id: string, fetcher: Fetch = fetch, now = new Date()): Promise<Response> {
+  const user = await moderatorOf(request, env);
+  if (user instanceof Response) return user;
+  if (!blurOpen(env)) return reply(503, { error: 'closed' });
+  if (!UUID.test(id)) return reply(404, { error: 'gone' });
+  return reply(200, { state: await finishBlur(env, id, fetcher, now) });
+}
+
+// --- The page ----------------------------------------------------------------------
+
+const T = {
+  pt: {
+    title: 'Desfocar uma foto',
+    of: (who: string, where: string) => `Foto de ${who}, em ${where}.`,
+    intro: 'Marca cada cara ou matrícula legível. O que vês na foto é o que fica publicado.',
+    asked: 'Pedidos de remoção desta foto',
+    askedHint: 'Ao desfocar respondes a estes pedidos: a foto volta a ficar pública, com as zonas desfocadas.',
+    loading: 'A abrir a foto…',
+    preview: 'A foto, com as zonas desfocadas',
+    draw: 'Desenhar zona', add: 'Acrescentar zona',
+    listLabel: 'Zonas a desfocar',
+    hint: 'Toca numa zona ou usa a lista para a ligar, desligar ou apagar. Com o teclado: as setas movem a zona, Shift e setas mudam o tamanho, Delete apaga-a.',
+    submit: 'Desfocar',
+    what: 'Troca a foto no Panoramax, nos links estáticos e no armazenamento privado. O original é apagado de todos.',
+    progress: 'Progresso da troca da foto',
+    photoPage: 'Página da foto', place: 'Gerir este sítio', inbox: 'Por tratar',
+    noscript: 'Esta página precisa de JavaScript: a foto é desfocada no teu browser.',
+    forbidden: 'Só moderadores e administradores podem ver esta página.', back: 'Voltar à conta',
+    gone: 'Não há nenhuma foto publicada com este código. Uma foto ainda na fila não se desfoca aqui: recusa-a, com o motivo.',
+    closed: 'Desfocar está desligado: falta configurar a ligação ao Panoramax ou a limpeza da cache.',
+    panoramax: 'O Panoramax não respondeu, por isso não sabemos se há pedidos de remoção desta foto. Tenta outra vez daqui a pouco.',
+    removing: 'Esta foto está oculta porque uma remoção ficou a meio. Acaba-a em «Gerir um sítio».',
+    js: {
+      zone: 'Zona {n}', zoneOn: 'desfocada', zoneOff: 'desligada', zoneDelete: 'Apagar', zoneDeleteName: 'Apagar zona {n}',
+      zonesNone: 'Sem zonas. Desenha uma por cima de cada cara ou matrícula legível.',
+      zonesCount: '{on} de {all} zonas desfocadas',
+      drawing: 'Arrasta por cima da cara ou da matrícula.',
+      loadFailed: 'Não foi possível abrir a foto. Recarrega a página.',
+      none: 'Marca pelo menos uma zona antes de desfocar.',
+      preparing: 'A preparar a foto…', sending: 'A enviar a foto desfocada…',
+      working: 'A foto está oculta enquanto é trocada. Costuma levar menos de um minuto; se fechares a página, acaba sozinha dentro de cerca de uma hora.',
+      slow: 'Está a demorar mais do que o costume. A foto continua oculta e a troca acaba sozinha: podes fechar a página.',
+      done: 'Feito: a foto está publicada com as zonas desfocadas. Um browser que já a tinha aberto pode mostrar a antiga até um dia.',
+      report: 'Entretanto chegou outro pedido de remoção desta foto. Ela ficou oculta e nada foi trocado: lê o pedido em «Por tratar».',
+      goneState: 'Esta foto foi removida entretanto.',
+      failed: 'Não foi possível enviar a foto. Nada mudou; tenta outra vez.',
+      errors: {
+        busy: 'Outro moderador já está a desfocar esta foto. Recarrega a página para veres em que ponto está.',
+        report: 'Chegou um pedido de remoção que ainda não viste. Recarrega a página para o leres. Nada mudou.',
+        login: 'A tua sessão acabou. Entra outra vez e repete.',
+        panoramax: 'O Panoramax não respondeu. Nada mudou; tenta outra vez.',
+        gone: 'Esta foto já não está publicada.',
+        removing: 'Esta foto está a ser removida. Nada mudou.',
+      } as Record<string, string>,
+    },
+  },
+  en: {
+    title: 'Blur a photo',
+    of: (who: string, where: string) => `Photo by ${who}, at ${where}.`,
+    intro: 'Mark every readable face or number plate. What you see in the photo is what will be public.',
+    asked: 'Removal requests on this photo',
+    askedHint: 'Blurring answers these requests: the photo becomes public again, with the areas blurred.',
+    loading: 'Opening the photo…',
+    preview: 'The photo, with the areas blurred',
+    draw: 'Draw an area', add: 'Add an area',
+    listLabel: 'Areas to blur',
+    hint: 'Tap an area or use the list to turn it on or off, or to delete it. With the keyboard: the arrows move it, Shift and the arrows resize it, Delete removes it.',
+    submit: 'Blur',
+    what: 'Replaces the photo on Panoramax, on the static links and in the private storage. The original is deleted from all of them.',
+    progress: 'Progress of the replacement',
+    photoPage: 'Photo page', place: 'Manage this place', inbox: 'To do',
+    noscript: 'This page needs JavaScript: the photo is blurred in your browser.',
+    forbidden: 'Only moderators and admins can see this page.', back: 'Back to the account',
+    gone: 'There is no published photo with this code. A photo still in the queue is not blurred here: refuse it, with the reason.',
+    closed: 'Blurring is off: the connection to Panoramax or the cache purge is not configured.',
+    panoramax: 'Panoramax did not answer, so we do not know if there are removal requests on this photo. Try again shortly.',
+    removing: 'This photo is hidden because a removal stopped halfway. Finish it in “Manage a place”.',
+    js: {
+      zone: 'Area {n}', zoneOn: 'blurred', zoneOff: 'off', zoneDelete: 'Delete', zoneDeleteName: 'Delete area {n}',
+      zonesNone: 'No areas. Draw one over every readable face or number plate.',
+      zonesCount: '{on} of {all} areas blurred',
+      drawing: 'Drag over the face or the number plate.',
+      loadFailed: 'The photo could not be opened. Reload the page.',
+      none: 'Mark at least one area before blurring.',
+      preparing: 'Preparing the photo…', sending: 'Sending the blurred photo…',
+      working: 'The photo is hidden while it is replaced. It usually takes less than a minute; if you close the page, it finishes by itself within about an hour.',
+      slow: 'It is taking longer than usual. The photo stays hidden and the replacement finishes by itself: you can close the page.',
+      done: 'Done: the photo is public with the areas blurred. A browser that had it open before may show the old one for up to a day.',
+      report: 'Another removal request on this photo came in meanwhile. It is hidden and nothing was replaced: read the request in “To do”.',
+      goneState: 'This photo was removed meanwhile.',
+      failed: 'The photo could not be sent. Nothing changed; try again.',
+      errors: {
+        busy: 'Another moderator is already blurring this photo. Reload the page to see how it is going.',
+        report: 'A removal request you have not seen came in. Reload the page to read it. Nothing changed.',
+        login: 'Your session ended. Sign in again and repeat.',
+        panoramax: 'Panoramax did not answer. Nothing changed; try again.',
+        gone: 'This photo is no longer published.',
+        removing: 'This photo is being removed. Nothing changed.',
+      } as Record<string, string>,
+    },
+  },
+};
+
+// JSON inside <script type="application/json">: a "</script>" in a string must
+// not close the element.
+const scriptJson = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
+
+export function blurPage(lang: Lang, row: Row, reports: Report[]): string {
+  const t = T[lang];
+  const finishing = Boolean(row.job);
+  const action = blurPath('pt', row.id);
+  const where = `<span lang="pt-PT">${esc(row.station_name ?? row.station_id)}</span>`;
+  const msg = {
+    id: row.id, action, finishing, image: `${STAGING_PREFIX}${encodeURIComponent(row.id)}/large.jpg`,
+    reports: reports.map((r) => r.id), ...t.js,
+  };
+  const links = `<ul class="plain-list" id="blur-links"${finishing ? '' : ' hidden'}>
+  <li><a href="${photoPath(lang, row.id)}">${t.photoPage}</a></li>
+  <li><a href="${placePhotosPath(lang)}?${row.location_id ? 'local' : 'posto'}=${encodeURIComponent(row.location_id ?? row.station_id)}">${t.place}</a></li>
+  <li><a href="${inboxPath(lang)}">${t.inbox}</a></li>
+</ul>`;
+  const editor = `<p id="blur-loading">${t.loading}</p>
+<form id="blur" method="post" action="${action}" hidden>
+<div class="stage">
+  <canvas id="preview" role="img" aria-label="${esc(t.preview)}"></canvas>
+  <div class="zones" id="zones"></div>
+</div>
+<div class="zone-tools">
+  <button type="button" id="draw" class="button secondary" aria-pressed="false">${t.draw}</button>
+  <button type="button" id="add-zone" class="button secondary">${t.add}</button>
+</div>
+<p id="zone-summary" class="status" role="status"></p>
+<ul id="zone-list" class="zone-list" role="list" aria-label="${esc(t.listLabel)}" hidden></ul>
+<p class="hint">${t.hint}</p>
+<div class="zone-tools"><details class="photo-drawer danger"><summary class="button">${t.submit}…</summary>
+<div class="drawer-body"><p>${t.what} <strong>${modLabels(lang).noUndo}</strong></p>
+<button type="submit" class="button danger">${t.submit}</button></div></details></div>
+</form>`;
+  return [
+    `<p>${t.of(`<span lang="">${esc(row.credit ?? BRAND)}</span>`, where)}${finishing ? '' : ` ${t.intro}`}</p>`,
+    reports.length && !finishing ? `<section class="notice"><h2>${t.asked}</h2>\n${reportList(lang, reports)}\n<p>${t.askedHint}</p></section>` : '',
+    `<noscript><p class="notice">${t.noscript}</p></noscript>`,
+    `<section class="card blur-card">`,
+    finishing ? '' : editor,
+    `<progress id="blur-progress" class="upload-progress" aria-label="${esc(t.progress)}" hidden></progress>`,
+    `<p id="blur-status" class="status" role="status" tabindex="-1"></p>`,
+    `<p id="blur-error" class="notice" role="alert" hidden></p>`,
+    links,
+    `</section>`,
+    `<script type="application/json" id="blur-msg">${scriptJson(msg)}</script>`,
+  ].filter(Boolean).join('\n');
+}
+
+// GET /admin/desfocar/{id} and /en/admin/blur/{id}.
+export async function blurHtml(
+  lang: Lang, request: Request, env: TakedownEnv, id: string, headers: Record<string, string>, fetcher: Fetch = fetch,
+): Promise<Response> {
+  const t = T[lang];
+  const user = await currentUser(request, env).catch(() => null);
+  if (!user) return new Response(null, { status: 302, headers: { location: `/auth/osm/login?next=${encodeURIComponent(blurPath(lang, id))}`, 'cache-control': 'no-store' } });
+  const show = (status: number, body: string, module?: string) => page(lang, layout({
+    lang, title: `${t.title} · ${BRAND}`, description: t.title, noindex: true, module,
+    switchTo: { pt: blurPath('pt', id), en: blurPath('en', id) }, body,
+  }), status, headers);
+  if (!canModerate(user.role)) {
+    return show(403, `<div class="page-msg">\n<h1>${t.title}</h1>\n<p>${t.forbidden}</p>\n<p><a href="${accountPath(lang)}">${t.back}</a></p>\n</div>`);
+  }
+  const top = `${modNav(lang, 'place')}\n<h1>${t.title}</h1>\n`;
+  const say = (status: number, text: string) => show(status, `${top}<p class="notice" role="alert">${text}</p>`);
+  if (!blurOpen(env)) return say(503, t.closed);
+  const row = UUID.test(id) ? await read(env, id) : null;
+  if (!row || row.status === 'removed') return say(404, t.gone);
+  if (row.job) return show(200, top + blurPage(lang, row, []), '/blur.js');
+  const open = await openReports(env, fetcher);
+  if (!open || open.length >= REPORTS_LIMIT) return say(502, t.panoramax);
+  const reports = reportsOf(open, row.panoramax_id);
+  if (row.status === 'hidden' && !reports.length) return say(409, t.removing);
+  return show(200, top + blurPage(lang, row, reports), '/blur.js');
+}

@@ -207,6 +207,17 @@ export async function hidePicture(env: GalleryEnv, fetcher: Fetch, pictureId: st
   return Boolean(r && (r.ok || r.status === 404));
 }
 
+// Whether Panoramax still has delete jobs waiting: it deletes a picture's files
+// in a background job keyed by the picture id, after the row is gone, so a
+// picture sent again with the same id before that job ran would lose its files
+// to it (panoramax/tests/test_galleries.py checks the route and the task
+// name). true too when it cannot say.
+export async function deletesPending(env: GalleryEnv, fetcher: Fetch): Promise<boolean> {
+  const r = await call(env, fetcher, '/api/jobs/stats').catch(() => null);
+  const body = r?.ok ? await r.json().catch(() => null) as { jobs_groups?: { task?: string; nb_jobs?: number }[] } | null : null;
+  return !body || (body.jobs_groups ?? []).some((g) => g.task === 'delete' && (g.nb_jobs ?? 0) > 0);
+}
+
 // Whether Panoramax has the picture; null when it cannot say (anything but a
 // 200 or a 404).
 export async function pictureThere(env: GalleryEnv, fetcher: Fetch, pictureId: string): Promise<boolean | null> {
@@ -307,6 +318,19 @@ export const markRelocating = (env: GalleryEnv, photoId: string) => db(env).batc
 export const RELOCATE_PENDING_SQL =
   `INSERT INTO import_state (key, value) VALUES ('relocate_pending', '1')
      ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`;
+
+// --- A published photo being blurred (src/blur.ts) ----------------------------
+
+// One row in import_state per photo a moderator blurred whose original is not
+// yet replaced everywhere: written once the new files are stored, removed when
+// the photo is public again. While it is there nothing else may publish or
+// send this photo: not a «Keep» (src/takedown.ts), nor a move to another
+// gallery (src/relocate.ts).
+export const BLURRING = 'blurring:';
+export const BLURRING_IDS_SQL =
+  `SELECT substr(key, ${BLURRING.length + 1}) FROM import_state WHERE key >= '${BLURRING}' AND key < 'blurring;'`;
+export const isBlurring = async (env: GalleryEnv, photoId: string): Promise<boolean> =>
+  (await db(env).prepare('SELECT 1 AS x FROM import_state WHERE key = ?').bind(BLURRING + photoId).first()) !== null;
 
 // --- Where a gallery goes ----------------------------------------------------
 

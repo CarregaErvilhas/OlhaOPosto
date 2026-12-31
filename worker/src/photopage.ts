@@ -8,6 +8,7 @@
 // mapper add the photo to OpenStreetMap by hand: a link that opens the editor
 // and the tag to copy. No bot and no automatic edit (Docs/plan.md, *OSM*).
 import { flagPath } from './flags.ts';
+import { blurPath } from './modnav.ts';
 import {
   BRAND, esc, layout, osmEditUrl, PANORAMAX_URL, photoPath, shownPicture, SITE, socketAnchor, stationPath, type Lang,
 } from './pages.ts';
@@ -107,6 +108,7 @@ const T = {
     reuse: 'Para reutilizar, indica o autor e a licença:',
     report: 'Pedir remoção',
     wrongCategory: 'Categoria errada?',
+    blur: 'Desfocar esta foto',
     osmTitle: 'Acrescentar ao OpenStreetMap',
     osmIntro: 'Esta é a foto principal. Quem mapeia pode juntar-lhe esta etiqueta ao elemento do OpenStreetMap, à mão. Não há bots nem edições automáticas.',
     osmElement: 'Abrir o elemento no editor iD',
@@ -134,6 +136,7 @@ const T = {
     reuse: 'To reuse it, credit the author and the licence:',
     report: 'Ask for removal',
     wrongCategory: 'Wrong category?',
+    blur: 'Blur this photo',
     osmTitle: 'Add to OpenStreetMap',
     osmIntro: 'This is the main photo. A mapper can add this tag to the OpenStreetMap element by hand. There are no bots and no automatic edits.',
     osmElement: 'Open the element in the iD editor',
@@ -214,6 +217,7 @@ export function creditPage(lang: Lang, r: CreditRow): string {
           ${pano ? `<li><a target="_blank" rel="noopener" href="${esc(pano)}">${t.panoramax}</a></li>` : ''}
           <li><a href="${flagPath(lang, r.id)}" rel="nofollow">${t.wrongCategory}</a></li>
           <li><a href="${lang === 'pt' ? '/report' : '/en/report'}?alvo=${encodeURIComponent(r.id)}" rel="nofollow">${t.report}</a></li>
+          <li class="mod-link" hidden><a href="${blurPath(lang, r.id)}" rel="nofollow">${t.blur}</a></li>
         </ul>
       </section>
       ${osm}
@@ -241,7 +245,8 @@ export function creditPage(lang: Lang, r: CreditRow): string {
     path: here,
     alternates: { pt: photoPath('pt', r.id), en: photoPath('en', r.id) },
     body,
-    script: Boolean(osm),
+    // Copies the tag, and shows the moderators' link (the page is cached for everyone).
+    script: true,
     image: image ? { url: image, alt: `${t.alt(target)} · ${attribution}` } : undefined,
   });
 }

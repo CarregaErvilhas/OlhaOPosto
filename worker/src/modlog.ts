@@ -1,6 +1,7 @@
 // The moderation decisions that no other row records (migration 0049): a
 // removal request decided, a visitor's flag closed, and two places that look
-// like one but are not. The history lists them (src/decisions.ts), and «Por
+// like one but are not. And a published photo a moderator blurred
+// (src/blur.ts), under `takedown` when it answered a removal request. The history lists them (src/decisions.ts), and «Por
 // tratar» leaves out the pairs already answered (src/inbox.ts).
 import { warn } from './tasks.ts';
 
@@ -11,8 +12,8 @@ interface Stmt {
 }
 const db = (env: { DB: unknown }) => env.DB as unknown as { prepare(sql: string): Stmt };
 
-export type LogKind = 'takedown' | 'flag' | 'missing' | 'redrawn';
-export type LogDecision = 'removed' | 'kept' | 'right' | 'not_same';
+export type LogKind = 'takedown' | 'photo' | 'flag' | 'missing' | 'redrawn';
+export type LogDecision = 'removed' | 'kept' | 'blurred' | 'right' | 'not_same';
 export interface LogEntry {
   kind: LogKind;
   subject: string;

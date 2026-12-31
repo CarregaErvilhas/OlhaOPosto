@@ -19,10 +19,12 @@
 //
 // A photo hidden while it moves (a removal request in those seconds) stays
 // hidden: its row keeps the old ids and the new picture is deleted, or, when
-// Panoramax will not delete it, the row takes the new picture, hidden. Small
+// Panoramax will not delete it, the row takes the new picture, hidden. A photo
+// a moderator is blurring (src/blur.ts) is not moved, and one blurred while it
+// moves keeps the blurred picture: the file sent here is the original. Small
 // batches: the cron shares the 50 external requests of the Free plan.
 import {
-  RELOCATING, RELOCATING_IDS_SQL, deletePicture, largestBytes, markRelocating, sendToGallery, type GalleryEnv, type GalleryPhoto,
+  BLURRING, BLURRING_IDS_SQL, RELOCATING, RELOCATING_IDS_SQL, deletePicture, hidePicture, isBlurring, largestBytes, markRelocating, sendToGallery, type GalleryEnv, type GalleryPhoto,
 } from './galleries.ts';
 import { REPORTS_LIMIT, hideCopies, openReports } from './takedown.ts';
 import type { TakedownEnv } from './takedown.ts';
@@ -67,6 +69,7 @@ export async function misplacedPhotos(env: GalleryEnv, limit: number, reported: 
                               AND g.ref = COALESCE(p.location_id, p.station_id)
         WHERE p.status = 'published' AND p.origin = 'olhaoposto'
           AND (g.upload_set IS NOT o.upload_set OR p.id IN (${RELOCATING_IDS_SQL}))
+          AND p.id NOT IN (${BLURRING_IDS_SQL})
           AND (p.panoramax_id IS NULL OR lower(p.panoramax_id) NOT IN (SELECT value FROM json_each(?2)))
         ORDER BY p.approved_at, p.id LIMIT ?1
      )
@@ -78,6 +81,11 @@ export async function misplacedPhotos(env: GalleryEnv, limit: number, reported: 
   ).bind(limit, JSON.stringify(reported)).all<Misplaced>();
   return results;
 }
+
+// Not blurred, nor being blurred, since `?6` (the start of the run): both logs
+// are read by their index on (kind, subject).
+const NOT_BLURRED_SQL = `NOT EXISTS (SELECT 1 FROM import_state WHERE key = '${BLURRING}' || ?3)
+              AND NOT EXISTS (SELECT 1 FROM moderation_log WHERE kind IN ('photo', 'takedown') AND subject = ?3 AND decision = 'blurred' AND decided_at >= ?6)`;
 
 // Returns how many photos are now in their gallery.
 export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fetch = fetch, now = new Date()): Promise<number> {
@@ -112,6 +120,7 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
         // and with it the auto-hide. A photo reported meanwhile stays put.
         const now2 = await openReports(env, fetcher);
         if (!now2 || now2.length >= REPORTS_LIMIT || now2.some((r) => r.picture_id?.toLowerCase() === p.panoramax_id!.toLowerCase())) continue;
+        if (await isBlurring(env, p.id)) continue;
         await markRelocating(env, p.id);
         if (!(await deletePicture(env, fetcher, p.panoramax_id))) continue;
       }
@@ -126,15 +135,28 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
           `UPDATE photos SET panoramax_set = ?1, panoramax_id = ?2,
                   site_tag_old = CASE WHEN station_id IS ?4 THEN NULL ELSE ?4 END,
                   author_tag_old = CASE WHEN credit IS ?5 THEN NULL ELSE ?5 END
-            WHERE id = ?3 AND status = 'published'`,
-        ).bind(sent.upload_set, sent.picture_id, p.id, p.station_id, p.credit),
+            WHERE id = ?3 AND status = 'published' AND ${NOT_BLURRED_SQL}`,
+        ).bind(sent.upload_set, sent.picture_id, p.id, p.station_id, p.credit, now.toISOString()),
         db(env).prepare(EXPORT_GEN_IF_CHANGED_SQL),
         db(env).prepare(
           `DELETE FROM import_state WHERE key = ?1 || ?2 AND EXISTS (SELECT 1 FROM photos WHERE id = ?2 AND panoramax_id = ?3)`,
         ).bind(RELOCATING, p.id, sent.picture_id),
       ]);
       if ((res?.meta?.changes ?? 0) !== 1) {
-        if (await deletePicture(env, fetcher, sent.picture_id)) continue;
+        const blurred = await db(env).prepare(
+          `SELECT 1 AS x FROM photos WHERE id = ?1 AND (EXISTS (SELECT 1 FROM import_state WHERE key = ?2 || ?1)
+              OR EXISTS (SELECT 1 FROM moderation_log WHERE kind IN ('photo', 'takedown') AND subject = ?1 AND decision = 'blurred' AND decided_at >= ?3))`,
+        ).bind(p.id, BLURRING, now.toISOString()).first();
+        const gone = await deletePicture(env, fetcher, sent.picture_id);
+        if (blurred) {
+          // The row names the blurred picture, or will: this one, the
+          // original, never. The delete above may have hit the blurred one,
+          // so the photo is sent again from our copy.
+          if (!gone) await hidePicture(env, fetcher, sent.picture_id);
+          await markRelocating(env, p.id);
+          continue;
+        }
+        if (gone) continue;
         // Panoramax kept the new picture, and the old one is gone: the row
         // names the new one, so a removal deletes it and a «Keep» shows it,
         // and a hidden photo's is hidden like its old one was.

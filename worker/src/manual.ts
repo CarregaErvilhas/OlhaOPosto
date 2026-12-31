@@ -45,6 +45,7 @@ const PT_TOC: [string, string][] = [
   ['construcao', 'Como se tratam postos em construção e postos fora do NAP'],
   ['redesenhado', 'Como se confirma um local redesenhado'],
   ['sitio', 'Como se gere um sítio'],
+  ['desfocar', 'Como se desfoca uma foto já publicada'],
   ['historico', 'Como se vê o histórico'],
   ['papeis', 'Como se muda o papel de uma conta'],
   ['sino', 'Como funciona o sino'],
@@ -67,6 +68,7 @@ const EN_TOC: [string, string][] = [
   ['construction', 'How to handle stations under construction and stations missing from the NAP'],
   ['redrawn', 'How to confirm a redrawn location'],
   ['place', 'How to manage a place'],
+  ['blur', 'How to blur a published photo'],
   ['history', 'How to see the history'],
   ['roles', 'How to change an account’s role'],
   ['bell', 'How the bell works'],
@@ -112,7 +114,7 @@ ${toc('Índice', PT_TOC)}
 <li>«Posto adicionado manualmente»: confirma no mapa que o posto existe no sítio indicado antes de aprovar.</li>
 <li>«Fotos publicadas aqui» abre as fotos já publicadas do local ou do posto, para comparar e evitar duplicados.</li>
 </ul></li>
-<li>Confirma que não há caras nem matrículas legíveis. Se houver, recusa com «${REASON_TEXT.pt.privacy}»: não há forma de desfocar aqui.</li>
+<li>Confirma que não há caras nem matrículas legíveis. Se houver, recusa com «${REASON_TEXT.pt.privacy}»: uma foto à espera não se desfoca aqui, só <a href="#desfocar">uma já publicada</a>.</li>
 <li>Confirma a categoria e, se for preciso, corrige-a (<a href="#corrigir">abaixo</a>).</li>
 <li>Carrega em «Aprovar» (ou «Mudar para … e aprovar», se mudaste alguma coisa).</li>
 </ol>
@@ -165,6 +167,7 @@ ${reasons('pt')}
 <li>Decide:
 <ul>
 <li>«Remover…»: apaga a foto do Panoramax e do armazenamento privado. Se era a principal, o alvo aparece em «Por tratar», em «Foto principal».</li>
+<li>«Desfocar»: quando basta tapar uma cara ou uma matrícula. Responde ao pedido e a foto volta a ficar pública, já desfocada (<a href="#desfocar">como se faz</a>).</li>
 <li>«Manter»: fecha o pedido, volta a publicar a foto e preenche os links estáticos que ainda estiverem vazios.</li>
 </ul></li>
 </ol>
@@ -257,6 +260,19 @@ ${reasons('pt')}
 <li>Se o Panoramax falhar numa remoção, a foto fica oculta e a página mostra outra vez o formulário, para a repetires.</li>
 </ul>
 
+<h2 id="desfocar">Como se desfoca uma foto já publicada</h2>
+<p>Quando uma cara ou uma matrícula escapou. A foto fica com o mesmo autor, os mesmos pontos e os mesmos links.</p>
+<ol>
+<li>Carrega em «Desfocar», por baixo da foto em «Gerir um sítio» ou no pedido de remoção, ou em «Desfocar esta foto» na página da foto (só aparece a moderadores).</li>
+<li>Marca cada cara e cada matrícula com «Desenhar zona». Aqui não há procura automática de caras. O que vês é o que fica publicado.</li>
+<li>Carrega em «Desfocar…» e confirma. Não se desfaz: o original é apagado do Panoramax, dos links estáticos e do armazenamento privado.</li>
+<li>Espera pela mensagem «Feito». Costuma levar menos de um minuto, e a foto está oculta até lá. Se fechares a página, acaba sozinha dentro de cerca de uma hora.</li>
+</ol>
+<ul>
+<li>Se entretanto chegar outro pedido de remoção, nada é trocado: a foto fica oculta e o pedido aparece em «Por tratar».</li>
+<li>Um browser que já tinha aberto a foto pode mostrar a antiga até um dia. Quem a descarregou antes fica com ela.</li>
+</ul>
+
 <h2 id="historico">Como se vê o histórico</h2>
 <p>Em «Administração», «Histórico» (<a href="${adminTabPath('pt', 'history')}">${adminTabPath('pt', 'history')}</a>) mostra quem decidiu o quê, e quando: fotos, comentários, postos, locais redesenhados e pedidos de remoção, ${DECISIONS_PAGE_SIZE} por página. Os pedidos de remoção, as marcas «Categoria errada?» fechadas e os «não é o mesmo» só estão lá desde que esta página os passou a guardar.</p>
 
@@ -324,7 +340,7 @@ ${toc('Contents', EN_TOC)}
 <li>“Manually added station”: check on the map that the station exists where it says before approving.</li>
 <li>“Published photos here” opens the photos already published of the location or station, to compare and avoid duplicates.</li>
 </ul></li>
-<li>Check there are no readable faces or number plates. If there are, reject with “${REASON_TEXT.en.privacy}”: there is no way to blur here.</li>
+<li>Check there are no readable faces or number plates. If there are, reject with “${REASON_TEXT.en.privacy}”: a waiting photo is not blurred here, only <a href="#blur">one already published</a>.</li>
 <li>Check the category and, if needed, fix it (<a href="#fix">below</a>).</li>
 <li>Press “Approve” (or “Change to … and approve”, if you changed something).</li>
 </ol>
@@ -377,6 +393,7 @@ ${reasons('en')}
 <li>Decide:
 <ul>
 <li>“Remove…”: deletes the photo from Panoramax and from the private storage. If it was a main photo, the target shows in “To do”, under “Main photo”.</li>
+<li>“Blur”: when hiding a face or a number plate is enough. It answers the request and the photo becomes public again, blurred (<a href="#blur">how to</a>).</li>
 <li>“Keep”: closes the request, publishes the photo again and refills any static links still empty.</li>
 </ul></li>
 </ol>
@@ -466,6 +483,19 @@ ${reasons('en')}
 <li>A photo that changes station, or moves between ${cat('en', 'local')} and the station, also moves into the new place’s gallery on Panoramax, within 6 hours.</li>
 <li>If the message says the Cloudflare cache was not cleared, the link still shows the old photo for a while; it is retried every 6 hours.</li>
 <li>If Panoramax fails during a removal, the photo stays hidden and the page shows the form again, so you can repeat it.</li>
+</ul>
+
+<h2 id="blur">How to blur a published photo</h2>
+<p>For a face or a number plate that was missed. The photo keeps its author, its points and its links.</p>
+<ol>
+<li>Press “Blur”, under the photo in “Manage a place” or on the removal request, or “Blur this photo” on the photo’s page (moderators only).</li>
+<li>Mark every face and number plate with “Draw an area”. There is no automatic search for faces here. What you see is what will be public.</li>
+<li>Press “Blur…” and confirm. It cannot be undone: the original is deleted from Panoramax, from the static links and from the private storage.</li>
+<li>Wait for the “Done” message. It usually takes less than a minute, and the photo is hidden until then. If you close the page, it finishes by itself within about an hour.</li>
+</ol>
+<ul>
+<li>If another removal request comes in meanwhile, nothing is replaced: the photo stays hidden and the request shows in “To do”.</li>
+<li>A browser that had the photo open may show the old one for up to a day. Whoever downloaded it before still has it.</li>
 </ul>
 
 <h2 id="history">How to see the history</h2>

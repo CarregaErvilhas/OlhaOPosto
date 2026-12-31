@@ -1,0 +1,481 @@
+// Blurring a published photo (src/blur.ts), on the real SQL, a fake Panoramax
+// and fake buckets that keep the bytes: whatever fails, the original must
+// never be public again.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { tokenHash } from '../src/auth.ts';
+import { blurHtml, blurPhoto, continueBlur, finishBlur, finishBlurs, sweepBlurred, type BlurState } from '../src/blur.ts';
+import { BLURRING } from '../src/galleries.ts';
+import { relocatePhotos } from '../src/relocate.ts';
+import { movePhoto } from '../src/move.ts';
+import { decideTakedown, removePhoto, type TakedownEnv } from '../src/takedown.ts';
+import { d1 } from './d1.ts';
+import { callList, fakePanoramax } from './pano.ts';
+
+const SITE = 'https://olhaoposto.ocarroeletrico.com';
+const NOW = new Date('2026-12-01T12:00:00Z');
+const P = '11111111-2222-3333-4444-555555555555';
+const PIC = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+const STATION = 'EZC-AMD-00051';
+const SOCKET = 'PTEZCEAMD000511';
+const MOD = { id: 'mod', name: 'Mo', role: 'moderator' } as const;
+const TOKEN = '99999999-2222-3333-4444-555555555555';
+
+// A JPEG whose last bytes say whose it is.
+const ORIGINAL = 0x51;
+const BLURRED = 0x62;
+function jpeg(width: number, height: number, mark: number): Uint8Array<ArrayBuffer> {
+  const seg = (m: number, p: number[]) => [0xff, m, (p.length + 2) >> 8, (p.length + 2) & 0xff, ...p];
+  return Uint8Array.from([
+    0xff, 0xd8,
+    ...seg(0xe0, [74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]),
+    ...seg(0xdb, new Array(65).fill(1)),
+    ...seg(0xc0, [8, height >> 8, height & 0xff, width >> 8, width & 0xff, 1, 1, 0x11, 0]),
+    0xff, 0xda, 0, 8, 1, 1, 0, 0, 0x3f, 0, 0x12, mark, 0xff, 0xd9,
+  ]);
+}
+const markOf = (b: Uint8Array | undefined) => b?.[b.length - 3];
+
+// A published photo of a socket, the main one of the socket and of its station,
+// in the station's gallery. `large`: with a file up to 4096 px, by now only on
+// Panoramax.
+async function world(opts: { large?: boolean; role?: string; main?: boolean } = {}) {
+  const db = d1();
+  db.sql.exec(`
+    INSERT INTO locations (id, level, name, lat, lon, status, updated_at) VALUES ('HUB-w1', 'hub', 'Centro', 38.5, -9.25, 'active', 'x');
+    INSERT INTO stations (id, code, opc, operator, name, lat, lon, status, location_id, updated_at) VALUES
+      ('${STATION}', 'AMD-00051', 'EZC3', 'EZ', 'Posto', 38.5, -9.25, 'active', 'HUB-w1', 'x'),
+      ('EZC-AMD-00052', 'AMD-00052', 'EZC3', 'EZ', 'Posto 2', 38.5, -9.25, 'active', 'HUB-w1', 'x');
+    INSERT INTO evses (station_id, point_id, evse_id, evse_compact, dc, updated_at) VALUES ('${STATION}', '1', 'PT*EZC*E*AMD*00051*1', '${SOCKET}', 0, 'x');
+    INSERT INTO users (id, osm_uid, osm_name, role, created_at, last_login_at) VALUES ('mod', 1, 'Mo', '${opts.role ?? 'moderator'}', 'x', 'x');
+    INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES ('${await tokenHash('t')}', 'mod', 'x', '2999-01-01');
+    INSERT INTO galleries (kind, ref, upload_set, lat, lon, created_at) VALUES ('station', '${STATION}', 'set-g1', 38.5, -9.25, 'x');
+    INSERT INTO photos (id, station_id, evse_compact, credit, status, created_at, approved_at, panoramax_set, panoramax_id, full_sha256, large_sha256) VALUES
+      ('${P}', '${STATION}', '${SOCKET}', 'Ana', 'published', '2026-11-01T10:00:00Z', '2026-11-01T11:00:00Z', 'set-g1', '${PIC}', 'original', ${opts.large ? `'large'` : 'NULL'});`);
+  const pictures = new Map<string, Uint8Array>();
+  if (opts.main !== false) {
+    for (const t of [SOCKET, STATION]) {
+      db.sql.exec(`INSERT INTO selections (target, station_id, photo_id, chosen_at, published_at) VALUES ('${t}', '${STATION}', '${P}', 'x', 'x')`);
+      for (const s of ['', '.thumb', '.full']) pictures.set(`${t}${s}.jpg`, jpeg(1024, 768, ORIGINAL));
+    }
+  }
+  const pano = fakePanoramax();
+  pano.sets.set('set-g1', { title: 'g1', visibility: 'anyone', files: [PIC], completed: 1, deleted: false });
+  pano.pictures.set(PIC, { id: PIC, set: 'set-g1', name: `2-${P}.jpg`, lat: 38.5, lon: -9.25, takenAt: '', semantics: [], visibility: null, bytes: Array.from(jpeg(opts.large ? 4096 : 2048, opts.large ? 3072 : 1536, ORIGINAL)).join(',') });
+  pano.hd = (id) => { const p = pano.pictures.get(id); return p ? Uint8Array.from(p.bytes.split(',').map(Number)) : null; };
+  const staging = new Map<string, Uint8Array>([
+    [`${P}/full.jpg`, jpeg(2048, 1536, ORIGINAL)], [`${P}/main.jpg`, jpeg(1024, 768, ORIGINAL)], [`${P}/thumb.jpg`, jpeg(400, 300, ORIGINAL)],
+  ]);
+  const meta = new Map<string, Record<string, string>>();
+  const uploaded = new Map<string, Date>();
+  const state = { jobs: 0, purge: true, staging: true, now: NOW };
+  const fetcher = async (url: string, init?: RequestInit) => {
+    const u = new URL(url);
+    if (u.pathname === '/api/jobs/stats') {
+      pano.calls.push({ method: 'GET', path: u.pathname });
+      return Response.json({ jobs_groups: [{ task: 'delete', nb_jobs: state.jobs }] });
+    }
+    // As the server: the reports go with their picture.
+    if (u.pathname === '/api/users/me/reports') pano.reports = pano.reports.filter((r) => pano.pictures.has(r.picture_id));
+    return pano.fetch(url, init);
+  };
+  pano.other = (url) => (new URL(url).pathname.endsWith('/purge_cache') ? new Response('{}', { status: state.purge ? 200 : 500 }) : null);
+  const env = {
+    DB: db, PANORAMAX_TOKEN: 'token', PANORAMAX_URL: 'https://pano.test', CF_ZONE_ID: 'zone', CF_CACHE_PURGE_TOKEN: 'purge',
+    PICTURES: {
+      async put(k: string, v: Uint8Array) { pictures.set(k, v); },
+      async delete(keys: string[]) { for (const k of [keys].flat()) pictures.delete(k); },
+    },
+    STAGING: {
+      async get(k: string) { const b = staging.get(k); return b ? { arrayBuffer: async () => b.slice().buffer } : null; },
+      async head(k: string) { return staging.has(k) ? { customMetadata: meta.get(k) } : null; },
+      async put(k: string, v: Uint8Array) { if (!state.staging) throw new Error('R2 down'); staging.set(k, v); uploaded.set(k, state.now); },
+      async delete(keys: string | string[]) { for (const k of [keys].flat()) staging.delete(k); },
+      async list({ prefix }: { prefix: string }) {
+        return { objects: [...staging.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, uploaded: uploaded.get(key) ?? NOW })), truncated: false };
+      },
+    },
+  } as unknown as TakedownEnv;
+  if (opts.large) {
+    staging.set(`incoming/${TOKEN}.jpg`, jpeg(4096, 3072, BLURRED));
+    meta.set(`incoming/${TOKEN}.jpg`, { user: 'mod', width: '4096', height: '3072', sha256: 'large-blurred' });
+  }
+  const one = <T>(sql: string) => db.sql.prepare(sql).get() as T | undefined;
+  return {
+    db, env, pano, pictures, staging, state, fetcher,
+    row: () => ({ ...one<Record<string, unknown>>(`SELECT status, panoramax_set, panoramax_id, large_sha256, full_sha256 FROM photos WHERE id = '${P}'`)! }),
+    job: () => { const v = one<{ value: string }>(`SELECT value FROM import_state WHERE key = '${BLURRING}${P}'`); return v ? JSON.parse(v.value) as { step: string } : null; },
+    // What anyone can see: the static links and Panoramax's public pictures.
+    public: () => [...pictures.values(), ...[...pano.pictures.values()].filter((p) => p.visibility !== 'owner-only').map((p) => Uint8Array.from(p.bytes.split(',').map(Number)))].map(markOf),
+  };
+}
+type World = Awaited<ReturnType<typeof world>>;
+
+function request(opts: { large?: boolean; reports?: string[]; origin?: string; cookie?: string; shape?: [number, number][]; path?: string } = {}) {
+  const [full, main, thumb] = opts.shape ?? [[2048, 1536], [1024, 768], [400, 300]];
+  const form = new FormData();
+  for (const [name, [w, h]] of Object.entries({ full, main, thumb })) form.append(name, new Blob([jpeg(w, h, BLURRED)], { type: 'image/jpeg' }), `${name}.jpg`);
+  if (opts.large) form.append('large', TOKEN);
+  form.append('reports', JSON.stringify(opts.reports ?? []));
+  return new Request(`${SITE}/admin/desfocar/${P}${opts.path ?? ''}`, {
+    method: 'POST', headers: { origin: opts.origin ?? SITE, cookie: opts.cookie ?? '__Host-oop_session=t' }, body: form,
+  });
+}
+const post = async (w: World, opts: Parameters<typeof request>[0] = {}) => {
+  const r = await blurPhoto(request(opts), w.env, P, w.fetcher, NOW);
+  return { status: r.status, ...await r.json() as { state?: BlurState; error?: string } };
+};
+const later = (min: number) => new Date(NOW.getTime() + min * 60_000);
+const go = (w: World, min = 1, steps = 1) => finishBlur(w.env, P, w.fetcher, later(min), steps);
+const noOriginal = (w: World) => assert.ok(!w.public().includes(ORIGINAL), 'the original is still public');
+const report = (w: World, id: string, issue = 'blur_missing') => w.pano.reports.push({ id, picture_id: PIC, status: 'open_autofix', issue, ts_opened: '2026-12-01T11:00:00Z' } as never);
+const logs = (w: World) => w.db.sql.prepare('SELECT kind, decision, place, detail, decided_by FROM moderation_log').all().map((r) => ({ ...r }));
+
+test('blur: hidden at once, then back everywhere with the same Panoramax id, and nothing of the original left', async () => {
+  const w = await world();
+  assert.deepEqual(await post(w), { status: 200, state: 'working' });
+  assert.equal(w.row().status, 'hidden');
+  assert.deepEqual(w.public(), []);
+  assert.equal(w.job()!.step, 'send');
+  // Panoramax deletes the files in a job of its own: the same id must wait.
+  w.state.jobs = 1;
+  assert.equal(await go(w), 'working');
+  assert.equal(w.pano.pictures.size, 0);
+  w.state.jobs = 0;
+  assert.equal(await go(w), 'working');
+  assert.equal(await go(w), 'done');
+  assert.deepEqual(w.row(), { status: 'published', panoramax_set: 'set-g1', panoramax_id: PIC, large_sha256: null, full_sha256: 'original' });
+  // Both static links the photo had, in the three sizes, and Panoramax.
+  assert.equal(w.pictures.size, 6);
+  assert.deepEqual(new Set(w.public()), new Set([BLURRED]));
+  assert.deepEqual([...w.staging.keys()].sort(), ['full', 'main', 'thumb'].map((s) => `${P}/${s}.jpg`));
+  assert.ok([...w.staging.values()].every((b) => markOf(b) === BLURRED));
+  assert.equal(w.job(), null);
+  assert.deepEqual(logs(w), [{ kind: 'photo', decision: 'blurred', place: STATION, detail: null, decided_by: 'mod' }]);
+  // The last purge covers the links and Panoramax's images.
+  const purges = w.pano.calls.filter((c) => c.path.endsWith('/purge_cache')).map((c) => (JSON.parse(c.body!) as { files: string[] }).files);
+  for (const url of [`https://pictures.ocarroeletrico.com/${STATION}.full.jpg`, `https://panoramax.ocarroeletrico.com/api/pictures/${PIC}/hd.jpg`]) {
+    assert.ok(purges.at(-1)!.includes(url) || purges.at(-2)!.includes(url), url);
+  }
+  // Asked again, by a page still open: nothing more to do.
+  assert.equal(await go(w), 'done');
+});
+
+test('blur: the larger file is the new one, never the hd.jpg Panoramax had', async () => {
+  const w = await world({ large: true });
+  assert.equal((await post(w, { large: true })).state, 'working');
+  assert.equal(await go(w, 1, 3), 'done');
+  assert.equal(w.row().large_sha256, 'large-blurred');
+  const pic = w.pano.pictures.get(PIC)!;
+  assert.equal(pic.bytes, Array.from(jpeg(4096, 3072, BLURRED)).join(','));
+  assert.ok(!callList(w.pano).some((c) => c.endsWith('/hd.jpg')));
+  assert.ok(!w.staging.has(`incoming/${TOKEN}.jpg`));
+  // A browser that could not make it: the 2048 px one takes its place.
+  const x = await world({ large: true });
+  await post(x);
+  assert.equal(await go(x, 1, 3), 'done');
+  assert.equal(x.row().large_sha256, null);
+  assert.equal(x.pano.pictures.get(PIC)!.bytes, Array.from(jpeg(2048, 1536, BLURRED)).join(','));
+  noOriginal(x);
+});
+
+test('blur: whatever fails, the photo stays hidden and the next run goes on', async () => {
+  // Each: what fails, and how it comes back.
+  const cases: [string, (w: World) => void, (w: World) => void][] = [
+    ['the purge', (w) => { w.state.purge = false; }, (w) => { w.state.purge = true; }],
+    ['hiding on Panoramax', (w) => { w.pano.fail = (m, p) => (m === 'PATCH' && p === `/api/pictures/${PIC}` ? 503 : null); }, (w) => { w.pano.fail = () => null; }],
+    ['reading the reports', (w) => { w.pano.fail = (_m, p) => (p === '/api/users/me/reports' ? 503 : null); }, (w) => { w.pano.fail = () => null; }],
+    ['deleting on Panoramax', (w) => { w.pano.fail = (m) => (m === 'DELETE' ? 503 : null); }, (w) => { w.pano.fail = () => null; }],
+  ];
+  for (const [what, breaks, heals] of cases) {
+    const w = await world();
+    // The POST reads the reports before anything is stored.
+    const open = w.env.PANORAMAX_TOKEN;
+    let armed = false;
+    const run = w.fetcher;
+    w.fetcher = async (url: string, init?: RequestInit) => {
+      const r = await run(url, init);
+      if (!armed && new URL(url).pathname === '/api/users/me/reports') { armed = true; breaks(w); }
+      return r;
+    };
+    assert.ok(open);
+    assert.equal((await post(w)).state, 'working', what);
+    assert.equal(w.row().status, 'hidden', what);
+    assert.equal(w.job()!.step, 'hide', what);
+    assert.equal(await go(w), 'working', what);
+    assert.ok(w.pano.pictures.has(PIC) && markOf(w.staging.get(`${P}/full.jpg`)) === ORIGINAL, `${what}: went on`);
+    heals(w);
+    assert.equal(await go(w, 2, 3), 'done', what);
+    assert.deepEqual(new Set(w.public()), new Set([BLURRED]), what);
+  }
+});
+
+test('blur: a send that fails halfway is sent again, and a failed copy to the links is retried', async () => {
+  const w = await world();
+  await post(w);
+  // The file got in, its completion did not.
+  w.pano.fail = (_m, p) => (p.endsWith('/complete') ? 503 : null);
+  assert.equal(await go(w), 'working');
+  assert.equal(w.row().status, 'hidden');
+  w.pano.fail = () => null;
+  assert.equal(await go(w), 'working');
+  assert.equal(w.row().panoramax_id, PIC);
+  assert.equal(w.job()!.step, 'publish');
+  const put = (w.env.PICTURES as unknown as { put: unknown });
+  const works = put.put;
+  put.put = async () => { throw new Error('R2 down'); };
+  assert.equal(await go(w), 'working');
+  assert.equal(w.pictures.size, 0);
+  put.put = works;
+  assert.equal(await go(w), 'done');
+  assert.equal(w.pictures.size, 6);
+  noOriginal(w);
+});
+
+test('blur: Panoramax\'s delete jobs stuck for long: back with a new id, which no job can touch', async () => {
+  const w = await world();
+  await post(w);
+  w.state.jobs = 3;
+  assert.equal(await go(w, 29), 'working');
+  assert.equal(await go(w, 31, 2), 'done');
+  assert.notEqual(w.row().panoramax_id, PIC);
+  assert.deepEqual(new Set(w.public()), new Set([BLURRED]));
+});
+
+test('blur: answers the removal requests the moderator read; one they did not read stops it', async () => {
+  const w = await world();
+  w.db.sql.exec(`UPDATE photos SET status = 'hidden'`);
+  report(w, 'r1');
+  assert.deepEqual(await post(w), { status: 409, error: 'report' });
+  assert.equal(w.job(), null);
+  assert.equal((await post(w, { reports: ['r1'] })).state, 'working');
+  assert.equal(await go(w, 1, 3), 'done');
+  assert.deepEqual(logs(w), [{ kind: 'takedown', decision: 'blurred', place: STATION, detail: 'blur_missing', decided_by: 'mod' }]);
+
+  // It came in after the POST looked, before the picture was deleted.
+  const x = await world();
+  const run = x.fetcher;
+  let asked = 0;
+  x.fetcher = async (url: string, init?: RequestInit) => {
+    if (new URL(url).pathname === '/api/users/me/reports' && ++asked === 2) report(x, 'r2');
+    return run(url, init);
+  };
+  assert.equal((await post(x)).state, 'report');
+  assert.equal(x.row().status, 'hidden');
+  assert.equal(x.job(), null);
+  // Nothing was replaced: the original is there for whoever decides.
+  assert.ok(x.pano.pictures.has(PIC));
+  assert.equal(markOf(x.staging.get(`${P}/full.jpg`)), ORIGINAL);
+  assert.ok(![...x.staging.keys()].some((k) => k.startsWith('blurring/')));
+  assert.deepEqual(x.public(), []);
+});
+
+test('blur: a removal meanwhile wins, also while the new file is being sent', async () => {
+  const w = await world();
+  await post(w);
+  await removePhoto(w.env, { id: P, status: 'hidden' }, w.fetcher, NOW, { reason: null });
+  assert.equal(await go(w), 'gone');
+  assert.deepEqual([w.job(), w.pano.pictures.size, w.staging.size, w.pictures.size], [null, 0, 0, 0]);
+
+  const x = await world();
+  await post(x);
+  const run = x.fetcher;
+  x.fetcher = async (url: string, init?: RequestInit) => {
+    const r = await run(url, init);
+    if (url.endsWith('/complete')) x.db.sql.exec(`UPDATE photos SET status = 'removed'`);
+    return r;
+  };
+  assert.equal(await go(x), 'working');
+  assert.equal(x.pano.pictures.size, 0);
+  assert.equal(await go(x), 'gone');
+  assert.deepEqual([x.job(), x.staging.size, x.pictures.size, x.row().status], [null, 0, 0, 'removed']);
+  assert.deepEqual(logs(x), []);
+});
+
+test('blur: two runs at once: the second leaves it to the first', async () => {
+  const w = await world();
+  await post(w);
+  const run = w.fetcher;
+  const inner: BlurState[] = [];
+  w.fetcher = async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/files')) inner.push(await finishBlur(w.env, P, run, later(1)));
+    return run(url, init);
+  };
+  assert.equal(await go(w), 'working');
+  assert.deepEqual(inner, ['working']);
+  assert.equal(callList(w.pano).filter((c) => c === 'POST /api/upload_sets/set-g1/files').length, 1);
+  assert.deepEqual(await post(w), { status: 409, error: 'busy' });
+});
+
+test('blur: «Manter» waits: it would show the original again', async () => {
+  const w = await world();
+  report(w, 'cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee');
+  w.db.sql.exec(`UPDATE photos SET status = 'hidden'`);
+  w.pano.fail = (m) => (m === 'DELETE' ? 503 : null);
+  await post(w, { reports: ['cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee'] });
+  const fetcher = async (url: string, init?: RequestInit) => (new URL(url).pathname.startsWith('/api/reports/')
+    ? Response.json({ id: 'r', status: 'open_autofix', issue: 'blur_missing', picture_id: PIC }) : w.fetcher(url, init));
+  const r = await decideTakedown(new Request(`${SITE}/admin/remocao`, {
+    method: 'POST', headers: { origin: SITE, cookie: '__Host-oop_session=t' },
+    body: new URLSearchParams({ denuncia: 'cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee', action: 'keep', lang: 'pt' }),
+  }), w.env, fetcher, NOW);
+  assert.ok(r.headers.get('location')!.endsWith('erro=blurring'));
+  assert.equal(w.row().status, 'hidden');
+  assert.deepEqual(w.public(), []);
+});
+
+test('blur: a move between galleries never brings the original back', async () => {
+  // Being blurred: not moved.
+  const w = await world({ main: false });
+  await movePhoto(w.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, w.fetcher, NOW);
+  w.pano.fail = (m) => (m === 'DELETE' ? 503 : null);
+  await post(w);
+  w.pano.fail = () => null;
+  assert.equal(await relocatePhotos(w.env, w.fetcher, NOW), 0);
+  assert.equal(await go(w, 1, 3), 'done');
+  // Sent straight into the gallery of where it is now.
+  assert.notEqual(w.row().panoramax_set, 'set-g1');
+  assert.equal(w.pano.pictures.size, 1);
+  noOriginal(w);
+
+  // Its row written, and the run that hides it not there yet: not touched.
+  const y = await world({ main: false });
+  await movePhoto(y.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, y.fetcher, NOW);
+  y.db.sql.exec(`INSERT INTO import_state (key, value) VALUES ('${BLURRING}${P}', '{}')`);
+  y.pano.calls.length = 0;
+  assert.equal(await relocatePhotos(y.env, y.fetcher, NOW), 0);
+  assert.deepEqual(callList(y.pano).filter((c) => !c.startsWith('GET ')), []);
+
+  // Blurred from end to end while the move held the original's bytes.
+  const x = await world({ main: false });
+  await movePhoto(x.env, MOD, P, { category: 'posto', target: 'EZC-AMD-00052' }, x.fetcher, NOW);
+  let raced = false;
+  const racing = async (url: string, init?: RequestInit) => {
+    if (!raced && url.endsWith('/files') && init?.method === 'POST') {
+      raced = true;
+      assert.equal((await post(x)).state, 'working');
+      assert.equal(await go(x, 1, 3), 'done');
+    }
+    return x.fetcher(url, init);
+  };
+  assert.equal(await relocatePhotos(x.env, racing, NOW), 0);
+  assert.ok(raced);
+  assert.equal(x.row().panoramax_id, PIC);
+  assert.equal(x.row().status, 'published');
+  noOriginal(x);
+});
+
+test('blur: only a moderator, from our own page, and only the same photo', async () => {
+  const w = await world();
+  assert.equal((await post(w, { origin: 'https://example.com' })).status, 403);
+  assert.equal((await post(w, { cookie: '' })).status, 401);
+  assert.equal((await post(await world({ role: 'trusted' }))).status, 403);
+  assert.deepEqual(await post(w, { shape: [[1536, 2048], [768, 1024], [300, 400]] }), { status: 400, error: 'bad_photo' });
+  assert.deepEqual(await post(w, { large: true }), { status: 400, error: 'bad_large' });
+  // Hidden without a request: a removal that stopped halfway.
+  w.db.sql.exec(`UPDATE photos SET status = 'hidden'`);
+  assert.deepEqual(await post(w), { status: 409, error: 'removing' });
+  w.db.sql.exec(`UPDATE photos SET status = 'pending'`);
+  assert.deepEqual(await post(w), { status: 404, error: 'gone' });
+  assert.equal(w.job(), null);
+  const step = (cookie: string) => continueBlur(new Request(`${SITE}/admin/desfocar/${P}/acabar`, { method: 'POST', headers: { origin: SITE, cookie } }), w.env, P, w.fetcher, NOW);
+  assert.equal((await step('')).status, 401);
+  // Without the purge the edge would keep the original.
+  delete (w.env as { CF_CACHE_PURGE_TOKEN?: string }).CF_CACHE_PURGE_TOKEN;
+  assert.equal((await post(w)).status, 503);
+  // R2 down: nothing changes.
+  const x = await world();
+  x.state.staging = false;
+  assert.deepEqual(await post(x), { status: 502, error: 'store' });
+  assert.equal(x.job(), null);
+  assert.equal(x.row().status, 'published');
+});
+
+test('finishBlurs: the cron ends what a closed page left, and reads one range when there is nothing', async () => {
+  const w = await world();
+  assert.equal(await finishBlurs(w.env, w.fetcher, NOW, async () => {}), 0);
+  assert.deepEqual(w.pano.calls, []);
+  await post(w);
+  w.state.jobs = 1;
+  const slept: number[] = [];
+  assert.equal(await finishBlurs(w.env, w.fetcher, later(60), async (ms) => { slept.push(ms); w.state.jobs = 0; }), 1);
+  assert.equal(slept.length, 0, 'an hour later it no longer waits for the jobs');
+  assert.equal(w.row().status, 'published');
+  noOriginal(w);
+
+  const x = await world();
+  await post(x);
+  x.state.jobs = 1;
+  assert.equal(await finishBlurs(x.env, x.fetcher, later(5), async (ms) => { slept.push(ms); x.state.jobs = 0; }), 1);
+  assert.equal(slept.length, 1);
+  assert.equal(x.row().panoramax_id, PIC);
+});
+
+test('finishBlurs: one run stays well under the Free plan\'s 50 queries and 50 requests, and the next one ends it', async () => {
+  const w = await world({ large: true });
+  await post(w, { large: true });
+  // The dearest run: from the first step, after a POST whose run died.
+  w.db.sql.exec(`UPDATE import_state SET value = json_set(value, '$.step', 'hide', '$.lease', 0) WHERE key = '${BLURRING}${P}'`);
+  w.pano.calls.length = 0;
+  const db = w.db as unknown as { prepare(q: string): Record<string, (...a: unknown[]) => unknown>; batch(s: unknown[]): unknown };
+  const { prepare, batch } = db;
+  let queries = 0;
+  db.prepare = (q) => {
+    const s = prepare(q);
+    for (const m of ['first', 'all', 'run']) {
+      const f = s[m];
+      s[m] = (...a) => { queries++; return f(...a); };
+    }
+    return s;
+  };
+  db.batch = (s) => { queries++; return batch(s); };
+  // With the longest wait for Panoramax's jobs.
+  let waits = 0;
+  w.state.jobs = 1;
+  assert.equal(await finishBlurs(w.env, w.fetcher, later(60), async () => { if (++waits === 3) w.state.jobs = 0; }), 0);
+  assert.equal(waits, 3);
+  assert.equal(w.row().status, 'published');
+  assert.ok(queries <= 35, `${queries} queries`);
+  assert.ok(w.pano.calls.length <= 20, `${w.pano.calls.length} requests`);
+  queries = 0;
+  assert.equal(await finishBlurs(w.env, w.fetcher, later(120), async () => {}), 1);
+  assert.equal(w.pictures.size, 6);
+  assert.ok(queries <= 25, `${queries} queries`);
+  // One that fails is not tried again in the same run.
+  const x = await world();
+  await post(x);
+  x.pano.fail = (_m, p) => (p.endsWith('/files') ? 503 : null);
+  x.pano.calls.length = 0;
+  assert.equal(await finishBlurs(x.env, x.fetcher, later(60), async () => {}), 0);
+  assert.equal(callList(x.pano).filter((c) => c.endsWith('/files')).length, 2, 'the same id, then a new one');
+});
+
+test('sweepBlurred: files no row names go after an hour; the others stay', async () => {
+  const w = await world();
+  await w.env.STAGING!.put(`blurring/${P}/dead-full.jpg`, new Uint8Array([1]));
+  w.pano.fail = (m) => (m === 'DELETE' ? 503 : null);
+  await post(w);
+  assert.equal(await sweepBlurred(w.env, later(30)), 0);
+  assert.equal(await sweepBlurred(w.env, later(90)), 1);
+  assert.equal([...w.staging.keys()].filter((k) => k.startsWith('blurring/')).length, 3);
+});
+
+test('the page: the requests to read, or how it is going; nothing for a photo that is not published', async () => {
+  const w = await world();
+  const get = async (lang: 'pt' | 'en' = 'pt', id = P) => {
+    const r = await blurHtml(lang, new Request(`${SITE}/admin/desfocar/${id}`, { headers: { cookie: '__Host-oop_session=t' } }), w.env, id, {}, w.fetcher);
+    return { status: r.status, html: await r.text() };
+  };
+  const open = await get();
+  assert.equal(open.status, 200);
+  assert.ok(open.html.includes('id="blur"') && open.html.includes('src="/blur.js"') && open.html.includes(`/admin/staging/${P}/large.jpg`));
+  report(w, 'r1');
+  assert.ok((await get()).html.includes('Falta desfocar pessoas ou veículos'));
+  assert.ok((await get('en')).html.includes('People or vehicles not blurred'));
+  await post(w, { reports: ['r1'] });
+  const going = await get();
+  assert.ok(!going.html.includes('id="blur"') && going.html.includes('"finishing":true'));
+  assert.equal((await get('pt', '00000000-0000-0000-0000-000000000000')).status, 404);
+  assert.equal((await get('pt', 'x')).status, 404);
+});

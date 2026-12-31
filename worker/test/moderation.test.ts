@@ -426,9 +426,9 @@ test('staging images: the 2048 px of a pending photo from before the galleries c
   ]);
   const env = w.env as unknown as { DB: { prepare(q: string): unknown }; STAGING: Record<string, unknown> };
   const prepare = env.DB.prepare;
-  let pending = true;
-  env.DB.prepare = (q: string) => q.startsWith('SELECT panoramax_id')
-    ? { bind: () => ({ first: async () => (pending && q.includes(`status = 'pending'`) ? { panoramax_id: 'pic-1' } : null) }) }
+  let row: Record<string, unknown> | null = { status: 'pending', panoramax_id: 'pic-1', large_sha256: null };
+  env.DB.prepare = (q: string) => q.startsWith('SELECT status, panoramax_id, large_sha256')
+    ? { bind: () => ({ first: async () => (row && q.includes(`'${row.status}'`) ? row : null) }) }
     : prepare(q);
   const kept: string[] = [];
   env.STAGING.put = async (k: string) => { kept.push(k); };
@@ -439,8 +439,17 @@ test('staging images: the 2048 px of a pending photo from before the galleries c
   assert.ok(asked.some((u) => u.endsWith('/api/pictures/pic-1/hd.jpg')), asked.join());
   // Never written back: a refusal during the download would find it restored.
   assert.deepEqual(kept, []);
-  // Only while it waits for moderation.
-  pending = false;
+  // Published or hidden too: the page that blurs one opens it (src/blur.ts).
+  row = { status: 'published', panoramax_id: 'pic-1', large_sha256: null };
+  assert.equal((await stagingImage(req, w.env, `${ID}/full.jpg`, fetcher)).status, 200);
+  // Its larger file, only on Panoramax by then, before our 2048 px copy.
+  w.r2.add(`${ID}/full.jpg`);
+  row = { status: 'published', panoramax_id: 'pic-1', large_sha256: 'x' };
+  assert.deepEqual(new Uint8Array(await (await stagingImage(req, w.env, `${ID}/large.jpg`, fetcher)).arrayBuffer()), hd);
+  w.r2.delete(`${ID}/full.jpg`);
+  assert.deepEqual(kept, []);
+  // Never one that was removed.
+  row = { status: 'removed', panoramax_id: 'pic-1', large_sha256: null };
   assert.equal((await stagingImage(req, w.env, `${ID}/full.jpg`, fetcher)).status, 404);
   // The other sizes have no such fallback.
   w.r2.delete(`${ID}/main.jpg`);

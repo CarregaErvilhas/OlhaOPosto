@@ -289,7 +289,7 @@ test('set_primary_photo: a location takes one of its overviews, and says so', as
   const tool = (await request('tools/list')).result!.tools!.find((t) => t.name === 'set_primary_photo')!;
   assert.match(tool.description, /station, socket or location/);
   assert.match(tool.description, /overview/);
-  const buckets = { PICTURES: { async put() {}, async delete() {} }, STAGING: { async get() { return { arrayBuffer: async () => new ArrayBuffer(8) }; } } };
+  const buckets = { PICTURES: { async head() { return null; }, async put() {}, async delete() {} }, STAGING: { async get() { return { arrayBuffer: async () => new ArrayBuffer(8) }; } } };
   const mod = await connect(db, { user: { id: 'm', name: 'Rui', role: 'moderator' }, scopes: ['photos:write', 'selections:write'] }, buckets);
   // The entrance never is; the overview reaches the copy (the test fetcher
   // has no Panoramax, so the copy fails after every check passed).

@@ -25,6 +25,7 @@
 import { isCleanJpeg, jpegSize, stripMetadata } from '../public/jpeg.js';
 import { PARTS, categoryOf, type Placement } from './categories.ts';
 import { PANORAMAX_URL } from './pages.ts';
+import { warn } from './tasks.ts';
 import { distanceM } from './types.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -43,7 +44,10 @@ export interface GalleryEnv {
 }
 interface Staging {
   get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
-  put(key: string, value: Uint8Array, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
+  // null when onlyIf refused it.
+  put(key: string, value: Uint8Array, options?: {
+    httpMetadata?: { contentType?: string }; onlyIf?: { etagDoesNotMatch: string };
+  }): Promise<unknown>;
 }
 const db = (env: GalleryEnv) => env.DB as unknown as Db;
 
@@ -70,9 +74,12 @@ export const incomingKey = (token: string) => `${INCOMING}${token}.jpg`;
 
 export class PanoramaxError extends Error {
   readonly status: number;
-  constructor(status: number, what = 'panoramax') {
+  // The picture a request that failed halfway left on Panoramax.
+  readonly pictureId?: string;
+  constructor(status: number, what = 'panoramax', pictureId?: string) {
     super(`${what} ${status}`);
     this.status = status;
+    this.pictureId = pictureId;
   }
 }
 
@@ -91,6 +98,36 @@ async function json(env: GalleryEnv, fetcher: Fetch, path: string, init: Request
   const r = await call(env, fetcher, path, init);
   if (!r.ok) throw new PanoramaxError(r.status);
   return await r.json().catch(() => ({})) as Record<string, unknown>;
+}
+
+// Panoramax asked from inside a lease (a step of src/blur.ts, or a hold, below):
+// every request ends by a deadline well before the lease does, so none that
+// this run started can delete or hide what the next one put there. unsure():
+// a request that changes something was sent and nobody said how it ended (no
+// answer, or a gateway's); Panoramax may still be at it, so the lease must run
+// out by itself.
+export const LEASE_MS = 120_000;
+export const DEADLINE_MS = 60_000;
+const GATEWAY = [502, 504, 520, 521, 522, 523, 524];
+export function bounded(fetcher: Fetch, ms = DEADLINE_MS): { fetcher: Fetch; unsure: () => boolean } {
+  const deadline = AbortSignal.timeout(ms);
+  let unsure = false;
+  return {
+    unsure: () => unsure,
+    fetcher: async (url, init = {}) => {
+      deadline.throwIfAborted();
+      // The cache purge changes nothing on Panoramax.
+      const changes = (init.method ?? 'GET') !== 'GET' && !new URL(url).pathname.endsWith('/purge_cache');
+      try {
+        const r = await fetcher(url, { ...init, signal: init.signal ? AbortSignal.any([init.signal, deadline]) : deadline });
+        if (changes && GATEWAY.includes(r.status)) unsure = true;
+        return r;
+      } catch (err) {
+        if (changes) unsure = true;
+        throw err;
+      }
+    },
+  };
 }
 const set = (id: string) => `/api/upload_sets/${encodeURIComponent(id)}`;
 
@@ -172,7 +209,13 @@ export async function addPicture(
   else if (r.status === 409 && body.existing_item?.id) out = { id: String(body.existing_item.id), existing: true };
   else throw new PanoramaxError(r.status);
   if (!out.id) throw new PanoramaxError(502);
-  await json(env, fetcher, `${set(setId)}/complete`, { method: 'POST' });
+  // The file is in the set: the next one completed there, of any photo, takes
+  // it along. So a caller that will not send it again must know its id.
+  try {
+    await json(env, fetcher, `${set(setId)}/complete`, { method: 'POST' });
+  } catch (err) {
+    throw new PanoramaxError(err instanceof PanoramaxError ? err.status : 502, 'panoramax complete', out.id);
+  }
   return out;
 }
 
@@ -205,6 +248,17 @@ export async function hidePicture(env: GalleryEnv, fetcher: Fetch, pictureId: st
     method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ visibility: 'owner-only' }),
   }).catch(() => null);
   return Boolean(r && (r.ok || r.status === 404));
+}
+
+// Whether Panoramax still has delete jobs waiting: it deletes a picture's files
+// in a background job keyed by the picture id, after the row is gone, so a
+// picture sent again with the same id before that job ran would lose its files
+// to it (panoramax/tests/test_galleries.py checks the route and the task
+// name). true too when it cannot say.
+export async function deletesPending(env: GalleryEnv, fetcher: Fetch): Promise<boolean> {
+  const r = await call(env, fetcher, '/api/jobs/stats').catch(() => null);
+  const body = r?.ok ? await r.json().catch(() => null) as { jobs_groups?: { task?: string; nb_jobs?: number }[] } | null : null;
+  return !body || (body.jobs_groups ?? []).some((g) => g.task === 'delete' && (g.nb_jobs ?? 0) > 0);
 }
 
 // Whether Panoramax has the picture; null when it cannot say (anything but a
@@ -255,11 +309,17 @@ export async function largestBytes(
 
 // A file that came from Panoramax, kept in pictures-staging. If it cannot be,
 // Panoramax still has it and the next call fetches it again: null with
-// `durable`, whose caller is about to delete it there.
+// `durable`, whose caller is about to delete it there. Never over a copy stored
+// while it was coming: a moderator may have blurred the photo meanwhile
+// (src/blur.ts), and this one is the original. That copy is then the answer.
 async function keepCopy(staging: Staging | undefined, key: string, bytes: Uint8Array, durable: boolean): Promise<Uint8Array | null> {
   try {
     if (!staging) throw new Error('no staging');
-    await staging.put(key, bytes, { httpMetadata: { contentType: 'image/jpeg' } });
+    const put = await staging.put(key, bytes, { httpMetadata: { contentType: 'image/jpeg' }, onlyIf: { etagDoesNotMatch: '*' } });
+    if (put === null) {
+      const there = await staging.get(key);
+      return there ? new Uint8Array(await there.arrayBuffer()) : null;
+    }
   } catch {
     if (durable) return null;
   }
@@ -307,6 +367,93 @@ export const markRelocating = (env: GalleryEnv, photoId: string) => db(env).batc
 export const RELOCATE_PENDING_SQL =
   `INSERT INTO import_state (key, value) VALUES ('relocate_pending', '1')
      ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`;
+
+// --- A published photo being blurred (src/blur.ts) ----------------------------
+
+// One row in import_state per photo a moderator blurred whose original is not
+// yet replaced everywhere: written once the new files are stored, removed when
+// the photo is public again. While it is there nothing else may publish or
+// send this photo: not a «Keep» (src/takedown.ts), nor a move to another
+// gallery (src/relocate.ts).
+export const BLURRING = 'blurring:';
+export const BLURRING_IDS_SQL =
+  `SELECT substr(key, ${BLURRING.length + 1}) FROM import_state WHERE key >= '${BLURRING}' AND key < 'blurring;'`;
+// The last time it was blurred, 0 when never: the bytes read under another
+// version are not the photo's any more. An id, not a date: two Workers' clocks
+// need not agree. By the index on (kind, subject).
+export const VERSION_SQL = (id: string) =>
+  `(SELECT COALESCE(MAX(b.id), 0) FROM moderation_log b WHERE b.kind IN ('photo', 'takedown') AND b.subject = ${id} AND b.decision = 'blurred')`;
+export const isBlurring = async (env: GalleryEnv, photoId: string): Promise<boolean> =>
+  (await db(env).prepare('SELECT 1 AS x FROM import_state WHERE key = ?').bind(BLURRING + photoId).first()) !== null;
+
+// While a removal request on a photo is being filed, or a moderator's «Keep» is
+// under way (src/takedown.ts), no blurring may start, and neither starts during
+// a blurring: it deletes the picture, and with it a request filed meanwhile,
+// and sends another with the same id, which a late «hide» would hit. One row in
+// import_state each, `hold:<photo>:<uuid>`, with until when it counts (ms).
+export const HOLD = 'hold:';
+export const HELD_SQL = (id: string, now: string) =>
+  `EXISTS (SELECT 1 FROM import_state h WHERE h.key >= '${HOLD}' || ${id} || ':' AND h.key < '${HOLD}' || ${id} || ';' AND CAST(h.value AS INTEGER) > ${now})`;
+// Null while the photo is being blurred. sent: a blurring that already
+// published the new picture, and only has its links left, does not count.
+export async function holdPhoto(env: GalleryEnv, photoId: string, opts: { sent?: boolean } = {}): Promise<string | null> {
+  const key = `${HOLD}${photoId}:${crypto.randomUUID()}`;
+  const now = Date.now();
+  const [, r] = await db(env).batch([
+    // What a Worker that stopped halfway left.
+    db(env).prepare(`DELETE FROM import_state WHERE key >= '${HOLD}' AND key < 'hold;' AND CAST(value AS INTEGER) <= ?`).bind(now),
+    db(env).prepare(
+      `INSERT INTO import_state (key, value) SELECT ?1, ?2
+        WHERE NOT EXISTS (SELECT 1 FROM import_state WHERE key = ?3${opts.sent ? ` AND json_extract(value, '$.step') <> 'publish'` : ''})`,
+    ).bind(key, String(now + LEASE_MS), BLURRING + photoId),
+  ]) as { meta: { changes: number } }[];
+  return r.meta.changes > 0 ? key : null;
+}
+export const releaseHold = (env: GalleryEnv, key: string) =>
+  db(env).prepare('DELETE FROM import_state WHERE key = ?').bind(key).run().catch(warn('galleries: release a hold'));
+
+// --- A picture no photo names --------------------------------------------------
+
+// Sent by a run that a blurring overtook: no row will ever name it, so no
+// removal would find it. One row in import_state per picture, written before
+// the delete and removed after it; the hourly cron (dropOrphans) tries again
+// the ones Panoramax would not delete. The value is until when to leave it alone
+// (ms): a move between galleries (src/relocate.ts) writes the row before it
+// sends the picture, and takes it back when the photo's row names it.
+export const ORPHAN = 'orphan:';
+const SENDING_MS = 30 * 60_000; // Longer than a cron run may take.
+export const noteSending = (env: GalleryEnv, pictureId: string) => db(env).prepare(
+  `INSERT INTO import_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+).bind(ORPHAN + pictureId, String(Date.now() + SENDING_MS)).run();
+export async function dropPicture(env: GalleryEnv, fetcher: Fetch, pictureId: string): Promise<boolean> {
+  await db(env).prepare(`INSERT INTO import_state (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = '1'`)
+    .bind(ORPHAN + pictureId).run().catch(warn(`galleries: note the picture ${pictureId}`));
+  if (!(await deletePicture(env, fetcher, pictureId))) {
+    await hidePicture(env, fetcher, pictureId);
+    return false;
+  }
+  // Left behind, the next run finds the picture gone (a 404) and clears it.
+  await db(env).prepare('DELETE FROM import_state WHERE key = ?').bind(ORPHAN + pictureId).run()
+    .catch(warn(`galleries: forget the picture ${pictureId}`));
+  return true;
+}
+
+// Never one that a photo names after all: a blurring sends the same id again.
+// In no order, so the ones Panoramax keeps refusing never hold back the others.
+const ORPHANS_BATCH = 3; // Three requests each at most, of the 50 of the Free plan.
+export async function dropOrphans(env: GalleryEnv, fetcher: Fetch = fetch, now = Date.now()): Promise<number> {
+  if (!env.PANORAMAX_TOKEN) return 0;
+  const { results } = await db(env).prepare(
+    `SELECT substr(i.key, ${ORPHAN.length + 1}) AS id FROM import_state i
+      WHERE i.key >= '${ORPHAN}' AND i.key < 'orphan;' AND CAST(i.value AS INTEGER) <= ?
+        AND NOT EXISTS (SELECT 1 FROM photos p WHERE p.panoramax_id = substr(i.key, ${ORPHAN.length + 1})
+                           AND p.panoramax_id IS NOT NULL AND p.status IN ('published', 'hidden'))
+      ORDER BY random() LIMIT ${ORPHANS_BATCH}`,
+  ).bind(now).all<{ id: string }>();
+  let dropped = 0;
+  for (const { id } of results) if (await dropPicture(env, fetcher, id)) dropped++;
+  return dropped;
+}
 
 // --- Where a gallery goes ----------------------------------------------------
 
@@ -465,16 +612,16 @@ export async function isGallerySet(env: GalleryEnv, setId: string | null): Promi
   return (await db(env).prepare('SELECT 1 AS x FROM galleries WHERE upload_set = ?').bind(setId).first()) !== null;
 }
 
-// The picture a gallery holds for this photo, by the end of its file name
+// The pictures a gallery holds for this photo, by the end of its file name
 // (`-<photo id>.jpg`, whatever its category was then): an approval that
-// failed halfway can leave one the row does not know about. Null when there
-// is none; throws when Panoramax cannot say.
-async function pictureInGallery(env: GalleryEnv, fetcher: Fetch, setId: string, photoId: string): Promise<string | null> {
+// failed halfway can leave one the row does not know about, and a move
+// another. Throws when Panoramax cannot say.
+async function picturesInGallery(env: GalleryEnv, fetcher: Fetch, setId: string, photoId: string): Promise<string[]> {
   const body = await json(env, fetcher, `${set(setId)}/files`) as { files?: { file_name?: string; picture_id?: string | null }[] };
   // An answer without the list is not "no picture": the caller must not
   // take it as nothing left.
   if (!Array.isArray(body.files)) throw new PanoramaxError(502, 'panoramax files list');
-  return body.files.find((f) => f.file_name?.endsWith(`-${photoId}.jpg`) && f.picture_id)?.picture_id ?? null;
+  return body.files.flatMap((f) => (f.file_name?.endsWith(`-${photoId}.jpg`) && f.picture_id ? [f.picture_id] : []));
 }
 
 // Pictures of this photo that an approval which failed halfway left in a
@@ -482,12 +629,13 @@ async function pictureInGallery(env: GalleryEnv, fetcher: Fetch, setId: string, 
 // moderator moved it from (photo_moves), since a move does not touch
 // Panoramax. former: only the galleries it was moved from (an approval does
 // this before it sends the file, or Panoramax would refuse the same file in
-// a second gallery). gone: the ids deleted are added to it. true when none
+// a second gallery). gone: the ids deleted are added to it. keep: the picture
+// the photo has, left alone. true when none
 // is left; false when Panoramax could not say or did not delete one. No
 // request for a photo never moved to another gallery, with former.
 export async function leftoversGone(
   env: GalleryEnv, fetcher: Fetch, p: { id: string; station_id: string; location_id?: string | null },
-  opts: { former?: boolean; gone?: string[] } = {},
+  opts: { former?: boolean; gone?: string[]; keep?: string | null } = {},
 ): Promise<boolean> {
   const { results: moves } = await db(env).prepare(
     'SELECT from_station AS station_id, from_location AS location_id FROM photo_moves WHERE photo_id = ?',
@@ -500,10 +648,11 @@ export async function leftoversGone(
   for (const key of keys.values()) {
     const gallery = await findGallery(env, key);
     if (!gallery) continue;
-    const left = await pictureInGallery(env, fetcher, gallery.upload_set, p.id).catch(() => undefined);
-    if (left === undefined) ok = false;
-    else if (left) {
-      if (await deletePicture(env, fetcher, left)) opts.gone?.push(left);
+    const left = await picturesInGallery(env, fetcher, gallery.upload_set, p.id).catch(() => null);
+    if (!left) ok = false;
+    for (const pic of left ?? []) {
+      if (pic === opts.keep) continue;
+      if (await deletePicture(env, fetcher, pic)) opts.gone?.push(pic);
       else ok = false;
     }
   }

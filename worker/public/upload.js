@@ -8,37 +8,22 @@
 // map, Nominatim (nominatim.js). When uploads are open (canSend), the
 // prepared files go to POST /api/v1/photos, which checks them again;
 // otherwise the page stops at the prepared files.
-import { isCleanJpeg, readExif, stripMetadata } from './jpeg.js';
+import { readExif } from './jpeg.js';
 import { isHeic, readHeicExif } from './heif.js';
 import { groupCodes, locationPreset, offeredLocation, operatorCounts } from './codes.js';
 import { parseCoords } from './coords.js';
 import { findPlace, mayAsk } from './nominatim.js';
-import { GRID, lumaDiff } from './samepicture.js';
 import { addPhotos, anotherHref, nextUnsent, opensAdded, removePhoto, stationPageHref } from './queue.js';
+import { SIZES, drawn, encodeSizes, makeLarge, sendLarge, zoneEditor } from './zones.js';
 
 const MAX_BYTES = 40 * 1024 * 1024;
 // Below this, the map shows no stations (the nearby API caps at 5 km).
 const MAP_MIN_ZOOM = 13;
 const PT_CENTER = [39.6, -8.0];
-const SIZES = [2048, 1024, 400];
-// The first one may be what Panoramax gets, so it is compressed less.
-const QUALITY = [0.92, 0.85, 0.85];
-// The file only Panoramax gets, for a photo larger than SIZES[0]: its longest
-// side, the largest file the server takes (src/photos.ts), and the qualities
-// tried until it fits.
-const LARGE_SIDE = 4096;
-const LARGE_BYTES = 6_000_000;
-const LARGE_QUALITY = [0.92, 0.85, 0.75];
-// On a connection slower than this allows, the photo goes without it.
-const LARGE_TIMEOUT_MS = 60_000;
-// Mean difference (0–255) from the preview above which it came out wrong.
-const LARGE_DIFF = 8;
 // Longest side below this: most likely a copy a site or a chat app made
 // smaller. The page says so, but never refuses it: it may be all there is.
 const SMALL_SIDE = 1600;
 const RADIUS = 500;
-const STEP = 0.01;
-const MIN_ZONE = 0.02;
 
 const $ = (id) => document.getElementById(id);
 const form = $('upload');
@@ -104,12 +89,6 @@ function init(form, M) {
   const locationCodes = $('location-codes');
   const localCard = categoryList.querySelector('input[value="local"]').closest('label');
   const targetEffect = $('target-effect');
-  const preview = $('preview');
-  const zonesEl = $('zones');
-  const zoneList = $('zone-list');
-  const drawButton = $('draw');
-  const addButton = $('add-zone');
-  const zoneSummary = $('zone-summary');
   const submitButton = $('submit-photo');
   const sendProgress = $('send-progress');
   const sendStatus = $('send-status');
@@ -181,6 +160,7 @@ function init(form, M) {
     const hasGps = meta?.lat != null;
     stripGps.textContent = hasGps ? M.gpsBadge : M.noGpsBadge;
     stripGps.className = `chip${hasGps ? ' ok' : ''}`;
+    const { zones } = editor;
     const on = zones.filter((z) => z.on).length;
     stripZones.textContent = zones.length === 0 ? M.zonesShortZero : fill(M.zonesShort, { on, all: zones.length });
     stripZones.className = `chip${on > 0 ? ' ok' : ''}`;
@@ -195,9 +175,11 @@ function init(form, M) {
   // again after an error does not send it twice.
   let largeSent = null;
   let meta = null;
-  /** Areas to blur, as fractions of the image: { x, y, w, h, on }. */
-  let zones = [];
-  // The photo `zones` belong to, and whether its faces were already looked for.
+  // The areas to blur (zones.js).
+  const editor = zoneEditor({
+    preview: $('preview'), zones: $('zones'), list: $('zone-list'), summary: $('zone-summary'), draw: $('draw'), add: $('add-zone'),
+  }, { M, onChange: updateStrip, onUncover: unconfirm });
+  // The photo they belong to, and whether its faces were already looked for.
   let openFile = null;
   let detected = false;
   // Kept for a photo left unsent: coming back must not drop a blurred area.
@@ -434,22 +416,6 @@ function init(form, M) {
     return { image: await decode(file), meta: readExif(bytes) };
   }
 
-  // An opened photo on a new canvas, no larger than `px`. A transparent PNG
-  // gets a white background. Lets go of the photo.
-  function drawn(image, px) {
-    const scale = Math.min(1, px / Math.max(image.width, image.height));
-    const c = document.createElement('canvas');
-    c.width = Math.round(image.width * scale);
-    c.height = Math.round(image.height * scale);
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, c.width, c.height);
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(image, 0, 0, c.width, c.height);
-    image.close?.();
-    return c;
-  }
-
   function fail(text) {
     failed = true;
     photoProgress.hidden = true;
@@ -478,16 +444,12 @@ function init(form, M) {
     setThumbFromCanvas(file, base);
     openFile = file;
     const kept = edits.get(file);
-    if (kept) ({ zones, detected } = kept);
-    preview.width = base.width;
-    preview.height = base.height;
+    if (kept) ({ detected } = kept);
     photoProgress.hidden = true;
     sayPhoto('');
     for (const s of sections) s.hidden = false;
-    render();
-    renderZones();
+    editor.open(base, kept?.zones);
     showList();
-    updateStrip();
     // The five steps appear at once: take the reader to the next one.
     $('h-category').focus();
     const keep = lastStation && (meta?.lat == null || distance(meta.lat, meta.lon, lastStation.lat, lastStation.lon) < RADIUS);
@@ -528,10 +490,10 @@ function init(form, M) {
     unconfirm();
     const license = $('ok-license');
     if (license) license.checked = false;
-    if (openFile) edits.set(openFile, { zones, detected });
+    if (openFile) edits.set(openFile, { zones: editor.zones, detected });
     openFile = null;
     detected = false;
-    zones = [];
+    editor.close();
     station = null;
     stationReady = false;
     stationLocation = null;
@@ -560,9 +522,6 @@ function init(form, M) {
     targetList.replaceChildren();
     targetSummary.hidden = true;
     say(targetNote, '');
-    zonesEl.replaceChildren();
-    zoneList.replaceChildren();
-    zoneList.hidden = true;
     say(stationIntro, '');
     saySend('');
     clearResult();
@@ -970,245 +929,7 @@ function init(form, M) {
     return label;
   }
 
-  // ---- 3. Privacy: areas to blur ----
-
-  const scratch = document.createElement('canvas');
-
-  // A coarse mosaic, about 8 blocks across the longer side of the area: a
-  // number plate ends up with roughly one block per character. Always made from
-  // `base`, also on the larger file: it hides exactly what the preview hides.
-  function pixelate(ctx, z) {
-    const W = base.width;
-    const H = base.height;
-    const x = Math.round(z.x * W);
-    const y = Math.round(z.y * H);
-    const w = Math.max(1, Math.round(z.w * W));
-    const h = Math.max(1, Math.round(z.h * H));
-    const block = Math.max(6, Math.round(Math.max(w, h) / 8));
-    scratch.width = Math.max(1, Math.ceil(w / block));
-    scratch.height = Math.max(1, Math.ceil(h / block));
-    const s = scratch.getContext('2d');
-    s.imageSmoothingQuality = 'high';
-    s.drawImage(base, x, y, w, h, 0, 0, scratch.width, scratch.height);
-    ctx.save();
-    ctx.imageSmoothingEnabled = false;
-    // Outwards, so rounding never leaves an edge of the area uncovered.
-    const kx = ctx.canvas.width / W;
-    const ky = ctx.canvas.height / H;
-    const left = Math.floor(x * kx);
-    const top = Math.floor(y * ky);
-    ctx.drawImage(scratch, 0, 0, scratch.width, scratch.height, left, top, Math.ceil((x + w) * kx) - left, Math.ceil((y + h) * ky) - top);
-    ctx.restore();
-  }
-
-  // The preview is the image that gets sent: what you see is what leaves.
-  function render() {
-    if (!base) return;
-    const ctx = preview.getContext('2d');
-    ctx.drawImage(base, 0, 0);
-    for (const z of zones) if (z.on) pixelate(ctx, z);
-  }
-
-  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-
-  function placeZone(button, z) {
-    button.style.left = `${z.x * 100}%`;
-    button.style.top = `${z.y * 100}%`;
-    button.style.width = `${z.w * 100}%`;
-    button.style.height = `${z.h * 100}%`;
-  }
-
-  function renderZones(focus = -1) {
-    zonesEl.replaceChildren(...zones.map((z, i) => {
-      const b = el('button', { type: 'button', className: `zone${z.y < 0.12 ? ' inside-top' : ''}` }, [
-        el('span', { className: 'tag' }, `${fill(M.zone, { n: i + 1 })} · ${z.on ? M.zoneOn : M.zoneOff}`),
-      ]);
-      b.setAttribute('aria-pressed', String(z.on));
-      b.dataset.i = String(i);
-      placeZone(b, z);
-      return b;
-    }));
-    zoneList.hidden = zones.length === 0;
-    zoneList.replaceChildren(...zones.map((z, i) => {
-      const toggle = el('button', { type: 'button', className: 'button secondary compact' }, `${fill(M.zone, { n: i + 1 })} · ${z.on ? M.zoneOn : M.zoneOff}`);
-      toggle.setAttribute('aria-pressed', String(z.on));
-      toggle.addEventListener('click', () => {
-        zones[i].on = !zones[i].on;
-        if (!zones[i].on) unconfirm();
-        render();
-        renderZones();
-        zoneList.children[i]?.querySelector('button')?.focus();
-      });
-      const del = el('button', { type: 'button', className: 'button danger-ghost compact' }, M.zoneDelete);
-      del.setAttribute('aria-label', fill(M.zoneDeleteName, { n: i + 1 }));
-      del.addEventListener('click', () => {
-        if (zones[i].on) unconfirm();
-        zones.splice(i, 1);
-        render();
-        renderZones();
-        if (zones.length) zoneList.children[Math.min(i, zones.length - 1)]?.querySelector('button')?.focus();
-        else addButton.focus();
-      });
-      return el('li', { className: 'zone-chip' }, [toggle, del]);
-    }));
-    const on = zones.filter((z) => z.on).length;
-    say(zoneSummary, zones.length === 0 ? M.zonesNone : fill(M.zonesCount, { on, all: zones.length }));
-    updateStrip();
-    if (focus >= 0) zonesEl.children[Math.min(focus, zones.length - 1)]?.focus();
-  }
-
-  zonesEl.addEventListener('click', (e) => {
-    const b = e.target.closest('.zone');
-    if (!b || drawing) return;
-    const i = Number(b.dataset.i);
-    zones[i].on = !zones[i].on;
-    if (!zones[i].on) unconfirm();
-    render();
-    renderZones(i);
-  });
-
-  zonesEl.addEventListener('keydown', (e) => {
-    const b = e.target.closest('.zone');
-    if (!b) return;
-    const i = Number(b.dataset.i);
-    const z = zones[i];
-    if (e.key === 'Delete' || e.key === 'Backspace') {
-      e.preventDefault();
-      if (z.on) unconfirm();
-      zones.splice(i, 1);
-      render();
-      renderZones(zones.length ? i : -1);
-      if (!zones.length) addButton.focus();
-      return;
-    }
-    const dx = { ArrowLeft: -STEP, ArrowRight: STEP }[e.key] ?? 0;
-    const dy = { ArrowUp: -STEP, ArrowDown: STEP }[e.key] ?? 0;
-    if (!dx && !dy) return;
-    e.preventDefault();
-    if (z.on) unconfirm();
-    if (e.shiftKey) {
-      z.w = clamp(z.w + dx, MIN_ZONE, 1 - z.x);
-      z.h = clamp(z.h + dy, MIN_ZONE, 1 - z.y);
-    } else {
-      z.x = clamp(z.x + dx, 0, 1 - z.w);
-      z.y = clamp(z.y + dy, 0, 1 - z.h);
-    }
-    placeZone(b, z);
-    b.classList.toggle('inside-top', z.y < 0.12);
-    render();
-  });
-
-  addButton.addEventListener('click', () => {
-    // Number-plate shaped, in the middle; move and resize it from there.
-    zones.push({ x: 0.4, y: 0.44, w: 0.2, h: 0.12, on: true });
-    render();
-    renderZones(zones.length - 1);
-  });
-
-  let drawing = false;
-  let start = null;
-  let ghost = null;
-
-  function setDrawing(on) {
-    drawing = on;
-    drawButton.setAttribute('aria-pressed', String(on));
-    zonesEl.classList.toggle('drawing', on);
-    if (on) say(zoneSummary, M.drawing);
-    else if (ghost) { ghost.remove(); ghost = null; start = null; }
-  }
-  drawButton.addEventListener('click', () => setDrawing(!drawing));
-
-  const at = (e) => {
-    const r = zonesEl.getBoundingClientRect();
-    return { x: clamp((e.clientX - r.left) / r.width, 0, 1), y: clamp((e.clientY - r.top) / r.height, 0, 1) };
-  };
-  const box = (a, b) => ({
-    x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y), on: true,
-  });
-
-  zonesEl.addEventListener('pointerdown', (e) => {
-    if (!drawing || !e.isPrimary) return;
-    e.preventDefault();
-    zonesEl.setPointerCapture(e.pointerId);
-    start = at(e);
-    ghost = el('div', { className: 'zone ghost' });
-    placeZone(ghost, box(start, start));
-    zonesEl.append(ghost);
-  });
-  zonesEl.addEventListener('pointermove', (e) => {
-    if (start && ghost) placeZone(ghost, box(start, at(e)));
-  });
-  zonesEl.addEventListener('pointerup', (e) => {
-    if (!start) return;
-    const z = box(start, at(e));
-    setDrawing(false);
-    if (z.w >= MIN_ZONE && z.h >= MIN_ZONE) zones.push(z);
-    render();
-    renderZones(z.w >= MIN_ZONE && z.h >= MIN_ZONE ? zones.length - 1 : -1);
-  });
-  zonesEl.addEventListener('pointercancel', () => setDrawing(false));
-
-  // ---- 4. Prepare ----
-
-  function scaled(src, px) {
-    const scale = Math.min(1, px / Math.max(src.width, src.height));
-    if (scale === 1) return src;
-    const c = document.createElement('canvas');
-    c.width = Math.round(src.width * scale);
-    c.height = Math.round(src.height * scale);
-    const ctx = c.getContext('2d');
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(src, 0, 0, c.width, c.height);
-    return c;
-  }
-
-  const toBlob = (c, quality) => new Promise((ok, fail) => {
-    c.toBlob((b) => (b ? ok(b) : fail(new Error('encode'))), 'image/jpeg', quality);
-  });
-
-  // Canvas output carries no EXIF; strip anyway, then check, so a browser that
-  // adds a segment never gets one past this point.
-  async function cleanJpeg(c, quality) {
-    const clean = stripMetadata(new Uint8Array(await (await toBlob(c, quality)).arrayBuffer()));
-    if (!clean || !isCleanJpeg(clean)) throw new Error('metadata');
-    return new Blob([clean], { type: 'image/jpeg' });
-  }
-
-  const gridOf = (c) => {
-    const g = document.createElement('canvas');
-    g.width = g.height = GRID;
-    const ctx = g.getContext('2d');
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(c, 0, 0, GRID, GRID);
-    return ctx.getImageData(0, 0, GRID, GRID).data;
-  };
-
-  // The photo at up to LARGE_SIDE, for Panoramax, with the areas hidden as in
-  // `shot`. Opened again only now, and let go of right after: a phone may not
-  // have the memory to keep it around while the person works. Null when there
-  // is no larger photo, the person is saving data, or the device cannot make
-  // it: Panoramax then gets the 2048 px one.
-  async function makeLarge(file, shot, hidden) {
-    if (sourceSide <= SIZES[0] || navigator.connection?.saveData) return null;
-    let c = null;
-    try {
-      c = drawn((await open(file, -1)).image, LARGE_SIDE);
-      const ctx = c.getContext('2d');
-      for (const z of hidden) pixelate(ctx, z);
-      // Out of memory, a canvas can come out blank without an error.
-      if (lumaDiff(gridOf(c), gridOf(shot)) > LARGE_DIFF) return null;
-      for (const quality of LARGE_QUALITY) {
-        const blob = await cleanJpeg(c, quality);
-        if (blob.size <= LARGE_BYTES) return { px: Math.max(c.width, c.height), w: c.width, h: c.height, blob };
-      }
-      return null;
-    } catch {
-      return null;
-    } finally {
-      // Safari frees a canvas's memory late unless it is emptied.
-      if (c) c.width = c.height = 0;
-    }
-  }
+  // ---- 3. Prepare ----
 
   function clearResult() {
     for (const u of urls) URL.revokeObjectURL(u);
@@ -1262,23 +983,14 @@ function init(form, M) {
     sendProgress.hidden = false;
     saySend(M.preparing);
     try {
-      render();
-      // One copy for every size, and of the areas: they stay editable while it encodes.
-      const hidden = zones.filter((z) => z.on).map((z) => ({ ...z }));
-      const shot = document.createElement('canvas');
-      shot.width = preview.width;
-      shot.height = preview.height;
-      shot.getContext('2d').drawImage(preview, 0, 0);
-      const out = [];
-      for (let i = 0; i < SIZES.length; i++) {
-        const px = SIZES[i];
-        const c = scaled(shot, px);
-        out.push({ px, w: c.width, h: c.height, blob: await cleanJpeg(c, QUALITY[i]) });
-        sendProgress.value = 25 + (i + 1) * 15;
-      }
+      const { shot, hidden } = editor.shot();
+      const out = await encodeSizes(shot, (i) => { sendProgress.value = 25 + (i + 1) * 15; });
       const areas = JSON.stringify(hidden);
       const already = largeSent?.file === openFile && largeSent.areas === areas;
-      const large = already ? largeSent.large : await makeLarge(openFile, shot, hidden);
+      const file = openFile;
+      const large = already ? largeSent.large
+        : sourceSide <= SIZES[0] ? null
+          : await makeLarge(async () => (await open(file, -1)).image, { base, shot, hidden });
       if (M.canSend) {
         if (!already) largeSent = { file: openFile, areas, large, token: null };
         await send(out, asked, largeSent);
@@ -1298,21 +1010,13 @@ function init(form, M) {
     }
   });
 
-  // The large file, on its own and before the photo. If it cannot be sent, the
-  // photo goes without it.
-  async function sendLarge(kept) {
-    if (!kept.large || kept.token) return;
-    const r = await fetch('/api/v1/photos/large', { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: kept.large.blob, signal: AbortSignal.timeout(LARGE_TIMEOUT_MS) }).catch(() => null);
-    kept.token = r?.ok ? (await r.json().catch(() => null))?.large ?? null : null;
-  }
-
   async function send(out, asked, kept) {
     sendProgress.removeAttribute('value');
     saySend(M.sending);
     const turnstile = () => form.querySelector('[name="cf-turnstile-response"]')?.value ?? '';
     // Before the large file: no use sending it without this.
     if (!turnstile()) return saySendError(M.errors.turnstile);
-    await sendLarge(kept);
+    if (kept.large && !kept.token) kept.token = await sendLarge(kept.large);
     const body = new FormData();
     out.forEach((o, i) => body.append(['full', 'main', 'thumb'][i], o.blob, `${o.px}.jpg`));
     // In the body, never the URL: the Worker logs keep URLs.
@@ -1419,10 +1123,8 @@ function init(form, M) {
       const faces = await detectFaces(base);
       if (mine !== detectRun) return;
       // Replace the earlier suggestions, keep what the person drew.
-      zones = zones.filter((z) => !z.auto).concat(faces.map((f) => ({ ...f, on: true, auto: true })));
+      editor.set(editor.zones.filter((z) => !z.auto).concat(faces.map((f) => ({ ...f, on: true, auto: true }))));
       detected = true;
-      render();
-      renderZones();
       say(detectStatus, faces.length === 0 ? M.detectedNone : faces.length === 1 ? M.detectedOne : fill(M.detected, { n: faces.length }));
     } catch {
       if (mine === detectRun) say(detectStatus, M.detectFailed);

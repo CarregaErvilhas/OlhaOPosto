@@ -107,12 +107,14 @@ const HTML_HEADERS = {
 // its iframe), compiles WebAssembly (libheif for HEIC, MediaPipe for faces:
 // 'wasm-unsafe-eval' allows compiling wasm, not eval of JavaScript) and,
 // only when the person opens the map, shows OpenStreetMap tiles and, when
-// they search an address there, asks Nominatim. Only that
-// page gets these.
+// they search an address there, asks Nominatim. The photos a place already
+// has come from pictures.* and, the ones that are not a main photo, from
+// Panoramax. Only that page gets these.
+const PANORAMAX_IMAGES = 'https://panoramax.ocarroeletrico.com';
 const UPLOAD_HEADERS = {
   ...HTML_HEADERS,
   'content-security-policy': HTML_HEADERS['content-security-policy']
-    .replace("img-src 'self'", "img-src 'self' blob: https://tile.openstreetmap.org")
+    .replace("img-src 'self'", `img-src 'self' blob: https://tile.openstreetmap.org ${PANORAMAX_IMAGES}`)
     // The map's place search asks Nominatim for addresses (public/nominatim.js).
     .replace("connect-src 'self'", "connect-src 'self' https://nominatim.openstreetmap.org")
     .replace("default-src 'none';", "default-src 'none'; frame-src https://challenges.cloudflare.com;")
@@ -138,7 +140,6 @@ const TURNSTILE_HEADERS = {
 
 // The credit page may show a published photo that is not the main one, which
 // only Panoramax serves (the sizes in pictures.* are the main photos').
-const PANORAMAX_IMAGES = 'https://panoramax.ocarroeletrico.com';
 const CREDIT_HEADERS = {
   ...HTML_HEADERS,
   'content-security-policy': HTML_HEADERS['content-security-policy']

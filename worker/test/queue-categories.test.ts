@@ -152,12 +152,12 @@ test('waiting photos: the photo’s category checked, Tomada off without socket 
   assert.ok(!html.includes('<select id="socket-'));
 });
 
-test('uploadPage: four category cards, no default, «Local» hidden until the station is in one', () => {
+test('uploadPage: three category cards and no default; «Local» is chosen in step 1, with its parts', () => {
   const page = uploadPage('pt', { user: { name: 'Ana' } as never, enabled: true, sending: true });
-  assert.equal(page.match(/name="category"/g)?.length, 4);
-  assert.ok(page.includes('<label class="choice cat-card" hidden><input type="radio" name="category" value="local"'));
+  assert.equal(page.match(/name="category"/g)?.length, 3);
+  assert.ok(page.includes('<input type="radio" name="place" value="location">'));
   assert.equal(page.match(/name="part"/g)?.length, 3);
   assert.ok(!/name="category" value="\w+" checked/.test(page));
   assert.ok(page.includes('"effects":{"posto":'));
-  assert.equal(uploadPage('en', { user: { name: 'Ana' } as never, enabled: true }).match(/name="category"/g)?.length, 4);
+  assert.equal(uploadPage('en', { user: { name: 'Ana' } as never, enabled: true }).match(/name="category"/g)?.length, 3);
 });

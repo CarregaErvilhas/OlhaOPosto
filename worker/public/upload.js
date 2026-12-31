@@ -1,8 +1,10 @@
-// Upload page: open the photos (JPEG, PNG or HEIC, one or several), read their
-// EXIF, ask what the photo shows (its category), suggest the station (from the GPS, a map or a search), look for faces and let the person mark faces and
-// number plates, and re-encode each photo without metadata.
+// Upload page: choose the place (a station or a location, near the person, by
+// text, on a map or near where the photo was taken), open the photos (JPEG, PNG
+// or HEIC, one or several), read their EXIF, ask what each shows, look for
+// faces and let the person mark faces and number plates, and re-encode each
+// photo without metadata.
 // Everything that touches the photo runs on the device; the only requests
-// are station lookups on our own API, with the GPS rounded to about 100 m
+// are place lookups on our own API, with any position rounded to about 100 m
 // first (the Worker logs keep the URL), and, only if the person opens it,
 // the map tiles from OpenStreetMap and, if they search an address on the
 // map, Nominatim (nominatim.js). When uploads are open (canSend), the
@@ -10,10 +12,11 @@
 // otherwise the page stops at the prepared files.
 import { readExif } from './jpeg.js';
 import { isHeic, readHeicExif } from './heif.js';
-import { groupCodes, locationPreset, offeredLocation, operatorCounts } from './codes.js';
+import { locationPreset, operatorCounts } from './codes.js';
 import { parseCoords } from './coords.js';
 import { findPlace, mayAsk } from './nominatim.js';
-import { addPhotos, anotherHref, nextUnsent, opensAdded, previousStation, removePhoto, stationPageHref } from './queue.js';
+import { byDistance, carrierFor, metresBetween, placeQuery, publishedPhotos, rounded } from './place.js';
+import { addPhotos, anotherHref, locationPageHref, nextUnsent, opensAdded, previousStation, removePhoto, stationPageHref } from './queue.js';
 import { SIZES, drawn, encodeSizes, makeLarge, sendLarge, zoneEditor } from './zones.js';
 
 const MAX_BYTES = 40 * 1024 * 1024;
@@ -47,7 +50,22 @@ function init(form, M) {
   const stripZones = $('strip-zones');
   const dropZone = $('photo-drop');
   const dropNote = $('drop-note');
-  const sections = ['step-category', 'step-station', 'step-blur', 'step-send'].map($);
+  const sections = ['step-category', 'step-blur', 'step-send'].map($);
+  const placeKinds = $('place-kinds');
+  const placeFor = $('place-for');
+  const placeCard = $('place-card');
+  const placeName = $('place-name');
+  const placeKind = $('place-kind');
+  const placeTitle = $('place-title');
+  const placeMeta = $('place-meta');
+  const placeNote = $('place-note');
+  const placeFar = $('place-far');
+  const placeTree = $('place-tree');
+  const placePhotos = $('place-photos');
+  const placeList = $('place-list');
+  const finder = $('place-find');
+  const changeButton = $('place-change');
+  const categoriesBox = $('categories');
   const categoryList = $('category-list');
   const stationIntro = $('station-intro');
   const previousBox = $('previous-station');
@@ -55,9 +73,9 @@ function init(form, M) {
   const previousName = $('previous-name');
   const nearActions = $('near-actions');
   const nearMeButton = $('near-me');
-  const stationsBox = $('stations');
-  const stationList = $('station-list');
   const searchInput = $('station-q');
+  const searchLabel = $('station-q-label');
+  const searchHint = $('station-q-hint');
   const searchButton = $('station-search');
   const addStationBox = $('station-add');
   const addStationLink = $('station-add-link');
@@ -83,14 +101,6 @@ function init(form, M) {
   const targetLink = $('target-link');
   const targetSummary = $('target-summary');
   const partsBox = $('parts');
-  const stationHeading = $('h-station');
-  const stationsLegend = $('stations-legend');
-  const locationCard = $('location-card');
-  const locationName = $('location-name');
-  const locationMeta = $('location-meta');
-  const locationOperators = $('location-operators');
-  const locationCodes = $('location-codes');
-  const localCard = categoryList.querySelector('input[value="local"]').closest('label');
   const targetEffect = $('target-effect');
   const submitButton = $('submit-photo');
   const sendProgress = $('send-progress');
@@ -187,32 +197,29 @@ function init(form, M) {
   let detected = false;
   // Kept for a photo left unsent: coming back must not drop a blurred area.
   const edits = new WeakMap();
-  let station = null;
-  // Draft manual station (from /postos/adicionar or inline panel): never saved
-  // in D1 until the photo is actually submitted.
-  let draftStation = M.newStation ?? null;
-  // The station's details are in: its sockets are listed.
-  let stationReady = false;
+  // Where the open photo goes, or the next one while none is open: a station
+  // ({ kind: 'station', id, body }), a location ({ kind: 'location', id, body,
+  // carrier }) or a station still to be created ({ kind: 'new', name, ref }),
+  // never saved in D1 until its photo is sent. All with name, lat and lon.
+  let place = null;
+  // The place the last photo had, for the next one (previousStation).
+  let lastPlace = null;
+  // What a switch between «Posto» and «Local» replaced, to switch back.
+  let switched = null;
+  // Goes up with every place lookup: a slower one is dropped. `choosing`: the
+  // one under way will set the place.
+  let lookup = 0;
+  let choosing = false;
+  // Where the person is, once they asked for it. Never leaves the device exact.
+  let deviceAt = null;
   // What the photo shows (src/categories.ts): posto, tomada, chapa or local.
   // The server takes station, target (the station or a socket's code), kind
   // ('plate' for a rating plate) and, for «Local», location and part.
   let category = null;
-  // The hub or station area of the chosen station ({ id, name }), if any:
-  // «Local» is only offered then.
-  let stationLocation = null;
   // The station has sockets, but none with an EVSE code to link to.
   let noSockets = false;
   let target = null;
   let kind = 'photo';
-  // ?tomada=: the socket to pick once the preset station is listed (first photo only).
-  let wantSocket = M.presetSocket;
-  // ?local=: the location of the link, kept for every photo of this visit, and
-  // whether «Local» is still to be picked (first photo only).
-  let linkedLocation = null;
-  let wantLocal = false;
-  let lookup = 0;
-  /** The chosen station's name and where it is, for the next photo. */
-  let stationPos = null;
   let urls = [];
   let sent = false;
   /** The files picked, and which one is open. */
@@ -224,15 +231,13 @@ function init(form, M) {
   let busy = false;
   // Goes up when the open photo changes: a slower one still opening is dropped.
   let openRun = 0;
-  /** The station of the last photo sent, for the next one (previousStation). */
-  let lastStation = null;
 
   form.hidden = false;
   // The guard (upload-guard.js) may have given up on a slow load.
   const loadFailed = $('upload-failed');
   if (loadFailed) loadFailed.hidden = true;
 
-  // ---- 1. Photo ----
+  // ---- 2. Photo ----
 
   async function decode(file) {
     // Ask for the EXIF orientation explicitly; an older Safari that does not
@@ -319,6 +324,7 @@ function init(form, M) {
     // Moving on mid-send would mark the wrong photo as sent.
     skipButton.disabled = busy;
     nextButton.disabled = busy;
+    showPlaceFor();
     showList();
   }
 
@@ -453,15 +459,27 @@ function init(form, M) {
     for (const s of sections) s.hidden = false;
     editor.open(base, kept?.zones);
     showList();
-    // The five steps appear at once: take the reader to the next one.
-    $('h-category').focus();
-    const away = lastStation && meta?.lat != null ? distance(meta.lat, meta.lon, lastStation.lat, lastStation.lon) : null;
-    const previous = previousStation(Boolean(lastStation), away, RADIUS);
-    if (draftStation) selectDraftStation(draftStation);
-    else if (previous === 'keep') preset(lastStation.id, M.previous);
-    else if (previous === 'offer') offerPrevious();
-    else if (M.location && current === 0) presetFromLocation(M.location);
-    else presetFromStation();
+    showPlaceFor();
+    // The place chosen before the photo is the photo's. Any other photo starts
+    // with none, unless its GPS says it was taken next to the last one's.
+    if (place) {
+      showFar();
+      applyTarget();
+    } else if (!choosing) {
+      const away = lastPlace && photoAt() ? metresBetween(photoAt(), lastPlace) : null;
+      const previous = previousStation(Boolean(lastPlace), away, RADIUS);
+      if (previous === 'keep') {
+        kindInput(modeOf(lastPlace)).checked = true;
+        showMode();
+        setPlace(lastPlace, { note: M.previous, focus: false });
+      } else {
+        if (previous === 'offer') offerPrevious();
+        applyTarget();
+        findNear();
+      }
+    }
+    // The steps appear at once: take the reader to the one that is missing.
+    $(place || choosing ? 'h-category' : 'h-place').focus();
     // Saving data: no 15 MB download unless the person asks for it.
     if (!detected && !navigator.connection?.saveData) detect();
   }
@@ -482,9 +500,6 @@ function init(form, M) {
     sendProgress.hidden = true;
     photoStrip.hidden = true;
     say(photoSmall, '');
-    previousBox.hidden = true;
-    nearActions.hidden = true;
-    nearMeButton.disabled = false;
     detectButton.disabled = false;
     submitButton.hidden = false;
     sayPhoto('');
@@ -496,55 +511,47 @@ function init(form, M) {
     unconfirm();
     const license = $('ok-license');
     if (license) license.checked = false;
-    if (openFile) edits.set(openFile, { zones: editor.zones, detected });
+    if (openFile) {
+      edits.set(openFile, { zones: editor.zones, detected });
+      leavePlace();
+    }
     openFile = null;
     detected = false;
     editor.close();
-    station = null;
-    stationReady = false;
-    stationLocation = null;
-    wantLocal = false;
-    localCard.hidden = true;
-    // The next photo may never reach applyTarget (no GPS): drop the card now.
-    showLocation(null);
-    category = null;
-    for (const i of categoryList.querySelectorAll('input')) i.checked = false;
-    target = null;
-    kind = 'photo';
     detectRun++;
     say(detectStatus, '');
     nextButton.hidden = true;
     skipButton.hidden = true;
     anotherEl.hidden = true;
     $('sent-links').hidden = true;
-    lookup++;
     for (const s of sections) s.hidden = true;
-    stationsBox.hidden = true;
-    stationList.replaceChildren();
-    addStationBox.hidden = true;
-    addStationLink.href = addStationLink.dataset.base;
-    closeNewStationPanel();
-    targetsBox.hidden = true;
-    targetList.replaceChildren();
-    targetSummary.hidden = true;
-    say(targetNote, '');
-    say(stationIntro, '');
     saySend('');
     clearResult();
   }
 
-  // ---- 2. Station ----
-
-  const R = 6371008.8;
-  const rad = (d) => (d * Math.PI) / 180;
-  function distance(lat1, lon1, lat2, lon2) {
-    const a = Math.sin(rad(lat2 - lat1) / 2) ** 2 +
-      Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lon2 - lon1) / 2) ** 2;
-    return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+  // The next photo starts with no place and nothing said about what it shows.
+  function leavePlace() {
+    lastPlace = place ?? lastPlace;
+    switched = null;
+    lastFind = null;
+    category = null;
+    for (const i of categoryList.querySelectorAll('input')) i.checked = false;
+    partsBox.querySelector('input').checked = true;
+    say(stationIntro, '');
+    previousBox.hidden = true;
+    addStationBox.hidden = true;
+    addStationLink.href = addStationLink.dataset.base;
+    closeNewStationPanel();
+    clearPlace();
   }
+
+  // ---- 1. Place ----
+
   const metres = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
   const km = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const showDistance = (m) => (m < 1000 ? `${metres.format(m)} m` : `${km.format(m / 1000)} km`);
+  const photoAt = () => (meta?.lat != null ? { lat: meta.lat, lon: meta.lon } : null);
+  const pageOf = (kind, id) => (kind === 'location' ? locationPageHref : stationPageHref)(location.pathname, id);
 
   async function api(path) {
     const r = await fetch(path, { headers: { accept: 'application/json' } });
@@ -552,171 +559,183 @@ function init(form, M) {
     return r.ok ? r.json() : null;
   }
 
-  async function findNear() {
-    if (meta?.lat == null) {
-      say(stationIntro, meta?.gpsWiped ? M.gpsWiped : M.noGps);
-      nearActions.hidden = !navigator.geolocation;
-      return;
+  /** Locations by id, the answers and the requests under way: the context of
+   * a station and the switch to «Local» ask for the same one. A failed request
+   * is dropped, so the next call tries again. */
+  const locations = new Map();
+  function locationBody(id) {
+    let asked = locations.get(id);
+    if (!asked) {
+      asked = api(`/api/v1/locations/${encodeURIComponent(id)}`);
+      locations.set(id, asked);
+      asked.catch(() => locations.delete(id));
     }
-    nearActions.hidden = true;
-    // About 100 m: enough to list the stations, and all the URL gives away.
-    const lat = meta.lat.toFixed(3);
-    const lon = meta.lon.toFixed(3);
-    const found = await listStations(`/api/v1/stations?lat=${lat}&lon=${lon}&radius=${RADIUS}&limit=10`, M.gps, M.noneNear);
-    if (!found && navigator.geolocation) nearActions.hidden = false;
+    return asked;
   }
 
+  const kindInput = (kind) => placeKinds.querySelector(`input[value="${kind}"]`);
+  const mode = () => (kindInput('location').checked ? 'location' : 'station');
+
+  // The search, the results and step 3 follow «Posto» or «Local».
+  function showMode() {
+    const words = M.find[mode()];
+    say(searchLabel, words.search);
+    say(searchHint, words.hint);
+    // A location is never added by hand: they come from OpenStreetMap.
+    if (mode() === 'location') {
+      addStationBox.hidden = true;
+      closeNewStationPanel();
+    }
+    if (map && !mapBox.hidden) mapPlaces(window.L);
+  }
+
+  placeKinds.addEventListener('change', async () => {
+    showMode();
+    const from = place;
+    const before = switched;
+    switched = null;
+    // Back to what it was before the switch, with nothing lost.
+    if (before && modeOf(before.place) === mode()) {
+      setPlace(before.place, { focus: false });
+      restoreChoice(before);
+      return;
+    }
+    if (!from) {
+      applyTarget();
+      if (lastFind) await list(lastFind);
+      return;
+    }
+    const kept = { place: from, category, socket: chosenSocket() };
+    if (mode() === 'station') {
+      clearPlace();
+      switched = kept;
+      showResults(from.body.stations.map((s) => ({ ...s, operator: { name: s.operator } })), M.ofLocation);
+      return;
+    }
+    const at = from.body?.location?.id;
+    if (!at) {
+      clearPlace();
+      switched = kept;
+      await list({ at: from, intro: from.id ? fill(M.noLocation, { id: from.id }) : M.newNoLocation });
+      return;
+    }
+    const answer = await chooseLocation(at, { focus: false, near: from.id });
+    if (answer === 'ok') switched = kept;
+    else if (place === from) {
+      // It is still the station: the choice above says so too.
+      kindInput('station').checked = true;
+      showMode();
+      applyTarget();
+    }
+  });
+
+  const modeOf = (p) => (p.kind === 'location' ? 'location' : 'station');
+  const chosenSocket = () => targetList.querySelector('input:checked')?.value ?? null;
+
+  function restoreChoice({ category: wanted, socket }) {
+    if (wanted && wanted !== 'local') {
+      category = wanted;
+      categoryList.querySelector(`input[value="${wanted}"]`).checked = true;
+    }
+    if (socket) {
+      const input = targetList.querySelector(`input[value="${CSS.escape(socket)}"]`);
+      if (input) input.checked = true;
+    }
+    applyTarget();
+  }
+
+  // ---- Finding it ----
+
+  /** The last list asked for, to ask again when «Posto» changes to «Local». */
+  let lastFind = null;
+
+  // Places near a point or that match a text, of the kind chosen above. None
+  // comes chosen: the nearest one is often not the one in the photo.
+  async function list(find) {
+    lastFind = find;
+    const kind = mode();
+    const words = M.find[kind];
+    const base = kind === 'location' ? '/api/v1/locations' : '/api/v1/stations';
+    const mine = ++lookup;
+    choosing = false;
+    say(stationIntro, find.intro ?? M.searching);
+    let body;
+    try {
+      // About 100 m: enough to list what is there, and all the URL gives away.
+      body = await api(find.q ? `${base}?q=${encodeURIComponent(find.q)}&limit=10` : `${base}?${rounded(find.at)}&radius=${RADIUS}&limit=10`);
+    } catch {
+      if (mine === lookup) say(stationIntro, M.failed);
+      return;
+    }
+    if (mine !== lookup) return;
+    if (kind === 'station') {
+      addStationLink.href = find.q ? `${addStationLink.dataset.base}?nome=${encodeURIComponent(find.q)}` : addStationLink.dataset.base;
+      addStationBox.hidden = false;
+    }
+    // From the exact position, which stays on the device.
+    const rows = byDistance(body?.results ?? [], find.at ?? photoAt() ?? deviceAt);
+    const intro = find.intro ? find.intro
+      : find.q ? (rows.length ? words.found : words.none)
+        : !rows.length ? words.noneNear : find.device ? words.fromDevice : words.fromPhoto;
+    showResults(rows, intro);
+  }
+
+  function showResults(rows, intro) {
+    say(stationIntro, intro);
+    placeList.replaceChildren(...rows.map((r) => {
+      const isLocation = Boolean(r.level);
+      const button = el('button', { type: 'button', className: 'choice place-result' }, [
+        el('span', { className: 'choice-text' }, isLocation ? [
+          el('strong', { lang: 'pt-PT' }, r.name ?? r.address ?? r.id),
+          el('span', { className: 'meta' }, M.kind[r.level]),
+          el('span', { className: 'meta', lang: 'pt-PT' }, [r.hub?.name, r.name ? r.address : null, r.municipality].filter(Boolean).join(' · ')),
+        ] : [
+          el('strong', {}, r.id),
+          el('span', { className: 'meta', lang: 'pt-PT' }, [r.name, r.operator?.name, r.municipality].filter(Boolean).join(' · ')),
+          ...(r.lifecycle === 'construction' ? [el('span', { className: 'meta' }, M.building)] : []),
+          ...(r.lifecycle === 'unconfirmed' ? [el('span', { className: 'meta' }, M.unconfirmed)] : []),
+        ]),
+        ...(r.d == null ? [] : [el('span', { className: 'dist' }, showDistance(r.d))]),
+      ]);
+      button.addEventListener('click', () => (isLocation ? chooseLocation(r.id, { near: r.nearest?.id }) : chooseStation(r.id)));
+      return el('li', {}, [button]);
+    }));
+    placeList.hidden = !rows.length;
+  }
+
+  // The photo open has no place yet: what its GPS says, else why it says nothing.
+  async function findNear() {
+    const at = photoAt();
+    if (at) return list({ at });
+    say(stationIntro, meta?.gpsWiped ? M.gpsWiped : M.noGps);
+  }
+
+  nearActions.hidden = !navigator.geolocation;
   nearMeButton.addEventListener('click', () => {
-    if (!navigator.geolocation) return say(stationIntro, M.locateFailed);
-    const mine = openRun;
-    // Newer than a search still under way; a station still loading is asked again.
-    if (station && !stationReady) pickStation(station);
-    else lookup++;
-    const myLookup = lookup;
+    // Newer than a search still under way.
+    const mine = ++lookup;
+    choosing = false;
     nearMeButton.disabled = true;
     say(stationIntro, M.locating);
     navigator.geolocation.getCurrentPosition(
-      async (p) => {
+      (p) => {
         nearMeButton.disabled = false;
-        if (mine !== openRun || myLookup !== lookup) return;
-        const lat = p.coords.latitude.toFixed(3);
-        const lon = p.coords.longitude.toFixed(3);
-        const ok = await listStations(
-          `/api/v1/stations?lat=${lat}&lon=${lon}&radius=${RADIUS}&limit=10`,
-          M.nearMeFound,
-          M.noneNear,
-        );
-        if (mine === openRun && ok === true) nearActions.hidden = true;
+        deviceAt = { lat: p.coords.latitude, lon: p.coords.longitude };
+        if (mine === lookup) list({ at: deviceAt, device: true });
       },
       () => {
         nearMeButton.disabled = false;
-        if (mine !== openRun || myLookup !== lookup) return;
-        say(stationIntro, M.locateFailed);
+        if (mine === lookup) say(stationIntro, M.locateFailed);
       },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
     );
   });
 
-  // A photo without GPS, after another was sent: no station is chosen, so one
-  // nobody looked at never goes out. The last one is a tap away.
-  function offerPrevious() {
-    findNear();
-    // The code too: several stations can share a name.
-    say(previousName, [lastStation.id, lastStation.name].filter(Boolean).join(' · '));
-    previousBox.hidden = false;
-  }
-
-  previousButton.addEventListener('click', async () => {
-    const mine = openRun;
-    const asked = lastStation;
-    const ok = await listStations(`/api/v1/stations/${encodeURIComponent(asked.id)}`, M.previous, M.errors.bad_target, true);
-    // Another photo open, or this one sent meanwhile: that station is not the last any more.
-    if (ok !== true || mine !== openRun || lastStation !== asked) return;
-    // Merged since that photo: from now on it is the station the API answered with.
-    lastStation = { ...asked, id: station };
-    // The button goes once the station is in (pickStation): go on from there.
-    stationList.querySelector('input')?.focus();
-  });
-
-  // ?posto=<id>: the station the link came from goes first; the search and
-  // the photo's GPS stay there to pick another. Unknown id: as if absent.
-  async function preset(id, intro) {
-    const ok = await listStations(`/api/v1/stations/${encodeURIComponent(id)}`, intro, '', true);
-    if (!ok) findNear();
-  }
-
-  // The first photo of the visit starts from the link's station, if any.
-  function presetFromStation() {
-    if (M.station && current === 0) preset(M.station, M.preset);
-    else findNear();
-  }
-
-  // ?local=<HUB-…|EST-…>: «Local» of that location, listed next to one of its
-  // stations. Unknown or dissolved: as if absent, so ?posto= or the GPS decide.
-  // A location redrawn in OSM answers 301 to the new one, and the line says so.
-  async function presetFromLocation(id) {
-    const mine = ++lookup;
-    say(stationIntro, M.searching);
-    let body;
-    try {
-      body = await api(`/api/v1/locations/${encodeURIComponent(id)}`);
-    } catch {
-      // Not the same as unknown: the link may be fine. Say so and let the
-      // person reload or search, instead of searching near the photo.
-      if (mine === lookup) say(stationIntro, M.linkFailed);
-      return;
-    }
-    // A search or another photo took over while this one loaded.
-    if (mine !== lookup) return;
-    const found = locationPreset(body);
-    if (!found) return presetFromStation();
-    linkedLocation = found;
-    locations.set(found.id, body);
-    wantLocal = true;
-    wantSocket = null;
-    const name = [found.name, found.floor ? fill(M.floor, { f: found.floor }) : null].filter(Boolean).join(', ');
-    const intro = found.level === 'hub' ? M.presetHub : M.presetArea;
-    const line = fill(intro, { name: name ? `${name} (${found.id})` : found.id });
-    preset(found.carrier, found.id === id ? line : `${line} ${fill(M.redrawn, { id })}`);
-  }
-
-  async function search() {
+  function search() {
     const q = searchInput.value.trim();
     if (q.length < 2) return say(stationIntro, M.tooShort);
-    await listStations(`/api/v1/stations?q=${encodeURIComponent(q)}&limit=10`, '', M.noResults, false, q);
+    list({ q });
   }
-
-  async function listStations(path, intro, empty, one = false, searchQuery = '') {
-    const mine = ++lookup;
-    say(stationIntro, M.searching);
-    let body;
-    try {
-      body = await api(path);
-    } catch {
-      if (mine === lookup) say(stationIntro, M.failed);
-      return mine !== lookup && 'superseded';
-    }
-    // A newer lookup took over: nothing left to do here. Truthy, so callers
-    // start no fallback of their own.
-    if (mine !== lookup) return 'superseded';
-    // A list of results, filled or empty: the way to add the missing station.
-    // Not for a station opened from a link. Reset href when not a text search.
-    if (!one) {
-      addStationLink.href = searchQuery
-        ? `${addStationLink.dataset.base}?nome=${encodeURIComponent(searchQuery)}`
-        : addStationLink.dataset.base;
-      addStationBox.hidden = false;
-    }
-    const found = one ? (body?.id ? [body] : []) : (body?.results ?? []);
-    if (one && found.length === 0) {
-      say(stationIntro, empty);
-      return false;
-    }
-    const rows = found.map((s) => ({
-      ...s,
-      // From the exact GPS, which stays on the device.
-      d: meta?.lat != null ? distance(meta.lat, meta.lon, s.lat, s.lon) : null,
-    }));
-    // Nearest first, whatever the source; without a position, the search's own order.
-    if (rows.every((s) => s.d !== null)) rows.sort((a, b) => a.d - b.d);
-    if (rows.length === 0) {
-      say(stationIntro, empty);
-      return;
-    }
-    say(stationIntro, intro);
-    stationList.replaceChildren(...rows.map((s) => choice('station', s.id, [
-      el('strong', {}, s.id),
-      el('span', { className: 'meta', lang: 'pt-PT' }, [s.name, s.municipality].filter(Boolean).join(' · ')),
-      ...(s.lifecycle === 'construction' ? [el('span', { className: 'meta' }, M.building)] : []),
-      ...(s.lifecycle === 'unconfirmed' ? [el('span', { className: 'meta' }, M.unconfirmed)] : []),
-    ], s.d === null ? null : showDistance(s.d))));
-    stationsBox.hidden = false;
-    const first = stationList.querySelector('input');
-    first.checked = true;
-    pickStation(first.value);
-    return true;
-  }
-
   searchButton.addEventListener('click', search);
   searchInput.addEventListener('keydown', (e) => {
     // Enter searches instead of submitting the form; not while an IME is composing.
@@ -725,134 +744,295 @@ function init(form, M) {
       search();
     }
   });
-  stationList.addEventListener('change', (e) => pickStation(e.target.value));
+
+  // A photo with no place, after another that had one: nothing is chosen, so a
+  // place nobody looked at never goes out. The last one is a tap away.
+  function offerPrevious() {
+    // The code too: several stations can share a name.
+    say(previousName, [lastPlace.id, lastPlace.name].filter(Boolean).join(' · '));
+    previousBox.hidden = false;
+  }
+  previousButton.addEventListener('click', () => {
+    kindInput(modeOf(lastPlace)).checked = true;
+    showMode();
+    setPlace(lastPlace, { note: M.previousPicked });
+  });
+
+  // ---- Choosing it ----
+
+  // Both answer 'ok', 'missing' (no such place, or one no photo can go to),
+  // 'failed' (no answer: worth trying again) or 'superseded'.
+  async function choose(load, make, { note = '', focus = true } = {}) {
+    const mine = ++lookup;
+    choosing = true;
+    say(stationIntro, M.searching);
+    let made;
+    try {
+      made = make(await load());
+    } catch {
+      if (mine !== lookup) return 'superseded';
+      choosing = false;
+      say(stationIntro, M.failed);
+      return 'failed';
+    }
+    // A newer lookup took over: nothing left to do here.
+    if (mine !== lookup) return 'superseded';
+    choosing = false;
+    if (!made) {
+      say(stationIntro, M.errors.bad_target);
+      return 'missing';
+    }
+    kindInput(modeOf(made)).checked = true;
+    showMode();
+    setPlace(made, { note: typeof note === 'function' ? note(made) : note, focus });
+    return 'ok';
+  }
+
+  // A merged station under construction redirects to its NAP station: the
+  // photo goes to the id the API answered with, not the one asked for.
+  const chooseStation = (id, options) => choose(
+    () => api(`/api/v1/stations/${encodeURIComponent(id)}`),
+    (s) => s && { kind: 'station', id: s.id, name: s.name, lat: s.lat, lon: s.lon, body: s },
+    options,
+  );
+
+  // `near`: its station to send the photo with, when the search or the station
+  // chosen before says which one is next to the person.
+  const chooseLocation = (id, { near, ...options } = {}) => choose(
+    () => locationBody(id),
+    (body) => {
+      const found = locationPreset(body);
+      if (!found) return null;
+      const carrier = found.stations.has(near) ? near : found.carrier;
+      return { kind: 'location', id: found.id, name: found.name, lat: body.lat, lon: body.lon, body, stations: found.stations, carrier };
+    },
+    options,
+  );
+
+  function setPlace(next, { note = '', focus = true } = {}) {
+    lookup++;
+    choosing = false;
+    switched = null;
+    place = next;
+    say(stationIntro, '');
+    previousBox.hidden = true;
+    closeNewStationPanel();
+    updateDraftBanner();
+    if (next.kind === 'location') category = 'local';
+    else if (category === 'local') category = null;
+    showSockets();
+    showPlace(note);
+    applyTarget();
+    openFinder(false);
+    if (focus) placeName.focus();
+  }
+
+  function clearPlace() {
+    lookup++;
+    choosing = false;
+    place = null;
+    placeCard.hidden = true;
+    if (category === 'local') category = null;
+    showSockets();
+    placeList.replaceChildren();
+    placeList.hidden = true;
+    updateDraftBanner();
+    openFinder(true);
+    applyTarget();
+  }
+
+  function openFinder(open) {
+    finder.hidden = !open;
+    changeButton.setAttribute('aria-expanded', String(open));
+    if (!open) return;
+    if (map && !mapBox.hidden) map.invalidateSize();
+  }
+  // The place stays until another is chosen: looking around loses nothing.
+  changeButton.addEventListener('click', () => {
+    const open = finder.hidden;
+    openFinder(open);
+    if (open) (placeList.querySelector('button') ?? (nearActions.hidden ? searchInput : nearMeButton)).focus();
+  });
+
+  // Numbered as on the station page (every socket counts), with the plug, the
+  // power and the EVSE code of its sticker to tell them apart.
+  const socketsOf = (body) => (body?.points ?? []).map((p, i) => ({ ...p, n: i + 1 })).filter((p) => p.compact);
+  const socketText = (p) => [M.connectors[p.connector] ?? p.connector, p.kw ? `${km.format(p.kw)} kW` : null].filter(Boolean).join(' · ');
+  const photoChip = (has) => el('span', { className: `chip${has ? ' ok' : ' warn'}` }, has ? M.hasPhoto : M.needsPhoto);
+
+  function showSockets() {
+    const sockets = place?.kind === 'station' ? socketsOf(place.body) : [];
+    noSockets = Boolean(place) && place.kind !== 'location' && sockets.length === 0 && (place.kind === 'new' || place.body.points?.length > 0);
+    targetList.replaceChildren(...sockets.map((p) => choice('target', p.compact, [
+      el('span', {}, fill(M.socket, { n: p.n })),
+      el('span', { className: 'meta' }, socketText(p)),
+      el('span', { className: 'meta mono' }, p.evse),
+    ], photoChip(p.photo))));
+  }
+
+  // ---- What is there already (issue #277) ----
+
+  const newTab = (href, text, props = {}) => el('a', { href, target: '_blank', rel: 'noopener', ...props }, text);
+
+  function showPlace(note) {
+    const { kind, body } = place;
+    say(placeKind, M.kind[kind === 'location' ? body.level : kind]);
+    say(placeTitle, kind === 'station' ? place.id : place.name ?? body?.address ?? place.id);
+    say(placeMeta, (kind === 'new' ? [place.ref, `${place.lat.toFixed(5)}, ${place.lon.toFixed(5)}`]
+      : kind === 'station' ? [body.name, body.operator?.name, body.municipality]
+        : [body.floor ? fill(M.floor, { f: body.floor }) : null, body.municipality, place.id]).filter(Boolean).join(' · '));
+    placeMeta.hidden = !placeMeta.textContent;
+    say(placeNote, note);
+    placeNote.hidden = !note;
+    placeCard.hidden = false;
+    showTree();
+    showPhotos();
+    showFar();
+  }
+
+  // The photo open was taken somewhere else, says its GPS: the page never
+  // changes what the person chose, only tells them.
+  function showFar() {
+    const at = photoAt();
+    const limit = place?.kind === 'location' ? RADIUS : M.farM;
+    const d = place && at ? metresBetween(at, place) : 0;
+    if (d <= limit) return placeFar.replaceChildren();
+    const button = el('button', { type: 'button', className: 'button secondary' }, M.nearPhoto);
+    button.addEventListener('click', () => {
+      openFinder(true);
+      list({ at });
+      searchInput.scrollIntoView({ block: 'center' });
+      searchInput.focus({ preventScroll: true });
+    });
+    placeFar.replaceChildren(el('p', {}, fill(M.far, { d: showDistance(d) })), button);
+  }
+
+  // The location, its stations and, for the station chosen, its sockets.
+  async function showTree() {
+    const mine = place;
+    const { kind, body } = mine;
+    placeTree.replaceChildren();
+    if (kind === 'new') return;
+    if (kind === 'location') return placeTree.replaceChildren(...locationTree(body, mine));
+    const sockets = socketsOf(body);
+    const own = el('ul', { className: 'plain-list' }, sockets.map((p) => el('li', {}, [
+      `${fill(M.socket, { n: p.n })} · ${socketText(p)} `, photoChip(p.photo),
+    ])));
+    const at = body.location;
+    placeTree.replaceChildren(
+      el('p', {}, at ? [`${M.partOf} `, newTab(pageOf('location', at.id), at.name ?? at.id, { lang: 'pt-PT' })] : M.alone),
+      ...(sockets.length ? [own] : []),
+    );
+    if (!at) return;
+    // Its neighbours come with the location: without them the rest still stands.
+    const all = await locationBody(at.id).catch(() => null);
+    if (place !== mine || !all) return;
+    const others = (all.stations ?? []).filter((s) => s.id !== mine.id);
+    if (others.length) placeTree.append(stationList(others, others.length === 1 ? M.otherStation : fill(M.otherStations, { n: others.length })));
+  }
+
+  const stationList = (stations, title) => el('details', {}, [
+    el('summary', {}, title),
+    el('ul', { className: 'plain-list' }, stations.map((s) => el('li', {}, [
+      newTab(pageOf('station', s.id), s.id), ` ${s.operator ?? M.noOperator} `, photoChip(s.hasPhoto),
+    ]))),
+  ]);
+
+  function locationTree(body, mine) {
+    const other = (id, text, label) => {
+      const b = el('button', { type: 'button', className: 'linkbtn' }, text);
+      b.setAttribute('aria-label', `${text}: ${label}`);
+      b.addEventListener('click', () => chooseLocation(id, { near: mine.carrier }));
+      return b;
+    };
+    const nameOf = (a) => [a.name ?? a.id, a.floor ? fill(M.floor, { f: a.floor }) : null].filter(Boolean).join(', ');
+    const areas = body.stationAreas ?? [];
+    const operators = operatorCounts(body.stations).map((o) => `${o.name ?? M.noOperator} (${o.n})`).join(', ');
+    return [
+      ...(body.hub ? [el('p', {}, [`${M.partOf} `, newTab(pageOf('location', body.hub.id), nameOf(body.hub), { lang: 'pt-PT' }), ' ', other(body.hub.id, M.useHub, nameOf(body.hub))])] : []),
+      el('p', {}, operators),
+      stationList(body.stations, fill(M.allStations, { n: body.stations.length })),
+      ...(areas.length ? [el('p', { className: 'place-areas' }, M.areas), el('ul', { className: 'plain-list' }, areas.map((a) => el('li', {}, [
+        el('span', { lang: 'pt-PT' }, nameOf(a)), ' ', photoChip(a.photo), ' ', other(a.id, M.useArea, nameOf(a)),
+      ])))] : []),
+    ];
+  }
+
+  // The photos already there, small, and the page that shows them all.
+  const SHOWN_PHOTOS = 5;
+  function showPhotos() {
+    const { kind, id, body } = place;
+    if (kind === 'new') return placePhotos.replaceChildren();
+    const shots = publishedPhotos(body);
+    const count = !shots.length ? M.photosNone : shots.length === 1 ? M.photosCountOne : fill(M.photosCount, { n: shots.length });
+    placePhotos.replaceChildren(
+      el('p', {}, [`${count} `, newTab(pageOf(kind, id), kind === 'location' ? M.openLocation : M.openStation)]),
+      ...(shots.length ? [el('ul', { className: 'place-shots' }, shots.slice(0, SHOWN_PHOTOS).map((s) => el('li', {}, [
+        el('img', { src: s.thumb, alt: s.main ? M.photoMain : M.photoOther, width: 72, height: 72, loading: 'lazy' }),
+      ])))] : []),
+    );
+  }
+
+  // Whether the place chosen is for the photo open or for the next one.
+  function showPlaceFor() {
+    const file = base && queue.length > 1 ? queue[current] : null;
+    placeFor.hidden = !file;
+    say(placeFor, file ? fill(M.placeFor, { n: current + 1, all: queue.length, name: file.name }) : '');
+  }
+
+  // ---- The link that brings it back ----
+
+  // The language switch and a reload keep the place, as the links that bring
+  // one do. A station still to be created stays only as the link wrote it.
+  function syncLink() {
+    if (place?.kind === 'new' && place.linked) return;
+    const query = placeQuery(place, category === 'tomada' ? chosenSocket() : null);
+    history.replaceState(null, '', query ? `${location.pathname}?${query}` : location.pathname);
+    for (const a of document.querySelectorAll('header a[hreflang]')) {
+      const path = a.getAttribute('hreflang') === 'pt-PT' ? '/enviar' : '/en/upload';
+      a.setAttribute('href', query ? `${path}?${query}` : path);
+    }
+  }
+
+  // The link's place is chosen as the page opens, before any photo. `?local=`
+  // wins over `?posto=`, which stands in when the location is gone.
+  async function openLink() {
+    if (M.newStation) return setPlace({ kind: 'new', linked: true, ...M.newStation }, { note: M.newStationIntro, focus: false });
+    let answer = null;
+    if (M.location) {
+      const note = (p) => (p.id === M.location ? M.preset : `${M.preset} ${fill(M.redrawn, { id: M.location })}`);
+      answer = await chooseLocation(M.location, { note, focus: false });
+    }
+    if ((!answer || answer === 'missing') && M.station) {
+      answer = await chooseStation(M.station, { note: M.preset, focus: false });
+      if (answer === 'ok' && M.presetSocket && socketsOf(place.body).some((p) => p.compact === M.presetSocket)) {
+        restoreChoice({ category: 'tomada', socket: M.presetSocket });
+      }
+    }
+    if (!answer || answer === 'ok' || answer === 'superseded') return;
+    kindInput('station').checked = answer === 'missing' || !M.location;
+    kindInput('location').checked = !kindInput('station').checked;
+    showMode();
+    // A photo opened meanwhile was waiting for this answer: it has its own say.
+    if (base && answer === 'missing') findNear();
+    else say(stationIntro, answer === 'failed' ? M.linkFailed : M.linkUnknown);
+  }
+
+  // ---- A station that is on no list ----
 
   const inPortugal = (lat, lon) => lat >= 28 && lat <= 44.5 && lon >= -34 && lon <= -3.5;
 
-  function setLangLinks(query) {
-    for (const a of document.querySelectorAll('header a[hreflang]')) {
-      const base = a.getAttribute('hreflang') === 'pt-PT' ? '/enviar' : '/en/upload';
-      a.setAttribute('href', query ? `${base}?${query}` : base);
-    }
-  }
-
   function updateDraftBanner() {
-    if (!draftBanner) return;
-    if (!draftStation) {
-      draftBanner.hidden = true;
-      return;
-    }
-    if (draftBannerName) draftBannerName.textContent = draftStation.name;
-    if (draftEditLink) {
-      const q = new URLSearchParams({
-        nome: draftStation.name,
-        lat: String(draftStation.lat),
-        lon: String(draftStation.lon),
-      });
-      if (draftStation.ref) q.set('ref', draftStation.ref);
-      draftEditLink.href = `${addStationLink.dataset.base}?${q}`;
-    }
-    draftBanner.hidden = false;
+    const draft = place?.kind === 'new' ? place : null;
+    draftBanner.hidden = !draft;
+    if (!draft) return;
+    say(draftBannerName, draft.name);
+    const q = new URLSearchParams({ nome: draft.name, lat: String(draft.lat), lon: String(draft.lon) });
+    if (draft.ref) q.set('ref', draft.ref);
+    draftEditLink.href = `${addStationLink.dataset.base}?${q}`;
   }
 
-  function selectDraftStation(draft) {
-    lookup++;
-    draftStation = draft;
-    station = null;
-    stationPos = null;
-    stationLocation = null;
-    localCard.hidden = true;
-    wantLocal = false;
-    wantSocket = null;
-    if (category === 'local') {
-      categoryList.querySelector('input[value="local"]').checked = false;
-      category = null;
-    }
-    targetList.replaceChildren();
-    noSockets = true;
-    stationReady = true;
-    previousBox.hidden = true;
-    nearActions.hidden = true;
-    const d = meta?.lat != null ? distance(meta.lat, meta.lon, draft.lat, draft.lon) : null;
-    const details = [
-      draft.ref,
-      `${draft.lat.toFixed(5)}, ${draft.lon.toFixed(5)}`,
-    ].filter(Boolean).join(' · ');
-    stationList.replaceChildren(choice('station', '__new__', [
-      el('strong', {}, draft.name),
-      el('span', { className: 'meta' }, details),
-      el('span', { className: 'meta' }, M.newStationBadge),
-    ], d === null ? null : showDistance(d)));
-    stationList.querySelector('input').checked = true;
-    stationsBox.hidden = false;
-    say(stationIntro, M.newStationIntro);
-    updateDraftBanner();
-    applyTarget();
-  }
-
-  async function pickStation(id) {
-    if (id === '__new__' && draftStation) {
-      selectDraftStation(draftStation);
-      return;
-    }
-    if (draftStation) {
-      draftStation = null;
-      updateDraftBanner();
-    }
-    station = id;
-    stationReady = false;
-    const mine = ++lookup;
-    applyTarget();
-    let s;
-    try {
-      s = await api(`/api/v1/stations/${encodeURIComponent(id)}`);
-    } catch {
-      if (mine === lookup) say(stationIntro, M.failed);
-      return;
-    }
-    if (mine !== lookup || !s) return;
-    // A merged station under construction redirects to its NAP station: the
-    // photo goes to the id the API answered with, not the one in the link.
-    station = s.id;
-    stationPos = { id: s.id, name: s.name, lat: s.lat, lon: s.lon };
-    // Numbered as on the station page (every socket counts), with the plug,
-    // the power and the EVSE code of its sticker to tell them apart.
-    const points = s.points ?? [];
-    const sockets = points.map((p, i) => ({ ...p, n: i + 1 })).filter((p) => p.compact);
-    targetList.replaceChildren(...sockets.map((p) => choice('target', p.compact, [
-      el('span', {}, fill(M.socket, { n: p.n })),
-      el('span', { className: 'meta' }, [M.connectors[p.connector] ?? p.connector, p.kw ? `${km.format(p.kw)} kW` : null].filter(Boolean).join(' · ')),
-      el('span', { className: 'meta mono' }, p.evse),
-    ], el('span', { className: `chip${p.photo ? ' ok' : ' warn'}` }, p.photo ? M.socketHasPhoto : M.socketNeedsPhoto))));
-    noSockets = sockets.length === 0 && points.length > 0;
-    // A link from a socket (?tomada=) picks that socket, and so the category.
-    const wanted = wantSocket && sockets.find((p) => p.compact === wantSocket);
-    wantSocket = null;
-    if (wanted) {
-      targetList.querySelector(`input[value="${CSS.escape(wanted.compact)}"]`).checked = true;
-      categoryList.querySelector('input[value="tomada"]').checked = true;
-      category = 'tomada';
-    }
-    stationLocation = offeredLocation(s, linkedLocation);
-    localCard.hidden = !stationLocation;
-    // Not over a category the person picked while the station was loading.
-    if (wantLocal && !category && linkedLocation.stations.has(s.id)) {
-      categoryList.querySelector('input[value="local"]').checked = true;
-      category = 'local';
-    }
-    wantLocal = false;
-    if (!stationLocation && category === 'local') {
-      categoryList.querySelector('input[value="local"]').checked = false;
-      category = null;
-    }
-    stationReady = true;
-    // Only now: after an error both are still there, to try again.
-    if (station === lastStation?.id) {
-      previousBox.hidden = true;
-      nearActions.hidden = true;
-    }
-    applyTarget();
-  }
+  // ---- 3. What it shows ----
 
   // No default category: the person says what the photo shows.
   categoryList.addEventListener('change', (e) => {
@@ -863,89 +1043,31 @@ function init(form, M) {
   partsBox.addEventListener('change', applyTarget);
   const partValue = () => partsBox.querySelector('input:checked')?.value ?? 'overview';
 
-  // The three fields the server takes, from the category, the station and,
-  // for a socket, the one checked.
+  // The fields the server takes, from the place, the category and, for a
+  // socket, the one checked.
   function applyTarget() {
-    const hasDraft = Boolean(draftStation && !station);
-    const ready = Boolean(category && (station || hasDraft) && stationReady);
-    const socket = targetList.querySelector('input:checked')?.value ?? null;
+    const local = mode() === 'location';
+    // Required radios block the submit when hidden ("not focusable"). A
+    // disabled fieldset takes them out of validation.
+    categoriesBox.hidden = categoriesBox.disabled = local;
+    partsBox.hidden = partsBox.disabled = !local;
+    const ready = Boolean(place && category);
+    const socket = chosenSocket();
     kind = category === 'chapa' ? 'plate' : 'photo';
-    target = !ready ? null : category === 'tomada' ? socket : (station ?? '__new__');
+    target = !ready ? null : category === 'tomada' ? socket : place.id ?? '__new__';
     targetsBox.hidden = !(ready && category === 'tomada' && targetList.children.length);
-    // The socket radios are required: hidden, they would block the submit
-    // ("not focusable"). A disabled fieldset takes them out of validation.
     targetsBox.disabled = targetsBox.hidden;
-    partsBox.hidden = !(ready && category === 'local');
-    showLocation(ready && category === 'local' ? stationLocation : null);
     say(targetNote, ready && category === 'tomada' && noSockets ? M.noEvse : '');
     targetSummary.hidden = !ready;
+    syncLink();
     if (!ready) return;
     say(targetEffect, M.effects[category]);
     // A rating plate goes on the station, in its own gallery: no static link.
     // A location photo: only the overview gets the location's link.
-    if (category === 'local') {
-      say(targetLink, partValue() === 'overview' ? `${M.host}/${stationLocation.id}.jpg` : M.partNoLink);
-      return;
-    }
-    if (hasDraft) {
-      say(targetLink, category === 'chapa' ? M.plateNoLink : M.newStationNoLink);
-      return;
-    }
-    say(targetLink, category === 'chapa' ? M.plateNoLink : target ? `${M.host}/${target}.jpg` : '');
-  }
-
-  // «Local»: step 3 is about the location, not the station. The station
-  // stays listed, as where the photo was taken (its coordinates go to
-  // Panoramax), under the location's name, operators and codes.
-  /** Location details by id, fetched once per page. */
-  const locations = new Map();
-  let shownLocation = null;
-  // Fetches in flight, by location id: going back to a location that is
-  // still loading waits for the same request. A failed one is dropped, so
-  // the next call tries again.
-  const pendingLocations = new Map();
-  // Codes of this many prefixes at most; the rest is «+N».
-  const CODE_GROUPS = 3;
-
-  async function showLocation(loc) {
-    const on = Boolean(loc);
-    say(stationHeading, on ? M.stepLocal : M.stepStation);
-    say(stationsLegend, on ? M.stationsLocal : M.stationsLegend);
-    if (!on) {
-      shownLocation = null;
-      locationCard.hidden = true;
-      return;
-    }
-    if (shownLocation === loc.id && !locationCard.hidden && (locations.has(loc.id) || pendingLocations.has(loc.id))) return;
-    shownLocation = loc.id;
-    say(locationName, loc.name ?? loc.id);
-    say(locationMeta, '');
-    say(locationOperators, '');
-    say(locationCodes, '');
-    locationCard.hidden = false;
-    let body = locations.get(loc.id);
-    if (!body) {
-      let request = pendingLocations.get(loc.id);
-      if (!request) {
-        request = api(`/api/v1/locations/${encodeURIComponent(loc.id)}`).finally(() => pendingLocations.delete(loc.id));
-        pendingLocations.set(loc.id, request);
-      }
-      try {
-        body = await request;
-      } catch {
-        return;
-      }
-      if (body) locations.set(loc.id, body);
-    }
-    // Another location (or category) took over while this one loaded.
-    if (!body || shownLocation !== loc.id) return;
-    const stations = body.stations ?? [];
-    const count = stations.length === 1 ? M.localStation : fill(M.localStations, { n: stations.length });
-    say(locationMeta, [body.municipality, count].filter(Boolean).join(' · '));
-    say(locationOperators, operatorCounts(stations).map((o) => `${o.name ?? M.noOperator} (${o.n})`).join(', '));
-    const groups = groupCodes(stations.map((s) => s.id));
-    const shown = groups.slice(0, CODE_GROUPS).join(' · ');
-    say(locationCodes, `${M.localCodes} ${shown}${groups.length > CODE_GROUPS ? ' · ' + fill(M.moreCodes, { n: groups.length - CODE_GROUPS }) : ''}`);
+    if (category === 'local') say(targetLink, partValue() === 'overview' ? `${M.host}/${place.id}.jpg` : M.partNoLink);
+    else if (category === 'chapa') say(targetLink, M.plateNoLink);
+    else if (place.kind === 'new') say(targetLink, M.newStationNoLink);
+    else say(targetLink, target ? `${M.host}/${target}.jpg` : '');
   }
 
   function el(tag, props, children) {
@@ -980,12 +1102,13 @@ function init(form, M) {
     // One photo, one upload: a second click would send a re-encoded copy.
     if (sent) return saySend(M.sent);
     if (!target) {
-      if (!category) {
+      if (!category && place) {
         saySendError(M.chooseTarget);
         categoryList.querySelector('input')?.focus();
-      } else if (!station && !draftStation) {
+      } else if (!place) {
         saySendError(M.chooseStation);
-        searchInput.focus();
+        openFinder(true);
+        $('h-place').focus();
       } else {
         saySendError(M.chooseSocket);
         targetList.querySelector('input')?.focus();
@@ -993,22 +1116,17 @@ function init(form, M) {
       return;
     }
     // A lookup finishing while the sizes encode must not change where it goes.
-    const isNewStation = Boolean(draftStation && !station);
-    const asked = isNewStation
-      ? {
-        new_station: { name: draftStation.name, ref: draftStation.ref ?? null, lat: draftStation.lat, lon: draftStation.lon },
-        kind,
-        license: $('ok-license')?.checked ?? false,
-        no_people: $('ok-privacy')?.checked ?? false,
-      }
+    const to = place;
+    const consents = { license: $('ok-license').checked, no_people: $('ok-privacy').checked };
+    const asked = to.kind === 'new'
+      ? { new_station: { name: to.name, ref: to.ref ?? null, lat: to.lat, lon: to.lon }, kind, ...consents }
       : {
-        station,
-        target,
+        station: to.kind === 'location' ? to.carrier : to.id,
+        target: to.kind === 'location' ? to.carrier : target,
         kind,
-        location: category === 'local' ? stationLocation.id : null,
-        part: category === 'local' ? partValue() : null,
-        license: $('ok-license')?.checked ?? false,
-        no_people: $('ok-privacy')?.checked ?? false,
+        location: to.kind === 'location' ? to.id : null,
+        part: to.kind === 'location' ? partValue() : null,
+        ...consents,
       };
     const button = e.submitter ?? submitButton;
     if (button) button.disabled = true;
@@ -1019,6 +1137,12 @@ function init(form, M) {
     sendProgress.hidden = false;
     saySend(M.preparing);
     try {
+      if (to.kind === 'location' && photoAt()) {
+        // The location's station nearest to the photo: the server compares the
+        // two. Without an answer, the one it already has.
+        const near = await api(`/api/v1/stations?${rounded(photoAt())}&radius=${RADIUS}&limit=50`).catch(() => null);
+        asked.station = asked.target = carrierFor(to, near?.results ?? []);
+      }
       const { shot, hidden } = editor.shot();
       const out = await encodeSizes(shot, (i) => { sendProgress.value = 25 + (i + 1) * 15; });
       const areas = JSON.stringify(hidden);
@@ -1029,7 +1153,7 @@ function init(form, M) {
           : await makeLarge(async () => (await open(file, -1)).image, { base, shot, hidden });
       if (M.canSend) {
         if (!already) largeSent = { file: openFile, areas, large, token: null };
-        await send(out, asked, largeSent);
+        await send(out, asked, largeSent, to);
       } else {
         showResult(out, large, asked.target ?? 'novo-posto');
         saySend(M.ready);
@@ -1046,7 +1170,7 @@ function init(form, M) {
     }
   });
 
-  async function send(out, asked, kept) {
+  async function send(out, asked, kept, to) {
     sendProgress.removeAttribute('value');
     saySend(M.sending);
     const turnstile = () => form.querySelector('[name="cf-turnstile-response"]')?.value ?? '';
@@ -1080,32 +1204,22 @@ function init(form, M) {
     if (r.ok) {
       sent = true;
       largeSent = null;
-      // It names the station before this one.
-      previousBox.hidden = true;
       // Too late to swap it.
       say(photoSmall, '');
       sentFiles.add(queue[current]);
       const body = await r.json().catch(() => ({}));
       const finalStation = body.station ?? asked.station;
-      if (body.station && asked.new_station) {
-        const sameDraft = draftStation
-          && draftStation.name === asked.new_station.name
-          && (draftStation.ref ?? null) === (asked.new_station.ref ?? null)
-          && draftStation.lat === asked.new_station.lat
-          && draftStation.lon === asked.new_station.lon;
-        const created = { id: body.station, name: asked.new_station.name, lat: asked.new_station.lat, lon: asked.new_station.lon };
-        lastStation = created;
-        if (sameDraft) {
-          draftStation = null;
-          station = body.station;
-          stationPos = created;
+      if (body.station && to.kind === 'new') {
+        // It exists now: the next photo of it goes to the station, not to a second one.
+        const created = await api(`/api/v1/stations/${encodeURIComponent(finalStation)}`).catch(() => null);
+        const { lat, lon, name } = to;
+        for (const k of Object.keys(to)) delete to[k];
+        Object.assign(to, { kind: 'station', id: finalStation, name, lat, lon, body: created ?? { id: finalStation, name, points: [] } });
+        if (place === to) {
           updateDraftBanner();
-          const q = `posto=${encodeURIComponent(body.station)}`;
-          history.replaceState(null, '', `${location.pathname}?${q}`);
-          setLangLinks(q);
+          showPlace('');
+          syncLink();
         }
-      } else if (stationPos && stationPos.id === asked.station) {
-        lastStation = stationPos;
       }
       // Another photo of what was just sent, not the home page (issue #185).
       // It says so: the station comes chosen, even for a photo without GPS.
@@ -1115,10 +1229,11 @@ function init(form, M) {
         station: finalStation,
         target: asked.target ?? finalStation,
       });
-      // And the station's page, to see how the photo landed (issue #190).
-      const stationHref = stationPageHref(location.pathname, finalStation);
-      stationPageLink.href = stationHref ?? '#';
-      stationPageLink.hidden = !stationHref;
+      // And its page, to see how the photo landed (issue #190).
+      const pageHref = asked.location ? pageOf('location', asked.location) : pageOf('station', finalStation);
+      say(stationPageLink, asked.location ? M.locationPage : M.stationPage);
+      stationPageLink.href = pageHref ?? '#';
+      stationPageLink.hidden = !pageHref;
       $('sent-links').hidden = false;
       showResult(out, kept.token ? kept.large : null);
       saySend(body.status === 'published' ? M.sentPublished : M.sent);
@@ -1183,8 +1298,8 @@ function init(form, M) {
   let markers = null;
   let mapLookup = 0;
   // Set by the place search, shown once in front of the next map status.
-  let placeNote = '';
-  const sayMap = (text) => { say(mapStatus, placeNote ? `${placeNote} ${text}` : text); placeNote = ''; };
+  let foundNote = '';
+  const sayMap = (text) => { say(mapStatus, foundNote ? `${foundNote} ${text}` : text); foundNote = ''; };
 
   let leafletPromise = null;
   function loadLeaflet() {
@@ -1218,18 +1333,19 @@ function init(form, M) {
     } catch {
       return say(mapStatus, M.mapFailed);
     }
-    const start = meta?.lat != null ? [meta.lat, meta.lon] : stationPos ? [stationPos.lat, stationPos.lon] : PT_CENTER;
+    const from = photoAt() ?? place ?? deviceAt;
+    const start = from ? [from.lat, from.lon] : PT_CENTER;
     map = L.map('map', { zoomControl: true }).setView(start, start === PT_CENTER ? 7 : 16);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
     }).addTo(map);
     markers = L.layerGroup().addTo(map);
-    map.on('moveend', () => mapStations(L));
-    mapStations(L);
+    map.on('moveend', () => mapPlaces(L));
+    mapPlaces(L);
   });
 
-  async function mapStations(L) {
+  async function mapPlaces(L) {
     const mine = ++mapLookup;
     if (map.getZoom() < MAP_MIN_ZOOM) {
       markers.clearLayers();
@@ -1239,7 +1355,8 @@ function init(form, M) {
     const b = map.getBounds();
     const radius = Math.min(5000, Math.ceil(map.distance(c, b.getNorthEast())));
     // Rounded like the photo's GPS: the URL is all the logs see.
-    const path = `/api/v1/stations?lat=${c.lat.toFixed(3)}&lon=${c.lng.toFixed(3)}&radius=${radius}&limit=50`;
+    const kind = mode();
+    const path = `/api/v1/${kind === 'location' ? 'locations' : 'stations'}?${rounded({ lat: c.lat, lon: c.lng })}&radius=${radius}&limit=50`;
     let body;
     try {
       body = await api(path);
@@ -1255,10 +1372,10 @@ function init(form, M) {
       // An element, not a string: Leaflet inserts a string as HTML, and anyone
       // who adds a station chooses its name.
       m.bindTooltip(el('span', null, [s.id, s.name].filter(Boolean).join(' · ')));
-      m.on('click', () => preset(s.id, M.preset));
+      m.on('click', () => (kind === 'location' ? chooseLocation(s.id, { near: s.nearest?.id }) : chooseStation(s.id)));
       markers.addLayer(m);
     }
-    sayMap(fill(M.mapStations, { n: rows.length }));
+    sayMap(fill(M.find[kind].map, { n: rows.length }));
   }
 
   // Place search: coordinates are read here; anything else goes to
@@ -1286,8 +1403,8 @@ function init(form, M) {
       });
       if (hit === undefined || gen !== placeGen) return;
       if (!hit) return say(mapStatus, M.placeNone);
-      // mapStations (on the moveend this causes) puts the place name in front.
-      placeNote = fill(M.placeFound, { name: hit.name });
+      // mapPlaces (on the moveend this causes) puts the place name in front.
+      foundNote = fill(M.placeFound, { name: hit.name });
       const b = hit.bbox;
       if (b) map.fitBounds([[b.south, b.west], [b.north, b.east]], { maxZoom: 17 });
       else map.setView([hit.lat, hit.lon], 17);
@@ -1306,7 +1423,10 @@ function init(form, M) {
     if (!navigator.geolocation || !map) return say(mapStatus, M.locateFailed);
     say(mapStatus, M.locating);
     navigator.geolocation.getCurrentPosition(
-      (p) => map.setView([p.coords.latitude, p.coords.longitude], 17),
+      (p) => {
+        deviceAt = { lat: p.coords.latitude, lon: p.coords.longitude };
+        map.setView([deviceAt.lat, deviceAt.lon], 17);
+      },
       () => say(mapStatus, M.locateFailed),
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
     );
@@ -1383,12 +1503,10 @@ function init(form, M) {
       if (nsMarker && nsMap) { nsMap.removeLayer(nsMarker); nsMarker = null; }
     }
     if (nsNameInput) nsNameInput.focus();
-    const start = nsPin
-      ? [nsPin.lat, nsPin.lon]
-      : meta?.lat != null && inPortugal(meta.lat, meta.lon)
-        ? [meta.lat, meta.lon]
-        : PT_CENTER;
-    const zoom = nsPin || (meta?.lat != null && inPortugal(meta.lat, meta.lon)) ? 17 : 7;
+    const near = [photoAt(), deviceAt].find((p) => p && inPortugal(p.lat, p.lon));
+    const from = nsPin ?? near;
+    const start = from ? [from.lat, from.lon] : PT_CENTER;
+    const zoom = from ? 17 : 7;
     if (nsMap) {
       nsMap.invalidateSize();
       nsMap.setView(start, zoom);
@@ -1431,35 +1549,27 @@ function init(form, M) {
     addStationLink.addEventListener('click', (e) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
       e.preventDefault();
-      openNewStationPanel(draftStation);
+      openNewStationPanel(null);
     });
   }
 
   if (draftEditLink && nsPanel) {
     draftEditLink.addEventListener('click', (e) => {
-      // If a photo is already open, edit inline so the photo queue is preserved.
-      if (!base || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      // Here, so the photos picked are not lost.
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
       e.preventDefault();
-      openNewStationPanel(draftStation);
+      openFinder(true);
+      openNewStationPanel(place);
     });
   }
 
   if (draftDiscardLink) {
     draftDiscardLink.addEventListener('click', (e) => {
-      if (!base || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
       e.preventDefault();
-      draftStation = null;
-      station = null;
-      stationReady = false;
-      updateDraftBanner();
-      closeNewStationPanel();
-      stationList.replaceChildren();
-      stationsBox.hidden = true;
-      history.replaceState(null, '', location.pathname);
-      setLangLinks('');
-      applyTarget();
-      if (lastStation && meta?.lat == null) offerPrevious();
-      else findNear();
+      clearPlace();
+      $('h-place').focus();
+      if (base) findNear();
     });
   }
 
@@ -1583,10 +1693,13 @@ function init(form, M) {
         if (nsStatus) say(nsStatus, M.nsOutside);
         return;
       }
-      selectDraftStation({ name, ref: ref || null, lat: nsPin.lat, lon: nsPin.lon });
-      closeNewStationPanel();
+      setPlace({ kind: 'new', name, ref: ref || null, lat: nsPin.lat, lon: nsPin.lon }, { note: M.newStationIntro });
     });
   }
 
   if (nsCancelButton) nsCancelButton.addEventListener('click', closeNewStationPanel);
+
+  // Last: everything the steps use is set up by now.
+  showMode();
+  openLink();
 }

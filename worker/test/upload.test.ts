@@ -46,7 +46,7 @@ test('uploadPage: the messages for the script are valid JSON that cannot close t
   const msg = JSON.parse(m[1]);
   assert.equal(msg.lang, 'en');
   assert.equal(msg.host, 'pictures.ocarroeletrico.com');
-  for (const key of ['gps', 'noGps', 'gpsWiped', 'zonesCount', 'ready', 'chooseStation', 'notClean']) assert.equal(typeof msg[key], 'string', key);
+  for (const key of ['far', 'noGps', 'gpsWiped', 'zonesCount', 'ready', 'chooseStation', 'notClean']) assert.equal(typeof msg[key], 'string', key);
 });
 
 test('uploadPage: pt and en carry the same script messages', () => {
@@ -192,14 +192,34 @@ test('uploadPage: the small photo warning starts empty, before the steps it is a
   }
 });
 
-test('uploadPage: the previous photo’s station is offered by a hidden button, before the other ways to find one', () => {
-  for (const [lang, label] of [['pt', 'Usar o posto da foto anterior:'], ['en', 'Use the previous photo’s station:']] as const) {
+test('uploadPage: the previous photo’s place is offered by a hidden button, before the other ways to find one', () => {
+  for (const [lang, label] of [['pt', 'Usar o sítio da foto anterior:'], ['en', 'Use the previous photo’s place:']] as const) {
     const out = uploadPage(lang, { user, enabled: true, sending: true });
     const at = out.indexOf('<div id="previous-station" class="near-actions" hidden>');
     assert.ok(at > out.indexOf('id="station-intro"') && at < out.indexOf('id="near-actions"'), lang);
     // type="button": a tap never sends the form. The name is Portuguese in both languages.
     assert.ok(out.includes(`<button type="button" id="use-previous" class="button secondary">${label} <span id="previous-name" lang="pt-PT"></span></button>`), lang);
   }
+});
+
+test('uploadPage: the place is the first step, and asks for a station or a location before anything else', () => {
+  for (const lang of ['pt', 'en'] as const) {
+    const out = uploadPage(lang, { user, enabled: true, sending: true });
+    const order = ['id="step-place"', 'name="place" value="station" checked', 'name="place" value="location"', 'id="near-me"', 'id="station-q"', 'id="map-open"', 'id="photo"', 'id="step-category"', 'id="step-blur"', 'id="step-send"'];
+    const at = order.map((x) => out.indexOf(x));
+    assert.ok(at.every((x) => x > 0), `${lang} ${at}`);
+    assert.deepEqual([...at].sort((a, b) => a - b), at, lang);
+    // Step 1 shows from the start; «Local» is a choice of that step, not a category.
+    assert.match(out, /<section class="card" id="step-place" aria-labelledby="h-place">/);
+    assert.deepEqual([...out.matchAll(/name="category" value="(\w+)"/g)].map((m) => m[1]), ['posto', 'tomada', 'chapa']);
+    // Each kind has its own words for the search and its results.
+    const { find } = JSON.parse(out.match(/id="upload-msg">(.*?)<\/script>/s)![1]);
+    assert.deepEqual(Object.keys(find.station), Object.keys(find.location));
+    assert.ok(out.includes(`<label for="station-q" id="station-q-label">${find.station.search}</label>`));
+  }
+  const local = uploadPage('pt', { user, enabled: true, location: 'HUB-w100' });
+  assert.ok(local.includes('name="place" value="location" checked') && !local.includes('name="place" value="station" checked'));
+  assert.ok(local.includes('>Procurar um local</label>'));
 });
 
 test('uploadPage: the link to send another photo says it is for the same station or location', () => {
@@ -212,5 +232,6 @@ test('uploadPage: the link to send another photo says it is for the same station
     const msg = JSON.parse(out.match(/id="upload-msg">(.*?)<\/script>/s)![1]);
     assert.equal(msg.another, station);
     assert.equal(msg.anotherLocal, location);
+    assert.equal(typeof msg.stationPage, 'string');
   }
 });

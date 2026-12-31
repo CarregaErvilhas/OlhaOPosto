@@ -8,6 +8,7 @@ import { checkQuestions, diffQuestions, moveQuestions, questionsSql, type FeedQu
 import { validateFeed } from '../scripts/lib/stations.ts';
 import worker from '../src/index.ts';
 import type { Place } from '../src/missions.ts';
+import type { Site } from '../src/sites.ts';
 import { questionsOf } from '../src/questions.ts';
 import { buildSites } from '../src/sites.ts';
 import { LEADS } from '../src/types.ts';
@@ -136,8 +137,12 @@ test('missions: places without a photo and places with a question, each question
     { id: 'L2', lat: 38.02, lon: -7.86, name: { pt: 'Possível posto', en: 'Possible charger' }, photo: true, maybe: true },
   ]);
   // The map is as it was: a station gone from the NAP is still not on it.
-  const sites = (JSON.parse((await buildSites({ DB: db } as never, NOW)).body) as { sites: unknown[][] }).sites.map((s) => s[0]);
-  assert.deepEqual(sites, ['B1', 'B2', 'EST-w2', 'HUB-w1', 'L1', 'L2', 'L3']);
+  const { sites } = JSON.parse((await buildSites({ DB: db } as never, NOW)).body) as { sites: Site[] };
+  assert.deepEqual(sites.map((s) => s[0]), ['B1', 'B2', 'EST-w2', 'HUB-w1', 'L1', 'L2', 'L3']);
+  // It marks the places the list has a question for, with the same stations.
+  const asks = (id: string) => got.places.find((p) => p.id === id)?.asks?.map((a) => a.id);
+  for (const s of sites) assert.deepEqual(s[7], asks(s[0]), s[0]);
+  assert.deepEqual(sites.filter((s) => s[7]).map((s) => [s[0], s[6]]), [['B2', null], ['EST-w2', null], ['HUB-w1', null], ['L1', 'unconfirmed']]);
 });
 
 test('GET /api/v1/missions serves the stored list, never builds one, and is cached apart from the map', async (t) => {

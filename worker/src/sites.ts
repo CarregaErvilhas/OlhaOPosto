@@ -9,7 +9,7 @@
 // this data centre's Cache API.
 import { buildNoPhotoFacets, hasMainOf, type Env } from './data.ts';
 import { memoUrl } from './memo.ts';
-import { askedAt, missionList, type Asked } from './missions.ts';
+import { askedAt, missionList, openAsks, type Asked } from './missions.ts';
 import { LISTED_SQL, PUBLIC_SQL, standing, unconfirmed } from './types.ts';
 
 // The cron of wrangler.json that refreshes the file; any other runs the tasks
@@ -27,7 +27,12 @@ export const MISSIONS_KEY = '_internal/map/missions.json';
 export const FACETS_KEY = '_internal/nophoto/facets.json';
 const TTL = 300;
 
-export type Site = [id: string, lat: number, lon: number, stations: number, photo: 0 | 1, name: string | null, state?: 'unconfirmed'];
+export type Site = [
+  id: string, lat: number, lon: number, stations: number, photo: 0 | 1, name: string | null,
+  state?: 'unconfirmed' | null,
+  // The stations of this point with a question still open (openAsks, src/missions.ts).
+  asks?: string[],
+];
 
 export type SitesEnv = Env & { PICTURES?: unknown };
 
@@ -36,7 +41,7 @@ export type SitesEnv = Env & { PICTURES?: unknown };
 // included. Two scans grouped here: joining and grouping in SQL read about
 // twice the rows. Also carries municipality/opc/operator so the "sem
 // foto" facets are built from the same pass with zero extra D1 reads, and the
-// questions, for the trip game's list.
+// questions, for the trip game's list and the map's ring.
 const STATIONS_SQL = `
 SELECT s.id, s.name, s.address, s.code, s.lat, s.lon, s.location_id, s.municipality, s.opc, s.operator, s.osm_ref, ${hasMainOf('s.id')} AS photo, s.status, s.lifecycle, s.questions
   FROM stations s
@@ -84,7 +89,7 @@ export const MANUAL_CHANGED_SQL =
      ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
 // Bumped when the query or site format changes so the next hourly cron
 // rebuilds the R2 file without waiting for FORCED_HOUR.
-const SITES_VERSION = 10;
+const SITES_VERSION = 11;
 const fingerprintOf = (row: unknown) => JSON.stringify([SITES_VERSION, ...Object.values(row as object)]);
 
 interface Row { id: string; name: string | null; address: string | null; municipality: string | null; lat: number; lon: number; photo: number }
@@ -225,6 +230,12 @@ export async function buildSites(
       const loc = active.get(id);
       if (loc?.municipality?.trim()) at[5] = loc.municipality.trim();
     }
+  }
+  for (const { station, place } of openAsks(asked)) {
+    const at = sites.get(place);
+    if (!at) continue;
+    at[6] ??= null;
+    at[7] = [...new Set([...(at[7] ?? []), station.id])];
   }
   const sorted = [...sites.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
   const photos = Number((mark.results[0] as { photos?: number } | undefined)?.photos ?? 0);

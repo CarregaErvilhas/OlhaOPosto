@@ -4,14 +4,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  FULL_Z, SQUARE, SQUARE_BUFFER, byPhoto, circlePaint, evseStations, exactStation, fitBox, foundText, goBack, placed, isLocationSite, knownTiles,
+  ASK, FULL_Z, SQUARE, SQUARE_BUFFER, answerPath, askCirclePaint, askMarkLayout, askSquareLayout, byPhoto, circlePaint, evseStations, exactStation, fitBox, foundText, goBack, placed, isLocationSite, knownTiles,
   layerFilter, locationSummary, nearest, openSite, pins, placeBox, plural, readContrast, readFilter, readQuery, readSites,
   ringRadius, searchUrl, shownPhoto, siteFeatures, squareImage, squareLayout, stationSummary, withinView,
 } from '../public/mapsites.js';
 import { findPlace, readPlace } from '../public/nominatim.js';
 import { MAPTILES, NOMINATIM, mapConfig } from '../src/homemap.ts';
 import worker from '../src/index.ts';
-import { homePage } from '../src/pages.ts';
+import type { Site } from '../src/sites.ts';
+import { QUESTIONS_ANCHOR, homePage } from '../src/pages.ts';
 import { d1 } from './d1.ts';
 
 const get = (path: string) =>
@@ -25,9 +26,11 @@ test('home page: the map, its filter, contrast toggle, legend and strings, in bo
     const page = homePage(lang);
     assert.ok(page.includes('<script type="module" src="/homemap.js"></script>'));
     assert.deepEqual([...page.matchAll(/data-filter="(\w+)" aria-pressed="(\w+)"/g)].map((m) => [m[1], m[2]]),
-      [['all', 'true'], ['photo', 'false'], ['missing', 'false']]);
+      [['all', 'true'], ['photo', 'false'], ['missing', 'false'], ['asks', 'false']]);
     assert.ok(page.includes('class="map-contrast" aria-pressed="false"'));
-    assert.equal(page.match(/<li><span class="pin /g)?.length, 4);
+    // Only the locations' swatches have a number.
+    assert.deepEqual([...page.matchAll(/<li><span class="pin ([\w ]+)" aria-hidden="true">(\d?)<\/span>/g)].map((m) => [m[1], m[2]]),
+      [['station photo', ''], ['station', ''], ['location photo', '5'], ['location', '5'], ['station photo asks', '']]);
     assert.ok(page.includes('class="map-panel" aria-live="polite"'));
     const config = configOf(page);
     assert.deepEqual(config, mapConfig(lang));
@@ -69,7 +72,7 @@ test('basemap: a tile the file does not have is an error, not an empty tile', as
   assert.deepEqual(await read({ minzoom: 0 })({ type: 'json', url: 'pmtiles://x' }, abort), { data: { minzoom: 0 } });
 });
 
-const SITES: [string, number, number, number, 0 | 1, string | null][] = [
+const SITES: Site[] = [
   ['A-1', 38.7, -9.1, 1, 1, 'x'], ['HUB-w1', 41.1, -8.6, 17, 0, null],
 ];
 
@@ -81,9 +84,35 @@ test('sites: kind, features, the filter of each layer and what is remembered', (
   assert.deepEqual(layerFilter(1, 'all'), ['all', ['==', ['get', 'loc'], 1]]);
   assert.deepEqual(layerFilter(0, 'missing'), ['all', ['==', ['get', 'loc'], 0], ['==', ['get', 'ph'], 0]]);
   assert.deepEqual(layerFilter(null, 'photo'), ['all', ['==', ['get', 'ph'], 1]]);
-  assert.deepEqual(['photo', 'missing', 'x', null].map(readFilter), ['photo', 'missing', 'all', 'all']);
+  assert.deepEqual(['photo', 'missing', 'asks', 'x', null].map(readFilter), ['photo', 'missing', 'asks', 'all', 'all']);
   assert.deepEqual([readContrast(null, true), readContrast(null, false), readContrast('0', true), readContrast('1', false)],
     [true, false, false, true]);
+});
+
+test('sites with questions: their filter, their ring outside the point, and where they are answered', () => {
+  const asking: Site = ['A-1', 38.7, -9.1, 1, 1, 'x', null, ['A-1']];
+  // A file from before the questions, or a site without any, has no eighth value.
+  assert.deepEqual(siteFeatures([asking, ...SITES]).features.map((f) => f.properties.q), [1, 0, 0]);
+  const q = ['==', ['get', 'q'], 1];
+  assert.deepEqual(layerFilter(null, 'asks'), ['all', q]);
+  // The layers that mark them follow the filter and still show only these.
+  assert.deepEqual(layerFilter(0, 'missing', true), ['all', ['==', ['get', 'loc'], 0], ['==', ['get', 'ph'], 0], q]);
+  assert.deepEqual(layerFilter(1, 'all', true), ['all', ['==', ['get', 'loc'], 1], q]);
+  // The violet starts where the point's own border ends: the blue and the amber stay whole.
+  const { photo, none } = pins(false);
+  assert.deepEqual(askCirclePaint(false)['circle-radius'], ['case', ['==', ['get', 'ph'], 1], photo.radius + photo.width, none.radius + none.width]);
+  assert.equal(askCirclePaint(false)['circle-opacity'], 0);
+  assert.equal(ASK, '#7C5CE0');
+  assert.ok((askSquareLayout()['icon-size'][2] as number) > (squareLayout(false)['icon-size'] as unknown[] as number[])[2]);
+  // High contrast says it with a character, not a colour, that hides nothing.
+  const mark = askMarkLayout();
+  assert.deepEqual([mark['text-field'], mark['text-allow-overlap'], mark['text-ignore-placement']], ['?', true, true]);
+  assert.ok(ringRadius(asking, false) > ringRadius(SITES[0], false));
+  const paths = { station: '/postos/', location: '/locais/' };
+  assert.equal(answerPath('A-1', ['A-1'], paths), `/postos/A-1#${QUESTIONS_ANCHOR}`);
+  assert.equal(answerPath('HUB-w1', ['A-1'], paths), `/postos/A-1#${QUESTIONS_ANCHOR}`);
+  assert.equal(answerPath('HUB-w1', ['A-1', 'B-1'], paths), `/locais/HUB-w1#${QUESTIONS_ANCHOR}`);
+  assert.deepEqual([answerPath('A-1', [], paths), answerPath('A-1', undefined, paths)], [null, null]);
 });
 
 test('paint: navy and amber, or filled and hollow black, 1.5 times larger', () => {

@@ -148,6 +148,24 @@ test('the square image: a distance field with its edge at 191', () => {
   assert.ok(alpha(SQUARE_BUFFER - 1, mid) < 191 && alpha(SQUARE_BUFFER, mid) > 191);
 });
 
+test('the border of a location fits in its image, in both modes and every size', () => {
+  // The field ends 6 px outside the shape. A border that needs them all paints the
+  // whole image, corners too: a square shadow around the location.
+  for (const contrast of [false, true]) {
+    const { photo, none } = pins(contrast);
+    const sizes = (squareLayout(contrast)['icon-size'] as unknown[]).filter((_, i) => i >= 2 && i % 2 === 0) as number[];
+    assert.equal(sizes.length, 3);
+    for (const size of sizes) {
+      for (const { width } of [photo, none]) assert.ok(width / size <= 4.5, `${width} px at ${size}`);
+    }
+  }
+  // The same rounded corner whatever the image's side.
+  const { width: side, data } = squareImage();
+  const inside = (x: number, y: number) => data[(y * side + x) * 4 + 3] > 191;
+  const cut = Math.floor(SQUARE * 0.07);
+  assert.ok(!inside(SQUARE_BUFFER + cut, SQUARE_BUFFER + cut) && inside(SQUARE_BUFFER + 2 * cut, SQUARE_BUFFER + 2 * cut));
+});
+
 test('taps, texts and static links', () => {
   assert.equal(nearest([{ id: 'far', x: 20, y: 0 }, { id: 'near', x: 3, y: 4 }], { x: 0, y: 0 }), 'near');
   assert.equal(nearest([], { x: 0, y: 0 }), null);

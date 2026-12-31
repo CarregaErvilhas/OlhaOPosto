@@ -16,6 +16,8 @@ test('stationLine: the street is written once', () => {
 test('nameBeside: only what the address starts with, word by word', () => {
   assert.equal(nameBeside('Junta Freguesia Benfica_Rua Augusto Costa Costinha', 'Rua Augusto Costa Costinha 1'), 'Junta Freguesia Benfica');
   assert.equal(nameBeside('Lidl Av. da Liberdade', 'Avenida da Liberdade, 3'), 'Lidl');
+  assert.equal(nameBeside('Parque (Piso 1) - Rua Nova', 'Rua Nova 10'), 'Parque (Piso 1)');
+  assert.equal(nameBeside('Lidl (Rua Nova)', 'Rua Nova 10'), 'Lidl');
   // The address does not say these again.
   for (const [name, address] of [
     ['Rua Irene Lisboa 2', 'Rua Irene Lisboa 1'],
@@ -25,5 +27,11 @@ test('nameBeside: only what the address starts with, word by word', () => {
     ['Hotel Quinta do Lago', 'Quinta do Lago'],
     ['Faro', 'Faro, Rua X'],
     ['Lugares de Estacionamento na Rua Nova', 'Rua Nova, nº64'],
+    ['Estacionamento junto à Rua Nova', 'Rua Nova 10'],
+    ['Acesso pela Rua Nova', 'Rua Nova 10'],
+    ['Na Rua Nova', 'Rua Nova 10'],
+    // Cut there, a bracket would stay open.
+    ['Parque (Piso 1 - Rua Nova)', 'Rua Nova 10'],
+    ['CM Faro (Piso 1, Av. da Liberdade)', 'Avenida da Liberdade 3'],
   ]) assert.equal(nameBeside(name, address), name);
 });

@@ -30,8 +30,12 @@ export function nameBeside(name: string | null, address: string | null): string 
     if (i > 0 && !STREET.has(word) && !/[-–—,_]\s*$/.test(name.slice(0, at))) continue;
     if (!inName.slice(i).every((w, j) => w.word === inAddress[j]?.word)) continue;
     const rest = name.slice(0, at).replace(/[\s\-–—,_(:]+$/, '');
-    // «Lugares de Estacionamento na Rua X»: a sentence, not a name and a street.
-    return /\s(?:de|em|n?[ao]s?|d[ao]s?)$/i.test(rest) ? name : rest || null;
+    // «Parque (Piso 1 - Rua X)»: cutting there would leave the bracket open.
+    if (rest.split('(').length > rest.split(')').length) return name;
+    // «Lugares de Estacionamento na Rua X», «Acesso pela Rua X»: a sentence, not
+    // a name and a street.
+    const plain = rest.normalize('NFD').replace(/\p{M}/gu, '');
+    return /(?:^|\s)(?:de|em|n?[ao]s?|d[ao]s?|pel[ao]s?)$/i.test(plain) ? name : rest || null;
   }
   return name;
 }

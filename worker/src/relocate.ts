@@ -24,7 +24,7 @@
 // moves keeps the blurred picture: the file sent here is the original. Small
 // batches: the cron shares the 50 external requests of the Free plan.
 import {
-  BLURRING, BLURRING_IDS_SQL, RELOCATING, RELOCATING_IDS_SQL, deletePicture, hidePicture, isBlurring, largestBytes, markRelocating, sendToGallery, type GalleryEnv, type GalleryPhoto,
+  BLURRING, BLURRING_IDS_SQL, RELOCATING, RELOCATING_IDS_SQL, deletePicture, dropPicture, largestBytes, markRelocating, sendToGallery, type GalleryEnv, type GalleryPhoto,
 } from './galleries.ts';
 import { REPORTS_LIMIT, hideCopies, openReports } from './takedown.ts';
 import type { TakedownEnv } from './takedown.ts';
@@ -87,6 +87,12 @@ export async function misplacedPhotos(env: GalleryEnv, limit: number, reported: 
 const NOT_BLURRED_SQL = `NOT EXISTS (SELECT 1 FROM import_state WHERE key = '${BLURRING}' || ?3)
               AND NOT EXISTS (SELECT 1 FROM moderation_log WHERE kind IN ('photo', 'takedown') AND subject = ?3 AND decision = 'blurred' AND decided_at >= ?6)`;
 
+const blurredSince = async (env: GalleryEnv, photoId: string, since: Date): Promise<boolean> =>
+  (await db(env).prepare(
+    `SELECT 1 AS x FROM photos WHERE id = ?1 AND (EXISTS (SELECT 1 FROM import_state WHERE key = ?2 || ?1)
+        OR EXISTS (SELECT 1 FROM moderation_log WHERE kind IN ('photo', 'takedown') AND subject = ?1 AND decision = 'blurred' AND decided_at >= ?3))`,
+  ).bind(photoId, BLURRING, since.toISOString()).first()) !== null;
+
 // Returns how many photos are now in their gallery.
 export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fetch = fetch, now = new Date()): Promise<number> {
   if (!env.PANORAMAX_TOKEN || !env.STAGING) return 0;
@@ -120,7 +126,9 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
         // and with it the auto-hide. A photo reported meanwhile stays put.
         const now2 = await openReports(env, fetcher);
         if (!now2 || now2.length >= REPORTS_LIMIT || now2.some((r) => r.picture_id?.toLowerCase() === p.panoramax_id!.toLowerCase())) continue;
-        if (await isBlurring(env, p.id)) continue;
+        // Blurred since, from end to end or not: the bytes read above are the
+        // original's, and the picture there may be the blurred one.
+        if (await blurredSince(env, p.id, now)) continue;
         await markRelocating(env, p.id);
         if (!(await deletePicture(env, fetcher, p.panoramax_id))) continue;
       }
@@ -143,20 +151,16 @@ export async function relocatePhotos(env: TakedownEnv & GalleryEnv, fetcher: Fet
         ).bind(RELOCATING, p.id, sent.picture_id),
       ]);
       if ((res?.meta?.changes ?? 0) !== 1) {
-        const blurred = await db(env).prepare(
-          `SELECT 1 AS x FROM photos WHERE id = ?1 AND (EXISTS (SELECT 1 FROM import_state WHERE key = ?2 || ?1)
-              OR EXISTS (SELECT 1 FROM moderation_log WHERE kind IN ('photo', 'takedown') AND subject = ?1 AND decision = 'blurred' AND decided_at >= ?3))`,
-        ).bind(p.id, BLURRING, now.toISOString()).first();
-        const gone = await deletePicture(env, fetcher, sent.picture_id);
-        if (blurred) {
+        if (await blurredSince(env, p.id, now)) {
           // The row names the blurred picture, or will: this one, the
-          // original, never. The delete above may have hit the blurred one,
-          // so the photo is sent again from our copy.
-          if (!gone) await hidePicture(env, fetcher, sent.picture_id);
+          // original, never, so it goes even if Panoramax refuses now. The
+          // delete above may have hit the blurred one, so the photo is sent
+          // again from our copy.
+          await dropPicture(env, fetcher, sent.picture_id);
           await markRelocating(env, p.id);
           continue;
         }
-        if (gone) continue;
+        if (await deletePicture(env, fetcher, sent.picture_id)) continue;
         // Panoramax kept the new picture, and the old one is gone: the row
         // names the new one, so a removal deletes it and a «Keep» shows it,
         // and a hidden photo's is hidden like its old one was.

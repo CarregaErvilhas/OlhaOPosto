@@ -235,10 +235,14 @@ export function zoneEditor(
       li.append(onOff, del);
       return li;
     }));
-    const on = zones.filter((z) => z.on).length;
-    summary.textContent = zones.length === 0 ? M.zonesNone : fill(M.zonesCount, { on, all: zones.length });
+    count();
     onChange();
     if (focus >= 0) zonesEl.children[Math.min(focus, zones.length - 1)]?.focus();
+  }
+
+  function count() {
+    const on = zones.filter((z) => z.on).length;
+    summary.textContent = zones.length === 0 ? M.zonesNone : fill(M.zonesCount, { on, all: zones.length });
   }
 
   let drawing = false;
@@ -293,8 +297,14 @@ export function zoneEditor(
     drawing = on;
     draw.setAttribute('aria-pressed', String(on));
     zonesEl.classList.toggle('drawing', on);
-    if (on) summary.textContent = M.drawing;
-    else if (ghost) { ghost.remove(); ghost = null; start = null; }
+    if (on) {
+      summary.textContent = M.drawing;
+      return;
+    }
+    count();
+    ghost?.remove();
+    ghost = null;
+    start = null;
   }
   draw.addEventListener('click', () => setDrawing(!drawing));
 

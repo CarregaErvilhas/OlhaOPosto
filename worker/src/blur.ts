@@ -32,7 +32,7 @@ import { jpegSize } from '../public/jpeg.js';
 import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
 import { EXPORT_GEN_IF_CHANGED_SQL } from './exports.ts';
 import {
-  BLURRING, RELOCATING, deletePicture, deletesPending, fullKey, incomingKey, largeKey, leftoversGone, removeFromPanoramax,
+  BLURRING, RELOCATING, deletesPending, dropPicture, fullKey, incomingKey, largeKey, leftoversGone, removeFromPanoramax,
   sendToGallery, stagedKeys, type GalleryPhoto,
 } from './galleries.ts';
 import { canModerate, STAGING_PREFIX } from './moderation.ts';
@@ -213,13 +213,24 @@ async function send(
     if (!obj) throw new Error(`${name} missing`);
     return new Uint8Array(await obj.arrayBuffer());
   };
-  const jpeg = { httpMetadata: { contentType: 'image/jpeg' } };
   const full = await file('full');
-  await staging.put(fullKey(id), full, jpeg);
-  for (const name of ['main', 'thumb'] as const) await staging.put(`${id}/${name}.jpg`, await file(name), jpeg);
   const large = job.large ? await file('large') : null;
-  if (large) await staging.put(largeKey(id), large, jpeg);
-  else await staging.delete(largeKey(id));
+  const copies: [string, Uint8Array][] = [
+    [fullKey(id), full], [`${id}/main.jpg`, await file('main')], [`${id}/thumb.jpg`, await file('thumb')], ...(large ? [[largeKey(id), large] as [string, Uint8Array]] : []),
+  ];
+  // Only over what was there while the job was still ours: a run held up for
+  // longer than its lease must not write over the files of a later blurring,
+  // which hides more. The order matters: the files first, the job after.
+  const etags = await Promise.all(copies.map(async ([key]) => (await staging.head(key))?.etag));
+  if (!(await db(env).prepare('SELECT 1 AS x FROM import_state WHERE key = ? AND value = ?').bind(BLURRING + id, held).first())) return false;
+  for (const [i, [key, bytes]] of copies.entries()) {
+    const etag = etags[i];
+    const put = await staging.put(key, bytes, {
+      httpMetadata: { contentType: 'image/jpeg' }, onlyIf: etag ? { etagMatches: etag } : { etagDoesNotMatch: '*' },
+    });
+    if (put === null) throw new Error(`${key} changed meanwhile`);
+  }
+  if (!large) await staging.delete(largeKey(id));
 
   const sendAs = (pictureId?: string) => sendToGallery(env, fetcher, row, now, { bytes: large ?? full, pictureId });
   const sent = pending || !job.pic ? await sendAs()
@@ -248,10 +259,13 @@ async function send(
   ]);
   if ((res?.meta?.changes ?? 0) === 0) {
     // Removed while it was being sent. Or this run took longer than its lease
-    // and another went on: that one sends the same id, so it is not ours to
-    // delete.
+    // and another went on with the same job: Panoramax answers the same file
+    // with the same picture, so what was sent is that run's too, or is the one
+    // the photo has by now.
     const latest = await read(env, id);
-    if (latest?.status === 'removed' || latest?.job === held || sent.picture_id !== job.pic) await deletePicture(env, fetcher, sent.picture_id);
+    const theirs = latest?.job && latest.job !== held && (JSON.parse(latest.job) as Job).run === job.run;
+    const named = latest?.status === 'published' && latest.panoramax_id === sent.picture_id;
+    if (latest?.status === 'removed' || !(theirs || named)) await dropPicture(env, fetcher, sent.picture_id);
     return false;
   }
   await db(env).prepare(

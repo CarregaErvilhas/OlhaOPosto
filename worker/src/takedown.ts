@@ -28,7 +28,7 @@
 
 import { reasonForReport, type Reason as RefusalReason } from './reasons.ts';
 import { currentUser, page, sameOrigin, type SessionUser } from './auth.ts';
-import { isBlurring, removeFromPanoramax, stagedKeys, type GalleryPhoto } from './galleries.ts';
+import { BLURRING, hidePicture, isBlurring, removeFromPanoramax, stagedKeys, type GalleryPhoto } from './galleries.ts';
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, esc, layout, privacyPath, stationPath, type Lang } from './pages.ts';
 import { PHOTO_ID } from './photopage.ts';
 import { turnstileOk, type PhotoEnv } from './photos.ts';
@@ -794,9 +794,21 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
     method: 'PATCH', headers: { ...authed(env), ...json }, body: JSON.stringify({ visibility: 'anyone' }),
   }).catch(() => null);
   if (!vis?.ok) return back('erro=panoramax');
+  // A blurring that started since the check above. Its row is written before
+  // it hides anything, so with none here it hides the picture after this; with
+  // one, still to delete the original, this may have shown it again.
+  const blurring = await db(env).prepare('SELECT value FROM import_state WHERE key = ?')
+    .bind(BLURRING + photo.id).first<{ value: string }>();
+  if (blurring) {
+    if ((JSON.parse(blurring.value) as { step?: string }).step === 'hide') await hidePicture(env, fetcher, report.picture_id);
+    return back('erro=blurring');
+  }
   await logged('kept');
   const [res] = await db(env).batch([
-    db(env).prepare(`UPDATE photos SET status = 'published' WHERE id = ? AND status = 'hidden'`).bind(photo.id),
+    db(env).prepare(
+      `UPDATE photos SET status = 'published' WHERE id = ?1 AND status = 'hidden'
+          AND NOT EXISTS (SELECT 1 FROM import_state WHERE key = ?2 || ?1)`,
+    ).bind(photo.id, BLURRING),
     // A merge or alias may have moved this photo while it was hidden; schedule
     // relocatePhotos and advance export_gen in the same transaction (only when
     // status actually changed) so galleries, photos.json and sitemap refresh.
@@ -829,6 +841,6 @@ export async function decideTakedown(request: Request, env: TakedownEnv, fetcher
       return back('ok=keep&erro=publish');
     }
     if (!clean) return back('ok=keep&erro=publish');
-  }
+  } else if (await isBlurring(env, photo.id)) return back('erro=blurring');
   return back('ok=keep');
 }

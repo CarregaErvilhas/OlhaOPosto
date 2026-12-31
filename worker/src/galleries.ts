@@ -25,6 +25,7 @@
 import { isCleanJpeg, jpegSize, stripMetadata } from '../public/jpeg.js';
 import { PARTS, categoryOf, type Placement } from './categories.ts';
 import { PANORAMAX_URL } from './pages.ts';
+import { warn } from './tasks.ts';
 import { distanceM } from './types.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -43,7 +44,10 @@ export interface GalleryEnv {
 }
 interface Staging {
   get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
-  put(key: string, value: Uint8Array, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
+  // null when onlyIf refused it.
+  put(key: string, value: Uint8Array, options?: {
+    httpMetadata?: { contentType?: string }; onlyIf?: { etagDoesNotMatch: string };
+  }): Promise<unknown>;
 }
 const db = (env: GalleryEnv) => env.DB as unknown as Db;
 
@@ -266,11 +270,17 @@ export async function largestBytes(
 
 // A file that came from Panoramax, kept in pictures-staging. If it cannot be,
 // Panoramax still has it and the next call fetches it again: null with
-// `durable`, whose caller is about to delete it there.
+// `durable`, whose caller is about to delete it there. Never over a copy stored
+// while it was coming: a moderator may have blurred the photo meanwhile
+// (src/blur.ts), and this one is the original. That copy is then the answer.
 async function keepCopy(staging: Staging | undefined, key: string, bytes: Uint8Array, durable: boolean): Promise<Uint8Array | null> {
   try {
     if (!staging) throw new Error('no staging');
-    await staging.put(key, bytes, { httpMetadata: { contentType: 'image/jpeg' } });
+    const put = await staging.put(key, bytes, { httpMetadata: { contentType: 'image/jpeg' }, onlyIf: { etagDoesNotMatch: '*' } });
+    if (put === null) {
+      const there = await staging.get(key);
+      return there ? new Uint8Array(await there.arrayBuffer()) : null;
+    }
   } catch {
     if (durable) return null;
   }
@@ -331,6 +341,40 @@ export const BLURRING_IDS_SQL =
   `SELECT substr(key, ${BLURRING.length + 1}) FROM import_state WHERE key >= '${BLURRING}' AND key < 'blurring;'`;
 export const isBlurring = async (env: GalleryEnv, photoId: string): Promise<boolean> =>
   (await db(env).prepare('SELECT 1 AS x FROM import_state WHERE key = ?').bind(BLURRING + photoId).first()) !== null;
+
+// --- A picture no photo names --------------------------------------------------
+
+// Sent by a run that a blurring overtook: no row will ever name it, so no
+// removal would find it. One row in import_state per picture, written before
+// the delete and removed after it; the hourly cron (dropOrphans) tries again
+// the ones Panoramax would not delete.
+export const ORPHAN = 'orphan:';
+export async function dropPicture(env: GalleryEnv, fetcher: Fetch, pictureId: string): Promise<boolean> {
+  await db(env).prepare(`INSERT INTO import_state (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING`)
+    .bind(ORPHAN + pictureId).run().catch(warn(`galleries: note the picture ${pictureId}`));
+  if (!(await deletePicture(env, fetcher, pictureId))) {
+    await hidePicture(env, fetcher, pictureId);
+    return false;
+  }
+  await db(env).prepare('DELETE FROM import_state WHERE key = ?').bind(ORPHAN + pictureId).run();
+  return true;
+}
+
+// Never one that a photo names after all: a blurring sends the same id again.
+const ORPHANS_BATCH = 3; // Three requests each at most, of the 50 of the Free plan.
+export async function dropOrphans(env: GalleryEnv, fetcher: Fetch = fetch): Promise<number> {
+  if (!env.PANORAMAX_TOKEN) return 0;
+  const { results } = await db(env).prepare(
+    `SELECT substr(i.key, ${ORPHAN.length + 1}) AS id FROM import_state i
+      WHERE i.key >= '${ORPHAN}' AND i.key < 'orphan;'
+        AND NOT EXISTS (SELECT 1 FROM photos p WHERE p.panoramax_id = substr(i.key, ${ORPHAN.length + 1})
+                           AND p.panoramax_id IS NOT NULL AND p.status IN ('published', 'hidden'))
+      LIMIT ${ORPHANS_BATCH}`,
+  ).all<{ id: string }>();
+  let dropped = 0;
+  for (const { id } of results) if (await dropPicture(env, fetcher, id)) dropped++;
+  return dropped;
+}
 
 // --- Where a gallery goes ----------------------------------------------------
 

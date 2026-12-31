@@ -17,6 +17,8 @@ const SLOW_AFTER = 40;
 const SLOW_MS = 20_000;
 // A step takes seconds; one that never answers must not stop the asking.
 const STEP_TIMEOUT_MS = 60_000;
+// The files go up in this one, maybe over a phone's connection.
+const SEND_TIMEOUT_MS = 180_000;
 
 const wait = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
 function say(text) {
@@ -125,7 +127,7 @@ async function edit() {
       return again(M.failed);
     }
     say(M.sending);
-    const r = await post(M.action, body).catch(() => null);
+    const r = await post(M.action, body, AbortSignal.timeout(SEND_TIMEOUT_MS)).catch(() => null);
     const answer = await r?.json().catch(() => null);
     if (r?.ok && answer?.state) return answer.state === 'working' ? follow('working') : end(answer.state);
     // Without an answer of ours, the swap may have started.

@@ -35,9 +35,11 @@ import { MANUAL_CHANGED_SQL } from './sites.ts';
 export interface Bucket {
   put(key: string, value: Uint8Array, options?: {
     httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string>;
+    // Refused (null) unless the file there is this one, or, with '*', there is none.
+    onlyIf?: { etagMatches?: string; etagDoesNotMatch?: string };
   }): Promise<unknown>;
   delete(keys: string | string[]): Promise<void>;
-  head(key: string): Promise<{ customMetadata?: Record<string, string> } | null>;
+  head(key: string): Promise<{ etag?: string; customMetadata?: Record<string, string> } | null>;
   get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
   list(options: { prefix: string; cursor?: string }): Promise<{
     objects: { key: string; uploaded: Date }[]; truncated: boolean; cursor?: string;

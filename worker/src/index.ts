@@ -11,6 +11,7 @@ import { BULK_ACTION, DECIDE_ACTION, STAGING_PREFIX, approveMany, decide, stagin
 import { NOT_SAME_ACTION, inboxHtml, inboxReturn, markNotSame, movedToInbox } from './inbox.ts';
 import { afterMerges } from './construction.ts';
 import { movePhoto, syncMoveTags } from './move.ts';
+import { dropOrphans } from './galleries.ts';
 import { relocatePhotos } from './relocate.ts';
 import { ALIAS_ACTION, getStationAlias, rekey } from './aliases.ts';
 import { ALERTS_JSON, alertsJson } from './alerts.ts';
@@ -867,7 +868,9 @@ export default {
   },
   // Two crons (wrangler.json). Every hour (SITES_CRON), the map's file, rebuilt
   // when it changed (src/sites.ts), and a photo being blurred whose page was
-  // closed (src/blur.ts): it is hidden until that ends. Every 6 hours: retries the hides
+  // closed (src/blur.ts): it is hidden until that ends; also a picture that no
+  // photo names and Panoramax would not delete (src/galleries.ts). Every 6
+  // hours: retries the hides
   // that half-failed, and follows any auto-hide report that did not come from
   // our form (src/takedown.ts); then a batch of what is left of credit changes
   // (src/credit.ts); then what merges of stations under construction left
@@ -881,6 +884,7 @@ export default {
       ctx.waitUntil(runTasks([
         ['refreshSites', () => refreshSites(env, at)],
         ['refreshExports', () => refreshExports(env, at, fetch)],
+        ['dropOrphans', () => dropOrphans(env, fetch)],
         ['finishBlurs', () => finishBlurs(env, fetch)],
       ]));
       return;

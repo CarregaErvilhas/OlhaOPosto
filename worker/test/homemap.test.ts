@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  ASK, FULL_Z, SQUARE, SQUARE_BUFFER, answerPath, askCirclePaint, askMarkLayout, askSquareLayout, byPhoto, circlePaint, evseStations, exactStation, fitBox, foundText, goBack, hintEscape, placed, isLocationSite, knownTiles,
+  ASK, ASK_RING, FULL_Z, SQUARE, SQUARE_BUFFER, answerPath, askCirclePaint, askMarkLayout, askSquareLayout, askSquarePaint, byPhoto, circlePaint, evseStations, exactStation, fitBox, foundText, goBack, hintEscape, placed, isLocationSite, knownTiles,
   layerFilter, locationSummary, nearest, openSite, pins, placeBox, plural, readContrast, readFilter, readQuery, readSites,
   ringRadius, searchUrl, shownPhoto, siteFeatures, squareImage, squareLayout, stationSummary, withinView,
 } from '../public/mapsites.js';
@@ -27,6 +27,9 @@ test('home page: the map, its filter, contrast toggle, legend and strings, in bo
     assert.ok(page.includes('<script type="module" src="/homemap.js"></script>'));
     assert.deepEqual([...page.matchAll(/data-filter="(\w+)" aria-pressed="(\w+)"/g)].map((m) => [m[1], m[2]]),
       [['all', 'true'], ['photo', 'false'], ['missing', 'false'], ['asks', 'false']]);
+    // The filter of the questions shows the mark it leaves on the map.
+    assert.deepEqual([...page.matchAll(/data-filter="(\w+)" aria-pressed="\w+"><span class="pin ([\w ]+)" aria-hidden="true">/g)].map((m) => [m[1], m[2]]),
+      [['asks', 'station photo asks']]);
     assert.ok(page.includes('class="map-contrast" aria-pressed="false"'));
     // Only the locations' swatches have a number.
     assert.deepEqual([...page.matchAll(/<li><span class="pin ([\w ]+)" aria-hidden="true">(\d?)<\/span>/g)].map((m) => [m[1], m[2]]),
@@ -101,11 +104,17 @@ test('sites with questions: their filter, their ring outside the point, and wher
   // The layers that mark them follow the filter and still show only these.
   assert.deepEqual(layerFilter(0, 'missing', true), ['all', ['==', ['get', 'loc'], 0], ['==', ['get', 'ph'], 0], q]);
   assert.deepEqual(layerFilter(1, 'all', true), ['all', ['==', ['get', 'loc'], 1], q]);
-  // The violet starts where the point's own border ends: the blue and the amber stay whole.
+  // All of the ring is outside the point's own border: the blue and the amber stay whole.
   const { photo, none } = pins(false);
-  assert.deepEqual(askCirclePaint(false)['circle-radius'], ['case', ['==', ['get', 'ph'], 1], photo.radius + photo.width, none.radius + none.width]);
-  assert.equal(askCirclePaint(false)['circle-opacity'], 0);
+  const { width, edge, dotWidth, dotEdge } = ASK_RING;
+  assert.deepEqual(askCirclePaint(false)['circle-radius'], ['case', ['==', ['get', 'ph'], 1], photo.radius + photo.width + width, none.radius + none.width + width]);
+  assert.deepEqual(askCirclePaint(true)['circle-radius'], ['case', ['==', ['get', 'ph'], 1], photo.dot + photo.dotWidth + dotWidth, none.dot + none.dotWidth + dotWidth]);
   assert.equal(ASK, '#7C5CE0');
+  // Violet and navy are too close in colour: a white edge and a wide ring tell them apart.
+  assert.deepEqual([askCirclePaint(false), askCirclePaint(true)].map((p) => [p['circle-color'], p['circle-stroke-color'], p['circle-stroke-width']]),
+    [[ASK, '#FFFFFF', edge], [ASK, '#FFFFFF', dotEdge]]);
+  assert.deepEqual(askSquarePaint, { 'icon-color': ASK, 'icon-halo-color': '#FFFFFF', 'icon-halo-width': edge });
+  assert.ok(width > 2 * photo.width && dotWidth > 2 * photo.dotWidth);
   assert.ok((askSquareLayout()['icon-size'][2] as number) > (squareLayout(false)['icon-size'] as unknown[] as number[])[2]);
   // High contrast says it with a character, not a colour, that hides nothing.
   for (const dot of [true, false]) {
@@ -117,7 +126,8 @@ test('sites with questions: their filter, their ring outside the point, and wher
   assert.deepEqual(askMarkLayout(true)['text-offset'], ['literal', [0.55, -0.55]]);
   // From FULL_Z a location's is at the corner of its square, clear of its number.
   assert.equal(askMarkLayout(false)['text-offset'][0], 'case');
-  assert.ok(ringRadius(asking, false) > ringRadius(SITES[0], false));
+  // The chosen site's ring goes around the violet one and its edge.
+  assert.ok(ringRadius(asking, false) > photo.radius + photo.width + width + edge);
   const paths = { station: '/postos/', location: '/locais/' };
   assert.equal(answerPath('A-1', ['A-1'], paths), `/postos/A-1#${QUESTIONS_ANCHOR}`);
   assert.equal(answerPath('HUB-w1', ['A-1'], paths), `/postos/A-1#${QUESTIONS_ANCHOR}`);
@@ -159,6 +169,9 @@ test('the border of a location fits in its image, in both modes and every size',
       for (const { width } of [photo, none]) assert.ok(width / size <= 4.5, `${width} px at ${size}`);
     }
   }
+  // The white edge of the violet ring too, which a later change could widen.
+  const rings = (askSquareLayout()['icon-size'] as unknown[]).filter((_, i) => i >= 2 && i % 2 === 0) as number[];
+  for (const size of rings) assert.ok(askSquarePaint['icon-halo-width'] / size <= 4.5, `ring at ${size}`);
   // The same rounded corner whatever the image's side.
   const { width: side, data } = squareImage();
   const inside = (x: number, y: number) => data[(y * side + x) * 4 + 3] > 191;

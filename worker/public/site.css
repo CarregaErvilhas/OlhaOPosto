@@ -1178,7 +1178,7 @@ a.install-btn { display: inline-flex; align-items: center; text-decoration: none
 .map-filter button, .map-contrast, .map-near, .panel-back {
   min-height: 44px; padding: 0 14px; font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer; border-radius: 8px;
 }
-.map-filter button { color: var(--text-2); background: transparent; border: 1px solid transparent; }
+.map-filter button { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); background: transparent; border: 1px solid transparent; }
 .map-filter button[aria-pressed="true"] { color: var(--text); background: var(--surface); border-color: var(--control); }
 .map-contrast, .map-near { display: inline-flex; align-items: center; gap: 8px; color: var(--text); background: var(--surface); border: 1px solid var(--control); }
 .map-near:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
@@ -1234,8 +1234,9 @@ a.install-btn { display: inline-flex; align-items: center; text-decoration: none
 }
 .pin.photo { background: var(--pin-photo); border-color: var(--pin-white); color: var(--pin-white); outline: 1px solid var(--pin-photo); }
 .pin.location { width: 20px; height: 20px; border-radius: 6px; }
-/* The ring of a site with questions; in high contrast, the «?» at its corner. */
-.pin.asks { margin: 2px; box-sizing: content-box; width: 9px; height: 9px; outline: 2px solid var(--pin-ask); }
+/* The ring of a site with questions, with its white edge (border, outline and
+   shadow, inside out); in high contrast, the «?» at its corner. */
+.pin.asks { margin: 5px; box-sizing: content-box; width: 8px; height: 8px; outline: 3.5px solid var(--pin-ask); box-shadow: 0 0 0 5px var(--pin-white); }
 /* The swatches are the map's own colours, which forced colours leave alone. */
 @media (forced-colors: active) { .pin { forced-color-adjust: none; } }
 /* On white, as on the map: on a dark page a black swatch would read as hollow. */
@@ -1243,7 +1244,7 @@ a.install-btn { display: inline-flex; align-items: center; text-decoration: none
 .high-contrast .pin { width: 17px; height: 17px; background: var(--pin-white); border: 3px solid var(--pin-black); color: var(--pin-black); }
 .high-contrast .pin.photo { background: var(--pin-black); border: 2px solid var(--pin-white); color: var(--pin-white); outline: 1px solid var(--pin-black); }
 .high-contrast .pin.location { width: 30px; height: 30px; font-size: 0.8125rem; }
-.high-contrast .pin.asks { position: relative; margin: 6px 8px 0 0; box-sizing: border-box; width: 17px; height: 17px; }
+.high-contrast .pin.asks { position: relative; margin: 6px 8px 0 0; box-sizing: border-box; width: 17px; height: 17px; box-shadow: none; }
 .high-contrast .pin.asks::after {
   content: '?'; position: absolute; top: -9px; right: -9px; font-size: 0.9375rem; line-height: 1; color: var(--pin-black);
   -webkit-text-stroke: 4px var(--pin-white); paint-order: stroke fill;

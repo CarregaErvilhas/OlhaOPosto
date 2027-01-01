@@ -143,11 +143,14 @@ function formatStats(lang: Lang, stats: HomeStats | null | undefined): string {
 
 // `recent` is the list of the latest photos (recentList, src/pages.ts): it sits
 // beside the map until a site is chosen, and is all there is without a script.
+// A site with questions, in the legend and in its filter.
+const ASKS_SWATCH = 'station photo asks';
+
 export function homeMap(lang: Lang, recent: string, stats?: HomeStats | null): string {
   const t = S[lang];
   const filter = (id: 'all' | 'photo' | 'missing' | 'asks') =>
-    `<button type="button" data-filter="${id}" aria-pressed="${id === 'all'}">${t[id]}</button>`;
-  const swatch = ['station photo', 'station', 'location photo', 'location', 'station photo asks'];
+    `<button type="button" data-filter="${id}" aria-pressed="${id === 'all'}">${id === 'asks' ? `<span class="pin ${ASKS_SWATCH}" aria-hidden="true"></span>` : ''}${t[id]}</button>`;
+  const swatch = ['station photo', 'station', 'location photo', 'location', ASKS_SWATCH];
   const statsHtml = formatStats(lang, stats);
   return `<section id="mapa" class="home-map" aria-labelledby="mapa-h">
 <div class="map-head">

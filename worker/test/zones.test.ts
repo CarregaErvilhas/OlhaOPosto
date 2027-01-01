@@ -435,6 +435,14 @@ test('editor: the area just drawn has handles, and a finger drags them and it at
   assert.equal(e.handle('se'), undefined);
 });
 
+test('editor: a handle held outside its area still takes it to the edge of the photo', () => {
+  const e = editor();
+  e.drag([0.4, 0.4], [0.6, 0.6]);
+  // 20 px out from the corner, and 20 px out of the photo.
+  e.swipe(e.handle('se')!, 160, 120, 'touch', { clientX: 260, clientY: 200 });
+  sides(e.ed.zones[0], 0.4, 0.4, 0.6, 0.6);
+});
+
 test('editor: a second finger, or the browser, leaves a dragged area as it was', () => {
   for (const how of ['pinch', 'cancel']) {
     const e = editor();

@@ -642,6 +642,12 @@ export function zoneEditor(
       y: clamp((clamp(e.clientY, f.top, f.top + frame.clientHeight) - r.top) / r.height, 0, 1),
     };
   };
+  // For a drag, which only needs how far it went: a handle sits outside its
+  // area, so the pointer leaves the photo before the area gets to the edge.
+  const anywhere = (e) => {
+    const r = zonesEl.getBoundingClientRect();
+    return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+  };
   const box = (a, b) => ({
     x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y), on: true,
   });
@@ -664,11 +670,11 @@ export function zoneEditor(
       moved = true;
       choose(z);
       // From there on, so the area does not jump.
-      if (!corner) edit.from = at({ clientX: edit.x + (dx * SLOP) / far, clientY: edit.y + (dy * SLOP) / far });
+      if (!corner) edit.from = anywhere({ clientX: edit.x + (dx * SLOP) / far, clientY: edit.y + (dy * SLOP) / far });
       if (z.on) onUncover();
       frame.setPointerCapture(e.pointerId);
     }
-    const p = at(e);
+    const p = anywhere(e);
     const by = { x: p.x - edit.from.x, y: p.y - edit.from.y };
     Object.assign(z, corner
       ? resizedBy(was, corner, by, { w: minZone(zoom, base.width), h: minZone(zoom, base.height) })
@@ -722,7 +728,7 @@ export function zoneEditor(
     } else {
       const corner = e.target.dataset?.corner;
       const z = corner ? chosen : zones[Number(e.target.closest('.zone')?.dataset.i ?? -1)];
-      const pick = () => { edit = { z, corner, was: { ...z }, from: at(e), x: e.clientX, y: e.clientY }; };
+      const pick = () => { edit = { z, corner, was: { ...z }, from: anywhere(e), x: e.clientX, y: e.clientY }; };
       if (z && (corner || z === chosen || e.pointerType === 'mouse')) return pick();
       pan = panFrom({ x: e.clientX, y: e.clientY });
       if (!z) return;

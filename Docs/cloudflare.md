@@ -206,7 +206,7 @@ Se o Panoramax falhar, nada muda. `approved_by` e `approved_at` guardam quem dec
 | Binding | Chave | Limite | Onde |
 | --- | --- | --- | --- |
 | `UPLOAD_LIMIT` | conta e IP (`ip:<endereço>`, contados à parte) | 6 por minuto | `POST /api/v1/photos` e `submit_photo` do MCP (o `/mcp` passa o IP de quem chama), antes de ler o corpo; `429` `too_fast` |
-| `LOGIN_LIMIT` | IP | 10 por minuto | `/auth/osm/login`, `/auth/osm/callback`, `/auth/app`, `/auth/app/token`, `/oauth/authorize` e `/oauth/register` |
+| `LOGIN_LIMIT` | IP | 10 por minuto | `/auth/osm/login`, `/auth/osm/callback`, `/oauth/authorize` e `/oauth/register`; contados à parte, `/auth/app` (`app:<endereço>`) e `/auth/app/token` (`app-token:<endereço>`), porque entrar na app passa por seis pedidos seguidos |
 | `SEARCH_LIMIT` | IP | 60 por minuto | `/api/v1/stations` (texto, proximidade e filtros), `/api/v1/locations` (texto e proximidade), `/pesquisa`, `/en/search`, `/postos/sem-foto`, `/en/stations/without-photo` |
 | `MCP_LIMIT` | IP | 300 por minuto | `/mcp` e, contado à parte (`token:<endereço>`), `/oauth/token`. É mais alto porque um assistente (Claude, ChatGPT) chama dos servidores dele: um IP são muitas pessoas |
 | `TAKEDOWN_LIMIT` | IP | 5 por minuto | `POST /report`; volta ao formulário com `erro=limit` |

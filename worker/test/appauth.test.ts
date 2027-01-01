@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { APP_NAME, REDIRECTS, appAuthorize, appToken, parseAppRequest } from '../src/appauth.ts';
-import { pkceChallenge, tokenHash, type AuthEnv } from '../src/auth.ts';
+import { langOf, pkceChallenge, tokenHash, type AuthEnv } from '../src/auth.ts';
 import { optionalCaller } from '../src/photoapi.ts';
-import { MAX_ACTIVE, SENDING, apiCaller, createToken, listTokens, tokenUser } from '../src/tokens.ts';
+import { appLimit } from '../src/ratelimit.ts';
+import { MAX_ACTIVE, SENDING, apiCaller, createToken, listTokens, sendsOnly, tokenUser } from '../src/tokens.ts';
 import { d1 } from './d1.ts';
 
 const NOW = new Date('2026-11-25T10:00:00Z');
@@ -53,6 +54,11 @@ test('the page: OpenStreetMap first, then who is asking, and the browser may go 
   assert.equal(signedOut.status, 302);
   const next = new URL(signedOut.headers.get('location')!, SITE).searchParams.get('next')!;
   assert.equal(next, `/auth/app?${new URLSearchParams(asked)}`);
+  // In the app's language if OpenStreetMap says no, and without what is not ours.
+  assert.equal(langOf(next), 'en');
+  assert.equal(langOf(next.replace('lang=en', 'lang=pt')), 'pt');
+  const padded = await open('', { ...asked, junk: 'x'.repeat(5000) });
+  assert.equal(padded.headers.get('location'), signedOut.headers.get('location'));
 
   const page = await open();
   assert.equal(page.status, 200);
@@ -122,6 +128,21 @@ test('a no goes back to the app without a code', async () => {
   assert.equal(q.get('state'), STATE);
   assert.equal(q.get('code'), null);
   assert.equal((db.sql.prepare('SELECT COUNT(*) AS n FROM app_codes').get() as { n: number }).n, 0);
+});
+
+test('each step of the sign-in has its own count', async () => {
+  const keys: string[] = [];
+  const env = { LOGIN_LIMIT: { limit: async ({ key }: { key: string }) => { keys.push(key); return { success: true }; } } };
+  await appLimit(env, false, '1.2.3.4');
+  await appLimit(env, true, '1.2.3.4');
+  assert.deepEqual(keys, ['app:1.2.3.4', 'app-token:1.2.3.4']);
+});
+
+test('only the app\'s token is for sending only', () => {
+  assert.equal(sendsOnly({ scopes: ['photos:send'] }), true);
+  assert.equal(sendsOnly({ scopes: ['photos:write', 'photos:send'] }), false);
+  // A demoted moderator's, with nothing left: still that person, for reading.
+  assert.equal(sendsOnly({ scopes: [] }), false);
 });
 
 test('the answer only counts from our own page, with a session', async () => {

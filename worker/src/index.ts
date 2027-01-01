@@ -22,7 +22,7 @@ import { APP_AUTH, APP_TOKEN, appAuthorize, appToken } from './appauth.ts';
 import { submitPhoto, sweepIncoming, sweepLarge, sweepStaging, uploadHtml, uploadLarge, type PhotoEnv } from './photos.ts';
 import { chooseMain, drainPurgeQueue } from './publish.ts';
 import { syncCredits } from './credit.ts';
-import { RETRY_AFTER, allowed, clientIp, mcpLimit, type RateEnv } from './ratelimit.ts';
+import { RETRY_AFTER, allowed, clientIp, appLimit, mcpLimit, type RateEnv } from './ratelimit.ts';
 import { filterStations, findEvse, getStation, isD1Error, isD1QuotaError, listMainPhotos, nearStations, recentPhotoStations, searchStations, type Env } from './data.ts';
 import { deletePhoto, getPhoto, optionalCaller } from './photoapi.ts';
 import { loadPhotosExportBody, loadSitemapXml, readPhotosToken, readSitemapToken, refreshExports } from './exports.ts';
@@ -709,7 +709,7 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     }
     // Signing in from the Android app (src/appauth.ts).
     if (pathname === APP_AUTH || pathname === APP_TOKEN) {
-      if (!(await allowed(env.LOGIN_LIMIT, clientIp(request)))) return tooMany(pathname === APP_TOKEN ? '/api/' : pathname);
+      if (!(await appLimit(env, pathname === APP_TOKEN, clientIp(request)))) return tooMany(pathname === APP_TOKEN ? '/api/' : pathname);
       if (pathname === APP_TOKEN) return appToken(request, env);
       if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'POST') return appAuthorize(request, env, HTML_HEADERS);
     }

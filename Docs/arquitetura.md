@@ -486,7 +486,7 @@ A app Android Cabo Solto envia fotos com um *token* de API como os outros, mas q
 3. Um «sim» volta à app com um código que vale 5 minutos e uma só vez. A tabela `app_codes` guarda só o hash.
 4. A app troca o código, com o verificador, por um *token* em `POST /auth/app/token`. Um código usado, com o verificador certo ou errado, já não serve.
 
-O *token* dura 365 dias e tem o âmbito `photos:send`: envia fotos (`POST /photos` e `/photos/large`), e não retira nem move nenhuma, nem sequer com a conta de um moderador. Não serve no MCP nem se pode escolher na conta, e nas leituras conta como não haver *token*: não mostra a um moderador as fotos à espera de outras pessoas. Aparece em «Tokens de API» como «Cabo Solto (Android)»: revoga-se aí, ou sai-se na app, que o revoga com `DELETE /auth/app/token`.
+O *token* dura 365 dias e tem o âmbito `photos:send`: envia fotos (`POST /api/v1/photos` e `/api/v1/photos/large`), e não retira nem move nenhuma, nem sequer com a conta de um moderador. Não serve no MCP nem se pode escolher na conta, e nas leituras conta como não haver *token*: não mostra a um moderador as fotos à espera de outras pessoas. Aparece em «Tokens de API» como «Cabo Solto (Android)»: revoga-se aí, ou sai-se na app, que o revoga com `DELETE /auth/app/token`.
 
 **Porque não o OAuth do MCP.** Os *tokens* dele só valem em `/mcp`, duram uma hora e vivem no KV, que não garante que um código se use só uma vez.
 

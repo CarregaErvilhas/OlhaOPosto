@@ -29,7 +29,7 @@ export type Scope = (typeof SCOPES)[number];
 export const SEND_SCOPE = 'photos:send';
 export type TokenScope = Scope | typeof SEND_SCOPE;
 /** The app's token: only for sending. Anywhere else it is as good as none, whoever's it is. */
-export const sendsOnly = (auth: { scopes: readonly TokenScope[] }) => auth.scopes.includes(SEND_SCOPE);
+export const sendsOnly = (auth: { scopes: readonly TokenScope[] }) => auth.scopes.length > 0 && auth.scopes.every((s) => s === SEND_SCOPE);
 /** Either lets a photo in. */
 export const SENDING = ['photos:write', SEND_SCOPE] as const;
 // selections:write only makes sense for the roles that may choose main photos:

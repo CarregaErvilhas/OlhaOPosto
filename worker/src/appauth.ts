@@ -83,11 +83,14 @@ const T = {
 const sheet = (lang: Lang, inner: string) =>
   layout({ lang, title: T[lang].title, description: T[lang].title, noindex: true, body: `<div class="page-msg prose">\n<h1>${T[lang].title}</h1>\n${inner}\n</div>` });
 
+// The request again, and nothing else that came with it.
+const fieldsOf = (req: AppRequest) => ({
+  redirect_uri: req.redirectUri, state: req.state, code_challenge: req.challenge, code_challenge_method: 'S256', lang: req.lang,
+});
+
 function consent(req: AppRequest, user: SessionUser): string {
   const t = T[req.lang];
-  const hidden = Object.entries({
-    redirect_uri: req.redirectUri, state: req.state, code_challenge: req.challenge, code_challenge_method: 'S256', lang: req.lang, account: user.id,
-  }).map(([name, value]) => `<input type="hidden" name="${name}" value="${esc(value)}">`).join('');
+  const hidden = Object.entries({ ...fieldsOf(req), account: user.id }).map(([name, value]) => `<input type="hidden" name="${name}" value="${esc(value)}">`).join('');
   return sheet(req.lang, `<p>${t.intro}</p>
 <p>${t.signedIn(esc(user.name))}</p>
 <p>${t.can}</p>
@@ -131,9 +134,9 @@ export async function appAuthorize(request: Request, env: AuthEnv, headers: Reco
   const user = await currentUser(request, env);
   if (!user) {
     if (post) return say(req.lang, 401, t.ended);
-    // Back here after OpenStreetMap, with the same request.
+    // Back here after OpenStreetMap, with the same request: it travels in a cookie, which has to stay short.
     return new Response(null, {
-      status: 302, headers: { location: `/auth/osm/login?next=${encodeURIComponent(url.pathname + url.search)}`, 'cache-control': 'no-store' },
+      status: 302, headers: { location: `/auth/osm/login?next=${encodeURIComponent(`${APP_AUTH}?${new URLSearchParams(fieldsOf(req))}`)}`, 'cache-control': 'no-store' },
     });
   }
   if (form && form.get('decision') !== 'approve') return backToApp(req, { error: 'access_denied' });

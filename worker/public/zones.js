@@ -586,6 +586,7 @@ export function zoneEditor(
     place(b, z);
     reveal(z);
     render();
+    onChange();
   });
 
   add.addEventListener('click', () => {
@@ -786,8 +787,12 @@ export function zoneEditor(
   frame.addEventListener('pointerup', (e) => {
     if (!lift(e)) return;
     if (edit) {
-      if (edit.going) render();
+      const { going } = edit;
       edit = null;
+      if (going) {
+        render();
+        onChange();
+      }
       return;
     }
     // A press on the photo itself puts the handles away.

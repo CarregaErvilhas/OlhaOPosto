@@ -443,6 +443,20 @@ test('editor: a handle held outside its area still takes it to the edge of the p
   sides(e.ed.zones[0], 0.4, 0.4, 0.6, 0.6);
 });
 
+test('editor: the page is told once an area was moved or resized, not when that is given up', () => {
+  const e = editor();
+  e.drag([0.4, 0.4], [0.6, 0.6]);
+  const told = (act: () => void) => { const n = e.changes(); act(); return e.changes() - n; };
+  assert.equal(told(() => e.swipe(e.handle('se')!, 20, 20)), 1);
+  assert.equal(told(() => e.swipe(e.zones.children[0], 30, 0)), 1);
+  assert.equal(told(() => e.zones.fire('keydown', { key: 'ArrowLeft', shiftKey: false, target: e.zones.children[0] })), 1);
+  assert.equal(told(() => {
+    e.pointer('pointerdown', 1, { clientX: 240, clientY: 180 }, e.handle('se'));
+    e.pointer('pointermove', 1, { clientX: 260, clientY: 190 }, e.handle('se'));
+    e.pointer('pointercancel', 1, { clientX: 260, clientY: 190 }, e.handle('se'));
+  }), 0);
+});
+
 test('editor: a second finger, or the browser, leaves a dragged area as it was', () => {
   for (const how of ['pinch', 'cancel']) {
     const e = editor();

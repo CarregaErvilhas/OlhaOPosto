@@ -86,7 +86,7 @@ const sheet = (lang: Lang, inner: string) =>
 function consent(req: AppRequest, user: SessionUser): string {
   const t = T[req.lang];
   const hidden = Object.entries({
-    redirect_uri: req.redirectUri, state: req.state, code_challenge: req.challenge, code_challenge_method: 'S256', lang: req.lang,
+    redirect_uri: req.redirectUri, state: req.state, code_challenge: req.challenge, code_challenge_method: 'S256', lang: req.lang, account: user.id,
   }).map(([name, value]) => `<input type="hidden" name="${name}" value="${esc(value)}">`).join('');
   return sheet(req.lang, `<p>${t.intro}</p>
 <p>${t.signedIn(esc(user.name))}</p>
@@ -139,7 +139,8 @@ export async function appAuthorize(request: Request, env: AuthEnv, headers: Reco
   if (form && form.get('decision') !== 'approve') return backToApp(req, { error: 'access_denied' });
   // Said here, where the account page is one tap away, and not later in the app.
   if ((await listTokens(env.DB as unknown as TokenDb, user.id, now)).length >= MAX_ACTIVE) return say(req.lang, 409, t.full);
-  if (!form) return page(req.lang, consent(req, user), 200, withApp(headers, req));
+  // Also when another account signed in while the page was open: the yes was for the one it named.
+  if (!form || form.get('account') !== user.id) return page(req.lang, consent(req, user), 200, withApp(headers, req));
 
   const code = randomToken(32);
   await env.DB.batch([

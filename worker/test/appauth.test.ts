@@ -26,8 +26,8 @@ async function setup(role = 'contributor') {
   };
   const open = (cookie = COOKIE, q: Record<string, string> = asked) =>
     appAuthorize(new Request(`${SITE}/auth/app?${new URLSearchParams(q)}`, { headers: { cookie } }), env, HEADERS, NOW);
-  const answer = (decision: string, headers: Record<string, string> = { origin: SITE, cookie: COOKIE }) =>
-    appAuthorize(new Request(`${SITE}/auth/app`, { method: 'POST', headers, body: new URLSearchParams({ ...asked, decision }) }), env, HEADERS, NOW);
+  const answer = (decision: string, headers: Record<string, string> = { origin: SITE, cookie: COOKIE }, account = 'ana') =>
+    appAuthorize(new Request(`${SITE}/auth/app`, { method: 'POST', headers, body: new URLSearchParams({ ...asked, account, decision }) }), env, HEADERS, NOW);
   const swap = (fields: Record<string, string>, now = NOW) =>
     appToken(new Request(`${SITE}/auth/app/token`, {
       method: 'POST', body: new URLSearchParams({ code_verifier: VERIFIER, redirect_uri: APP, ...fields }),
@@ -128,6 +128,14 @@ test('the answer only counts from our own page, with a session', async () => {
   const { answer } = await setup();
   assert.equal((await answer('approve', { origin: 'https://evil.example', cookie: COOKIE })).status, 403);
   assert.equal((await answer('approve', { origin: SITE })).status, 401);
+});
+
+test('a yes said while another account was signed in shows the page again', async () => {
+  const { db, answer } = await setup();
+  const again = await answer('approve', undefined, 'rui');
+  assert.equal(again.status, 200);
+  assert.ok((await again.text()).includes('name="account" value="ana"'));
+  assert.equal((db.sql.prepare('SELECT COUNT(*) AS n FROM app_codes').get() as { n: number }).n, 0);
 });
 
 test('a code with the wrong verifier or address, or too late, is spent for nothing', async () => {

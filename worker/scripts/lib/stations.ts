@@ -95,8 +95,18 @@ const EVSE_FIELDS = ['evse_id', 'evse_compact', 'connector', 'max_kw', 'dc'] as 
 export const STATION_COLUMNS = ['id', ...STATION_FIELDS] as const;
 export const EVSE_COLUMNS = ['station_id', 'point_id', ...EVSE_FIELDS] as const;
 
-const str = (v: unknown): string | null =>
-  typeof v === 'string' && v.trim() !== '' ? v.trim() : null;
+const MAX_ID = 120;
+const MAX_CODE = 120;
+const MAX_SHORT = 64;
+const MAX_NAME = 200;
+const MAX_ADDRESS = 300;
+
+const str = (v: unknown, max?: number): string | null => {
+  if (typeof v !== 'string') return null;
+  const s = v.replace(/\u0000/g, '').trim();
+  if (!s) return null;
+  return max !== undefined && s.length > max ? s.slice(0, max).trimEnd() || null : s;
+};
 
 // The EVSE code without the `*` (PTEDPELSB9005001), for links. Nothing else is
 // normalised: OSM's ref:EU:EVSE matches the NAP code as published, leading
@@ -139,41 +149,41 @@ export function toRows(feed: Feed): { stations: StationRow[]; evses: EvseRow[]; 
   for (const s of feed.sites) {
     const id = str(s.id);
     if (id && hidden.has(id)) continue;
-    // A site without an id or coordinates cannot get a page or a link.
-    if (!id || !Number.isFinite(s.lat) || !Number.isFinite(s.lon) || seen.has(id)) {
-      skipped.push(id ?? '(no id)');
+    // A site without a sane id or coordinates cannot get a page or a link.
+    if (!id || id.length > MAX_ID || !Number.isFinite(s.lat) || !Number.isFinite(s.lon) || seen.has(id)) {
+      skipped.push(id ? id.slice(0, MAX_ID) : '(no id)');
       continue;
     }
     seen.add(id);
     stations.push({
       id,
-      code: str(s.code),
-      opc: str(s.operatorId),
-      operator: str(s.operator),
+      code: str(s.code, MAX_CODE),
+      opc: str(s.operatorId, MAX_SHORT),
+      operator: str(s.operator, MAX_NAME),
       // Many sites have no name in the NAP (most Continente ones); the OSM
       // name, when the feed has one, beats showing only the code. NAP wins
       // as soon as it publishes a name.
-      name: str(s.name) ?? str(s.osm?.name),
-      address: str(s.address),
-      municipality: str(s.city),
-      region: str(s.region),
+      name: str(s.name, MAX_NAME) ?? str(s.osm?.name, MAX_NAME),
+      address: str(s.address, MAX_ADDRESS),
+      municipality: str(s.city, MAX_NAME),
+      region: str(s.region, MAX_SHORT),
       lat: s.lat,
       lon: s.lon,
-      osm_ref: str(s.osm?.element),
+      osm_ref: str(s.osm?.element, MAX_CODE),
       access: s.osm?.access === 'customers' ? 'customers' : null,
     });
     const points = new Set<string>();
     for (const p of s.points ?? []) {
       const pid = str(p.id);
-      if (!pid || points.has(pid)) continue;
+      if (!pid || pid.length > MAX_ID || points.has(pid)) continue;
       points.add(pid);
-      const evse = str(p.evse);
+      const evse = str(p.evse, MAX_CODE);
       evses.push({
         station_id: id,
         point_id: pid,
         evse_id: evse,
         evse_compact: compactEvse(evse),
-        connector: str(p.connector),
+        connector: str(p.connector, MAX_CODE),
         max_kw: typeof p.kw === 'number' && Number.isFinite(p.kw) ? p.kw : null,
         dc: p.dc ? 1 : 0,
       });
@@ -288,9 +298,29 @@ function chunks<T>(xs: T[], n: number): T[][] {
   return out;
 }
 
-// D1 caps a statement at 100 KB; 100 rows of a few hundred bytes stay far below.
+// D1 caps a statement at 100 KB: batch INSERTs by both row count and UTF-8 byte
+// budget so long values or multi-byte UTF-8 text never exceed the limit.
 const ROWS_PER_INSERT = 100;
+export const MAX_INSERT_BYTES = 90_000;
 const IDS_PER_UPDATE = 200;
+const encoder = new TextEncoder();
+export const utf8Bytes = (s: string) => encoder.encode(s).length;
+
+// Rows of one INSERT, at most `n` rows and `max` UTF-8 bytes of values each
+// (a single row over that goes on its own).
+export function sized(values: string[], n: number, max: number): string[][] {
+  const out: string[][] = [];
+  let part: string[] = [];
+  let size = 0;
+  for (const v of values) {
+    const b = utf8Bytes(v) + 4;
+    if (part.length && (part.length >= n || size + b > max)) { out.push(part); part = []; size = 0; }
+    part.push(v);
+    size += b;
+  }
+  if (part.length) out.push(part);
+  return out;
+}
 
 export function toSql(d: Diff, generatedAt: string): string[] {
   const at = sqlValue(generatedAt);
@@ -303,12 +333,12 @@ export function toSql(d: Diff, generatedAt: string): string[] {
   // that actually changed, so non-FTS edits (e.g. lat/lon or status return)
   // never fire stations_fts_update or touch unrelated indexes.
   const upsert = (table: string, cols: readonly string[], key: string, fields: readonly string[], rows: object[]) => {
-    for (const part of chunks(rows, ROWS_PER_INSERT)) {
-      out.push(
-        `INSERT INTO ${table} (${cols.join(', ')}, updated_at) VALUES\n  ${part.map((r) => row(r, cols)).join(',\n  ')}\n` +
-        `ON CONFLICT (${key}) DO UPDATE SET ${fields.map((f) => `${f} = excluded.${f}`).join(', ')}, ` +
-        `status = 'active', updated_at = excluded.updated_at;`,
-      );
+    const head = `INSERT INTO ${table} (${cols.join(', ')}, updated_at) VALUES\n  `;
+    const tail = `\nON CONFLICT (${key}) DO UPDATE SET ${fields.map((f) => `${f} = excluded.${f}`).join(', ')}, ` +
+      `status = 'active', updated_at = excluded.updated_at;`;
+    const budget = Math.max(1024, MAX_INSERT_BYTES - utf8Bytes(head) - utf8Bytes(tail));
+    for (const part of sized(rows.map((r) => row(r, cols)), ROWS_PER_INSERT, budget)) {
+      out.push(`${head}${part.join(',\n  ')}${tail}`);
     }
   };
   const stationUpdates = d.stationUpdates

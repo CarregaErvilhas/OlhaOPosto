@@ -59,6 +59,11 @@ export const takedownFormPath = (lang: Lang) => (lang === 'pt' ? '/report' : '/e
 export const takedownsPath = (lang: Lang) => (lang === 'pt' ? '/admin/remocoes' : '/en/admin/takedowns');
 export const TAKEDOWN_DECIDE = '/admin/remocao';
 export const DEADLINE_H = 72;
+// Aggregate blast-radius backstop: at most this many automatic hides per UTC
+// day across all callers. Above it, reports are still filed on Panoramax for
+// moderator review, without automatic hiding.
+export const AUTO_HIDE_DAILY_CAP = 20;
+const TAKEDOWN_HIDES_KEY = 'takedown_hides';
 // Lists of photos by id, cached by the Worker for a day (src/photoapi.ts, the sitemap).
 export const EXPORT_URLS = [`${SITE}/api/v1/photos.json`, `${SITE}/sitemap.xml`];
 
@@ -122,6 +127,7 @@ const T = {
     closed: 'O formulário ainda não está disponível. Escreve para info@ocarroeletrico.com com o link da foto e o motivo.',
     ok: `Pedido recebido. A foto já está oculta; pode levar alguns minutos a desaparecer de todos os sítios. Um moderador decide em ${DEADLINE_H} horas se a apaga de vez, a desfoca ou a mantém.`,
     already: 'Essa foto já está oculta, à espera da decisão de um moderador.',
+    queued: `Pedido recebido. A foto fica à espera de revisão de um moderador (o limite diário de ocultação automática foi atingido). Um moderador decide em ${DEADLINE_H} horas se a apaga de vez, a desfoca ou a mantém.`,
     errors: {
       turnstile: 'A verificação de segurança falhou ou ainda não terminou. Espera uns segundos e volta a enviar.',
       bad: 'Falta dizer que foto é e porquê.',
@@ -184,6 +190,7 @@ const T = {
     closed: 'The form is not available yet. Write to info@ocarroeletrico.com with the photo link and the reason.',
     ok: `Request received. The photo is hidden already; it can take a few minutes to disappear everywhere. A moderator decides within ${DEADLINE_H} hours whether to delete it for good, blur it or keep it.`,
     already: 'That photo is hidden already, waiting for a moderator\'s decision.',
+    queued: `Request received. The photo is waiting for a moderator to review it (the daily automatic-hiding limit was reached). A moderator decides within ${DEADLINE_H} hours whether to delete it for good, blur it or keep it.`,
     errors: {
       turnstile: 'The security check failed or has not finished yet. Wait a few seconds and send again.',
       bad: 'Say which photo it is and why.',
@@ -545,7 +552,7 @@ export const takedownOpen = (env: TakedownEnv) =>
 export function takedownPage(lang: Lang, p: { open: boolean; sitekey?: string; asked?: string; ok?: string; error?: string }): string {
   const t = T[lang];
   const parts: string[] = [`<h1>${t.title}</h1>`, `<p>${t.intro}</p>`];
-  if (p.ok) parts.push(`<p class="notice" role="status">${p.ok === '2' ? t.already : t.ok}</p>`);
+  if (p.ok) parts.push(`<p class="notice" role="status">${p.ok === '2' ? t.already : p.ok === '3' ? t.queued : t.ok}</p>`);
   const err = p.error ? t.errors[p.error] : undefined;
   if (err) parts.push(`<p class="notice" role="alert">${esc(err)}</p>`);
   if (!p.open || !p.sitekey) {
@@ -593,15 +600,42 @@ export function takedownHtml(lang: Lang, request: Request, env: TakedownEnv, hea
   }), 200, headers);
 }
 
+// Atomically claims one slot of the global UTC-day auto-hide budget in
+// import_state (format: "YYYY-MM-DD:<count>"). Returns true when an automatic
+// hide is allowed, false when the daily cap has been reached.
+async function claimAutoHide(env: TakedownEnv, now: Date): Promise<boolean> {
+  const day = now.toISOString().slice(0, 10);
+  const row = await db(env).prepare(
+    `INSERT INTO import_state (key, value) VALUES (?1, ?2 || ':1')
+     ON CONFLICT (key) DO UPDATE SET value = CASE
+       WHEN substr(value, 1, 10) = ?2 THEN ?2 || ':' || (CAST(substr(value, 12) AS INTEGER) + 1)
+       ELSE ?2 || ':1'
+     END
+     WHERE substr(value, 1, 10) != ?2 OR CAST(substr(value, 12) AS INTEGER) < ?3
+     RETURNING value`,
+  ).bind(TAKEDOWN_HIDES_KEY, day, AUTO_HIDE_DAILY_CAP).first<{ value: string }>();
+  return row !== null;
+}
+
+// Best-effort refund when Panoramax refuses the report after a slot was claimed.
+async function refundAutoHide(env: TakedownEnv, now: Date): Promise<void> {
+  const day = now.toISOString().slice(0, 10);
+  await db(env).prepare(
+    `UPDATE import_state
+        SET value = ?2 || ':' || MAX(0, CAST(substr(value, 12) AS INTEGER) - 1)
+      WHERE key = ?1 AND substr(value, 1, 10) = ?2`,
+  ).bind(TAKEDOWN_HIDES_KEY, day).run().catch(() => {});
+}
+
 // POST /report (both languages; the form says which page to go back to).
-export async function submitTakedown(request: Request, env: TakedownEnv, fetcher: Fetch = fetch): Promise<Response> {
+export async function submitTakedown(request: Request, env: TakedownEnv, fetcher: Fetch = fetch, now = new Date()): Promise<Response> {
   if (!sameOrigin(request)) return noStore('forbidden', 403);
   let form: FormData;
   try { form = await request.formData(); } catch { return noStore('bad request', 400); }
   const lang: Lang = form.get('lang') === 'en' ? 'en' : 'pt';
   const back = (q: string) => redirect(`${takedownFormPath(lang)}?${q}`, 303);
   if (!takedownOpen(env)) return back('erro=bad');
-  if (!(await allowed(env.TAKEDOWN_LIMIT, clientIp(request)))) return back('erro=limit');
+  if (!(await allowed(env.TAKEDOWN_LIMIT, clientIp(request), { failClosed: true }))) return back('erro=limit');
   const str = (k: string, max: number) => {
     const v = form.get(k);
     return typeof v === 'string' ? v.trim().slice(0, max) : '';
@@ -622,7 +656,7 @@ export async function submitTakedown(request: Request, env: TakedownEnv, fetcher
   if (!hold) return back('erro=blurring');
   const { fetcher: ask, unsure } = bounded(fetcher);
   try {
-    return await fileRequest(env, found.id, { asked, reason, details: str('detalhes', MAX_DETAILS) }, ask, back);
+    return await fileRequest(env, found.id, { asked, reason, details: str('detalhes', MAX_DETAILS) }, ask, now, back);
   } finally {
     if (!unsure()) await releaseHold(env, hold);
   }
@@ -631,14 +665,22 @@ export async function submitTakedown(request: Request, env: TakedownEnv, fetcher
 // The report on Panoramax and our copies hidden, under the hold of submitTakedown.
 async function fileRequest(
   env: TakedownEnv, id: string, { asked, reason, details }: { asked: string; reason: Reason; details: string }, fetcher: Fetch,
-  back: (q: string) => Response,
+  now: Date, back: (q: string) => Response,
 ): Promise<Response> {
   // Read again: a blurring that ended just before may have given it a new id.
   const found = await resolvePhoto(env, { picture: id });
   if (!found?.panoramax_id) return back('erro=notfound');
   if (found.status === 'hidden') return back('ok=2');
 
-  // Anonymous on purpose (see the top of this file).
+  const autoHide = await claimAutoHide(env, now);
+  if (!autoHide) {
+    console.warn(`takedown: daily auto-hide cap (${AUTO_HIDE_DAILY_CAP}) reached; filing report for moderator review of ${found.id}`);
+  }
+
+  // Anonymous on purpose (see the top of this file). When the global daily
+  // auto-hide cap is reached, file with issue 'other' (not in AUTO_HIDE) so
+  // neither Panoramax's trigger nor reconcile() hides the picture before a
+  // moderator reviews it.
   const r = await fetcher(`${panoBase(env)}/api/reports`, {
     method: 'POST',
     headers: {
@@ -646,14 +688,18 @@ async function fileRequest(
       ...(env.PANORAMAX_REPORT_KEY ? { [REPORT_HEADER]: env.PANORAMAX_REPORT_KEY } : {}),
     },
     body: JSON.stringify({
-      issue: ISSUE[reason],
+      issue: autoHide ? ISSUE[reason] : 'other',
       picture_id: found.panoramax_id,
-      reporter_comments: `[${reason}] ${asked}${details ? `\n${details}` : ''}`,
+      reporter_comments: `[${reason}]${autoHide ? '' : ' [auto-hide limit]'} ${asked}${details ? `\n${details}` : ''}`,
     }),
   }).catch(() => null);
-  if (!r?.ok) return back('erro=panoramax');
+  if (!r?.ok) {
+    if (autoHide) await refundAutoHide(env, now);
+    return back('erro=panoramax');
+  }
+  if (!autoHide) return back('ok=3');
   // What fails here, reconcile() retries on the next cron run.
-  await hideCopies(env, found.id, fetcher).catch(warn(`takedown: hide copies of ${found.id}`));
+  await hideCopies(env, found.id, fetcher, now).catch(warn(`takedown: hide copies of ${found.id}`));
   return back('ok=1');
 }
 

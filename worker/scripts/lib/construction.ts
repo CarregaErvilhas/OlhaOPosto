@@ -13,7 +13,7 @@
 // NAP, still in service on OSM).
 
 import { LEAD_ID, MERGE_SQL, autoMerge, osmElement, osmElements } from '../../src/merge.ts';
-import { sqlValue } from './stations.ts';
+import { MAX_INSERT_BYTES, sized, sqlValue } from './stations.ts';
 
 export type Lifecycle = 'construction' | 'operating' | 'unconfirmed';
 const LIFECYCLES: readonly Lifecycle[] = ['construction', 'operating', 'unconfirmed'];
@@ -400,27 +400,7 @@ export function holdToConfirm(d: ConstructionDiff, current: CurrentRow[], rows: 
 }
 
 const ROWS_PER_INSERT = 100;
-// D1 refuses a statement over 100 KB: long names and stalls may reach it in
-// fewer rows.
-const MAX_INSERT_BYTES = 90_000;
 const IDS_PER_UPDATE = 200;
-const bytes = (s: string) => new TextEncoder().encode(s).length;
-
-// Rows of one INSERT, at most `n` and `max` bytes of values each (a single row
-// over that goes on its own).
-function sized(values: string[], n: number, max: number): string[][] {
-  const out: string[][] = [];
-  let part: string[] = [];
-  let size = 0;
-  for (const v of values) {
-    const b = bytes(v) + 4;
-    if (part.length && (part.length >= n || size + b > max)) { out.push(part); part = []; size = 0; }
-    part.push(v);
-    size += b;
-  }
-  if (part.length) out.push(part);
-  return out;
-}
 
 function chunks<T>(xs: T[], n: number): T[][] {
   const out: T[][] = [];

@@ -10,6 +10,8 @@
  */
 
 const SOS = 0xda;
+/** SOF0 to SOF15, except DHT (C4), JPG (C8) and DAC (CC). @param {number} m */
+const isSof = (m) => m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc;
 
 /**
  * Walks the segments before the image data, which is where EXIF lives. Calls
@@ -127,13 +129,25 @@ export function stripMetadata(b) {
 }
 
 /**
- * True when b is a well-formed JPEG with no metadata segment anywhere and
- * nothing after its EOI.
+ * True when b is a well-formed single-frame JPEG with no metadata segment
+ * anywhere, at most one frame header (SOFn) before the first scan, and nothing
+ * after its EOI.
  * @param {Uint8Array} b
  */
 export function isCleanJpeg(b) {
   const p = pieces(b);
-  return p !== null && p.end === b.length && p.pieces.every((x) => x.m === -1 || keep(b, x.m, x.start));
+  if (p === null || p.end !== b.length) return false;
+  let seenSos = false;
+  let sofCount = 0;
+  for (const x of p.pieces) {
+    if (x.m === -1) continue;
+    if (!keep(b, x.m, x.start)) return false;
+    if (x.m === SOS) seenSos = true;
+    else if (isSof(x.m)) {
+      if (seenSos || ++sofCount > 1) return false;
+    }
+  }
+  return true;
 }
 
 const TYPE_SIZE = /** @type {Record<number, number>} */ ({ 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8 });
@@ -269,18 +283,20 @@ function readTiff(t, out) {
 }
 
 /**
- * Width and height from the frame header (SOFn), or null when there is none.
+ * Width and height from the single pre-scan frame header (SOFn), or null when
+ * there is none or more than one.
  * @param {Uint8Array} b
  * @returns {{ width: number, height: number } | null}
  */
 export function jpegSize(b) {
   /** @type {{ width: number, height: number } | null} */
   let size = null;
+  let duplicate = false;
   walk(b, (m, start) => {
-    // SOF0 to SOF15, except DHT (C4), JPG (C8) and DAC (CC).
-    if (size || m < 0xc0 || m > 0xcf || m === 0xc4 || m === 0xc8 || m === 0xcc) return;
+    if (!isSof(m)) return;
+    if (size) { duplicate = true; return; }
     if (start + 9 > b.length) return;
     size = { height: (b[start + 5] << 8) | b[start + 6], width: (b[start + 7] << 8) | b[start + 8] };
   });
-  return size;
+  return duplicate ? null : size;
 }

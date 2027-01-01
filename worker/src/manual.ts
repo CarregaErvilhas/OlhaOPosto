@@ -16,7 +16,7 @@ import { adminTabPath, inboxPath, modNav, placePhotosPath } from './modnav.ts';
 import { BRAND, accountPath, helpPath, layout, manualPath, type Lang } from './pages.ts';
 import { PLACE_MOVE_MAX, PLACE_PHOTO_LIMIT } from './placephotos.ts';
 import { REASONS, REASON_TEXT } from './reasons.ts';
-import { DEADLINE_H } from './takedown.ts';
+import { AUTO_HIDE_DAILY_CAP, DEADLINE_H } from './takedown.ts';
 import { FAR_M } from './types.ts';
 
 const cat = (lang: Lang, c: keyof typeof CATEGORY) => `«${CATEGORY[c].name[lang]}»`;
@@ -105,8 +105,8 @@ ${toc('Índice', PT_TOC)}
 <h2 id="aprovar">Como se aprova uma foto</h2>
 <ol>
 <li>Em «Por tratar», abre uma «Foto nova». O filtro «Fotos» mostra só fotos, até ${QUEUE_LIMIT} de cada vez, e filtra também por categoria.</li>
-<li>Carrega na miniatura para ver a foto no maior tamanho (até 4096 px), o que vai para o Panoramax.</li>
-<li>Os tamanhos (400, 1024, 2048 px e, numa foto maior, um até 4096 px) são todos publicados. Se não forem a mesma imagem, ou se um deles não carregar e a verificação não puder ser feita, o cartão avisa e a foto fica fora da aprovação de várias: abre cada tamanho antes de decidir e, se um deles for outra foto, recusa-a.</li>
+<li>Carrega na imagem (1024 px) para ver a foto no maior tamanho (até 4096 px), o que vai para o Panoramax, ou usa as ligações de tamanhos por cima do cartão.</li>
+<li>Os tamanhos (400, 1024, 2048 px e, numa foto maior, um até 4096 px) são todos publicados. Se não forem a mesma imagem, ou se um deles não carregar e a verificação não puder ser feita, o cartão avisa, a foto fica fora da aprovação de várias e o botão «Aprovar» pede confirmação explícita de que abriste todos os tamanhos: abre cada um antes de decidir e, se um deles for outra foto, recusa-a.</li>
 <li>Lê os avisos do cartão:
 <ul>
 <li>«Sem GPS» ou «A … m do posto: pode ser de outro» (a mais de ${FAR_M} m): confirma pela imagem que é este posto.</li>
@@ -161,7 +161,7 @@ ${reasons('pt')}
 <p>A mudança é feita primeiro; se falhar, nada é aprovado e a mensagem diz porquê. Se a mudança correr bem mas o Panoramax não responder, a foto fica mudada e continua na fila, por aprovar. O autor vê «Categoria corrigida para …».</p>
 
 <h2 id="remocoes">Como se decide um pedido de remoção</h2>
-<p>Os pedidos vêm do formulário de remoção e do botão «Report» do visualizador do Panoramax. Os de privacidade, desfocagem, conteúdo impróprio e direitos de autor já ocultaram a foto. Tens ${DEADLINE_H} horas para decidir.</p>
+<p>Os pedidos vêm do formulário de remoção e do botão «Report» do visualizador do Panoramax. Os de privacidade, desfocagem, conteúdo impróprio e direitos de autor ocultam logo a foto, até ao limite global de ${AUTO_HIDE_DAILY_CAP} ocultações automáticas por dia UTC; acima desse limite, os pedidos continuam a entrar aqui para revisão sem ocultar automaticamente. Tens ${DEADLINE_H} horas para decidir.</p>
 <ol>
 <li>Abre a linha «Remoção». O pedido mostra o posto, o motivo, o comentário, quando chegou, quanto tempo falta («Faltam … h» ou «Atrasada … h») e se a foto está «Oculta» ou «Ainda visível».</li>
 <li>Carrega em «Ver no Panoramax» para ver a foto.</li>
@@ -334,8 +334,8 @@ ${toc('Contents', EN_TOC)}
 <h2 id="approve">How to approve a photo</h2>
 <ol>
 <li>In “To do”, open a “New photo”. The “Photos” filter shows only photos, up to ${QUEUE_LIMIT} at a time, and also filters by category.</li>
-<li>Press the thumbnail to see the photo at its largest size (up to 4096 px), the one that goes to Panoramax.</li>
-<li>All the sizes (400, 1024, 2048 px and, for a larger photo, one up to 4096 px) are published. If they are not the same picture, or one of them does not load and the check cannot run, the card warns you and the photo is left out of the bulk approval: open each size before deciding and, if one of them is another photo, reject it.</li>
+<li>Press the preview (1024 px) to see the photo at its largest size (up to 4096 px), the one that goes to Panoramax, or use the size links at the top of the card.</li>
+<li>All the sizes (400, 1024, 2048 px and, for a larger photo, one up to 4096 px) are published. If they are not the same picture, or one of them does not load and the check cannot run, the card warns you, the photo is left out of the bulk approval, and “Approve” requires ticking the confirmation that you opened every size: open each one before deciding and, if one of them is another photo, reject it.</li>
 <li>Read the card’s warnings:
 <ul>
 <li>“No GPS” or “… m from the station: it may be another one” (more than ${FAR_M} m): check from the picture that it is this station.</li>
@@ -390,7 +390,7 @@ ${reasons('en')}
 <p>The change is made first; if it fails, nothing is approved and the message says why. If the change works but Panoramax does not answer, the photo stays changed and in the queue, not approved. The author sees “Category corrected to …”.</p>
 
 <h2 id="removals">How to decide a removal request</h2>
-<p>Requests come from the removal form and from the “Report” button in the Panoramax viewer. Those about privacy, blurring, inappropriate content and copyright have already hidden the photo. You have ${DEADLINE_H} hours to decide.</p>
+<p>Requests come from the removal form and from the “Report” button in the Panoramax viewer. Those about privacy, blurring, inappropriate content and copyright hide the photo at once, up to the global cap of ${AUTO_HIDE_DAILY_CAP} automatic hides per UTC day; above that cap, reports still arrive here for review without automatic hiding. You have ${DEADLINE_H} hours to decide.</p>
 <ol>
 <li>Open the “Removal” line. It shows the station, the reason, the comment, when it came in, how long is left (“… h left” or “… h overdue”) and whether the photo is “Hidden” or “Still visible”.</li>
 <li>Press “See on Panoramax” to look at the photo.</li>

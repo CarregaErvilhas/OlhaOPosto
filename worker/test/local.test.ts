@@ -191,7 +191,7 @@ test('the queue moves a photo to another station of the same location, never els
   assert.doesNotMatch(html, /EZC-PRT-00001/);
   const post = (station: string) => decide(new Request(`${SITE}/admin/decidir`, {
     method: 'POST', headers: { origin: SITE, cookie },
-    body: new URLSearchParams({ photo: PENDING, action: 'approve', lang: 'pt', category: 'posto', station }),
+    body: new URLSearchParams({ photo: PENDING, action: 'approve', lang: 'pt', sizes_ok: '1', category: 'posto', station }),
   }), env as never, fetcher, NOW);
   // Somewhere else: refused, nothing moved, still pending.
   assert.match((await post('EZC-PRT-00001')).headers.get('location') ?? '', /erro=move_other_place/);

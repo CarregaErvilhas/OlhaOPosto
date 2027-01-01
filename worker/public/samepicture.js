@@ -9,8 +9,12 @@
 
 /** Side of the grid each size is drawn on. */
 export const GRID = 24;
+/** Side of each local patch compared inside the grid (divides GRID). */
+export const PATCH = 4;
 /** Mean luma difference (0–255) above which two sizes are not the same picture. */
 export const MAX_DIFF = 18;
+/** Peak local patch mean luma difference (0–255) catching localized substitutions. */
+export const MAX_PATCH_DIFF = 32;
 
 /**
  * Mean absolute luma difference between two RGBA grids of the same size.
@@ -29,11 +33,41 @@ export function lumaDiff(a, b) {
 }
 
 /**
- * True when every size is close enough to the largest one.
+ * Maximum mean absolute luma difference across PATCH x PATCH tiles of a
+ * GRID x GRID RGBA buffer. Catches localized substitutions that dilute into a
+ * small whole-frame average.
+ * @param {ArrayLike<number>} a
+ * @param {ArrayLike<number>} b
+ */
+export function maxPatchDiff(a, b) {
+  const expected = GRID * GRID * 4;
+  if (a.length !== expected || b.length !== expected) return lumaDiff(a, b);
+  let worst = 0;
+  for (let py = 0; py < GRID; py += PATCH) {
+    for (let px = 0; px < GRID; px += PATCH) {
+      let sum = 0;
+      for (let dy = 0; dy < PATCH; dy++) {
+        for (let dx = 0; dx < PATCH; dx++) {
+          const i = ((py + dy) * GRID + (px + dx)) * 4;
+          const la = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2];
+          const lb = 0.299 * b[i] + 0.587 * b[i + 1] + 0.114 * b[i + 2];
+          sum += Math.abs(la - lb);
+        }
+      }
+      const mean = sum / (PATCH * PATCH);
+      if (mean > worst) worst = mean;
+    }
+  }
+  return worst;
+}
+
+/**
+ * True when every size is close enough to the largest one, both globally and
+ * in every local patch.
  * @param {ArrayLike<number>[]} grids the RGBA grids, largest size first
  */
 export function samePicture(grids) {
-  return grids.slice(1).every((g) => lumaDiff(grids[0], g) <= MAX_DIFF);
+  return grids.slice(1).every((g) => lumaDiff(grids[0], g) <= MAX_DIFF && maxPatchDiff(grids[0], g) <= MAX_PATCH_DIFF);
 }
 
 // What the queue does with one photo's grids (null: that size did not

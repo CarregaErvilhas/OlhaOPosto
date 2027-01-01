@@ -382,6 +382,7 @@ const INSERT_SQL = {
      SELECT ?1, ?2, ?3, ?4, ?5, ${STATUS_SQL}, ?7
       WHERE EXISTS (SELECT 1 FROM stations WHERE id = ?2 AND status IN ${PUBLIC_SQL})
         AND NOT EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ?2)
+        AND (SELECT COUNT(*) FROM comments WHERE user_id = ?4 AND created_at > ?9) < ?10
         AND (?8 IS NULL OR NOT EXISTS (
           SELECT 1 FROM comments WHERE user_id = ?4 AND created_at > ?8 AND body = ?5 AND station_id = ?2 AND status IN ('pending', 'published')))
      RETURNING status`,
@@ -389,6 +390,7 @@ const INSERT_SQL = {
     `INSERT INTO comments (id, location_id, point_id, user_id, body, status, created_at)
      SELECT ?1, ?2, ?3, ?4, ?5, ${STATUS_SQL}, ?7
       WHERE EXISTS (SELECT 1 FROM locations WHERE id = ?2 AND status = 'active')
+        AND (SELECT COUNT(*) FROM comments WHERE user_id = ?4 AND created_at > ?8) < ?9
      RETURNING status`,
 };
 
@@ -431,9 +433,19 @@ async function postComment(
   if (Number(mine?.today ?? 0) >= COMMENTS_PER_DAY) return { error: 'limit', target };
   const id = crypto.randomUUID();
   const done = await db(env).prepare(INSERT_SQL[target.kind])
-    .bind(id, target.id, pointId, user.id, body, user.role !== 'contributor' ? 1 : 0, now.toISOString(), ...(target.kind === 'station' ? [once ? since : null] : []))
+    .bind(
+      id, target.id, pointId, user.id, body, user.role !== 'contributor' ? 1 : 0, now.toISOString(),
+      ...(target.kind === 'station' ? [once ? since : null, since, COMMENTS_PER_DAY] : [since, COMMENTS_PER_DAY]),
+    )
     .first<{ status: string }>();
-  if (!done) return { error: 'target', target };
+  if (!done) {
+    const after = await db(env).prepare(
+      `SELECT COUNT(*) AS today FROM comments WHERE user_id = ? AND created_at > ?`,
+    ).bind(user.id, since).first<{ today: number }>();
+    return Number(after?.today ?? 0) >= COMMENTS_PER_DAY
+      ? { error: 'limit', target }
+      : { error: 'target', target };
+  }
   const status = done.status === 'published' ? 'published' : 'pending';
   if (status === 'published') await purge(origin, target);
   return { id, status, target };
@@ -442,7 +454,7 @@ async function postComment(
 // POST /comentarios: `posto` (and `tomada`, one of its sockets) or `local`.
 // A comment never earns answer points here: only a moderator accepting it as
 // an answer does (acceptCommentAnswer).
-export async function submitComment(request: Request, env: AuthEnv, now = new Date()): Promise<Response> {
+export async function submitComment(request: Request, env: AuthEnv & RateEnv, now = new Date()): Promise<Response> {
   if (!sameOrigin(request)) return noStore('forbidden', 403);
   const form = await formOf(request);
   if (!form) return noStore('bad request', 400);
@@ -454,6 +466,9 @@ export async function submitComment(request: Request, env: AuthEnv, now = new Da
   const socket = asked.kind === 'station' ? field('tomada') : '';
   const user = await currentUser(request, env).catch(() => null);
   if (!user) return loginTo(`${targetPath(lang, asked)}${socket ? `?tomada=${encodeURIComponent(socket)}` : ''}${anchor}`);
+  if (!(await allowed(env.FEEDBACK_LIMIT, commentKey(clientIp(request)))) || !(await allowed(env.FEEDBACK_LIMIT, commentKey(user.id)))) {
+    return redirect(backTo(lang, asked, 'limit'));
+  }
   const r = await postComment(env, new URL(request.url).origin, user, asked, form.get('texto'), socket, now);
   if (!('error' in r)) return redirect(backTo(lang, r.target, r.status === 'published' ? 'ok' : 'pendente'));
   return redirect(backTo(lang, r.target, r.error !== 'target' ? r.error : asked.kind === 'location' ? 'local' : 'station'));

@@ -106,10 +106,11 @@ async function world(n: number, opts: {
   return { db, env, calls: pano.calls, fetcher: pano.fetch, pano, r2, status };
 }
 
-const post = (ids: string[], o: { who?: string; origin?: string; lang?: string; categoria?: string } = {}) => {
+const post = (ids: string[], o: { who?: string; origin?: string; lang?: string; categoria?: string; verified?: string[] } = {}) => {
   const body = new URLSearchParams({ lang: o.lang ?? 'pt' });
   if (o.categoria) body.set('categoria', o.categoria);
   for (const x of ids) body.append('photo', x);
+  for (const x of (o.verified ?? ids)) body.append('verified', x);
   return new Request(`${SITE}/admin/aprovar-varias`, {
     method: 'POST', headers: { origin: o.origin ?? SITE, cookie: `__Host-oop_session=${o.who ?? 'm'}` }, body,
   });
@@ -246,10 +247,21 @@ test('bulk: back to the same category; a failure off the page is listed in the n
   assert.ok(html.includes(`<li><code>${id(1)}</code>: Não aprovada: a base de dados falhou e o Panoramax`));
 });
 
+test('bulk: refuses photos whose sizes were not verified', async () => {
+  const w = await world(2, { galleries: true });
+  const none = await approveMany(post([id(1), id(2)], { verified: [] }), w.env, w.fetcher, NOW);
+  assert.equal(query(none).get('erro'), 'sizes');
+  const partial = await approveMany(post([id(1), id(2)], { verified: [id(1)] }), w.env, w.fetcher, NOW);
+  assert.equal(query(partial).get('erro'), 'sizes');
+  assert.equal(w.status(1), 'pending');
+  assert.equal(w.status(2), 'pending');
+  assert.equal(w.calls.length, 0);
+});
+
 test('approve: a D1 error takes the picture out of the gallery again, unless someone else decided', async () => {
   const single = (w: Awaited<ReturnType<typeof world>>, fetcher = w.fetcher) => decide(new Request(`${SITE}/admin/decidir`, {
     method: 'POST', headers: { origin: SITE, cookie: '__Host-oop_session=m' },
-    body: new URLSearchParams({ photo: id(1), action: 'approve', lang: 'pt' }),
+    body: new URLSearchParams({ photo: id(1), action: 'approve', lang: 'pt', sizes_ok: '1' }),
   }), w.env, fetcher, NOW);
   const w = await world(1, { throwOn: id(1), galleries: true });
   assert.equal(query(await single(w)).get('erro'), 'approve_failed');
@@ -264,7 +276,7 @@ test('approve: a D1 error takes the picture out of the gallery again, unless som
   // Approving it again later finds the picture in the gallery and only writes the row.
   const again = await decide(new Request(`${SITE}/admin/decidir`, {
     method: 'POST', headers: { origin: SITE, cookie: '__Host-oop_session=m' },
-    body: new URLSearchParams({ photo: id(1), action: 'approve', lang: 'pt' }),
+    body: new URLSearchParams({ photo: id(1), action: 'approve', lang: 'pt', sizes_ok: '1' }),
   }), { ...x.env, DB: x.db } as unknown as PublishEnv, x.fetcher, NOW);
   assert.equal(query(again).get('ok'), 'main');
   assert.equal(x.pano.pictures.size, 1);

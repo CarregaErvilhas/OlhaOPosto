@@ -15,10 +15,12 @@ test('allowed: follows the limiter, per key', async () => {
   assert.deepEqual(l.keys, ['u1', 'u1']);
 });
 
-test('allowed: fails open without a binding, a key, or when the limiter throws', async () => {
+test('allowed: fails open by default and fails closed when requested', async () => {
   assert.equal(await allowed(undefined, 'u1'), true);
   assert.equal(await allowed(limiter([false]), null), true);
-  assert.equal(await allowed({ limit: async () => { throw new Error('down'); } }, 'u1'), true);
+  const broken = { limit: async () => { throw new Error('down'); } };
+  assert.equal(await allowed(broken, 'u1'), true);
+  assert.equal(await allowed(broken, 'u1', { failClosed: true }), false);
 });
 
 test('mcpLimit: assistant platforms share an address, so /mcp and the token refresh have their own limit', async () => {

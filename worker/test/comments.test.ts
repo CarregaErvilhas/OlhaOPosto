@@ -554,6 +554,28 @@ test('a comment never lands on a target that stopped taking them meanwhile', asy
   assert.deepEqual(w.rows(), []);
 });
 
+test('a concurrent comment racing at the daily cap cannot overshoot COMMENTS_PER_DAY', async () => {
+  const w = await world();
+  for (let i = 0; i < COMMENTS_PER_DAY - 1; i++) {
+    assert.match(where(await w.post('tru', `c${i}`)), /comentario=ok/);
+  }
+  const prepare = w.db.prepare;
+  let raced = false;
+  w.db.prepare = ((q: string) => {
+    if (!raced && q.startsWith('INSERT INTO comments')) {
+      raced = true;
+      w.db.sql.exec(
+        `INSERT INTO comments (id, station_id, user_id, body, status, created_at)
+         VALUES ('race-fill', '${S}', 'tru', 'raced', 'published', '${NOW.toISOString()}')`,
+      );
+    }
+    return prepare(q);
+  }) as typeof prepare;
+  const res = await w.post('tru', 'overshoot');
+  assert.match(where(res), /comentario=limit/);
+  assert.equal(w.rows().length, COMMENTS_PER_DAY);
+});
+
 test('migration 0043 keeps every comment and report, the constraints and the indexes', () => {
   const dir = join(import.meta.dirname, '..', 'migrations');
   const sql = new DatabaseSync(':memory:');

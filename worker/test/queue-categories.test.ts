@@ -54,7 +54,8 @@ async function world(opts: { panoDown?: boolean } = {}) {
 
 const post = (fields: Record<string, string>) =>
   new Request(`${SITE}/admin/decidir`, {
-    method: 'POST', headers: { origin: SITE, cookie: '__Host-oop_session=t' }, body: new URLSearchParams({ lang: 'pt', ...fields }),
+    method: 'POST', headers: { origin: SITE, cookie: '__Host-oop_session=t' },
+    body: new URLSearchParams({ lang: 'pt', ...(fields.action === 'approve' ? { sizes_ok: '1' } : {}), ...fields }),
   });
 const where = (r: Response) => r.headers.get('location') ?? '';
 

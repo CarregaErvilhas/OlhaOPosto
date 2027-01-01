@@ -219,3 +219,21 @@ test('jpegSize reads the frame header', () => {
   assert.equal(jpegSize(concat(SOI, JFIF, seg(0xc4, [0, 1, 2, 3, 4, 5, 6, 7]), SCAN)), null);
   assert.equal(jpegSize(new Uint8Array(0)), null);
 });
+
+test('isCleanJpeg and jpegSize reject duplicate or post-SOS SOF markers', () => {
+  const sofSmall = seg(0xc0, [8, 0x00, 0x64, 0x00, 0x64, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+  const sofHuge = seg(0xc0, [8, 0x20, 0x00, 0x20, 0x00, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+  const single = concat(SOI, JFIF, DQT, sofSmall, SCAN);
+  assert.equal(isCleanJpeg(single), true);
+  assert.deepEqual(jpegSize(single), { width: 100, height: 100 });
+
+  // Duplicate SOF before SOS: rejected by both isCleanJpeg and jpegSize.
+  const dupSof = concat(SOI, JFIF, DQT, sofSmall, sofHuge, SCAN);
+  assert.equal(isCleanJpeg(dupSof), false);
+  assert.equal(jpegSize(dupSof), null);
+
+  // Second SOF between scans (after SOS): rejected by isCleanJpeg.
+  const scan1 = SCAN.subarray(0, SCAN.length - 2);
+  const postSosSof = concat(SOI, JFIF, DQT, sofSmall, scan1, sofHuge, SCAN);
+  assert.equal(isCleanJpeg(postSosSof), false);
+});

@@ -2,6 +2,7 @@
 // page (upload.js) and the page that blurs a published photo (blur.js) share.
 // The canvas the person sees is what gets sent.
 import { isCleanJpeg, stripMetadata } from './jpeg.js';
+import { blockSize, drawOrder } from './mosaic.js';
 import { GRID, lumaDiff } from './samepicture.js';
 
 export const SIZES = [2048, 1024, 400];
@@ -79,9 +80,8 @@ export async function encodeSizes(shot, onSize = () => {}) {
 
 const scratch = document.createElement('canvas');
 
-// A coarse mosaic, about 8 blocks across the longer side of the area: a
-// number plate ends up with roughly one block per character. Always made from
-// `base`, also on the larger file: it hides exactly what the preview hides.
+// A coarse mosaic (mosaic.js). Always made from `base`, also on the larger
+// file: it hides exactly what the preview hides.
 function pixelate(ctx, base, z) {
   const W = base.width;
   const H = base.height;
@@ -89,7 +89,7 @@ function pixelate(ctx, base, z) {
   const y = Math.round(z.y * H);
   const w = Math.max(1, Math.round(z.w * W));
   const h = Math.max(1, Math.round(z.h * H));
-  const block = Math.max(6, Math.round(Math.max(w, h) / 8));
+  const block = blockSize(z, W, H);
   scratch.width = Math.max(1, Math.ceil(w / block));
   scratch.height = Math.max(1, Math.ceil(h / block));
   const s = scratch.getContext('2d');
@@ -104,6 +104,11 @@ function pixelate(ctx, base, z) {
   const top = Math.floor(y * ky);
   ctx.drawImage(scratch, 0, 0, scratch.width, scratch.height, left, top, Math.ceil((x + w) * kx) - left, Math.ceil((y + h) * ky) - top);
   ctx.restore();
+}
+
+/** Every area in `areas`, hidden on `ctx`. */
+function hide(ctx, base, areas) {
+  for (const z of drawOrder(areas, base.width, base.height)) pixelate(ctx, base, z);
 }
 
 const gridOf = (c) => {
@@ -126,7 +131,7 @@ export async function makeLarge(openImage, { base, shot, hidden }) {
   try {
     c = drawn(await openImage(), LARGE_SIDE);
     const ctx = c.getContext('2d');
-    for (const z of hidden) pixelate(ctx, base, z);
+    hide(ctx, base, hidden);
     // Out of memory, a canvas can come out blank without an error.
     if (lumaDiff(gridOf(c), gridOf(shot)) > LARGE_DIFF) return null;
     for (const quality of LARGE_QUALITY) {
@@ -176,7 +181,7 @@ export function zoneEditor(
     if (!base) return;
     const ctx = preview.getContext('2d');
     ctx.drawImage(base, 0, 0);
-    for (const z of zones) if (z.on) pixelate(ctx, base, z);
+    hide(ctx, base, zones.filter((z) => z.on));
   }
 
   function place(node, z) {

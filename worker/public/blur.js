@@ -3,6 +3,7 @@
 // again here, and the server swaps them for the original, a step per request.
 // From the first answer on it ends by itself: this only asks it to go faster
 // and says how it is going.
+import { detectPlates, foundText, suggest, suggested } from './detect.js';
 import { SIZES, drawn, encodeSizes, makeLarge, sendLarge, zoneEditor } from './zones.js';
 
 const $ = (id) => document.getElementById(id);
@@ -68,18 +69,11 @@ function lookForPlates(editor, base) {
     again.disabled = true;
     bar.hidden = false;
     said.textContent = M.detecting;
-    let text = `${M.search.failed.plate} ${M.search.detectCheck}`;
-    try {
-      const { detectPlates, foundText, suggest, suggested } = await import('./detect.js');
-      const found = await detectPlates(base).catch(() => null);
-      // Too late for a photo on its way: nobody would see what it hides.
-      if ($('blur').hidden) text = '';
-      else {
-        if (found) editor.set(suggest(editor.zones, 'plate', found));
-        text = foundText(M.search, { plate: found && suggested(editor.zones, 'plate') });
-      }
-    } catch { /* said below */ }
-    said.textContent = text;
+    const found = await detectPlates(base).catch(() => null);
+    // Too late for a photo on its way: nobody would see what it hides.
+    const late = $('blur').hidden;
+    if (found && !late) editor.set(suggest(editor.zones, 'plate', found));
+    said.textContent = late ? '' : foundText(M.search, { plate: found && suggested(editor.zones, 'plate') });
     bar.hidden = true;
     again.disabled = false;
   }

@@ -14,6 +14,7 @@ import { readExif } from './jpeg.js';
 import { isHeic, readHeicExif } from './heif.js';
 import { locationPreset, operatorCounts } from './codes.js';
 import { parseCoords } from './coords.js';
+import { detectFaces, detectPlates, foundText, suggest, suggested } from './detect.js';
 import { askedFor, errorCode, missing, nextToFinish, stopsAll } from './drafts.js';
 import { findPlace, mayAsk } from './nominatim.js';
 import { byDistance, carrierFor, metresBetween, placeQuery, publishedPhotos, rounded } from './place.js';
@@ -1536,7 +1537,6 @@ function init(form, M) {
     detectProgress.hidden = false;
     say(detectStatus, M.detecting);
     try {
-      const { detectFaces, detectPlates, foundText, suggest, suggested } = await import('./detect.js');
       // One after the other, and one that fails leaves the other alone.
       const count = {};
       for (const [kind, search] of [['face', detectFaces], ['plate', detectPlates]]) {
@@ -1546,9 +1546,6 @@ function init(form, M) {
         count[kind] = found && suggested(editor.zones, kind);
       }
       say(detectStatus, foundText(M.search, count));
-    } catch {
-      if (mine !== detectRun) return;
-      say(detectStatus, [M.search.failed.face, M.search.failed.plate, M.search.detectCheck].join(' '));
     } finally {
       if (mine === detectRun) {
         // Over, whatever came of it: the person looks at the photo.

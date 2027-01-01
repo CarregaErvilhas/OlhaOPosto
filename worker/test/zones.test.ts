@@ -296,6 +296,27 @@ test('editor: a suggestion says so until the person moves it, not when they turn
   assert.deepEqual(now(two), ['plate', true, true]);
 });
 
+test('editor: a search that ends under a finger leaves it the area it is on', () => {
+  const plate = { x: 0.45, y: 0.45, w: 0.1, h: 0.1, on: true, auto: 'plate' };
+  const mine = { x: 0.1, y: 0.1, w: 0.1, h: 0.1, on: true };
+  const e = editor();
+  e.ed.set([{ ...plate }, mine]);
+  const from = { clientX: 200, clientY: 150 };
+  e.pointer('pointerdown', 1, from, e.zones.children[0], 'mouse');
+  // The same plate again, and another one.
+  e.ed.set([mine, { ...plate }, { ...plate, x: 0.8 }]);
+  assert.equal(e.ed.zones.length, 3);
+  e.pointer('pointermove', 1, { clientX: 254, clientY: 150 }, e.zones, 'mouse');
+  e.pointer('pointerup', 1, { clientX: 254, clientY: 150 }, e.zones, 'mouse');
+  const moved = e.ed.zones.filter((z: { auto?: string }) => !z.auto);
+  assert.equal(moved.length, 2);
+  assert.ok(moved.includes(mine) && mine.x === 0.1);
+  assert.ok(moved.some((z: { x: number }) => z.x > 0.55));
+  // With no finger down, the search has the last word.
+  e.ed.set([mine]);
+  assert.deepEqual(e.ed.zones, [mine]);
+});
+
 test('editor: an area drawn over the same place is the same at any zoom', () => {
   const marks = [0, 2, 5].map((times) => {
     const e = editor();

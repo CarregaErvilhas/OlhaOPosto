@@ -2,8 +2,9 @@
 // on the page that blurs a published photo (blur.js). It suggests the areas to
 // blur, which the person then confirms, moves, adds to or turns off. Runs on
 // the device with MediaPipe (Apache-2.0; the library is copied to /vendor/ at
-// deploy by scripts/vendor.ts) and the two models in /models/, each fetched
-// when it is first used. The photo never leaves the device for this.
+// deploy by scripts/vendor.ts) and the two models in /models/, all fetched only
+// when first used: this file, which the pages load at once, is small. The photo
+// never leaves the device for this.
 //
 // The face model looks at a 128 px square, so a face a few metres away in a
 // 2048 px photo is too small for it. The photo is read whole and then in a

@@ -640,6 +640,8 @@ export function zoneEditor(
   let edit = null;
   /** A finger on an area that is not the chosen one. */
   let hold = 0;
+  /** The area under the pointer that is down. */
+  let pressed = null;
   /** Two: the zoom and the distance they started with, and the point of the
    * photo between them. */
   let pinch = null;
@@ -708,6 +710,7 @@ export function zoneEditor(
 
   function letGo() {
     down.clear();
+    pressed = null;
     pan = pinch = null;
     dropStroke();
     dropEdit();
@@ -741,6 +744,7 @@ export function zoneEditor(
     } else {
       const corner = e.target.dataset?.corner;
       const z = corner ? chosen : zones[Number(e.target.closest('.zone')?.dataset.i ?? -1)];
+      pressed = z ?? null;
       const pick = () => { edit = { z, corner, was: { ...z }, from: anywhere(e), x: e.clientX, y: e.clientY }; };
       if (z && (corner || z === chosen || e.pointerType === 'mouse')) return pick();
       pan = panFrom({ x: e.clientX, y: e.clientY });
@@ -783,6 +787,7 @@ export function zoneEditor(
 
   function lift(e) {
     if (!down.delete(e.pointerId)) return false;
+    pressed = null;
     clearTimeout(hold);
     if (pinch) {
       pinch = null;
@@ -851,8 +856,12 @@ export function zoneEditor(
       render();
       renderZones();
     },
+    /** Other areas, from a search. A suggestion the person has a finger on
+     * stays, instead of the new one in its place: it may be about to move. */
     set(all) {
-      zones = all;
+      const held = zones.includes(pressed) && !all.includes(pressed) ? pressed : null;
+      const same = (z) => z.auto === held.auto && z.x < held.x + held.w && held.x < z.x + z.w && z.y < held.y + held.h && held.y < z.y + z.h;
+      zones = held ? [held, ...all.filter((z) => !same(z))] : all;
       render();
       renderZones();
     },

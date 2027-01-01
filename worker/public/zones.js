@@ -2,6 +2,7 @@
 // page (upload.js) and the page that blurs a published photo (blur.js) share.
 // The canvas the person sees is what gets sent.
 import { isCleanJpeg, stripMetadata } from './jpeg.js';
+import { MIN_BLOCK, blocks, drawOrder, pixelBox } from './mosaic.js';
 import { GRID, lumaDiff } from './samepicture.js';
 
 export const SIZES = [2048, 1024, 400];
@@ -19,12 +20,9 @@ const LARGE_TIMEOUT_MS = 60_000;
 const LARGE_DIFF = 8;
 // With the whole photo in view, the keyboard moves an area by this much and
 // none gets smaller than this. Both shrink as the photo is enlarged, so they
-// stay the same size on the screen.
+// stay the same size on the screen; an area never under a block of the mosaic.
 const STEP = 0.01;
 const MIN_ZONE = 0.02;
-// But never fewer pixels than one block of the mosaic, which is never smaller
-// than this either: small areas side by side would leave the text readable.
-const MIN_PX = 8;
 // How far the photo enlarges: until each of its pixels takes this many on the
 // screen. Further in there is nothing more to see, nor to aim at.
 const MAX_SCALE = 2;
@@ -62,7 +60,7 @@ export function nextZoom(zoom, way, max) {
 }
 
 /** The smallest side of an area, as a fraction of a side of `px` pixels. */
-export const minZone = (zoom, px) => Math.max(MIN_ZONE / zoom, Math.min(MIN_ZONE, MIN_PX / px));
+export const minZone = (zoom, px) => Math.max(MIN_ZONE / zoom, Math.min(MIN_ZONE, MIN_BLOCK / px));
 
 /** How much an arrow key moves an area. */
 export const stepAt = (zoom) => STEP / zoom;
@@ -158,29 +156,8 @@ export async function encodeSizes(shot, onSize = () => {}) {
 
 let scratch = null;
 
-/** The pixels of a `W` by `H` photo an area covers: outwards, so that none it
- * touches is left out. */
-export function pixelBox(z, W, H) {
-  // Not a whole pixel more for an error in the last decimals.
-  const tiny = 1e-6;
-  const x = clamp(Math.floor(z.x * W + tiny), 0, W - 1);
-  const y = clamp(Math.floor(z.y * H + tiny), 0, H - 1);
-  return {
-    x, y, w: clamp(Math.ceil((z.x + z.w) * W - tiny) - x, 1, W - x), h: clamp(Math.ceil((z.y + z.h) * H - tiny) - y, 1, H - y),
-  };
-}
-
-/** How many blocks the mosaic of an area of `w` by `h` pixels has: 8 across
- * its longer side, or fewer when it is small. */
-export function blocks(w, h) {
-  const block = Math.max(MIN_PX, Math.max(w, h) / 8);
-  const fit = (side) => Math.max(1, Math.floor(side / block + 1e-6));
-  return { across: fit(w), down: fit(h) };
-}
-
-// A coarse mosaic: a number plate ends up with roughly one block per
-// character. Always made from `base`, also on the larger file: it hides exactly
-// what the preview hides.
+// A coarse mosaic (mosaic.js). Always made from `base`, also on the larger
+// file: it hides exactly what the preview hides.
 function pixelate(ctx, base, z) {
   const W = base.width;
   const H = base.height;
@@ -203,6 +180,11 @@ function pixelate(ctx, base, z) {
   ctx.restore();
 }
 
+/** Every area in `areas`, hidden on `ctx`. */
+function hide(ctx, base, areas) {
+  for (const z of drawOrder(areas, base.width, base.height)) pixelate(ctx, base, z);
+}
+
 const gridOf = (c) => {
   const g = document.createElement('canvas');
   g.width = g.height = GRID;
@@ -223,7 +205,7 @@ export async function makeLarge(openImage, { base, shot, hidden }) {
   try {
     c = drawn(await openImage(), LARGE_SIDE);
     const ctx = c.getContext('2d');
-    for (const z of hidden) pixelate(ctx, base, z);
+    hide(ctx, base, hidden);
     // Out of memory, a canvas can come out blank without an error.
     if (lumaDiff(gridOf(c), gridOf(shot)) > LARGE_DIFF) return null;
     for (const quality of LARGE_QUALITY) {
@@ -291,7 +273,7 @@ export function zoneEditor(
     if (!base) return;
     const ctx = preview.getContext('2d');
     ctx.drawImage(base, 0, 0);
-    for (const z of zones) if (z.on) pixelate(ctx, base, z);
+    hide(ctx, base, zones.filter((z) => z.on));
   }
 
   /** The size of the whole photo on the screen, at this zoom. */

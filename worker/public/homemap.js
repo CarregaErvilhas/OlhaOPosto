@@ -4,7 +4,7 @@
 // node_modules, scripts/vendor.ts). The basemap is ours, on maptiles; the only
 // third party is Nominatim, asked when a search matches no station or location.
 import {
-  ASK, FULL_Z, LIMITS, LISTED, NEAR_ZOOM, answerPath, askCirclePaint, askMarkLayout, askMarkPaint, askSquareLayout, circlePaint, drawOrder, evseStations, exactStation, fill, findLocations, fitBox, foundAllText, goBack, hintEscape, isLocationSite, knownTiles, layerFilter,
+  FULL_Z, LIMITS, LISTED, NEAR_ZOOM, answerPath, askCirclePaint, askMarkLayout, askMarkPaint, askSquareLayout, askSquarePaint, circlePaint, drawOrder, evseStations, exactStation, fill, findLocations, fitBox, foundAllText, goBack, hintEscape, isLocationSite, knownTiles, layerFilter,
   locationIdOf, locationSummary, nearest, openSite, pins, placeBox, placed, plural, readContrast, readFilter, readQuery, readSites, ringRadius,
   searchSites, searchUrl, shownPhoto, siteFeatures, squareImage, squareLayout, squarePaint, stationSummary, withinView,
 } from './mapsites.js';
@@ -13,6 +13,14 @@ import { findPlace } from './nominatim.js';
 const VENDOR = new URL('./vendor/', import.meta.url).href;
 const MAINLAND = [[-9.6, 36.9], [-6.15, 42.2]];
 const LAYERS = ['site-dots', 'site-stations', 'site-locations'];
+// The sites with questions, drawn again over the others: the ring and, on top of
+// it, the site itself. Each with the kind of site it shows (layerFilter). Not in
+// high contrast, which has its own marks.
+const ASK_LAYERS = [
+  ['ask-dots', null], ['ask-dot-sites', null],
+  ['ask-stations', 0], ['ask-station-sites', 0],
+  ['ask-locations', 1], ['ask-location-sites', 1],
+];
 // How long a new map may take to be ready for the sites, with the page in view.
 const READY_MS = 30_000;
 // A request that never answers must end in the retry button too.
@@ -78,9 +86,7 @@ function applyFilter() {
   map.setFilter('site-dots', layerFilter(null, filter));
   map.setFilter('site-stations', layerFilter(0, filter));
   map.setFilter('site-locations', layerFilter(1, filter));
-  map.setFilter('ask-dots', layerFilter(null, filter, true));
-  map.setFilter('ask-stations', layerFilter(0, filter, true));
-  map.setFilter('ask-locations', layerFilter(1, filter, true));
+  for (const [id, loc] of ASK_LAYERS) map.setFilter(id, layerFilter(loc, filter, true));
   for (const id of ['ask-dot-marks', 'ask-marks']) map.setFilter(id, layerFilter(null, filter, true));
 }
 
@@ -93,7 +99,7 @@ function applyContrast() {
   }
   for (const [k, v] of Object.entries(squareLayout(contrast))) map.setLayoutProperty('site-locations', k, v);
   for (const [k, v] of Object.entries(squarePaint(contrast))) map.setPaintProperty('site-locations', k, v);
-  for (const id of ['ask-dots', 'ask-stations', 'ask-locations']) map.setLayoutProperty(id, 'visibility', contrast ? 'none' : 'visible');
+  for (const [id] of ASK_LAYERS) map.setLayoutProperty(id, 'visibility', contrast ? 'none' : 'visible');
   for (const id of ['ask-dot-marks', 'ask-marks']) map.setLayoutProperty(id, 'visibility', contrast ? 'visible' : 'none');
   drawRing();
 }
@@ -245,14 +251,17 @@ function draw({ maplibregl, bm, url }, list) {
     map.addSource('sites', { type: 'geojson', data: siteFeatures(list) });
     map.addSource('chosen', { type: 'geojson', data: siteFeatures([]) });
     const order = { 'circle-sort-key': drawOrder };
-    // Under the dots: with the whole country in view they touch, and the rings on
-    // top would hide every colour in the cities.
-    map.addLayer({ id: 'ask-dots', type: 'circle', source: 'sites', maxzoom: FULL_Z, paint: askCirclePaint(true) });
     map.addLayer({ id: 'site-dots', type: 'circle', source: 'sites', maxzoom: FULL_Z, layout: order, paint: circlePaint(contrast, true) });
     map.addLayer({ id: 'site-stations', type: 'circle', source: 'sites', minzoom: FULL_Z, layout: order, paint: circlePaint(contrast, false) });
-    map.addLayer({ id: 'ask-stations', type: 'circle', source: 'sites', minzoom: FULL_Z, paint: askCirclePaint(false) });
-    map.addLayer({ id: 'ask-locations', type: 'symbol', source: 'sites', minzoom: FULL_Z, layout: askSquareLayout(), paint: { 'icon-color': ASK } });
     map.addLayer({ id: 'site-locations', type: 'symbol', source: 'sites', minzoom: FULL_Z, layout: squareLayout(contrast), paint: squarePaint(contrast) });
+    // Over every other site: under them, the neighbours hide the rings in the
+    // cities. They are few, and the site on top still says if it has photos.
+    map.addLayer({ id: 'ask-dots', type: 'circle', source: 'sites', maxzoom: FULL_Z, paint: askCirclePaint(true) });
+    map.addLayer({ id: 'ask-dot-sites', type: 'circle', source: 'sites', maxzoom: FULL_Z, layout: order, paint: circlePaint(false, true) });
+    map.addLayer({ id: 'ask-stations', type: 'circle', source: 'sites', minzoom: FULL_Z, paint: askCirclePaint(false) });
+    map.addLayer({ id: 'ask-station-sites', type: 'circle', source: 'sites', minzoom: FULL_Z, layout: order, paint: circlePaint(false, false) });
+    map.addLayer({ id: 'ask-locations', type: 'symbol', source: 'sites', minzoom: FULL_Z, layout: askSquareLayout(), paint: askSquarePaint });
+    map.addLayer({ id: 'ask-location-sites', type: 'symbol', source: 'sites', minzoom: FULL_Z, layout: squareLayout(false), paint: squarePaint(false) });
     for (const [id, color] of [['ring-outer', '#1F3650'], ['ring-inner', '#FFFFFF']]) {
       map.addLayer({ id, type: 'circle', source: 'chosen', paint: { 'circle-radius': 12, 'circle-opacity': 0, 'circle-stroke-width': 3, 'circle-stroke-color': color } });
     }

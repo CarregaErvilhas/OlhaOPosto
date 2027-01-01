@@ -180,27 +180,32 @@ export const squarePaint = (/** @type {boolean} */ contrast) => ({
 export const drawOrder = ['+', ['*', 2, ['get', 'q']], ['get', 'ph']];
 
 // The ring around a site with questions, in the colour of an answer (the same
-// in Cabo Solto and its app). In high contrast a «?» at its corner instead: a
-// black ring would read as a site without photos, or as the chosen one.
+// in Cabo Solto and its app). Violet and the navy of a site with photos are too
+// close to tell apart by colour (under 2:1), so the width of the ring, the white
+// on both sides of it and the larger point say it. In high contrast a «?» at its
+// corner instead: a black ring would read as a site without photos, or as the
+// chosen one.
 export const ASK = '#7C5CE0';
-const RING = 2;
+export const ASK_RING = { width: 3.5, edge: 1.5, dotWidth: 2.25, dotEdge: 1 };
 
-/** The ring of a circle, outside its own border.
+/** The ring of a circle: a violet disc with a white edge, over the other sites.
+ * The site is drawn again on top, whole, so only what is outside it shows.
  * @param {boolean} dot */
 export function askCirclePaint(dot) {
   const p = pins(false);
-  const edge = (/** @type {'photo' | 'none'} */ k) => (dot ? p[k].dot + p[k].dotWidth : p[k].radius + p[k].width);
+  const ring = dot ? ASK_RING.dotWidth : ASK_RING.width;
+  const radius = (/** @type {'photo' | 'none'} */ k) => (dot ? p[k].dot + p[k].dotWidth : p[k].radius + p[k].width) + ring;
   return {
-    'circle-radius': ['case', ['==', ['get', 'ph'], 1], edge('photo'), edge('none')],
-    'circle-opacity': 0,
-    'circle-stroke-color': ASK,
-    'circle-stroke-width': dot ? 1.5 : RING,
+    'circle-radius': ['case', ['==', ['get', 'ph'], 1], radius('photo'), radius('none')],
+    'circle-color': ASK,
+    'circle-stroke-color': '#FFFFFF',
+    'circle-stroke-width': dot ? ASK_RING.dotEdge : ASK_RING.edge,
   };
 }
 
 /** The ring of a location: a larger square under its own. */
 export const askSquareLayout = () => {
-  const more = 2 * (pins(false).photo.width + RING);
+  const more = 2 * (pins(false).photo.width + ASK_RING.width);
   const size = (/** @type {number} */ n) => (squareSide(n) + more) / SQUARE;
   return {
     'icon-image': 'oop-square',
@@ -209,6 +214,7 @@ export const askSquareLayout = () => {
     'icon-ignore-placement': true,
   };
 };
+export const askSquarePaint = { 'icon-color': ASK, 'icon-halo-color': '#FFFFFF', 'icon-halo-width': ASK_RING.edge };
 
 /** The «?» of high contrast, at the top right corner of the point; it never
  * hides, nor hides a location's number. A layer for the dots and one from
@@ -262,7 +268,7 @@ export function squareImage(radius = SQUARE * 0.27) {
 
 /** The radius of the ring around the chosen site. */
 export function ringRadius(/** @type {Site} */ site, /** @type {boolean} */ contrast) {
-  const ring = site[7]?.length && !contrast ? RING : 0;
+  const ring = site[7]?.length && !contrast ? ASK_RING.width + ASK_RING.edge : 0;
   if (!isLocationSite(site[0])) return (contrast ? 10 : 7) + ring;
   return Math.round(squareSide(site[3]) * pins(contrast).scale * 0.75) + 2 + ring;
 }

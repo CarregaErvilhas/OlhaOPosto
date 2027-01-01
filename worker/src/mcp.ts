@@ -34,7 +34,7 @@ import { MOVABLE, PARTS } from './categories.ts';
 import { movePhoto } from './move.ts';
 import { ranking, type PointsDb } from './points.ts';
 import { chooseMain, type PublishEnv } from './publish.ts';
-import { canChooseMain, type Scope } from './tokens.ts';
+import { canChooseMain, type Scope, type TokenScope } from './tokens.ts';
 import { LIMITS } from '../../cabosolto/volta.js';
 import { planPhotoTrip } from './trip.ts';
 import { type StationFilters, compactCode, ftsQuery, listed, MAX_OPERATOR, MAX_QUERY, NEAR_MAX_M, STATION_ID, standing } from './types.ts';
@@ -74,7 +74,7 @@ export const WRITE_TOOLS: Record<string, Scope> = {
 // Who is calling: null when nobody signed in.
 export interface McpCaller {
   user: SessionUser;
-  scopes: Scope[];
+  scopes: TokenScope[];
 }
 
 export type McpEnv = Env & PublishEnv & TakedownEnv;

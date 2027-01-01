@@ -12,7 +12,7 @@ export interface RateLimiter {
 
 export interface RateEnv {
   UPLOAD_LIMIT?: RateLimiter;   // per signed-in user and per IP (`ip:<addr>`)
-  LOGIN_LIMIT?: RateLimiter;    // per IP, OSM sign-in start and callback
+  LOGIN_LIMIT?: RateLimiter;    // per IP, OSM sign-in start and callback; the app's page (`app:<addr>`) and token (`app-token:<addr>`)
   SEARCH_LIMIT?: RateLimiter;   // per IP, text and nearby search (page and API)
   MCP_LIMIT?: RateLimiter;      // per IP, /mcp and /oauth/token (`token:<addr>`)
   TAKEDOWN_LIMIT?: RateLimiter; // per IP, the public removal form
@@ -45,6 +45,12 @@ export function mcpLimit(env: RateEnv, pathname: string, ip: string | null): Pro
   if (pathname.startsWith('/oauth/')) return allowed(env.LOGIN_LIMIT, ip);
   return Promise.resolve(true);
 }
+
+// Signing in to the app goes through six requests, one after the other: the site's
+// own sign-in and the app's two steps each have their count, so that a second try, or
+// a neighbour behind the same address, is not stopped after having said yes.
+export const appLimit = (env: RateEnv, token: boolean, ip: string | null) =>
+  allowed(env.LOGIN_LIMIT, ip && `${token ? 'app-token' : 'app'}:${ip}`);
 
 // Seconds until a 60 s window has surely passed.
 export const RETRY_AFTER = '60';

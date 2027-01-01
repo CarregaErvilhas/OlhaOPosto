@@ -352,7 +352,7 @@ export function openApiSpec() {
           operationId: 'uploadPhoto',
           summary: 'Upload a photo',
           description:
-            'Three clean JPEGs of the same picture, already blurred and with no metadata at all (EXIF is refused), plus `meta`. Scope `photos:write`; 50 a day for contributors. ' +
+            'Three clean JPEGs of the same picture, already blurred and with no metadata at all (EXIF is refused), plus `meta`. Scope `photos:write` (or `photos:send`, the Android app\'s); 50 a day for contributors. ' +
             '`pending` until a moderator approves it; `published` at once for moderators and admins, and for `trusted` accounts on an active station, unless the GPS in `meta` is more than 300 m from it. The GPS in `meta` is for moderators only.',
           security: AUTH,
           requestBody: {
@@ -390,7 +390,7 @@ export function openApiSpec() {
           summary: 'Upload the larger file of a photo, before the photo',
           description:
             'Optional, for a photo larger than 2048 px: the same picture as `full`, up to 4096 px, blurred and with no metadata, as the whole body. It is the file Panoramax gets instead of `full`; the static links stay at 2048, 1024 and 400 px. ' +
-            'Put the answer\'s `large` in the `meta` of `POST /photos`, sent right after: a file whose photo does not come within an hour is deleted in the next clean-up, every 6 hours. Scope `photos:write`.',
+            'Put the answer\'s `large` in the `meta` of `POST /photos`, sent right after: a file whose photo does not come within an hour is deleted in the next clean-up, every 6 hours. Scope `photos:write` (or `photos:send`).',
           security: AUTH,
           requestBody: { required: true, content: { 'image/jpeg': { schema: { type: 'string', format: 'binary', description: 'JPEG, longest side from 2049 to 4096 px, up to 6 MB.' } } } },
           responses: {

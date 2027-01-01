@@ -80,7 +80,7 @@ async function edit() {
   }
   form.hidden = false;
   const editor = zoneEditor({
-    preview: $('preview'), zones: $('zones'), list: $('zone-list'), summary: $('zone-summary'), draw: $('draw'), add: $('add-zone'),
+    stage: $('stage'), zoom: $('zoom'), preview: $('preview'), zones: $('zones'), list: $('zone-list'), summary: $('zone-summary'), draw: $('draw'), add: $('add-zone'),
   }, { M, onChange: () => { error.hidden = true; } });
   editor.open(base);
   form.addEventListener('submit', async (e) => {

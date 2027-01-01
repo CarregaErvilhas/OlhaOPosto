@@ -42,6 +42,7 @@ import { MAX_BODY, oldFiles, readCappedBody, readSizes, sameShape, sentLarge, ty
 import { pictureUrls, publishMain, purgeUrls, queuePurge, unsettledMain } from './publish.ts';
 import { REPORTS_LIMIT, hideCopies, openReports, reportList, type Report, type TakedownEnv } from './takedown.ts';
 import { warn } from './tasks.ts';
+import { zoneStage, zoomHint, zoomMessages } from './upload.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 interface Stmt {
@@ -484,7 +485,7 @@ const T = {
     preview: 'A foto, com as zonas desfocadas',
     draw: 'Desenhar zona', add: 'Acrescentar zona',
     listLabel: 'Zonas a desfocar',
-    hint: 'Toca numa zona ou usa a lista para a ligar, desligar ou apagar. Com o teclado: as setas movem a zona, Shift e setas mudam o tamanho, Delete apaga-a.',
+    hint: 'Toca numa zona para a ligar ou desligar. Arrasta-a para a mover, e puxa as pegas dos cantos para mudar o tamanho; com o dedo, se não tiver pegas, mantém-no quieto em cima dela até aparecerem. A lista também as liga, desliga e apaga. Com o teclado: as setas movem a zona, Shift e setas mudam o tamanho, Delete apaga-a.',
     submit: 'Desfocar',
     small: 'Publicar só com 2048 px, sem o ficheiro grande. O original é apagado, por isso não se pode refazer depois.',
     what: 'Troca a foto no Panoramax, nos links estáticos e no armazenamento privado. O original é apagado de todos.',
@@ -535,7 +536,7 @@ const T = {
     preview: 'The photo, with the areas blurred',
     draw: 'Draw an area', add: 'Add an area',
     listLabel: 'Areas to blur',
-    hint: 'Tap an area or use the list to turn it on or off, or to delete it. With the keyboard: the arrows move it, Shift and the arrows resize it, Delete removes it.',
+    hint: 'Tap an area to turn it on or off. Drag it to move it, and pull the handles at its corners to resize it; with a finger, if it has no handles, hold still on it until they appear. The list also turns them on or off and deletes them. With the keyboard: the arrows move it, Shift and the arrows resize it, Delete removes it.',
     submit: 'Blur',
     small: 'Publish at 2048 px only, without the large file. The original is deleted, so it cannot be made later.',
     what: 'Replaces the photo on Panoramax, on the static links and in the private storage. The original is deleted from all of them.',
@@ -589,7 +590,7 @@ export function blurPage(lang: Lang, row: Row, reports: Report[]): string {
   const where = `<span lang="pt-PT">${esc(row.station_name ?? row.station_id)}</span>`;
   const msg = {
     id: row.id, version: row.version, action, finishing, image: `${STAGING_PREFIX}${encodeURIComponent(row.id)}/large.jpg`,
-    reports: reports.map((r) => r.id), ...t.js,
+    reports: reports.map((r) => r.id), ...t.js, ...zoomMessages(lang),
   };
   const links = `<ul class="plain-list" id="blur-links"${finishing ? '' : ' hidden'}>
   <li><a href="${photoPath(lang, row.id)}">${t.photoPage}</a></li>
@@ -598,10 +599,7 @@ export function blurPage(lang: Lang, row: Row, reports: Report[]): string {
 </ul>`;
   const editor = `<p id="blur-loading">${t.loading}</p>
 <form id="blur" method="post" action="${action}" hidden>
-<div class="stage">
-  <canvas id="preview" role="img" aria-label="${esc(t.preview)}"></canvas>
-  <div class="zones" id="zones"></div>
-</div>
+${zoneStage(lang, t.preview)}
 <div class="zone-tools">
   <button type="button" id="draw" class="button secondary" aria-pressed="false">${t.draw}</button>
   <button type="button" id="add-zone" class="button secondary">${t.add}</button>
@@ -609,6 +607,7 @@ export function blurPage(lang: Lang, row: Row, reports: Report[]): string {
 <p id="zone-summary" class="status" role="status"></p>
 <ul id="zone-list" class="zone-list" role="list" aria-label="${esc(t.listLabel)}" hidden></ul>
 <p class="hint">${t.hint}</p>
+<p class="hint">${zoomHint(lang)}</p>
 <p class="check" id="small-row" hidden><input type="checkbox" id="small"> <label for="small">${t.small}</label></p>
 <div class="zone-tools"><details class="photo-drawer danger"><summary class="button">${t.submit}…</summary>
 <div class="drawer-body"><p>${t.what} <strong>${modLabels(lang).noUndo}</strong></p>

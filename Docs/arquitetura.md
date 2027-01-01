@@ -59,7 +59,7 @@ flowchart TB
   subgraph CF["Cloudflare Edge"]
     WK(["Worker olhaoposto (olhaoposto.*)<br/>HTML PT/EN, /api/v1, /mcp (OAuth),<br/>upload, moderação, comentários, remoções,<br/>sitemap, cron 6h,<br/>cron horário (ficheiro do mapa, se mudou)"])
     KV[("KV: OAUTH_KV<br/>clientes e grants MCP")]
-    D1[("D1: pictures (EU)<br/>stations, locations, evses, users, sessions,<br/>photos, selections, photo_moves, photo_flags,<br/>comments, comment_reports, points,<br/>api_tokens, station_aliases, purge_queue")]
+    D1[("D1: pictures (EU)<br/>stations, locations, evses, users, sessions,<br/>photos, selections, photo_moves, photo_flags,<br/>comments, comment_reports, points,<br/>api_tokens, app_codes, station_aliases, purge_queue")]
     STG[("R2: pictures-staging (privado)<br/>cópias até 4096 + 2048 + 1024 + 400 px")]
     PIC[("R2: pictures (pictures.*)<br/>links estáticos públicos, sem Worker")]
   end
@@ -144,6 +144,7 @@ A lista de postos válidos vem do NAP (fonte oficial): mais de 8 900 locais e 19
 | `station_aliases` | `old_id` (PK), `new_id` (FK), `created_by`, `created_at` | Re-keys do NAP: o link antigo responde `301` para o novo |
 | `points` | `id` (autoincrement), `user_id` (FK), `photo_id` (FK), `points`, `reason` (`approved`, `first_photo`, `refresh`), `month`, `created_at` | Gamificação (*Pontos e ranking*, abaixo). Uma linha por atribuição; só contam as de fotos `published` |
 | `api_tokens` | `id`, `user_id` (FK), `token_hash` (único, SHA-256), `prefix`, `name`, `scopes`, `created_at`, `expires_at`, `last_used_at`, `revoked_at` | *Tokens* de API: uma cópia da tabela não abre nada |
+| `app_codes` | `code_hash` (PK, SHA-256), `user_id` (FK), `redirect_uri`, `challenge`, `expires_at` | Códigos de uso único para entrar na app (*Entrar na app*). Saem quando se usam; os expirados, na primeira entrada depois disso |
 | `comments` | `id` (UUID), `station_id` (FK) ou `location_id` (FK), um e só um dos dois, `point_id` (a tomada do posto, opcional, sem FK), `user_id` (FK, `ON DELETE CASCADE`), `body` (até 1000), `status` (`pending`, `published`, `reported`, `hidden`, `deleted`), `created_at`, `decided_by` (FK), `decided_at` | Comentários dos postos, das tomadas e dos locais (*Comentários*, abaixo; migrações `0029` e `0043`) |
 | `comment_reports` | `comment_id` + `user_id` (PK, ambos FK com `ON DELETE CASCADE`), `reported_at` | Uma denúncia por conta e comentário; três escondem-no até um moderador decidir |
 | `station_ratings` | `station_id` + `user_id` (PK, ambos FK), `stars` (1–5), `updated_at` | Uma classificação atual por conta e posto (*Avaliações e relatos*, abaixo; migração `0041`) |
@@ -271,7 +272,7 @@ Tudo o que mexe na foto original acontece no browser: o servidor nunca recebe o 
 1. Pergunta primeiro o sítio: de que é a foto (um posto ou um local) e qual. Encontra-se pela localização do dispositivo (só se a pessoa a pedir), por texto, no mapa (OpenStreetMap, só se a pessoa o abrir) ou pelo GPS de uma foto aberta antes de haver sítio. Os resultados são postos ou locais, conforme a escolha, e nenhum vem escolhido. Depois de escolhido, mostra o que já lá está: o local, os postos, as tomadas e as fotos publicadas.
 2. Abre uma ou várias fotos, JPEG, PNG ou HEIC (o HEIC pelo browser ou pelo libheif em WebAssembly), que se vão juntando a uma lista de onde também se podem tirar. Preenchem-se uma de cada vez, e mudar de foto não perde nada: cada uma guarda o que já se fez nela. Lê o GPS e a data do EXIF. O sítio é de cada foto: o que foi escolhido antes da primeira é o dela, e o da anterior só vem escolhido na seguinte se o GPS desta o confirmar (menos de 500 m). Sem GPS, nenhum vem escolhido e um botão oferece-o, para uma foto não ir parar ao sítio errado sem ninguém reparar. Um GPS longe do sítio escolhido dá um aviso, e a escolha fica como a pessoa a deixou.
 3. Pergunta o que a foto mostra: num posto, a categoria e a tomada; num local, a parte.
-4. Procura caras no dispositivo (MediaPipe, BlazeFace) e pré-desenha as zonas; a pessoa confirma, desliga ou acrescenta zonas, também para as matrículas, e cada zona leva um mosaico. No fim, confirma nessa foto que não há caras nem matrículas legíveis.
+4. Procura caras no dispositivo (MediaPipe, BlazeFace) e pré-desenha as zonas; a pessoa confirma, desliga ou acrescenta zonas, também para as matrículas, e cada zona leva um mosaico. Pode ampliar a foto para marcar as pequenas (*Zonas a desfocar*, abaixo). No fim, confirma nessa foto que não há caras nem matrículas legíveis.
 5. Envia com um só toque todas as fotos prontas, uma atrás da outra, e deixa na lista as que ainda têm alguma coisa por preencher. De cada uma, gera 2048, 1024 e 400 px sem metadados e envia-os, com a data e o GPS à parte. De uma foto maior do que 2048 px faz ainda um ficheiro até 4096 px, só para o Panoramax, que envia primeiro e sozinho. O Worker volta a verificar tudo (também que o mesmo ficheiro de 2048 px não foi já enviado, pelo SHA-256 em `photos.full_sha256`) e guarda-os em `pictures-staging`. O maior só vai para o Panoramax quando a foto é aprovada (*Galerias no Panoramax*, abaixo).
 
 Moderadores e administradores publicam sempre logo (na fila aprovariam a própria foto). Uma reserva em `selections` que nunca chegou a ser publicada (`published_at` e `lost_at` a `NULL`) há mais de 5 minutos conta como abandonada: a aprovação seguinte e o «Preencher» tomam-na, e a lista de «Nunca tiveram foto principal» (abaixo) mostra-a mesmo depois dos 90 dias (índice `selections_unpublished`, migração `0032`). Contas `trusted` publicam logo num posto `active`, exceto se o GPS da foto estiver a mais de 300 m dele; o resto fica `pending` para a fila (`/admin/fila`), que avisa das fotos sem GPS ou longe do posto. Quem envia aceita as condições de utilização e a licença no primeiro envio (`license_accepted_at`).
@@ -388,6 +389,17 @@ Como funciona:
 - **«Não é o mesmo»** (`POST /admin/nao-e-o-mesmo`): para um posto parecido ou um local redesenhado que não são o mesmo sítio, ou um posto que saiu do NAP e fica como está. Sai da lista até haver outra sugestão. Sem isto a lista nunca chegava a zero.
 - **Registo** (`src/modlog.ts`, tabela `moderation_log`, migração `0049`): só as decisões que não deixam rasto noutro lado: pedidos de remoção, fotos desfocadas depois de publicadas, marcas «Categoria errada?» fechadas e os «não é o mesmo».
 
+### Zonas a desfocar
+
+O editor é um só (`zoneEditor` em `public/zones.js`, com o HTML em `zoneStage`, de `src/upload.ts`), no envio e em *Desfocar uma foto publicada*.
+
+- **Coordenadas:** cada zona é uma fração da foto. Ampliar faz crescer o *canvas* e as zonas juntos, dentro de uma moldura com *scroll*; só muda a vista, nunca as zonas nem os ficheiros enviados. Abrir outra foto volta à foto inteira.
+- **Limite da ampliação:** até cada píxel do *canvas* (2048 px no lado maior) ocupar 2 px no ecrã, cerca de 12× num telemóvel. Mais do que isso não mostra mais nada.
+- **Mínimo e passo:** o lado mínimo de uma zona (2 % da foto) e o passo das setas (1 %) dividem-se pela ampliação, e ficam do mesmo tamanho no ecrã: um toque nunca é uma zona. O mínimo nunca desce dos 8 px da foto.
+- **Mosaico:** no máximo 8 blocos no lado maior da zona, nenhum com menos de 8 px. Com blocos menores, várias zonas pequenas lado a lado deixavam ler o texto. Cada zona faz-se a partir da foto já com as anteriores tapadas (`hide`), para uma por cima de outra não devolver detalhe.
+- **Gestos:** com a foto inteira, um dedo faz *scroll* da página; ampliada, move a foto. Dois dedos ampliam e movem sempre, também a meio de um desenho, que é abandonado. A roda do rato só amplia com Ctrl ou Cmd.
+- **Acertar uma zona:** um toque liga-a ou desliga-a, arrastá-la move-a e as pegas dos cantos mudam o tamanho. Só a zona escolhida tem pegas: a última desenhada, acrescentada, tocada ou com o foco. O rato arrasta qualquer zona; um dedo arrasta logo a escolhida, e as outras só depois de ficar quieto em cima delas, para um *scroll* que comece numa zona não a mover e destapar o que lá está. As pegas ficam por fora dos cantos, para não tapar uma matrícula pequena. Mover ou encolher uma zona ligada volta a pedir a confirmação no envio, como com as setas.
+
 ### Desfocar uma foto publicada
 
 Para uma cara ou matrícula que escapou no envio e na moderação, ou que um pedido de remoção aponta (`src/blur.ts`, `/admin/desfocar/{id}`; ligada de cada foto em «Gerir um sítio», da página da foto e do pedido de remoção). O moderador marca as zonas no browser, com o mesmo editor da página de envio (`public/zones.js`), e o browser volta a fazer os ficheiros. A foto fica com o mesmo id, autor, pontos e links estáticos e, salvo a exceção do passo 2, com o mesmo id no Panoramax (as etiquetas `panoramax=` do OSM apontam para ele). Não se desfaz: o original é apagado de todo o lado.
@@ -475,6 +487,21 @@ O crédito de uma foto é o nome de quem a enviou: por defeito o nome no OSM; se
 ## Tokens de API
 
 Na conta, cada pessoa cria *tokens* (até 5 ativos) com um nome, os âmbitos (`photos:write`; `selections:write` só para moderadores e administradores) e a validade (30, 90 ou 365 dias). O *token* aparece uma vez; a D1 guarda só o hash. Age como a conta, com o papel e os limites dela, lidos em cada pedido. O envio pela API é só `mode=clean`: o cliente manda as três fotos já desfocadas e sem EXIF, com as coordenadas e a data no JSON, e o Worker recusa ficheiros com metadados. Não passa pelo Turnstile.
+
+## Entrar na app
+
+A app Android Cabo Solto envia fotos com um *token* de API como os outros, mas quem entra nela nunca o vê nem o copia (`src/appauth.ts`):
+
+1. A app abre `/auth/app` no browser do telemóvel, com o desafio PKCE (S256) e um `state`. Sem sessão, passa primeiro pelo login OSM, como em qualquer página.
+2. A página diz sempre quem pede e o que a app pode fazer, mesmo a quem já tem sessão. Com os 5 *tokens* ocupados, diz logo para revogar um.
+3. Um «sim» volta à app com um código que vale 5 minutos e uma só vez. A tabela `app_codes` guarda só o hash.
+4. A app troca o código, com o verificador, por um *token* em `POST /auth/app/token`. Um código usado, com o verificador certo ou errado, já não serve.
+
+O *token* dura 365 dias e tem o âmbito `photos:send`: envia fotos (`POST /api/v1/photos` e `/api/v1/photos/large`), e não retira nem move nenhuma, nem sequer com a conta de um moderador. Não serve no MCP nem se pode escolher na conta, e nas leituras conta como não haver *token*: não mostra a um moderador as fotos à espera de outras pessoas. Aparece em «Tokens de API» como «Cabo Solto (Android)»: revoga-se aí, ou sai-se na app, que o revoga com `DELETE /auth/app/token`.
+
+**Porque não o OAuth do MCP.** Os *tokens* dele só valem em `/mcp`, duram uma hora e vivem no KV, que não garante que um código se use só uma vez.
+
+**O endereço de volta.** A app recebe a resposta num endereço próprio (`com.ocarroeletrico.cabosolto:/signed-in`; as versões de teste têm o seu), numa lista fixa no servidor. Outra app do telemóvel pode registar o mesmo endereço: o código que apanhasse não lhe servia de nada sem o verificador, mas podia começar ela o pedido. Por isso a página diz para continuar só a quem acabou de carregar em «Entrar».
 
 ## Servidor MCP
 

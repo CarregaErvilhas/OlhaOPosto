@@ -12,6 +12,45 @@ import { FAR_M } from './types.ts';
 // The URL the photos will get, for the "Link:" line.
 const PICTURES_HOST = 'pictures.ocarroeletrico.com';
 
+// The editor of the areas to blur (public/zones.js), the same here and on the
+// page that blurs a published photo (src/blur.ts).
+const ZOOM = {
+  pt: {
+    tools: 'Ampliação da foto', out: 'Reduzir', in: 'Ampliar', fit: 'Foto inteira',
+    frame: 'Foto e zonas. Ampliada, a foto move-se com as setas.',
+    hint: 'Para as caras e matrículas pequenas, amplia: com os botões, com dois dedos na foto ou com Ctrl (ou Cmd) e a roda do rato. Ampliada, arrasta a foto para a mover; enquanto desenhas uma zona, move-a com dois dedos. Com o teclado, + e - na foto ou numa zona ampliam e reduzem, e 0 mostra a foto inteira.',
+    js: { zoomLevel: '{n}×', zoomSay: 'Ampliação: {n} vezes', zoomWhole: 'Foto inteira à vista' },
+  },
+  en: {
+    tools: 'Photo zoom', out: 'Zoom out', in: 'Zoom in', fit: 'Whole photo',
+    frame: 'Photo and areas. When enlarged, the arrow keys move the photo.',
+    hint: 'For small faces and number plates, zoom in: with the buttons, with two fingers on the photo, or with Ctrl (or Cmd) and the mouse wheel. When enlarged, drag the photo to move it; while you are drawing an area, move it with two fingers. With the keyboard, + and - on the photo or on an area zoom in and out, and 0 shows the whole photo.',
+    js: { zoomLevel: '{n}×', zoomSay: 'Zoom: {n} times', zoomWhole: 'Whole photo in view' },
+  },
+};
+export const zoomHint = (lang: Lang) => ZOOM[lang].hint;
+export const zoomMessages = (lang: Lang) => ZOOM[lang].js;
+
+/** The photo with its areas, and the buttons that enlarge it. */
+export function zoneStage(lang: Lang, preview: string): string {
+  const t = ZOOM[lang];
+  return `<div class="stage" id="stage">
+  <div class="stage-frame" role="group" aria-label="${esc(t.frame)}">
+    <div class="stage-photo">
+      <canvas id="preview" role="img" aria-label="${esc(preview)}"></canvas>
+      <div class="zones" id="zones"></div>
+    </div>
+  </div>
+</div>
+<div class="zoom-tools" id="zoom" role="group" aria-label="${esc(t.tools)}">
+  <button type="button" class="button secondary" data-zoom="out" aria-label="${esc(t.out)}" title="${esc(t.out)}" aria-disabled="true"><span aria-hidden="true">−</span></button>
+  <span class="zoom-level" aria-hidden="true">1×</span>
+  <button type="button" class="button secondary" data-zoom="in" aria-label="${esc(t.in)}" title="${esc(t.in)}"><span aria-hidden="true">+</span></button>
+  <button type="button" class="button secondary" data-zoom="fit" aria-disabled="true">${t.fit}</button>
+  <span class="sr-only" role="status"></span>
+</div>`;
+}
+
 const T = {
   pt: {
     title: 'Enviar fotos',
@@ -89,11 +128,11 @@ const T = {
     detect: 'Procurar caras',
     detectProgress: 'Progresso da procura de caras',
     zoneListLabel: 'Zonas desfocadas',
-    blurHint: 'As caras são procuradas automaticamente no teu dispositivo; confirma cada zona. As matrículas tens de as marcar tu. Toca numa zona ou usa a lista abaixo para ligar, desligar ou apagar. Com o teclado: as setas movem a zona, Shift e setas mudam o tamanho, Delete apaga-a.',
+    blurHint: 'As caras são procuradas automaticamente no teu dispositivo; confirma cada zona. As matrículas tens de as marcar tu. Toca numa zona para a ligar ou desligar. Arrasta-a para a mover, e puxa as pegas dos cantos para mudar o tamanho; com o dedo, se não tiver pegas, mantém-no quieto em cima dela até aparecerem. A lista abaixo também as liga, desliga e apaga. Com o teclado: as setas movem a zona, Shift e setas mudam o tamanho, Delete apaga-a.',
     stepSend: '5 · Enviar',
     checklist: 'Antes de enviar',
     check1: 'Sai da imagem todo o EXIF: GPS, data, câmara e número de série.',
-    check2: 'Vão à parte, só para a moderação e nunca publicados: a data e o GPS da foto.',
+    check2: 'Vão à parte a data, que é publicada com a foto, e o GPS, que é só para a moderação e nunca é publicado.',
     check3: 'Tamanhos gerados: 2048, 1024 e 400 px e, se a foto for maior, um até 4096 px, para o Panoramax.',
     okPrivacy: 'Confirmo que não há caras nem matrículas legíveis nesta foto.',
     okLicense: 'Tirei as fotos que vou enviar, aceito as condições de utilização e publico-as sob CC BY-SA 4.0, com autorização para dados derivados em ODbL.',
@@ -355,11 +394,11 @@ const T = {
     detect: 'Look for faces',
     detectProgress: 'Face detection progress',
     zoneListLabel: 'Blurred areas',
-    blurHint: 'Faces are looked for automatically on your device; check every area. Number plates you have to mark yourself. Tap an area or use the list below to turn it on, off or delete it. With a keyboard: the arrow keys move the area, Shift and arrows resize it, Delete removes it.',
+    blurHint: 'Faces are looked for automatically on your device; check every area. Number plates you have to mark yourself. Tap an area to turn it on or off. Drag it to move it, and pull the handles at its corners to resize it; with a finger, if it has no handles, hold still on it until they appear. The list below also turns them on or off and deletes them. With a keyboard: the arrow keys move the area, Shift and arrows resize it, Delete removes it.',
     stepSend: '5 · Send',
     checklist: 'Before sending',
     check1: 'All EXIF leaves the image: GPS, date, camera and serial number.',
-    check2: 'Sent apart, only for moderation and never published: the photo’s date and GPS.',
+    check2: 'Sent apart: the photo’s date, which is published with it, and its GPS, which is only for moderation and never published.',
     check3: 'Sizes made: 2048, 1024 and 400 px and, for a larger photo, one up to 4096 px, for Panoramax.',
     okPrivacy: 'I confirm there are no readable faces or number plates in this photo.',
     okLicense: 'I took the photos I am sending, accept the terms of use and publish them under CC BY-SA 4.0, with permission for derived data under ODbL.',
@@ -631,7 +670,7 @@ function form(
     : role === 'trusted' ? t.moderatedTrusted : t.moderated;
   return `${sending ? `<p class="hint">${moderated}</p>` : `<p class="notice">${t.building}</p>`}
 <noscript><p class="notice">${t.noScript}</p></noscript>
-<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, another: t.another, stationPage: t.stationPage, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, newStation: newStation ?? null, effects, connectors: CONNECTORS[lang], farM: FAR_M, send: t.send, categories: names(lang, MOVABLE, (c) => CATEGORY[c].name), parts: names(lang, PARTS, (x) => PART_NAME[x]), ...t.js })}</script>
+<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, another: t.another, stationPage: t.stationPage, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, newStation: newStation ?? null, effects, connectors: CONNECTORS[lang], farM: FAR_M, send: t.send, categories: names(lang, MOVABLE, (c) => CATEGORY[c].name), parts: names(lang, PARTS, (x) => PART_NAME[x]), ...zoomMessages(lang), ...t.js })}</script>
 <div id="upload-failed" class="notice" role="alert" hidden><p>${t.loadFailed}</p><p><a class="button" href="${esc(here)}">${t.retry}</a></p></div>
 <script src="/upload-guard.js" async></script>
 <div id="new-station-banner" class="notice" role="status"${newStation ? '' : ' hidden'}>
@@ -786,10 +825,7 @@ function form(
 </div>
 <section class="card" id="step-blur" aria-labelledby="h-blur" hidden>
   <h2 id="h-blur" tabindex="-1">${t.stepBlur}</h2>
-  <div class="stage" id="stage">
-    <canvas id="preview" role="img" aria-label="${esc(t.preview)}"></canvas>
-    <div class="zones" id="zones"></div>
-  </div>
+  ${zoneStage(lang, t.preview)}
   <div class="zone-tools">
     <button type="button" id="draw" class="button secondary" aria-pressed="false">${t.draw}</button>
     <button type="button" id="add-zone" class="button secondary">${t.add}</button>
@@ -800,6 +836,7 @@ function form(
   <p id="zone-summary" class="status" role="status"></p>
   <ul id="zone-list" class="zone-list" role="list" aria-label="${esc(t.zoneListLabel)}" hidden></ul>
   <p class="hint">${t.blurHint}</p>
+  <p class="hint">${zoomHint(lang)}</p>
   <label class="choice confirm"><input type="checkbox" id="ok-privacy" name="ok_privacy" required> <span>${t.okPrivacy}</span></label>
   <p class="zone-tools"><button type="button" id="skip-photo" class="button secondary" hidden>${t.nextToFill}</button></p>
 </section>

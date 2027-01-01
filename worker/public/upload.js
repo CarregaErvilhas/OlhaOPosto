@@ -202,7 +202,7 @@ function init(form, M) {
   let meta = null;
   // The areas to blur (zones.js).
   const editor = zoneEditor({
-    preview: $('preview'), zones: $('zones'), list: $('zone-list'), summary: $('zone-summary'), draw: $('draw'), add: $('add-zone'),
+    stage: $('stage'), zoom: $('zoom'), preview: $('preview'), zones: $('zones'), list: $('zone-list'), summary: $('zone-summary'), draw: $('draw'), add: $('add-zone'),
   }, { M, onChange: () => { updateStrip(); keepDraft(); }, onUncover: unconfirm });
   // The photo they belong to, and whether its faces were already looked for.
   let openFile = null;

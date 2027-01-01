@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { searchMessages } from '../src/upload.ts';
 
 // A script of the browser, without types: not for the type check.
-const { fit, foundText, mergeBoxes, readPlates, suggest, tiles } = await import(new URL('../public/detect.js', import.meta.url).href);
+const { fit, foundText, mergeBoxes, readPlates, suggest, suggested, tiles } = await import(new URL('../public/detect.js', import.meta.url).href);
 
 const near = (got: number, want: number) => assert.ok(Math.abs(got - want) < 1e-4, `${got} is not ${want}`);
 const PLATES = 8400;
@@ -40,6 +40,12 @@ test('reads the plates of a tile, in fractions of the photo', () => {
   near(b.y, 0.2375);
   near(b.w, 0.05);
   near(b.h, 0.025);
+  // Found in the black around the tile, or with no size: nothing of it is in the photo. Half outside: only the half inside.
+  assert.deepEqual(readPlates(answer([320, 40, 64, 16, 0.9], [320, 320, 0, 16, 0.9], [320, 320, -4, 16, 0.9]), t, 2000, 1000).filter((z: { w: number }) => !(z.w > 0)), []);
+  assert.equal(readPlates(answer([320, 40, 64, 16, 0.9]), t, 2000, 1000).length, 0);
+  const [edge] = readPlates(answer([640, 320, 64, 16, 0.9]), t, 2000, 1000);
+  near(edge.x + edge.w, 1);
+  near(edge.w, 0.025);
 });
 
 test('a model that answers something else is a failure, not a photo with no plates', () => {
@@ -63,6 +69,8 @@ test('a new search replaces its own suggestions and nothing of the person', () =
   // The second one is already hidden under an area of the person's.
   assert.deepEqual(next, [mine, face, { ...found, on: true, auto: 'plate' }]);
   assert.equal(next[0], mine);
+  // What the person had already hidden is not announced as suggested.
+  assert.equal(suggested(next, 'plate'), 1);
   // Turned off, an area hides nothing: what is under it is suggested.
   assert.equal(suggest([{ ...mine, on: false }], 'plate', [{ x: 0.55, y: 0.55, w: 0.1, h: 0.05 }]).length, 2);
 });

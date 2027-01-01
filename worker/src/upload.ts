@@ -38,7 +38,7 @@ const SEARCH = {
     zoneFace: 'Cara? {n}', zonePlate: 'Matrícula? {n}',
     search: {
       detected: 'Zonas sugeridas, já desfocadas: {what}.',
-      detectedNone: 'Não foi encontrado nada para desfocar.',
+      detectedNone: 'Sem zonas novas para sugerir.',
       one: { face: '1 cara', plate: '1 matrícula' }, many: { face: '{n} caras', plate: '{n} matrículas' }, and: ' e ',
       failed: {
         face: 'A procura de caras não funcionou neste dispositivo: marca-as tu.',
@@ -51,7 +51,7 @@ const SEARCH = {
     zoneFace: 'Face? {n}', zonePlate: 'Number plate? {n}',
     search: {
       detected: 'Suggested areas, already blurred: {what}.',
-      detectedNone: 'Nothing to blur was found.',
+      detectedNone: 'No new areas to suggest.',
       one: { face: '1 face', plate: '1 number plate' }, many: { face: '{n} faces', plate: '{n} number plates' }, and: ' and ',
       failed: {
         face: 'The search for faces did not work on this device: mark them yourself.',

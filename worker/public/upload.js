@@ -1528,19 +1528,22 @@ function init(form, M) {
   async function detect() {
     if (!base) return;
     const mine = ++detectRun;
+    // Also when asked for again: the photo does not go with areas on their way.
+    detected = false;
+    keepDraft();
     detectButton.disabled = true;
     detectProgress.removeAttribute('value');
     detectProgress.hidden = false;
     say(detectStatus, M.detecting);
     try {
-      const { detectFaces, detectPlates, foundText, suggest } = await import('./detect.js');
+      const { detectFaces, detectPlates, foundText, suggest, suggested } = await import('./detect.js');
       // One after the other, and one that fails leaves the other alone.
       const count = {};
       for (const [kind, search] of [['face', detectFaces], ['plate', detectPlates]]) {
         const found = await search(base).catch(() => null);
         if (mine !== detectRun) return;
-        count[kind] = found?.length ?? null;
         if (found) editor.set(suggest(editor.zones, kind, found));
+        count[kind] = found && suggested(editor.zones, kind);
       }
       say(detectStatus, foundText(M.search, count));
     } catch {

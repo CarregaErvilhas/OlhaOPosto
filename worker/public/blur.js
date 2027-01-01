@@ -70,13 +70,13 @@ function lookForPlates(editor, base) {
     said.textContent = M.detecting;
     let text = `${M.search.failed.plate} ${M.search.detectCheck}`;
     try {
-      const { detectPlates, foundText, suggest } = await import('./detect.js');
+      const { detectPlates, foundText, suggest, suggested } = await import('./detect.js');
       const found = await detectPlates(base).catch(() => null);
       // Too late for a photo on its way: nobody would see what it hides.
       if ($('blur').hidden) text = '';
       else {
         if (found) editor.set(suggest(editor.zones, 'plate', found));
-        text = foundText(M.search, { plate: found && found.length });
+        text = foundText(M.search, { plate: found && suggested(editor.zones, 'plate') });
       }
     } catch { /* said below */ }
     said.textContent = text;

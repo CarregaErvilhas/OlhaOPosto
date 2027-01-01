@@ -35,41 +35,37 @@ const PLATES = 8400;
 // over: nobody waits for it to send a photo.
 const SEARCH_MS = 90_000;
 
-let faceDetector = null;
-let plateModel = null;
+// Kept for the next photo: kind → the promise of its model.
+const models = { face: null, plate: null };
 
-// Kept for the next photo; after a failure, the next search tries again. One
-// that fails late leaves alone the one that took its place.
-function loadFaces() {
-  if (!faceDetector) {
-    const mine = faceDetector = (async () => {
-      const { FaceDetector, FilesetResolver } = await import('/vendor/mediapipe/vision_bundle.mjs');
-      const files = await FilesetResolver.forVisionTasks(WASM);
-      return FaceDetector.createFromOptions(files, {
-        baseOptions: { modelAssetPath: FACE_MODEL, delegate: 'CPU' },
-        runningMode: 'IMAGE',
-        minDetectionConfidence: MIN_FACE,
-      });
-    })();
-    mine.catch(() => { if (faceDetector === mine) faceDetector = null; });
+// After a failure, the next search tries again. One that fails late leaves
+// alone the one that took its place.
+function load(kind, make) {
+  if (!models[kind]) {
+    const mine = models[kind] = make();
+    mine.catch(() => { if (models[kind] === mine) models[kind] = null; });
   }
-  return faceDetector;
+  return models[kind];
 }
 
-function loadPlates() {
-  if (!plateModel) {
-    const mine = plateModel = (async () => {
-      const { ImageEmbedder, FilesetResolver } = await import('/vendor/mediapipe/vision_bundle.mjs');
-      const files = await FilesetResolver.forVisionTasks(WASM);
-      return ImageEmbedder.createFromOptions(files, {
-        baseOptions: { modelAssetPath: PLATE_MODEL, delegate: 'CPU' },
-        runningMode: 'IMAGE',
-      });
-    })();
-    mine.catch(() => { if (plateModel === mine) plateModel = null; });
-  }
-  return plateModel;
-}
+const loadFaces = () => load('face', async () => {
+  const { FaceDetector, FilesetResolver } = await import('/vendor/mediapipe/vision_bundle.mjs');
+  const files = await FilesetResolver.forVisionTasks(WASM);
+  return FaceDetector.createFromOptions(files, {
+    baseOptions: { modelAssetPath: FACE_MODEL, delegate: 'CPU' },
+    runningMode: 'IMAGE',
+    minDetectionConfidence: MIN_FACE,
+  });
+});
+
+const loadPlates = () => load('plate', async () => {
+  const { ImageEmbedder, FilesetResolver } = await import('/vendor/mediapipe/vision_bundle.mjs');
+  const files = await FilesetResolver.forVisionTasks(WASM);
+  return ImageEmbedder.createFromOptions(files, {
+    baseOptions: { modelAssetPath: PLATE_MODEL, delegate: 'CPU' },
+    runningMode: 'IMAGE',
+  });
+});
 
 // Intersection over the smaller box: a face found whole and in a tile is one face.
 function overlap(a, b) {
@@ -159,12 +155,11 @@ export function readPlates(values, t, width, height) {
   for (let i = 0; i < PLATES; i++) {
     if (!(values[4 * PLATES + i] >= MIN_PLATE)) continue;
     const [cx, cy, w, h] = [0, 1, 2, 3].map((k) => values[k * PLATES + i]);
-    found.push({
-      x: (t.sx + ((cx - w / 2 - at.x) / at.w) * t.sw) / width,
-      y: (t.sy + ((cy - h / 2 - at.y) / at.h) * t.sh) / height,
-      w: ((w / at.w) * t.sw) / width,
-      h: ((h / at.h) * t.sh) / height,
-    });
+    const across = (v) => Math.min(1, Math.max(0, (t.sx + ((v - at.x) / at.w) * t.sw) / width));
+    const down = (v) => Math.min(1, Math.max(0, (t.sy + ((v - at.y) / at.h) * t.sh) / height));
+    const [x, y, right, bottom] = [across(cx - w / 2), down(cy - h / 2), across(cx + w / 2), down(cy + h / 2)];
+    // Nothing of it is in the photo: it was in the black around the tile.
+    if (right > x && bottom > y) found.push({ x, y, w: right - x, h: bottom - y });
   }
   return found;
 }
@@ -190,15 +185,17 @@ async function findPlates(source, signal) {
   return mergeBoxes(found).map(pad);
 }
 
-async function inTime(find, source) {
+async function inTime(kind, find, source) {
   const stop = new AbortController();
   let timer = 0;
   try {
     return await Promise.race([find(source, stop.signal), new Promise((_, fail) => {
       timer = setTimeout(() => {
-        // The next search does not wait for what hung.
-        faceDetector = plateModel = null;
+        // The next search does not wait for what hung, which lets go of its
+        // memory if it ever comes.
         stop.abort();
+        models[kind]?.then((model) => model.close(), () => {});
+        models[kind] = null;
         fail(new Error('timeout'));
       }, SEARCH_MS);
     })]);
@@ -206,8 +203,8 @@ async function inTime(find, source) {
     clearTimeout(timer);
   }
 }
-export const detectFaces = (source) => inTime(findFaces, source);
-export const detectPlates = (source) => inTime(findPlates, source);
+export const detectFaces = (source) => inTime('face', findFaces, source);
+export const detectPlates = (source) => inTime('plate', findPlates, source);
 
 // The areas with what a search for `kind` ('face' or 'plate') found. What it
 // suggested before gives way; what the person marked or moved stays, and what
@@ -218,7 +215,11 @@ export function suggest(zones, kind, found) {
   return kept.concat(found.filter((b) => !kept.some((z) => inside(b, z))).map((b) => ({ ...b, on: true, auto: kind })));
 }
 
-// What to say after a search: `count` has how many of each kind it found, null
+// How many areas a search suggests, without those already hidden under one of
+// the person's.
+export const suggested = (zones, kind) => zones.filter((z) => z.auto === kind).length;
+
+// What to say after a search: `count` has how many areas of each kind it suggests, null
 // where the search itself failed. `M`: `search` of searchMessages in src/upload.ts.
 export function foundText(M, count) {
   const kinds = Object.keys(count);

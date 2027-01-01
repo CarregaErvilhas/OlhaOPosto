@@ -594,13 +594,13 @@ label[for="photo"], .station-search label, .place-search label { font-weight: 60
    areas line up with the photo at any size; their borders and labels are not. */
 .stage { --zoom: 1; container-type: inline-size; width: min(100%, var(--w, 300) * 1px, 70vh * var(--w, 3) / var(--h, 2)); margin-top: 8px; }
 .stage-frame, .stage-photo { position: relative; aspect-ratio: var(--w, 3) / var(--h, 2); }
-.stage-frame { border-radius: 8px; -webkit-user-select: none; user-select: none; }
+.stage-frame { border-radius: 8px; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .stage-photo { width: calc(100cqw * var(--zoom)); }
 .stage canvas { display: block; width: 100%; height: 100%; border-radius: 8px; background: var(--empty); }
 /* One finger scrolls the page over the whole photo, and moves an enlarged one
    (zones.js); two are always the editor's, never the browser's zoom. */
 .stage-frame, .stage-frame * { touch-action: pan-x pan-y; }
-.zoomed .stage-frame, .zoomed .stage-frame *, .stage-frame .zones.drawing { touch-action: none; }
+.zoomed .stage-frame, .zoomed .stage-frame *, .stage-frame .zones.drawing, .stage-frame .zone.chosen, .stage-frame .zone-handle { touch-action: none; }
 .zoomed .stage-frame { overflow: auto; overscroll-behavior-x: contain; cursor: grab; }
 .zoomed canvas { border-radius: 0; }
 .zoom-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
@@ -633,6 +633,25 @@ label[for="photo"], .station-search label, .place-search label { font-weight: 60
 .zone.tag-end .tag { left: auto; right: -2px; }
 .zone[aria-pressed="false"] .tag { background: #FFF1E6; color: #8A3A00; }
 .zone.ghost { pointer-events: none; border-style: dashed; }
+/* The chosen area, and a handle outside each of its corners (zones.js). */
+.zones { --handle: 24px; }
+.zone.chosen { z-index: 1; cursor: move; }
+.zone.chosen .tag { margin-bottom: 20px; }
+.zone.chosen.tag-below .tag { margin: 20px 0 0; }
+.zone.chosen.tag-inside .tag { margin: 0; }
+.zone-handle { position: absolute; z-index: 2; width: var(--handle); height: var(--handle); }
+.zone-handle::before {
+  content: ""; position: absolute; width: 14px; height: 14px; border-radius: 50%;
+  background: #FFFFFF; border: 3px solid #2C4A6B; box-shadow: 0 0 0 1px #FFFFFF;
+}
+.zone-handle.nw, .zone-handle.se { cursor: nwse-resize; }
+.zone-handle.ne, .zone-handle.sw { cursor: nesw-resize; }
+.zone-handle.nw::before, .zone-handle.ne::before { bottom: 0; }
+.zone-handle.sw::before, .zone-handle.se::before { top: 0; }
+.zone-handle.nw::before, .zone-handle.sw::before { right: 0; }
+.zone-handle.ne::before, .zone-handle.se::before { left: 0; }
+.zones.drawing .zone-handle { display: none; }
+@media (pointer: coarse) { .zones { --handle: 44px; } }
 .zone-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .zone-chip { display: inline-flex; align-items: center; gap: 4px; }
 @media (pointer: coarse) { .zone-chip .button.compact { min-height: 44px; } }
@@ -681,6 +700,7 @@ label[for="photo"], .station-search label, .place-search label { font-weight: 60
 
 @media (forced-colors: active) {
   .zone, .zone[aria-pressed="false"] { border-color: CanvasText; outline-color: Highlight; }
+  .zone-handle::before { background: Canvas; border-color: Highlight; box-shadow: none; }
   .zoom-tools .button[aria-disabled="true"] { opacity: 1; color: GrayText; border-color: GrayText; }
   .choice:has(input:checked) { border: 2px solid Highlight; }
   /* The inset shadow is dropped here: mark the pressed size with a thicker system-colour border. */

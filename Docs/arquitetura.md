@@ -397,6 +397,7 @@ O editor é um só (`zoneEditor` em `public/zones.js`, com o HTML em `zoneStage`
 - **Mínimo e passo:** o lado mínimo de uma zona (2 % da foto) e o passo das setas (1 %) dividem-se pela ampliação, e ficam do mesmo tamanho no ecrã: um toque nunca é uma zona. O mínimo nunca desce dos 8 px da foto.
 - **Mosaico:** no máximo 8 blocos no lado maior da zona, nenhum com menos de 8 px. Com blocos menores, várias zonas pequenas lado a lado deixavam ler o texto.
 - **Gestos:** com a foto inteira, um dedo faz *scroll* da página; ampliada, move a foto. Dois dedos ampliam e movem sempre, também a meio de um desenho, que é abandonado. A roda do rato só amplia com Ctrl ou Cmd.
+- **Acertar uma zona:** um toque liga-a ou desliga-a, arrastá-la move-a e as pegas dos cantos mudam o tamanho. Só a zona escolhida tem pegas: a última desenhada, acrescentada, tocada ou com o foco. O rato arrasta qualquer zona; um dedo arrasta logo a escolhida, e as outras só depois de ficar quieto em cima delas, para um *scroll* que comece numa zona não a mover e destapar o que lá está. As pegas ficam por fora dos cantos, para não tapar uma matrícula pequena. Mover ou encolher uma zona ligada volta a pedir a confirmação no envio, como com as setas.
 
 ### Desfocar uma foto publicada
 

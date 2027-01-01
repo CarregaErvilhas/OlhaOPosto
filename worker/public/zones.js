@@ -38,6 +38,12 @@ const NEARLY_WHOLE = 1.1;
 const SLOP = 6;
 // Room a label needs beside its area, and kept around an area brought into view.
 const LABEL_PX = 28;
+// The same with the handles of the chosen area in between.
+const LABEL_OVER_HANDLES_PX = 46;
+// A finger still on an area for this long picks it up. Before that it is a
+// press, or a swipe that scrolls the page or moves the photo.
+const HOLD_MS = 350;
+const CORNERS = ['nw', 'ne', 'sw', 'se'];
 
 const fill = (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ''));
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -78,6 +84,23 @@ export function newZone(mid, zoom, { width, height }) {
   const w = Math.max(0.2 / zoom, minZone(zoom, width));
   const h = Math.max(0.12 / zoom, minZone(zoom, height));
   return { x: clamp(mid.x - w / 2, 0, 1 - w), y: clamp(mid.y - h / 2, 0, 1 - h), w, h, on: true };
+}
+
+/** An area dragged by `by`, whole and inside the photo. */
+export const movedBy = (z, by) => ({ x: clamp(z.x + by.x, 0, 1 - z.w), y: clamp(z.y + by.y, 0, 1 - z.h), w: z.w, h: z.h });
+
+/** An area with one corner ('nw', 'ne', 'sw', 'se') dragged by `by`; the
+ * opposite one stays. Never under `least`, unless it already was. */
+export function resizedBy(z, corner, by, least) {
+  const side = (from, size, d, min, near) => {
+    const m = Math.min(size, min);
+    if (!near) return [from, clamp(size + d, m, 1 - from)];
+    const start = clamp(from + d, 0, from + size - m);
+    return [start, from + size - start];
+  };
+  const [x, w] = side(z.x, z.w, by.x, least.w, corner.includes('w'));
+  const [y, h] = side(z.y, z.h, by.y, least.h, corner.includes('n'));
+  return { x, y, w, h };
 }
 
 // ---- Files ----
@@ -253,6 +276,15 @@ export function zoneEditor(
   let zones = [];
   /** 1: the whole photo. */
   let zoom = 1;
+  /** The area with handles, which a finger drags at once: the last one drawn,
+   * added, pressed or focused. */
+  let chosen = null;
+  const handles = CORNERS.map((corner) => {
+    const node = document.createElement('div');
+    node.className = `zone-handle ${corner}`;
+    node.dataset.corner = corner;
+    return node;
+  });
 
   // The preview is the image that gets sent: what you see is what leaves.
   function render() {
@@ -275,11 +307,36 @@ export function zoneEditor(
     node.style.height = `${z.h * 100}%`;
     // The label goes above the area, or below it: inside, it would hide a
     // number plate, so only when there is no room for it anywhere else.
-    const above = z.y * size.h >= LABEL_PX;
-    const below = !above && (1 - z.y - z.h) * size.h >= LABEL_PX;
+    const room = z === chosen ? LABEL_OVER_HANDLES_PX : LABEL_PX;
+    const above = z.y * size.h >= room;
+    const below = !above && (1 - z.y - z.h) * size.h >= room;
     node.classList.toggle('tag-below', below);
     node.classList.toggle('tag-inside', !above && !below);
     node.classList.toggle('tag-end', z.x + z.w / 2 > 0.5);
+    node.classList.toggle('chosen', z === chosen);
+    if (z === chosen) placeHandles();
+  }
+
+  // Outside the corners, so they never cover a small number plate; only as far
+  // in as the edge of the photo makes them.
+  function placeHandles() {
+    for (const node of handles) {
+      const { corner } = node.dataset;
+      const { x, y, w, h } = chosen;
+      node.style.left = corner.includes('w') ? `max(0px, ${x * 100}% - var(--handle))` : `min(100% - var(--handle), ${(x + w) * 100}%)`;
+      node.style.top = corner.includes('n') ? `max(0px, ${y * 100}% - var(--handle))` : `min(100% - var(--handle), ${(y + h) * 100}%)`;
+    }
+  }
+
+  const nodeOf = (z) => zonesEl.children[zones.indexOf(z)];
+  function choose(z) {
+    if (z === chosen) return;
+    const was = chosen;
+    chosen = z;
+    const size = shown();
+    for (const one of [was, z]) if (one && nodeOf(one)) place(nodeOf(one), one, size);
+    if (z) zonesEl.append(...handles);
+    else for (const node of handles) node.remove();
   }
 
   const button = (className, content) => {
@@ -303,6 +360,7 @@ export function zoneEditor(
   }
 
   function renderZones(focus = -1) {
+    if (!zones.includes(chosen)) chosen = null;
     const size = shown();
     zonesEl.replaceChildren(...zones.map((z, i) => {
       const tag = document.createElement('span');
@@ -315,6 +373,7 @@ export function zoneEditor(
       return b;
     }));
     // Faces found while an area is being drawn do not take it away.
+    if (chosen) zonesEl.append(...handles);
     if (stroke) zonesEl.append(stroke.ghost);
     list.hidden = zones.length === 0;
     list.replaceChildren(...zones.map((z, i) => {
@@ -473,6 +532,11 @@ export function zoneEditor(
     renderZones(i);
   });
 
+  zonesEl.addEventListener('focusin', (e) => {
+    const b = e.target.closest('.zone');
+    if (b) choose(zones[Number(b.dataset.i)]);
+  });
+
   zonesEl.addEventListener('keydown', (e) => {
     const b = e.target.closest('.zone');
     if (!b) return;
@@ -506,7 +570,8 @@ export function zoneEditor(
 
   add.addEventListener('click', () => {
     // Move and resize it from there.
-    zones.push(newZone(centre(), zoom, base));
+    chosen = newZone(centre(), zoom, base);
+    zones.push(chosen);
     render();
     renderZones(zones.length - 1);
   });
@@ -529,7 +594,7 @@ export function zoneEditor(
   draw.addEventListener('click', () => setDrawing(!drawing));
 
   // ---- Pointers ----
-  // One draws, or moves an enlarged photo; two move and enlarge it, also while
+  // One draws, drags an area or moves an enlarged photo; two move and enlarge it, also while
   // drawing. With the whole photo in view one finger is left to the browser,
   // which scrolls the page (touch-action in site.css).
 
@@ -539,6 +604,11 @@ export function zoneEditor(
    * step: a browser rounds the scroll, and the photo would fall behind. */
   let pan = null;
   const panFrom = (p) => ({ x: p.x, y: p.y, left: frame.scrollLeft, top: frame.scrollTop });
+  /** One dragging an area: { z, was, from, corner }, `was` being the area as it
+   * was and `corner` the handle, if it is one. `going` once it has moved. */
+  let edit = null;
+  /** A finger on an area that is not the chosen one. */
+  let hold = 0;
   /** Two: the zoom and the distance they started with, and the point of the
    * photo between them. */
   let pinch = null;
@@ -559,10 +629,49 @@ export function zoneEditor(
     const [a, b] = down.values();
     return { mid: inFrame({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }), apart: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) };
   };
+  // Once a frame is enough, however many times the finger moves in it.
+  let painting = 0;
+  const paint = () => { painting ||= requestAnimationFrame(() => { painting = 0; render(); }); };
+
+  function drag(e) {
+    const { z, was, corner } = edit;
+    if (!edit.going) {
+      // A press may shake. The handles have no press to tell apart.
+      const [dx, dy] = [e.clientX - edit.x, e.clientY - edit.y];
+      const far = Math.hypot(dx, dy);
+      if (!corner && far < SLOP) return;
+      edit.going = true;
+      moved = true;
+      choose(z);
+      // From there on, so the area does not jump.
+      if (!corner) edit.from = at({ clientX: edit.x + (dx * SLOP) / far, clientY: edit.y + (dy * SLOP) / far });
+      if (z.on) onUncover();
+      frame.setPointerCapture(e.pointerId);
+    }
+    const p = at(e);
+    const by = { x: p.x - edit.from.x, y: p.y - edit.from.y };
+    Object.assign(z, corner
+      ? resizedBy(was, corner, by, { w: minZone(zoom, base.width), h: minZone(zoom, base.height) })
+      : movedBy(was, by));
+    if (nodeOf(z)) place(nodeOf(z), z);
+    paint();
+  }
+  /** Back where it was: a second finger, or the browser, took over. */
+  function dropEdit() {
+    clearTimeout(hold);
+    if (edit?.going) {
+      Object.assign(edit.z, edit.was);
+      if (nodeOf(edit.z)) place(nodeOf(edit.z), edit.z);
+      render();
+    }
+    edit = null;
+  }
+
   function letGo() {
     down.clear();
     pan = pinch = null;
     dropStroke();
+    dropEdit();
   }
 
   frame.addEventListener('pointerdown', (e) => {
@@ -576,6 +685,7 @@ export function zoneEditor(
     if (down.size === 2) {
       // The area the first one had started was not one.
       dropStroke();
+      dropEdit();
       pan = null;
       moved = true;
       const { mid, apart } = between();
@@ -590,7 +700,20 @@ export function zoneEditor(
       place(ghost, box(stroke.from, stroke.from));
       zonesEl.append(ghost);
     } else {
+      const corner = e.target.dataset?.corner;
+      const z = corner ? chosen : zones[Number(e.target.closest('.zone')?.dataset.i ?? -1)];
+      const pick = () => { edit = { z, corner, was: { ...z }, from: at(e), x: e.clientX, y: e.clientY }; };
+      if (z && (corner || z === chosen || e.pointerType === 'mouse')) return pick();
       pan = panFrom({ x: e.clientX, y: e.clientY });
+      if (!z) return;
+      // A swipe that starts on an area must not move it, and show what it
+      // hides: a finger picks up another one by staying still on it.
+      hold = setTimeout(() => {
+        pan = null;
+        moved = true;
+        choose(z);
+        pick();
+      }, HOLD_MS);
     }
   });
 
@@ -602,9 +725,14 @@ export function zoneEditor(
       zoomTo((pinch.zoom * apart) / pinch.apart, mid, pinch.at);
     } else if (stroke) {
       place(stroke.ghost, box(stroke.from, at(e)));
-    } else if (pan && zoom > 1) {
+    } else if (edit) {
+      drag(e);
+    } else if (pan) {
+      const still = Math.hypot(e.clientX - pan.x, e.clientY - pan.y) < SLOP;
+      if (!still) clearTimeout(hold);
+      if (zoom <= 1) return;
       if (!moved) {
-        if (Math.hypot(e.clientX - pan.x, e.clientY - pan.y) < SLOP) return;
+        if (still) return;
         // From here on it is ours, and no area gets the click.
         moved = true;
         frame.setPointerCapture(e.pointerId);
@@ -616,6 +744,7 @@ export function zoneEditor(
 
   function lift(e) {
     if (!down.delete(e.pointerId)) return false;
+    clearTimeout(hold);
     if (pinch) {
       pinch = null;
       if (zoom < NEARLY_WHOLE) zoomTo(1);
@@ -629,22 +758,39 @@ export function zoneEditor(
     return true;
   }
   frame.addEventListener('pointerup', (e) => {
-    if (!lift(e) || !stroke) return;
+    if (!lift(e)) return;
+    if (edit) {
+      if (edit.going) render();
+      edit = null;
+      return;
+    }
+    // A press on the photo itself puts the handles away.
+    if (!moved && !drawing && !e.target.closest('.zone')) choose(null);
+    if (!stroke) return;
     const z = box(stroke.from, at(e));
     setDrawing(false);
     const big = z.w >= minZone(zoom, base.width) && z.h >= minZone(zoom, base.height);
-    if (big) zones.push(z);
+    if (big) {
+      zones.push(z);
+      chosen = z;
+    }
     render();
     renderZones(big ? zones.length - 1 : -1);
   });
   frame.addEventListener('pointercancel', (e) => {
-    if (lift(e) && stroke) setDrawing(false);
+    if (!lift(e)) return;
+    dropEdit();
+    if (stroke) setDrawing(false);
   });
+  // Nor does staying still on an area open the browser's menu.
+  frame.addEventListener('contextmenu', (e) => { if (down.size) e.preventDefault(); });
 
   // Two fingers are never the browser's, and it does not take back the one
   // left after them.
   frame.addEventListener('touchstart', (e) => { if (down.size > 1 && e.cancelable) e.preventDefault(); }, { passive: false });
   frame.addEventListener('touchmove', (e) => { if (moved && e.cancelable) e.preventDefault(); }, { passive: false });
+  // And the end of a drag is not a press.
+  frame.addEventListener('touchend', (e) => { if (moved && e.cancelable) e.preventDefault(); }, { passive: false });
 
   return {
     get zones() { return zones; },
@@ -653,6 +799,7 @@ export function zoneEditor(
       letGo();
       base = canvas;
       zones = kept;
+      chosen = null;
       preview.width = base.width;
       preview.height = base.height;
       stage.style.setProperty('--w', String(base.width));
@@ -671,6 +818,7 @@ export function zoneEditor(
       zoomTo(1);
       base = null;
       zones = [];
+      chosen = null;
       setDrawing(false);
       zonesEl.replaceChildren();
       list.replaceChildren();

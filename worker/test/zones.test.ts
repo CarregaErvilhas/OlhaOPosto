@@ -9,7 +9,7 @@ import { uploadMsg } from './uploadmsg.ts';
 
 // A script of the browser, without types: not for the type check.
 const {
-  blocks, maxZoom, minZone, newZone, nextZoom, pixelBox, scrollFor, scrollToShow, stepAt, zoneEditor,
+  blocks, maxZoom, minZone, movedBy, newZone, nextZoom, pixelBox, resizedBy, scrollFor, scrollToShow, stepAt, zoneEditor,
 } = await import(new URL('../public/zones.js', import.meta.url).href);
 
 const near = (a: number, b: number, e = 1e-9) => assert.ok(Math.abs(a - b) < e, `${a} ≠ ${b}`);
@@ -90,6 +90,32 @@ test('areas: a new one goes in the middle of what is in view, the same size on t
   const corner = newZone({ x: 0.99, y: 0 }, 4, photo);
   near(corner.x + corner.w, 1);
   assert.equal(corner.y, 0);
+});
+
+const sides = (z: { x: number; y: number; w: number; h: number }, ...to: number[]) => [z.x, z.y, z.w, z.h].forEach((n, i) => near(n, to[i]));
+
+test('areas: dragged, one keeps its size and stays in the photo', () => {
+  const z = { x: 0.4, y: 0.4, w: 0.2, h: 0.1 };
+  sides(movedBy(z, { x: 0.1, y: -0.2 }), 0.5, 0.2, 0.2, 0.1);
+  sides(movedBy(z, { x: 1, y: -1 }), 0.8, 0, 0.2, 0.1);
+});
+
+test('areas: a corner dragged leaves the opposite one where it was', () => {
+  const z = { x: 0.4, y: 0.4, w: 0.2, h: 0.1 };
+  const least = { w: 0.02, h: 0.02 };
+  sides(resizedBy(z, 'se', { x: 0.1, y: 0.05 }, least), 0.4, 0.4, 0.3, 0.15);
+  sides(resizedBy(z, 'nw', { x: 0.1, y: 0.05 }, least), 0.5, 0.45, 0.1, 0.05);
+  sides(resizedBy(z, 'ne', { x: 0.1, y: -0.05 }, least), 0.4, 0.35, 0.3, 0.15);
+  sides(resizedBy(z, 'sw', { x: -0.1, y: 0.05 }, least), 0.3, 0.4, 0.3, 0.15);
+  // Never past the opposite corner, nor out of the photo.
+  sides(resizedBy(z, 'nw', { x: 1, y: 1 }, least), 0.58, 0.48, 0.02, 0.02);
+  sides(resizedBy(z, 'se', { x: -1, y: -1 }, least), 0.4, 0.4, 0.02, 0.02);
+  sides(resizedBy(z, 'nw', { x: -1, y: -1 }, least), 0, 0, 0.6, 0.5);
+  sides(resizedBy(z, 'se', { x: 1, y: 1 }, least), 0.4, 0.4, 0.6, 0.6);
+  // One marked closer in does not grow by itself.
+  const tiny = { x: 0.5, y: 0.5, w: 0.005, h: 0.006 };
+  sides(resizedBy(tiny, 'se', { x: 0, y: 0 }, least), 0.5, 0.5, 0.005, 0.006);
+  sides(resizedBy(tiny, 'nw', { x: 0.01, y: 0.01 }, least), 0.5, 0.5, 0.005, 0.006);
 });
 
 test('areas: the mosaic covers every pixel they touch', () => {
@@ -180,7 +206,7 @@ class Canvas extends El {
 function editor() {
   let resized = () => {};
   const made = { createElement: (t: string) => (t === 'canvas' ? new Canvas() : new El()), documentElement: { lang: 'pt-PT' }, activeElement: null };
-  Object.assign(globalThis, { document: made, ResizeObserver: class { constructor(f: () => void) { resized = f; } observe() {} } });
+  Object.assign(globalThis, { document: made, ResizeObserver: class { constructor(f: () => void) { resized = f; } observe() {} }, requestAnimationFrame: () => 1 });
   const [frame, stage, zones, list, summary, draw, add, tools] = Array.from({ length: 8 }, () => new El());
   const preview = new Canvas();
   const parts: Record<string, El> = {
@@ -201,13 +227,23 @@ function editor() {
     resized();
   };
   let changes = 0;
+  let uncovered = 0;
   const M = { zone: '{n}', zoneOn: '', zoneOff: '', zoneDelete: '', zoneDeleteName: '', zonesNone: '', zonesCount: '', drawing: '', zoomLevel: '{n}×', zoomSay: '', zoomWhole: '' };
-  const ed = zoneEditor({ stage, zoom: tools, preview, zones, list, summary, draw, add }, { M, onChange: () => { changes++; } });
+  const ed = zoneEditor({ stage, zoom: tools, preview, zones, list, summary, draw, add }, { M, onChange: () => { changes++; }, onUncover: () => { uncovered++; } });
   const open = () => ed.open(Object.assign(new Canvas(), PHOTO, { log: ['photo'] }));
   open();
   /** Where a point of the photo is on the screen now. */
   const screen = (x: number, y: number) => ({ clientX: x * SHOWN.w * zoom() - frame.scrollLeft, clientY: y * SHOWN.h * zoom() - frame.scrollTop });
-  const pointer = (type: string, id: number, p: { clientX: number; clientY: number }) => frame.fire(type, { pointerId: id, isPrimary: id === 1, button: 0, ...p });
+  const pointer = (type: string, id: number, p: { clientX: number; clientY: number }, target: El = zones, pointerType = 'touch') => frame.fire(type, { pointerId: id, isPrimary: id === 1, button: 0, pointerType, target, ...p });
+  /** One finger, or the mouse, from a point to another, and the click after. */
+  const swipe = (target: El, dx: number, dy: number, pointerType = 'touch', from = { clientX: 200, clientY: 150 }) => {
+    const to = { clientX: from.clientX + dx, clientY: from.clientY + dy };
+    pointer('pointerdown', 1, from, target, pointerType);
+    for (const k of [0.25, 0.5, 1]) pointer('pointermove', 1, { clientX: from.clientX + dx * k, clientY: from.clientY + dy * k }, target, pointerType);
+    pointer('pointerup', 1, to, target, pointerType);
+    zones.fire('click', { target });
+  };
+  const handle = (corner: string) => zones.children.find((c) => c.dataset.corner === corner);
   /** Ctrl and the wheel, over a point of the photo. */
   const wheel = (x: number, y: number, times: number, deltaY = -40) => {
     for (let i = 0; i < times; i++) frame.fire('wheel', { ctrlKey: true, metaKey: false, deltaY, deltaMode: 0, ...screen(x, y) });
@@ -218,7 +254,7 @@ function editor() {
     pointer('pointermove', 1, screen(...b));
     pointer('pointerup', 1, screen(...b));
   };
-  return { ed, open, show, frame, stage, zones, draw, add, parts, zoom, screen, pointer, wheel, drag, changes: () => changes };
+  return { ed, open, show, frame, stage, zones, draw, add, parts, zoom, screen, pointer, wheel, drag, swipe, handle, changes: () => changes, uncovered: () => uncovered };
 }
 
 test('editor: the many small steps of a trackpad do not move the point under the pointer', () => {
@@ -321,6 +357,97 @@ test('editor: moving an enlarged photo over an area does not turn it off', async
   await new Promise((ok) => { setTimeout(ok, 5); });
   e.zones.fire('click', { target: e.zones.children[0] });
   assert.equal(e.ed.zones[0].on, false);
+});
+
+const ONE = () => ({ x: 0.4, y: 0.4, w: 0.2, h: 0.2, on: true });
+
+test('editor: the mouse drags any area, and letting go does not turn it off', () => {
+  const e = editor();
+  e.ed.set([ONE()]);
+  e.swipe(e.zones.children[0], 40, 30, 'mouse');
+  // All but the first 6 px, which only tell a drag from a press.
+  const z = e.ed.zones[0];
+  sides(z, 0.4 + (40 - 4.8) / SHOWN.w, 0.4 + (30 - 3.6) / SHOWN.h, 0.2, 0.2);
+  assert.equal(z.on, true);
+  assert.equal(e.uncovered(), 1);
+  assert.ok(e.handle('se'));
+});
+
+test('editor: a swipe over an area scrolls or moves the photo; the area stays', () => {
+  const e = editor();
+  e.ed.set([ONE()]);
+  // With the whole photo in view the browser takes it, to scroll the page.
+  e.pointer('pointerdown', 1, { clientX: 200, clientY: 150 }, e.zones.children[0]);
+  e.pointer('pointermove', 1, { clientX: 200, clientY: 170 }, e.zones.children[0]);
+  e.pointer('pointercancel', 1, { clientX: 200, clientY: 170 }, e.zones.children[0]);
+  sides(e.ed.zones[0], 0.4, 0.4, 0.2, 0.2);
+  e.wheel(0.5, 0.5, 2);
+  const from = e.frame.scrollLeft;
+  e.swipe(e.zones.children[0], -60, 0);
+  sides(e.ed.zones[0], 0.4, 0.4, 0.2, 0.2);
+  assert.ok(e.frame.scrollLeft > from + 40);
+  assert.equal(e.uncovered(), 0);
+});
+
+test('editor: a finger that stays on an area picks it up, without turning it off', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const e = editor();
+  e.ed.set([ONE()]);
+  const area = e.zones.children[0];
+  e.pointer('pointerdown', 1, { clientX: 200, clientY: 150 }, area);
+  assert.equal(e.handle('nw'), undefined);
+  t.mock.timers.tick(400);
+  assert.ok(e.handle('nw'));
+  e.pointer('pointermove', 1, { clientX: 210, clientY: 150 }, area);
+  e.pointer('pointermove', 1, { clientX: 250, clientY: 150 }, area);
+  e.pointer('pointerup', 1, { clientX: 250, clientY: 150 }, area);
+  e.zones.fire('click', { target: area });
+  sides(e.ed.zones[0], 0.4 + 44 / SHOWN.w, 0.4, 0.2, 0.2);
+  assert.equal(e.ed.zones[0].on, true);
+  // Let go without moving: chosen, and nothing else.
+  t.mock.timers.tick(1);
+  const was = { ...e.ed.zones[0] };
+  const n = e.uncovered();
+  e.pointer('pointerdown', 1, { clientX: 240, clientY: 150 }, area);
+  e.pointer('pointerup', 1, { clientX: 240, clientY: 150 }, area);
+  assert.deepEqual(e.ed.zones[0], was);
+  assert.equal(e.uncovered(), n);
+});
+
+test('editor: the area just drawn has handles, and a finger drags them and it at once', () => {
+  const e = editor();
+  e.drag([0.4, 0.4], [0.6, 0.6]);
+  e.swipe(e.handle('se')!, 40, 30);
+  sides(e.ed.zones[0], 0.4, 0.4, 0.3, 0.3);
+  e.swipe(e.handle('nw')!, 20, 15);
+  sides(e.ed.zones[0], 0.45, 0.45, 0.25, 0.25);
+  const { x } = e.ed.zones[0];
+  e.swipe(e.zones.children[0], 40, 0);
+  assert.ok(e.ed.zones[0].x > x + 0.05);
+  assert.equal(e.ed.zones[0].on, true);
+  assert.equal(e.uncovered(), 3);
+  // A press on the photo itself puts them away.
+  e.pointer('pointerdown', 1, { clientX: 5, clientY: 5 });
+  e.pointer('pointerup', 1, { clientX: 5, clientY: 5 });
+  assert.equal(e.handle('se'), undefined);
+  // None while drawing another photo, either.
+  e.ed.open(Object.assign(new Canvas(), PHOTO), [ONE()]);
+  assert.equal(e.handle('se'), undefined);
+});
+
+test('editor: a second finger, or the browser, leaves a dragged area as it was', () => {
+  for (const how of ['pinch', 'cancel']) {
+    const e = editor();
+    e.drag([0.4, 0.4], [0.6, 0.6]);
+    const was = { ...e.ed.zones[0] };
+    const grip = e.handle('se')!;
+    e.pointer('pointerdown', 1, { clientX: 240, clientY: 180 }, grip);
+    e.pointer('pointermove', 1, { clientX: 180, clientY: 140 }, grip);
+    assert.ok(e.ed.zones[0].w < was.w);
+    if (how === 'pinch') e.pointer('pointerdown', 2, { clientX: 300, clientY: 140 });
+    else e.pointer('pointercancel', 1, { clientX: 180, clientY: 140 }, grip);
+    assert.deepEqual(e.ed.zones[0], was);
+  }
 });
 
 test('editor: the keys move and resize by less closer in, and never make a small area jump', () => {

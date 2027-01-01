@@ -59,7 +59,7 @@ flowchart TB
   subgraph CF["Cloudflare Edge"]
     WK(["Worker olhaoposto (olhaoposto.*)<br/>HTML PT/EN, /api/v1, /mcp (OAuth),<br/>upload, moderação, comentários, remoções,<br/>sitemap, cron 6h,<br/>cron horário (ficheiro do mapa, se mudou)"])
     KV[("KV: OAUTH_KV<br/>clientes e grants MCP")]
-    D1[("D1: pictures (EU)<br/>stations, locations, evses, users, sessions,<br/>photos, selections, photo_moves, photo_flags,<br/>comments, comment_reports, points,<br/>api_tokens, station_aliases, purge_queue")]
+    D1[("D1: pictures (EU)<br/>stations, locations, evses, users, sessions,<br/>photos, selections, photo_moves, photo_flags,<br/>comments, comment_reports, points,<br/>api_tokens, app_codes, station_aliases, purge_queue")]
     STG[("R2: pictures-staging (privado)<br/>cópias até 4096 + 2048 + 1024 + 400 px")]
     PIC[("R2: pictures (pictures.*)<br/>links estáticos públicos, sem Worker")]
   end
@@ -144,6 +144,7 @@ A lista de postos válidos vem do NAP (fonte oficial): mais de 8 900 locais e 19
 | `station_aliases` | `old_id` (PK), `new_id` (FK), `created_by`, `created_at` | Re-keys do NAP: o link antigo responde `301` para o novo |
 | `points` | `id` (autoincrement), `user_id` (FK), `photo_id` (FK), `points`, `reason` (`approved`, `first_photo`, `refresh`), `month`, `created_at` | Gamificação (*Pontos e ranking*, abaixo). Uma linha por atribuição; só contam as de fotos `published` |
 | `api_tokens` | `id`, `user_id` (FK), `token_hash` (único, SHA-256), `prefix`, `name`, `scopes`, `created_at`, `expires_at`, `last_used_at`, `revoked_at` | *Tokens* de API: uma cópia da tabela não abre nada |
+| `app_codes` | `code_hash` (PK, SHA-256), `user_id` (FK), `redirect_uri`, `challenge`, `expires_at` | Códigos de uso único para entrar na app (*Entrar na app*). Saem quando se usam; os expirados, na primeira entrada depois disso |
 | `comments` | `id` (UUID), `station_id` (FK) ou `location_id` (FK), um e só um dos dois, `point_id` (a tomada do posto, opcional, sem FK), `user_id` (FK, `ON DELETE CASCADE`), `body` (até 1000), `status` (`pending`, `published`, `reported`, `hidden`, `deleted`), `created_at`, `decided_by` (FK), `decided_at` | Comentários dos postos, das tomadas e dos locais (*Comentários*, abaixo; migrações `0029` e `0043`) |
 | `comment_reports` | `comment_id` + `user_id` (PK, ambos FK com `ON DELETE CASCADE`), `reported_at` | Uma denúncia por conta e comentário; três escondem-no até um moderador decidir |
 | `station_ratings` | `station_id` + `user_id` (PK, ambos FK), `stars` (1–5), `updated_at` | Uma classificação atual por conta e posto (*Avaliações e relatos*, abaixo; migração `0041`) |
@@ -486,6 +487,21 @@ O crédito de uma foto é o nome de quem a enviou: por defeito o nome no OSM; se
 ## Tokens de API
 
 Na conta, cada pessoa cria *tokens* (até 5 ativos) com um nome, os âmbitos (`photos:write`; `selections:write` só para moderadores e administradores) e a validade (30, 90 ou 365 dias). O *token* aparece uma vez; a D1 guarda só o hash. Age como a conta, com o papel e os limites dela, lidos em cada pedido. O envio pela API é só `mode=clean`: o cliente manda as três fotos já desfocadas e sem EXIF, com as coordenadas e a data no JSON, e o Worker recusa ficheiros com metadados. Não passa pelo Turnstile.
+
+## Entrar na app
+
+A app Android Cabo Solto envia fotos com um *token* de API como os outros, mas quem entra nela nunca o vê nem o copia (`src/appauth.ts`):
+
+1. A app abre `/auth/app` no browser do telemóvel, com o desafio PKCE (S256) e um `state`. Sem sessão, passa primeiro pelo login OSM, como em qualquer página.
+2. A página diz sempre quem pede e o que a app pode fazer, mesmo a quem já tem sessão. Com os 5 *tokens* ocupados, diz logo para revogar um.
+3. Um «sim» volta à app com um código que vale 5 minutos e uma só vez. A tabela `app_codes` guarda só o hash.
+4. A app troca o código, com o verificador, por um *token* em `POST /auth/app/token`. Um código usado, com o verificador certo ou errado, já não serve.
+
+O *token* dura 365 dias e tem o âmbito `photos:send`: envia fotos (`POST /api/v1/photos` e `/api/v1/photos/large`), e não retira nem move nenhuma, nem sequer com a conta de um moderador. Não serve no MCP nem se pode escolher na conta, e nas leituras conta como não haver *token*: não mostra a um moderador as fotos à espera de outras pessoas. Aparece em «Tokens de API» como «Cabo Solto (Android)»: revoga-se aí, ou sai-se na app, que o revoga com `DELETE /auth/app/token`.
+
+**Porque não o OAuth do MCP.** Os *tokens* dele só valem em `/mcp`, duram uma hora e vivem no KV, que não garante que um código se use só uma vez.
+
+**O endereço de volta.** A app recebe a resposta num endereço próprio (`com.ocarroeletrico.cabosolto:/signed-in`; as versões de teste têm o seu), numa lista fixa no servidor. Outra app do telemóvel pode registar o mesmo endereço: o código que apanhasse não lhe servia de nada sem o verificador, mas podia começar ela o pedido. Por isso a página diz para continuar só a quem acabou de carregar em «Entrar».
 
 ## Servidor MCP
 

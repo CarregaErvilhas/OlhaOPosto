@@ -82,7 +82,8 @@ export function safeNext(raw: string | null, fallback = accountPath('pt')): stri
   return raw;
 }
 
-export const langOf = (path: string): Lang => (path === '/en' || path.startsWith('/en/') ? 'en' : 'pt');
+// The app's sign-in has one address, with the language in it (src/appauth.ts).
+export const langOf = (path: string): Lang => (path === '/en' || path.startsWith('/en/') || /^\/auth\/app\?(.*&)?lang=en(&|$)/.test(path) ? 'en' : 'pt');
 
 // For state-changing POSTs. SameSite=Lax already keeps the session cookie off
 // cross-site POSTs; this is the second lock.

@@ -226,6 +226,7 @@ ${reasons('pt')}
 
 <h2 id="tokens">Tokens de API</h2>
 <p>Para enviar fotos a partir de um programa. Na conta, em «Tokens de API», dás um nome, escolhes o que o token pode fazer e a validade (${TTL_DAYS.join(', ')} dias) e carregas em «Criar token». O token aparece uma vez: copia-o logo. Até ${MAX_ACTIVE} ativos; «Revogar» desliga um. Age em teu nome, com o teu papel e os teus limites. Ler a API não precisa de token.</p>
+<p>«Cabo Solto (Android)» nessa lista é a app Cabo Solto, onde entraste com a tua conta. Só pode enviar fotos. Revogá-lo é o mesmo que sair na app.</p>
 
 <h2 id="errada">Uma foto na categoria errada</h2>
 <p>Viste uma foto de tomada marcada como posto, ou uma chapa na galeria errada? Abre a página da foto (carrega na foto) e carrega em «Categoria errada?». Escolhe a categoria certa e envia. Não precisas de conta e não guardamos quem enviou. Um moderador vê a marca e corrige a foto.</p>
@@ -402,6 +403,7 @@ ${reasons('en')}
 
 <h2 id="tokens">API tokens</h2>
 <p>To send photos from a program. On your account page, under “API tokens”, give it a name, choose what it may do and how long it lasts (${TTL_DAYS.join(', ')} days) and press “Create token”. The token shows once: copy it straight away. Up to ${MAX_ACTIVE} active; “Revoke” switches one off. It acts as you, with your role and limits. Reading the API needs no token.</p>
+<p>“Cabo Solto (Android)” in that list is the Cabo Solto app, where you signed in with your account. It can only send photos. Revoking it is the same as signing out in the app.</p>
 
 <h2 id="wrong">A photo in the wrong category</h2>
 <p>Seen a socket photo marked as a station, or a plate in the wrong gallery? Open the photo’s page (press the photo) and press “Wrong category?”. Pick the right category and send. You need no account and we keep nothing about who sent it. A moderator sees the flag and fixes the photo.</p>

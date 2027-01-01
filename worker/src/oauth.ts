@@ -28,7 +28,7 @@ import {
   type AgentGrants, type GrantProps, type UserDb,
 } from './mcpauth.ts';
 import { SITE, type Lang } from './pages.ts';
-import { SCOPES, bearer, tokenUser, type TokenDb } from './tokens.ts';
+import { SCOPES, bearer, sendsOnly, tokenUser, type TokenDb } from './tokens.ts';
 
 export interface OAuthEnv extends McpEnv {
   OAUTH_KV?: KVNamespace;
@@ -89,7 +89,7 @@ export async function mcpFetch(request: Request, env: OAuthEnv, ctx: ExecutionCo
     const token = bearer(request);
     if (token) {
       const auth = await tokenUser(env.DB as unknown as TokenDb, token).catch(() => null);
-      if (!auth) return jsonError(401, 'invalid_token', { 'www-authenticate': 'Bearer error="invalid_token"' });
+      if (!auth || sendsOnly(auth)) return jsonError(401, 'invalid_token', { 'www-authenticate': 'Bearer error="invalid_token"' });
       return serve(request, env, ctx, { user: auth.user, scopes: auth.scopes });
     }
     if (!request.headers.has('authorization')) {

@@ -18,10 +18,11 @@ import { ALERTS_JSON, alertsJson } from './alerts.ts';
 import { ACCOUNT_ACTION, accountAction, accountHtml } from './account.ts';
 import { callback, login, logout } from './auth.ts';
 import { apiCaller, canChooseMain } from './tokens.ts';
+import { APP_AUTH, APP_TOKEN, appAuthorize, appToken } from './appauth.ts';
 import { submitPhoto, sweepIncoming, sweepLarge, sweepStaging, uploadHtml, uploadLarge, type PhotoEnv } from './photos.ts';
 import { chooseMain, drainPurgeQueue } from './publish.ts';
 import { syncCredits } from './credit.ts';
-import { RETRY_AFTER, allowed, clientIp, mcpLimit, type RateEnv } from './ratelimit.ts';
+import { RETRY_AFTER, allowed, clientIp, appLimit, mcpLimit, type RateEnv } from './ratelimit.ts';
 import { filterStations, findEvse, getStation, isD1Error, isD1QuotaError, listMainPhotos, nearStations, recentPhotoStations, searchStations, type Env } from './data.ts';
 import { deletePhoto, getPhoto, optionalCaller } from './photoapi.ts';
 import { loadPhotosExportBody, loadSitemapXml, readPhotosToken, readSitemapToken, refreshExports } from './exports.ts';
@@ -670,7 +671,7 @@ function targetFromPath(pathname: string): string | undefined {
 function errorResponse(pathname: string, err: unknown): Response {
   const quota = isD1QuotaError(err);
   const retryAfter = quota ? secondsUntilUtcMidnight() : 60;
-  if (pathname.startsWith('/api/') || pathname === '/mcp' || pathname.startsWith('/oauth/') || pathname === ALERTS_JSON) {
+  if (pathname.startsWith('/api/') || pathname === '/mcp' || pathname.startsWith('/oauth/') || pathname === APP_TOKEN || pathname === ALERTS_JSON) {
     return new Response(
       JSON.stringify({
         error: quota ? 'db_quota_exceeded' : 'db_unavailable',
@@ -705,6 +706,12 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (isMcpPath(pathname)) {
       if (request.method !== 'OPTIONS' && !(await mcpLimit(env, pathname, clientIp(request)))) return tooMany('/api/');
       return (await oauth()).mcpFetch(request, env, ctx);
+    }
+    // Signing in from the Android app (src/appauth.ts).
+    if (pathname === APP_AUTH || pathname === APP_TOKEN) {
+      if (!(await appLimit(env, pathname === APP_TOKEN, clientIp(request)))) return tooMany(pathname === APP_TOKEN ? '/api/' : pathname);
+      if (pathname === APP_TOKEN) return appToken(request, env);
+      if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'POST') return appAuthorize(request, env, HTML_HEADERS);
     }
     // The POSTs: everything else on this site only reads.
     if (request.method === 'POST' && pathname === '/auth/logout') return logout(request, env);

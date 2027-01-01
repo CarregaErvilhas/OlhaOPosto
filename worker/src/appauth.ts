@@ -81,7 +81,7 @@ const T = {
 };
 
 const sheet = (lang: Lang, inner: string) =>
-  layout({ lang, title: T[lang].title, description: T[lang].title, noindex: true, body: `<div class="page-msg prose">\n<h1>${T[lang].title}</h1>\n${inner}\n</div>` });
+  layout({ lang, title: T[lang].title, description: T[lang].title, noindex: true, installDefer: true, body: `<div class="page-msg prose">\n<h1>${T[lang].title}</h1>\n${inner}\n</div>` });
 
 // The request again, and nothing else that came with it.
 const fieldsOf = (req: AppRequest) => ({

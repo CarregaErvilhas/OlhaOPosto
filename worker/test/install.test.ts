@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
-import { layout } from '../src/pages.ts';
+import { androidAppPath, layout } from '../src/pages.ts';
 
 const sandbox: { installHint?: (ua: string, touch: number, brave: boolean) => string } = {};
 runInNewContext(readFileSync(join(import.meta.dirname, '..', 'public', 'install.js'), 'utf8'), sandbox);
@@ -43,6 +43,10 @@ test('install: every page has a block of steps for every answer, in both languag
     assert.match(html, /data-install-key="oop-install"/);
     assert.match(html, /role="status" data-install-status/);
     assert.doesNotMatch(html, /data-install-defer/);
+    // On Android the banner and the footer lead to the game's app.
+    const app = androidAppPath(lang);
+    assert.ok(html.includes(`<a class="install-btn primary only-android" href="${app}" target="_blank" rel="noopener" data-install-dismiss>`), lang);
+    assert.ok(html.includes(`<a class="only-android" target="_blank" rel="noopener" href="${app}">`), lang);
   }
   const deferred = layout({ lang: 'pt', title: 't', description: 'd', body: '', installDefer: true });
   assert.match(deferred, /id="install-bar"[^>]*data-install-defer/);

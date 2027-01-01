@@ -2,7 +2,6 @@
 // page (upload.js) and the page that blurs a published photo (blur.js) share.
 // The canvas the person sees is what gets sent.
 import { isCleanJpeg, stripMetadata } from './jpeg.js';
-import { MIN_BLOCK, blocks, drawOrder, pixelBox } from './mosaic.js';
 import { GRID, lumaDiff } from './samepicture.js';
 
 export const SIZES = [2048, 1024, 400];
@@ -20,9 +19,13 @@ const LARGE_TIMEOUT_MS = 60_000;
 const LARGE_DIFF = 8;
 // With the whole photo in view, the keyboard moves an area by this much and
 // none gets smaller than this. Both shrink as the photo is enlarged, so they
-// stay the same size on the screen; an area never under a block of the mosaic.
+// stay the same size on the screen.
 const STEP = 0.01;
 const MIN_ZONE = 0.02;
+// But no area is smaller than one block of the mosaic, in pixels of the photo,
+// and no block is smaller than this: with finer ones, small areas side by side
+// would leave the text readable.
+const MIN_BLOCK = 8;
 // How far the photo enlarges: until each of its pixels takes this many on the
 // screen. Further in there is nothing more to see, nor to aim at.
 const MAX_SCALE = 2;
@@ -156,8 +159,28 @@ export async function encodeSizes(shot, onSize = () => {}) {
 
 let scratch = null;
 
-// A coarse mosaic (mosaic.js). Always made from `base`, also on the larger
-// file: it hides exactly what the preview hides.
+/** The pixels of a `W` by `H` photo an area covers: outwards, so that none it
+ * touches is left out. */
+export function pixelBox(z, W, H) {
+  // Not a whole pixel more for an error in the last decimals.
+  const tiny = 1e-6;
+  const x = clamp(Math.floor(z.x * W + tiny), 0, W - 1);
+  const y = clamp(Math.floor(z.y * H + tiny), 0, H - 1);
+  return {
+    x, y, w: clamp(Math.ceil((z.x + z.w) * W - tiny) - x, 1, W - x), h: clamp(Math.ceil((z.y + z.h) * H - tiny) - y, 1, H - y),
+  };
+}
+
+/** How many blocks the mosaic of an area of `w` by `h` pixels has: 8 across
+ * its longer side, or fewer when it is small. */
+export function blocks(w, h) {
+  const block = Math.max(MIN_BLOCK, Math.max(w, h) / 8);
+  const fit = (side) => Math.max(1, Math.floor(side / block + 1e-6));
+  return { across: fit(w), down: fit(h) };
+}
+
+// A coarse mosaic: a number plate ends up with roughly one block per
+// character. Only hide() calls it.
 function pixelate(ctx, base, z) {
   const W = base.width;
   const H = base.height;
@@ -180,9 +203,24 @@ function pixelate(ctx, base, z) {
   ctx.restore();
 }
 
-/** Every area in `areas`, hidden on `ctx`. */
-function hide(ctx, base, areas) {
-  for (const z of drawOrder(areas, base.width, base.height)) pixelate(ctx, base, z);
+/** Hides the `areas` on `ctx`, the photo `base` at its size or larger: the same
+ * blocks on both, so the larger file hides exactly what the preview hides. Each
+ * area is made from the photo with the ones before it already hidden, never
+ * from the photo as it was: where two overlap, neither brings back what the
+ * other hid, whatever their shape and order. */
+export function hide(ctx, base, areas) {
+  if (!areas.length) return;
+  const soFar = document.createElement('canvas');
+  soFar.width = base.width;
+  soFar.height = base.height;
+  const own = soFar.getContext('2d');
+  own.drawImage(base, 0, 0);
+  for (const z of areas) {
+    pixelate(ctx, soFar, z);
+    pixelate(own, soFar, z);
+  }
+  // Safari frees a canvas's memory late unless it is emptied.
+  soFar.width = soFar.height = 0;
 }
 
 const gridOf = (c) => {

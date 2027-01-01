@@ -9,7 +9,7 @@ import { uploadMsg } from './uploadmsg.ts';
 
 // A script of the browser, without types: not for the type check.
 const {
-  maxZoom, minZone, movedBy, newZone, nextZoom, resizedBy, scrollFor, scrollToShow, stepAt, zoneEditor,
+  blocks, maxZoom, minZone, movedBy, newZone, nextZoom, pixelBox, resizedBy, scrollFor, scrollToShow, stepAt, zoneEditor,
 } = await import(new URL('../public/zones.js', import.meta.url).href);
 
 const near = (a: number, b: number, e = 1e-9) => assert.ok(Math.abs(a - b) < e, `${a} ≠ ${b}`);
@@ -116,6 +116,27 @@ test('areas: a corner dragged leaves the opposite one where it was', () => {
   const tiny = { x: 0.5, y: 0.5, w: 0.005, h: 0.006 };
   sides(resizedBy(tiny, 'se', { x: 0, y: 0 }, least), 0.5, 0.5, 0.005, 0.006);
   sides(resizedBy(tiny, 'nw', { x: 0.01, y: 0.01 }, least), 0.5, 0.5, 0.005, 0.006);
+});
+
+test('areas: the mosaic covers every pixel they touch', () => {
+  assert.deepEqual(pixelBox({ x: 0.1, y: 0.1, w: 0.2, h: 0.1 }, 1000, 500), { x: 100, y: 50, w: 200, h: 50 });
+  assert.deepEqual(pixelBox({ x: 0.1004, y: 0.1, w: 0.2002, h: 0.1 }, 1000, 500), { x: 100, y: 50, w: 201, h: 50 });
+  assert.deepEqual(pixelBox({ x: 1, y: 1, w: 0, h: 0 }, 1000, 500), { x: 999, y: 499, w: 1, h: 1 });
+  assert.deepEqual(pixelBox({ x: 0, y: 0, w: 1, h: 1 }, 1000, 500), { x: 0, y: 0, w: 1000, h: 500 });
+});
+
+test('areas: the mosaic has at most 8 blocks across, and none under 8 px', () => {
+  assert.deepEqual(blocks(400, 100), { across: 8, down: 2 });
+  assert.deepEqual(blocks(100, 300), { across: 2, down: 8 });
+  // A far number plate, and the smallest area there is.
+  assert.deepEqual(blocks(41, 9), { across: 5, down: 1 });
+  assert.deepEqual(blocks(8, 8), { across: 1, down: 1 });
+  for (let w = 1; w < 300; w++) for (const h of [1, 9, 31, 150]) {
+    const { across, down } = blocks(w, h);
+    assert.ok(across <= 8 && down <= 8);
+    assert.ok(across === 1 || w / across >= 8);
+    assert.ok(down === 1 || h / down >= 8);
+  }
 });
 
 // ---- The editor, with stand-ins for the page ----

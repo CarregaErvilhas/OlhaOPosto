@@ -576,6 +576,21 @@ test('a concurrent comment racing at the daily cap cannot overshoot COMMENTS_PER
   assert.equal(w.rows().length, COMMENTS_PER_DAY);
 });
 
+test('per-minute FEEDBACK_LIMIT on POST /comentarios redirects with rate (not daily limit)', async () => {
+  const w = await world();
+  const env = { ...(w.env as object), FEEDBACK_LIMIT: { async limit() { return { success: false }; } } } as never;
+  const req = new Request(`${SITE}/comentarios`, {
+    method: 'POST',
+    headers: { origin: SITE, cookie: '__Host-oop_session=tru', 'cf-connecting-ip': '192.0.2.5' },
+    body: new URLSearchParams({ lang: 'pt', posto: S, texto: 'ola' }),
+  });
+  const res = await submitComment(req, env, NOW);
+  assert.match(where(res), /comentario=rate/);
+  assert.match(commentsSection('pt', station(S), { count: 0, results: [] }, { msg: 'rate' }), /Demasiados comentários seguidos/);
+  assert.match(commentsSection('en', station(S), { count: 0, results: [] }, { msg: 'rate' }), /Too many comments in a row/);
+  assert.equal(w.rows().length, 0);
+});
+
 test('migration 0043 keeps every comment and report, the constraints and the indexes', () => {
   const dir = join(import.meta.dirname, '..', 'migrations');
   const sql = new DatabaseSync(':memory:');

@@ -638,3 +638,32 @@ test('takedown: Panoramax failure refunds the auto-hide budget slot and limiter 
   assert.equal(blocked.headers.get('location'), '/report?erro=limit');
   assert.equal(status(w), 'published');
 });
+
+test('takedown: uncertain network failure retains auto-hide slot and earlier UTC day cannot reset newer counter', async () => {
+  const w = await world();
+  const day = NOW.toISOString().slice(0, 10);
+  // Report POST records the report on Panoramax, then throws before returning a response.
+  const dropAfterRecord: typeof w.fetcher = async (url, init) => {
+    if (url.endsWith('/api/reports') && init?.method === 'POST') {
+      await w.fetcher(url, init);
+      throw new Error('connection reset');
+    }
+    return w.fetcher(url, init);
+  };
+  const dropped = await submitTakedown(ask('EZC-AMD-00051', { motivo: 'property' }), w.env, dropAfterRecord, NOW);
+  assert.equal(dropped.headers.get('location'), '/report?erro=panoramax');
+  assert.equal(w.reports.size, 1);
+  // Slot is retained because completion was uncertain.
+  const kept = (w.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'takedown_hides'`).get() as { value: string }).value;
+  assert.equal(kept, `${day}:1`);
+
+  // A request whose timestamp is from an earlier UTC day cannot reset a newer day's counter.
+  const w2 = await world();
+  const nextDay = new Date(NOW.getTime() + 24 * 3_600_000).toISOString().slice(0, 10);
+  w2.db.sql.exec(`INSERT INTO import_state (key, value) VALUES ('takedown_hides', '${nextDay}:5')`);
+  const late = await submitTakedown(ask('EZC-AMD-00051', { motivo: 'property' }), w2.env, w2.fetcher, NOW);
+  assert.equal(late.headers.get('location'), '/report?ok=3');
+  assert.equal(status(w2), 'published');
+  const unchanged = (w2.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'takedown_hides'`).get() as { value: string }).value;
+  assert.equal(unchanged, `${nextDay}:5`);
+});

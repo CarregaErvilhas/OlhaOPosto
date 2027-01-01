@@ -601,8 +601,9 @@ export function takedownHtml(lang: Lang, request: Request, env: TakedownEnv, hea
 }
 
 // Atomically claims one slot of the global UTC-day auto-hide budget in
-// import_state (format: "YYYY-MM-DD:<count>"). Returns true when an automatic
-// hide is allowed, false when the daily cap has been reached.
+// import_state (format: "YYYY-MM-DD:<count>"). Only resets when the stored
+// day strictly precedes the requested day, so a late request from an earlier
+// UTC day can never overwrite a newer day's counter.
 async function claimAutoHide(env: TakedownEnv, now: Date): Promise<boolean> {
   const day = now.toISOString().slice(0, 10);
   const row = await db(env).prepare(
@@ -611,7 +612,8 @@ async function claimAutoHide(env: TakedownEnv, now: Date): Promise<boolean> {
        WHEN substr(value, 1, 10) = ?2 THEN ?2 || ':' || (CAST(substr(value, 12) AS INTEGER) + 1)
        ELSE ?2 || ':1'
      END
-     WHERE substr(value, 1, 10) != ?2 OR CAST(substr(value, 12) AS INTEGER) < ?3
+     WHERE substr(value, 1, 10) < ?2
+        OR (substr(value, 1, 10) = ?2 AND CAST(substr(value, 12) AS INTEGER) < ?3)
      RETURNING value`,
   ).bind(TAKEDOWN_HIDES_KEY, day, AUTO_HIDE_DAILY_CAP).first<{ value: string }>();
   return row !== null;
@@ -694,7 +696,10 @@ async function fileRequest(
     }),
   }).catch(() => null);
   if (!r?.ok) {
-    if (autoHide) await refundAutoHide(env, now);
+    // Refund only on a confirmed HTTP rejection from Panoramax; a thrown /
+    // lost response (r === null) is an uncertain completion where Panoramax
+    // may already have recorded the auto-hide report.
+    if (autoHide && r) await refundAutoHide(env, now);
     return back('erro=panoramax');
   }
   if (!autoHide) return back('ok=3');

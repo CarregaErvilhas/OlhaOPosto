@@ -193,6 +193,7 @@ const T = {
     errors: {
       empty: `Escreve entre 1 e ${COMMENT_MAX} caracteres.`,
       limit: `Já fizeste ${COMMENTS_PER_DAY} comentários nas últimas 24 horas. Volta mais tarde.`,
+      rate: 'Demasiados comentários seguidos. Tenta outra vez daqui a um minuto.',
       station: 'Este posto não aceita comentários.',
       local: 'Este local não aceita comentários.',
       socket: 'A tomada escolhida não é deste posto.',
@@ -238,6 +239,7 @@ const T = {
     errors: {
       empty: `Write between 1 and ${COMMENT_MAX} characters.`,
       limit: `You made ${COMMENTS_PER_DAY} comments in the last 24 hours. Come back later.`,
+      rate: 'Too many comments in a row. Try again in a minute.',
       station: 'This station does not take comments.',
       local: 'This location does not take comments.',
       socket: 'The selected socket is not of this station.',
@@ -467,7 +469,7 @@ export async function submitComment(request: Request, env: AuthEnv & RateEnv, no
   const user = await currentUser(request, env).catch(() => null);
   if (!user) return loginTo(`${targetPath(lang, asked)}${socket ? `?tomada=${encodeURIComponent(socket)}` : ''}${anchor}`);
   if (!(await allowed(env.FEEDBACK_LIMIT, commentKey(clientIp(request)))) || !(await allowed(env.FEEDBACK_LIMIT, commentKey(user.id)))) {
-    return redirect(backTo(lang, asked, 'limit'));
+    return redirect(backTo(lang, asked, 'rate'));
   }
   const r = await postComment(env, new URL(request.url).origin, user, asked, form.get('texto'), socket, now);
   if (!('error' in r)) return redirect(backTo(lang, r.target, r.status === 'published' ? 'ok' : 'pendente'));

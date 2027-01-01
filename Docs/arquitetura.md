@@ -271,7 +271,7 @@ Tudo o que mexe na foto original acontece no browser: o servidor nunca recebe o 
 1. Pergunta primeiro o sítio: de que é a foto (um posto ou um local) e qual. Encontra-se pela localização do dispositivo (só se a pessoa a pedir), por texto, no mapa (OpenStreetMap, só se a pessoa o abrir) ou pelo GPS de uma foto aberta antes de haver sítio. Os resultados são postos ou locais, conforme a escolha, e nenhum vem escolhido. Depois de escolhido, mostra o que já lá está: o local, os postos, as tomadas e as fotos publicadas.
 2. Abre uma ou várias fotos, JPEG, PNG ou HEIC (o HEIC pelo browser ou pelo libheif em WebAssembly), que se vão juntando a uma lista de onde também se podem tirar. Preenchem-se uma de cada vez, e mudar de foto não perde nada: cada uma guarda o que já se fez nela. Lê o GPS e a data do EXIF. O sítio é de cada foto: o que foi escolhido antes da primeira é o dela, e o da anterior só vem escolhido na seguinte se o GPS desta o confirmar (menos de 500 m). Sem GPS, nenhum vem escolhido e um botão oferece-o, para uma foto não ir parar ao sítio errado sem ninguém reparar. Um GPS longe do sítio escolhido dá um aviso, e a escolha fica como a pessoa a deixou.
 3. Pergunta o que a foto mostra: num posto, a categoria e a tomada; num local, a parte.
-4. Procura caras no dispositivo (MediaPipe, BlazeFace) e pré-desenha as zonas; a pessoa confirma, desliga ou acrescenta zonas, também para as matrículas, e cada zona leva um mosaico. No fim, confirma nessa foto que não há caras nem matrículas legíveis.
+4. Procura caras no dispositivo (MediaPipe, BlazeFace) e pré-desenha as zonas; a pessoa confirma, desliga ou acrescenta zonas, também para as matrículas, e cada zona leva um mosaico. Pode ampliar a foto para marcar as pequenas (*Zonas a desfocar*, abaixo). No fim, confirma nessa foto que não há caras nem matrículas legíveis.
 5. Envia com um só toque todas as fotos prontas, uma atrás da outra, e deixa na lista as que ainda têm alguma coisa por preencher. De cada uma, gera 2048, 1024 e 400 px sem metadados e envia-os, com a data e o GPS à parte. De uma foto maior do que 2048 px faz ainda um ficheiro até 4096 px, só para o Panoramax, que envia primeiro e sozinho. O Worker volta a verificar tudo (também que o mesmo ficheiro de 2048 px não foi já enviado, pelo SHA-256 em `photos.full_sha256`) e guarda-os em `pictures-staging`. O maior só vai para o Panoramax quando a foto é aprovada (*Galerias no Panoramax*, abaixo).
 
 Moderadores e administradores publicam sempre logo (na fila aprovariam a própria foto). Uma reserva em `selections` que nunca chegou a ser publicada (`published_at` e `lost_at` a `NULL`) há mais de 5 minutos conta como abandonada: a aprovação seguinte e o «Preencher» tomam-na, e a lista de «Nunca tiveram foto principal» (abaixo) mostra-a mesmo depois dos 90 dias (índice `selections_unpublished`, migração `0032`). Contas `trusted` publicam logo num posto `active`, exceto se o GPS da foto estiver a mais de 300 m dele; o resto fica `pending` para a fila (`/admin/fila`), que avisa das fotos sem GPS ou longe do posto. Quem envia aceita as condições de utilização e a licença no primeiro envio (`license_accepted_at`).
@@ -387,6 +387,16 @@ Como funciona:
 - **O que ninguém pode decidir não conta:** um alvo sem principal e sem outra foto fica fechado no fim do filtro «Foto principal».
 - **«Não é o mesmo»** (`POST /admin/nao-e-o-mesmo`): para um posto parecido ou um local redesenhado que não são o mesmo sítio, ou um posto que saiu do NAP e fica como está. Sai da lista até haver outra sugestão. Sem isto a lista nunca chegava a zero.
 - **Registo** (`src/modlog.ts`, tabela `moderation_log`, migração `0049`): só as decisões que não deixam rasto noutro lado: pedidos de remoção, fotos desfocadas depois de publicadas, marcas «Categoria errada?» fechadas e os «não é o mesmo».
+
+### Zonas a desfocar
+
+O editor é um só (`zoneEditor` em `public/zones.js`, com o HTML em `zoneStage`, de `src/upload.ts`), no envio e em *Desfocar uma foto publicada*.
+
+- **Coordenadas:** cada zona é uma fração da foto. Ampliar faz crescer o *canvas* e as zonas juntos, dentro de uma moldura com *scroll*; só muda a vista, nunca as zonas nem os ficheiros enviados. Abrir outra foto volta à foto inteira.
+- **Limite da ampliação:** até cada píxel do *canvas* (2048 px no lado maior) ocupar 2 px no ecrã, cerca de 12× num telemóvel. Mais do que isso não mostra mais nada.
+- **Mínimo e passo:** o lado mínimo de uma zona (2 % da foto) e o passo das setas (1 %) dividem-se pela ampliação, e ficam do mesmo tamanho no ecrã: um toque nunca é uma zona. O mínimo nunca desce dos 8 px da foto.
+- **Mosaico:** no máximo 8 blocos no lado maior da zona, nenhum com menos de 8 px. Com blocos menores, várias zonas pequenas lado a lado deixavam ler o texto.
+- **Gestos:** com a foto inteira, um dedo faz *scroll* da página; ampliada, move a foto. Dois dedos ampliam e movem sempre, também a meio de um desenho, que é abandonado. A roda do rato só amplia com Ctrl ou Cmd.
 
 ### Desfocar uma foto publicada
 

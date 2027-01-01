@@ -12,6 +12,45 @@ import { FAR_M } from './types.ts';
 // The URL the photos will get, for the "Link:" line.
 const PICTURES_HOST = 'pictures.ocarroeletrico.com';
 
+// The editor of the areas to blur (public/zones.js), the same here and on the
+// page that blurs a published photo (src/blur.ts).
+const ZOOM = {
+  pt: {
+    tools: 'Ampliação da foto', out: 'Reduzir', in: 'Ampliar', fit: 'Foto inteira',
+    frame: 'Foto e zonas. Ampliada, a foto move-se com as setas.',
+    hint: 'Para as caras e matrículas pequenas, amplia: com os botões, com dois dedos na foto ou com Ctrl (ou Cmd) e a roda do rato. Ampliada, arrasta a foto para a mover; enquanto desenhas uma zona, move-a com dois dedos. Com o teclado, + e - na foto ou numa zona ampliam e reduzem, e 0 mostra a foto inteira.',
+    js: { zoomLevel: '{n}×', zoomSay: 'Ampliação: {n} vezes', zoomWhole: 'Foto inteira à vista' },
+  },
+  en: {
+    tools: 'Photo zoom', out: 'Zoom out', in: 'Zoom in', fit: 'Whole photo',
+    frame: 'Photo and areas. When enlarged, the arrow keys move the photo.',
+    hint: 'For small faces and number plates, zoom in: with the buttons, with two fingers on the photo, or with Ctrl (or Cmd) and the mouse wheel. When enlarged, drag the photo to move it; while you are drawing an area, move it with two fingers. With the keyboard, + and - on the photo or on an area zoom in and out, and 0 shows the whole photo.',
+    js: { zoomLevel: '{n}×', zoomSay: 'Zoom: {n} times', zoomWhole: 'Whole photo in view' },
+  },
+};
+export const zoomHint = (lang: Lang) => ZOOM[lang].hint;
+export const zoomMessages = (lang: Lang) => ZOOM[lang].js;
+
+/** The photo with its areas, and the buttons that enlarge it. */
+export function zoneStage(lang: Lang, preview: string): string {
+  const t = ZOOM[lang];
+  return `<div class="stage" id="stage">
+  <div class="stage-frame" role="group" aria-label="${esc(t.frame)}">
+    <div class="stage-photo">
+      <canvas id="preview" role="img" aria-label="${esc(preview)}"></canvas>
+      <div class="zones" id="zones"></div>
+    </div>
+  </div>
+</div>
+<div class="zoom-tools" id="zoom" role="group" aria-label="${esc(t.tools)}">
+  <button type="button" class="button secondary" data-zoom="out" aria-label="${esc(t.out)}" title="${esc(t.out)}" aria-disabled="true"><span aria-hidden="true">−</span></button>
+  <span class="zoom-level" aria-hidden="true">1×</span>
+  <button type="button" class="button secondary" data-zoom="in" aria-label="${esc(t.in)}" title="${esc(t.in)}"><span aria-hidden="true">+</span></button>
+  <button type="button" class="button secondary" data-zoom="fit" aria-disabled="true">${t.fit}</button>
+  <span class="sr-only" role="status"></span>
+</div>`;
+}
+
 const T = {
   pt: {
     title: 'Enviar fotos',
@@ -631,7 +670,7 @@ function form(
     : role === 'trusted' ? t.moderatedTrusted : t.moderated;
   return `${sending ? `<p class="hint">${moderated}</p>` : `<p class="notice">${t.building}</p>`}
 <noscript><p class="notice">${t.noScript}</p></noscript>
-<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, another: t.another, stationPage: t.stationPage, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, newStation: newStation ?? null, effects, connectors: CONNECTORS[lang], farM: FAR_M, send: t.send, categories: names(lang, MOVABLE, (c) => CATEGORY[c].name), parts: names(lang, PARTS, (x) => PART_NAME[x]), ...t.js })}</script>
+<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, another: t.another, stationPage: t.stationPage, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, newStation: newStation ?? null, effects, connectors: CONNECTORS[lang], farM: FAR_M, send: t.send, categories: names(lang, MOVABLE, (c) => CATEGORY[c].name), parts: names(lang, PARTS, (x) => PART_NAME[x]), ...zoomMessages(lang), ...t.js })}</script>
 <div id="upload-failed" class="notice" role="alert" hidden><p>${t.loadFailed}</p><p><a class="button" href="${esc(here)}">${t.retry}</a></p></div>
 <script src="/upload-guard.js" async></script>
 <div id="new-station-banner" class="notice" role="status"${newStation ? '' : ' hidden'}>
@@ -786,10 +825,7 @@ function form(
 </div>
 <section class="card" id="step-blur" aria-labelledby="h-blur" hidden>
   <h2 id="h-blur" tabindex="-1">${t.stepBlur}</h2>
-  <div class="stage" id="stage">
-    <canvas id="preview" role="img" aria-label="${esc(t.preview)}"></canvas>
-    <div class="zones" id="zones"></div>
-  </div>
+  ${zoneStage(lang, t.preview)}
   <div class="zone-tools">
     <button type="button" id="draw" class="button secondary" aria-pressed="false">${t.draw}</button>
     <button type="button" id="add-zone" class="button secondary">${t.add}</button>
@@ -800,6 +836,7 @@ function form(
   <p id="zone-summary" class="status" role="status"></p>
   <ul id="zone-list" class="zone-list" role="list" aria-label="${esc(t.zoneListLabel)}" hidden></ul>
   <p class="hint">${t.blurHint}</p>
+  <p class="hint">${zoomHint(lang)}</p>
   <label class="choice confirm"><input type="checkbox" id="ok-privacy" name="ok_privacy" required> <span>${t.okPrivacy}</span></label>
   <p class="zone-tools"><button type="button" id="skip-photo" class="button secondary" hidden>${t.nextToFill}</button></p>
 </section>

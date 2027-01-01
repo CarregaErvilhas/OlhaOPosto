@@ -265,6 +265,7 @@ ${reasons('pt')}
 <ol>
 <li>Carrega em «Desfocar», por baixo da foto em «Gerir um sítio» ou no pedido de remoção, ou em «Desfocar esta foto» na página da foto (só aparece a moderadores).</li>
 <li>Marca cada cara e cada matrícula com «Desenhar zona». Aqui não há procura automática de caras. O que vês é o que fica publicado.</li>
+<li>Para as matrículas pequenas, ao fundo, amplia a foto: com os botões + e −, com dois dedos ou com Ctrl (ou Cmd) e a roda do rato. Ampliada, arrasta-a para a mover; enquanto desenhas uma zona, move-a com dois dedos. Quanto mais ampliada, mais pequena pode ser a zona. Cobre a matrícula toda com uma só zona e, no fim, vê a «Foto inteira» para confirmares que não escapou nenhuma.</li>
 <li>Carrega em «Desfocar…» e confirma. Não se desfaz: o original é apagado do Panoramax, dos links estáticos e do armazenamento privado.</li>
 <li>Espera pela mensagem «Feito». Costuma levar menos de um minuto, e a foto está oculta até lá. Se fechares a página, acaba sozinha dentro de cerca de uma hora.</li>
 </ol>
@@ -490,6 +491,7 @@ ${reasons('en')}
 <ol>
 <li>Press “Blur”, under the photo in “Manage a place” or on the removal request, or “Blur this photo” on the photo’s page (moderators only).</li>
 <li>Mark every face and number plate with “Draw an area”. There is no automatic search for faces here. What you see is what will be public.</li>
+<li>For small number plates in the background, enlarge the photo: with the + and − buttons, with two fingers, or with Ctrl (or Cmd) and the mouse wheel. When enlarged, drag it to move it; while you are drawing an area, move it with two fingers. The closer in, the smaller an area can be. Cover the whole plate with a single area and, at the end, look at the “Whole photo” to check none was missed.</li>
 <li>Press “Blur…” and confirm. It cannot be undone: the original is deleted from Panoramax, from the static links and from the private storage.</li>
 <li>Wait for the “Done” message. It usually takes less than a minute, and the photo is hidden until then. If you close the page, it finishes by itself within about an hour.</li>
 </ol>

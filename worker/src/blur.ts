@@ -42,6 +42,7 @@ import { MAX_BODY, oldFiles, readCappedBody, readSizes, sameShape, sentLarge, ty
 import { pictureUrls, publishMain, purgeUrls, queuePurge, unsettledMain } from './publish.ts';
 import { REPORTS_LIMIT, hideCopies, openReports, reportList, type Report, type TakedownEnv } from './takedown.ts';
 import { warn } from './tasks.ts';
+import { zoneStage, zoomHint, zoomMessages } from './upload.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 interface Stmt {
@@ -589,7 +590,7 @@ export function blurPage(lang: Lang, row: Row, reports: Report[]): string {
   const where = `<span lang="pt-PT">${esc(row.station_name ?? row.station_id)}</span>`;
   const msg = {
     id: row.id, version: row.version, action, finishing, image: `${STAGING_PREFIX}${encodeURIComponent(row.id)}/large.jpg`,
-    reports: reports.map((r) => r.id), ...t.js,
+    reports: reports.map((r) => r.id), ...t.js, ...zoomMessages(lang),
   };
   const links = `<ul class="plain-list" id="blur-links"${finishing ? '' : ' hidden'}>
   <li><a href="${photoPath(lang, row.id)}">${t.photoPage}</a></li>
@@ -598,10 +599,7 @@ export function blurPage(lang: Lang, row: Row, reports: Report[]): string {
 </ul>`;
   const editor = `<p id="blur-loading">${t.loading}</p>
 <form id="blur" method="post" action="${action}" hidden>
-<div class="stage">
-  <canvas id="preview" role="img" aria-label="${esc(t.preview)}"></canvas>
-  <div class="zones" id="zones"></div>
-</div>
+${zoneStage(lang, t.preview)}
 <div class="zone-tools">
   <button type="button" id="draw" class="button secondary" aria-pressed="false">${t.draw}</button>
   <button type="button" id="add-zone" class="button secondary">${t.add}</button>
@@ -609,6 +607,7 @@ export function blurPage(lang: Lang, row: Row, reports: Report[]): string {
 <p id="zone-summary" class="status" role="status"></p>
 <ul id="zone-list" class="zone-list" role="list" aria-label="${esc(t.listLabel)}" hidden></ul>
 <p class="hint">${t.hint}</p>
+<p class="hint">${zoomHint(lang)}</p>
 <p class="check" id="small-row" hidden><input type="checkbox" id="small"> <label for="small">${t.small}</label></p>
 <div class="zone-tools"><details class="photo-drawer danger"><summary class="button">${t.submit}…</summary>
 <div class="drawer-body"><p>${t.what} <strong>${modLabels(lang).noUndo}</strong></p>

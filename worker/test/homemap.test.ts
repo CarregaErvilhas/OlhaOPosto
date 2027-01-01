@@ -20,16 +20,15 @@ const get = (path: string) =>
 const configOf = (page: string) => JSON.parse(page.match(/<script type="application\/json" id="map-config">(.*?)<\/script>/s)![1]);
 
 test('home page: the map, its filter, contrast toggle, legend and strings, in both languages', () => {
-  for (const [lang, upload, station, location] of [
-    ['pt', '/enviar', '/postos/', '/locais/'], ['en', '/en/upload', '/en/stations/', '/en/locations/'],
+  for (const [lang, upload, station, location, asks] of [
+    ['pt', '/enviar', '/postos/', '/locais/', 'Com perguntas'], ['en', '/en/upload', '/en/stations/', '/en/locations/', 'With questions'],
   ] as const) {
     const page = homePage(lang);
     assert.ok(page.includes('<script type="module" src="/homemap.js"></script>'));
     assert.deepEqual([...page.matchAll(/data-filter="(\w+)" aria-pressed="(\w+)"/g)].map((m) => [m[1], m[2]]),
       [['all', 'true'], ['photo', 'false'], ['missing', 'false'], ['asks', 'false']]);
     // The filter of the questions shows the mark it leaves on the map.
-    assert.deepEqual([...page.matchAll(/data-filter="(\w+)" aria-pressed="\w+"><span class="pin ([\w ]+)" aria-hidden="true">/g)].map((m) => [m[1], m[2]]),
-      [['asks', 'station photo asks']]);
+    assert.ok(page.includes(`<button type="button" data-filter="asks" aria-pressed="false"><span class="pin station photo asks" aria-hidden="true"></span>${asks}</button>`));
     assert.ok(page.includes('class="map-contrast" aria-pressed="false"'));
     // Only the locations' swatches have a number.
     assert.deepEqual([...page.matchAll(/<li><span class="pin ([\w ]+)" aria-hidden="true">(\d?)<\/span>/g)].map((m) => [m[1], m[2]]),

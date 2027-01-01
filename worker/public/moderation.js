@@ -25,17 +25,25 @@ if (msgEl) init(JSON.parse(msgEl.textContent));
 checking();
 
 // Each card's sizes, compared one card at a time from the top, without
-// waiting for a scroll. Until a card passes, its bulk box stays held: a
-// mismatch shows the warning, and a size that does not load shows its own
-// notice and keeps it out of the bulk approval too (it can still be approved
-// on its own card).
+// waiting for a scroll. Until a card passes, its bulk box stays held and its
+// single-approve button requires the moderator to tick the manual size-review
+// confirmation: a mismatch shows the warning, and a size that does not load
+// shows its own notice and keeps it out of the bulk approval too.
 function sizes() {
   const cards = [...document.querySelectorAll('.queue-item[data-staged]')];
   // On the photo's line, outside the card (src/inbox.ts).
   const boxOf = (card) => document.querySelector(`input[form="bulk-approve"][name="photo"][value="${card.dataset.photo}"]`);
+  const syncApprove = (card) => {
+    const ok = card.querySelector('[data-sizes-ok]')?.value === '1';
+    const reviewed = card.querySelector('input[name="sizes_reviewed"]');
+    const btn = card.querySelector('[data-approve]');
+    if (btn) btn.disabled = !ok && !reviewed?.checked;
+  };
   for (const c of cards) {
     const box = boxOf(c);
     if (box) box.dataset.hold = '';
+    c.querySelector('input[name="sizes_reviewed"]')?.addEventListener('change', () => syncApprove(c));
+    syncApprove(c);
   }
   return async () => {
     if (!cards.length) return;
@@ -74,12 +82,22 @@ function sizes() {
       const grids = [large];
       for (const size of large && large.long > 2048 ? ['full', 'main', 'thumb'] : ['main', 'thumb']) grids.push(await grid(`${base}${size}.jpg`));
       const box = boxOf(card);
+      const okInput = card.querySelector('[data-sizes-ok]');
+      const confirmRow = card.querySelector('[data-sizes-confirm]');
+      const reviewed = card.querySelector('input[name="sizes_reviewed"]');
       const v = verdict(grids.map((g) => g && g.data));
       if (v === 'same') {
+        if (okInput) okInput.value = '1';
+        if (reviewed) reviewed.required = false;
+        if (confirmRow) confirmRow.hidden = true;
         if (box) delete box.dataset.hold;
       } else {
+        if (okInput) okInput.value = '';
+        if (reviewed) reviewed.required = true;
+        if (confirmRow) confirmRow.hidden = false;
         card.querySelector(v === 'mismatch' ? '[data-mismatch]' : '[data-unverified]')?.removeAttribute('hidden');
       }
+      syncApprove(card);
       if (box) box.dispatchEvent(new Event('change'));
     }
   };
@@ -238,6 +256,16 @@ function bulk(B, fill, search) {
     open.disabled = n === 0;
     open.textContent = fill(B.button, { n });
     const ids = boxes.filter((b) => b.checked).map((b) => b.value);
+    for (const old of form.querySelectorAll('input[name="verified"]')) old.remove();
+    for (const b of boxes) {
+      if (b.checked && !('hold' in b.dataset)) {
+        const h = document.createElement('input');
+        h.type = 'hidden';
+        h.name = 'verified';
+        h.value = b.value;
+        form.append(h);
+      }
+    }
     search.ask(ids);
     note.textContent = search.note(ids);
     note.hidden = !note.textContent;

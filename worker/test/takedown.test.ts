@@ -5,7 +5,7 @@ import { tokenHash } from '../src/auth.ts';
 import worker from '../src/index.ts';
 import { syncCredits } from '../src/credit.ts';
 import { chooseMain } from '../src/publish.ts';
-import { decideTakedown, hideCopies, parseAsked, RECONCILE_BATCH, reconcile, submitTakedown, takedownPage, type PanelItem, type Report, type TakedownEnv } from '../src/takedown.ts';
+import { AUTO_HIDE_DAILY_CAP, decideTakedown, hideCopies, parseAsked, RECONCILE_BATCH, reconcile, submitTakedown, takedownPage, type PanelItem, type Report, type TakedownEnv } from '../src/takedown.ts';
 import { inboxPage } from '../src/inbox.ts';
 import { getInbox, inboxOf } from './inbox.ts';
 import { d1 } from './d1.ts';
@@ -581,4 +581,104 @@ test('reconcile: new auto-hide reports never take every slot from removals still
   assert.equal(hidden + cleared, RECONCILE_BATCH);
   assert.ok(cleared >= RECONCILE_BATCH / 2);
   assert.ok(hidden >= RECONCILE_BATCH / 2);
+});
+
+test('takedown: global daily auto-hide cap queues reports for moderator review without hiding', async () => {
+  const w = await world();
+  const day = NOW.toISOString().slice(0, 10);
+  // Seed the global counter right at the daily cap.
+  w.db.sql.exec(`INSERT INTO import_state (key, value) VALUES ('takedown_hides', '${day}:${AUTO_HIDE_DAILY_CAP}')`);
+  const res = await submitTakedown(ask('EZC-AMD-00051', { motivo: 'property', detalhes: 'casa' }), w.env, w.fetcher, NOW);
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get('location'), '/report?ok=3');
+  assert.equal(status(w), 'published');
+  assert.equal(w.pano.visibility, 'anyone');
+  assert.equal(w.r2.size, 6);
+  const posted = [...w.reports.values()][0];
+  assert.equal(posted.issue, 'other');
+  assert.equal(posted.status, 'open');
+  assert.match(posted.reporter_comments ?? '', /\[property\] \[auto-hide limit\]/);
+  // Reconcile must not auto-hide a queued non-AUTO_HIDE report.
+  await reconcile(w.env, w.fetcher, undefined, NOW);
+  assert.equal(status(w), 'published');
+  assert.ok(takedownPage('pt', { open: true, sitekey: 'k', ok: '3' }).includes('limite diário'));
+  assert.ok(takedownPage('en', { open: true, sitekey: 'k', ok: '3' }).includes('daily automatic-hiding limit'));
+
+  // Next UTC day resets the budget and auto-hides normally again.
+  const tomorrow = new Date(NOW.getTime() + 24 * 3_600_000);
+  const nextRes = await submitTakedown(ask('EZC-AMD-00051', { motivo: 'property' }), w.env, w.fetcher, tomorrow);
+  assert.equal(nextRes.headers.get('location'), '/report?ok=1');
+  assert.equal(status(w), 'hidden');
+
+  // Repeating against an already-hidden photo does not consume the cap.
+  const before = (w.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'takedown_hides'`).get() as { value: string }).value;
+  const dup = await submitTakedown(ask('EZC-AMD-00051', { motivo: 'property' }), w.env, w.fetcher, tomorrow);
+  assert.equal(dup.headers.get('location'), '/report?ok=2');
+  const after = (w.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'takedown_hides'`).get() as { value: string }).value;
+  assert.equal(after, before);
+});
+
+test('takedown: Panoramax failure refunds the auto-hide budget slot and limiter errors fail closed', async () => {
+  const w = await world();
+  w.pano.down = true;
+  const fail = await submitTakedown(ask('EZC-AMD-00051', { motivo: 'property' }), w.env, w.fetcher, NOW);
+  assert.equal(fail.headers.get('location'), '/report?erro=panoramax');
+  const day = NOW.toISOString().slice(0, 10);
+  const val = (w.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'takedown_hides'`).get() as { value: string }).value;
+  assert.equal(val, `${day}:0`);
+
+  w.pano.down = false;
+  w.env.TAKEDOWN_LIMIT = { async limit() { throw new Error('limiter down'); } };
+  const req = new Request(`${SITE}/report`, {
+    method: 'POST',
+    headers: { origin: SITE, 'cf-connecting-ip': '192.0.2.9' },
+    body: new URLSearchParams({ lang: 'pt', alvo: 'EZC-AMD-00051', motivo: 'property', 'cf-turnstile-response': 'tok' }),
+  });
+  const blocked = await submitTakedown(req, w.env, w.fetcher, NOW);
+  assert.equal(blocked.headers.get('location'), '/report?erro=limit');
+  assert.equal(status(w), 'published');
+});
+
+test('takedown: uncertain network failure retains auto-hide slot and earlier UTC day cannot reset newer counter', async () => {
+  const w = await world();
+  const day = NOW.toISOString().slice(0, 10);
+  // Report POST records the report on Panoramax, then throws before returning a response.
+  const dropAfterRecord: typeof w.fetcher = async (url, init) => {
+    if (url.endsWith('/api/reports') && init?.method === 'POST') {
+      await w.fetcher(url, init);
+      throw new Error('connection reset');
+    }
+    return w.fetcher(url, init);
+  };
+  const dropped = await submitTakedown(ask('EZC-AMD-00051', { motivo: 'property' }), w.env, dropAfterRecord, NOW);
+  assert.equal(dropped.headers.get('location'), '/report?erro=panoramax');
+  assert.equal(w.reports.size, 1);
+  // Slot is retained because completion was uncertain.
+  const kept = (w.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'takedown_hides'`).get() as { value: string }).value;
+  assert.equal(kept, `${day}:1`);
+
+  // Uncertain gateway status (HTTP 504) after Panoramax records the report also retains the slot.
+  const w504 = await world();
+  const gateway504: typeof w504.fetcher = async (url, init) => {
+    if (url.endsWith('/api/reports') && init?.method === 'POST') {
+      await w504.fetcher(url, init);
+      return new Response('gateway timeout', { status: 504 });
+    }
+    return w504.fetcher(url, init);
+  };
+  const timedOut = await submitTakedown(ask('EZC-AMD-00051', { motivo: 'property' }), w504.env, gateway504, NOW);
+  assert.equal(timedOut.headers.get('location'), '/report?erro=panoramax');
+  assert.equal(w504.reports.size, 1);
+  const kept504 = (w504.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'takedown_hides'`).get() as { value: string }).value;
+  assert.equal(kept504, `${day}:1`);
+
+  // A request whose timestamp is from an earlier UTC day cannot reset a newer day's counter.
+  const w2 = await world();
+  const nextDay = new Date(NOW.getTime() + 24 * 3_600_000).toISOString().slice(0, 10);
+  w2.db.sql.exec(`INSERT INTO import_state (key, value) VALUES ('takedown_hides', '${nextDay}:5')`);
+  const late = await submitTakedown(ask('EZC-AMD-00051', { motivo: 'property' }), w2.env, w2.fetcher, NOW);
+  assert.equal(late.headers.get('location'), '/report?ok=3');
+  assert.equal(status(w2), 'published');
+  const unchanged = (w2.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'takedown_hides'`).get() as { value: string }).value;
+  assert.equal(unchanged, `${nextDay}:5`);
 });

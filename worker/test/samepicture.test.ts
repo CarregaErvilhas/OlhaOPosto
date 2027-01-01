@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { GRID, MAX_DIFF, lumaDiff, samePicture, verdict } from '../public/samepicture.js';
+import { GRID, MAX_DIFF, MAX_PATCH_DIFF, lumaDiff, maxPatchDiff, samePicture, verdict } from '../public/samepicture.js';
 
 // An RGBA grid drawn by f(x, y) -> grey level.
 const grid = (f: (x: number, y: number) => number) => {
@@ -42,4 +42,18 @@ test('verdict: a size that did not load is unverified, not a mismatch', () => {
   assert.equal(verdict([a, b, a]), 'mismatch');
   assert.equal(verdict([a, null, a]), 'unverified');
   assert.equal(verdict([null, null, null]), 'unverified');
+});
+
+test('a localized patch substitution fails even when global mean luma diff stays low', () => {
+  const base = grid((x, y) => (x * 7 + y * 5) % 200);
+  const tampered = base.slice();
+  // Replace one 4x4 patch (2.8% of pixels) with contrasting content.
+  for (let y = 4; y < 8; y++) for (let x = 4; x < 8; x++) {
+    const i = (y * GRID + x) * 4;
+    tampered[i] = tampered[i + 1] = tampered[i + 2] = 255 - base[i];
+  }
+  assert.ok(lumaDiff(base, tampered) < MAX_DIFF);
+  assert.ok(maxPatchDiff(base, tampered) > MAX_PATCH_DIFF);
+  assert.equal(samePicture([base, tampered]), false);
+  assert.equal(verdict([base, tampered]), 'mismatch');
 });

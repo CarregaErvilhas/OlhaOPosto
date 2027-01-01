@@ -20,14 +20,19 @@ export interface RateEnv {
   FEEDBACK_LIMIT?: RateLimiter; // per IP, station ratings and check-ins; comments by the API, per IP and per user (`comment:<either>`)
 }
 
-// Missing binding (tests, local dev without it) or a limiter error: let the
-// request through. A broken limiter must not take the site down.
-export async function allowed(limiter: RateLimiter | undefined, key: string | null): Promise<boolean> {
+// Missing binding (tests, local dev without it): let the request through.
+// On a limiter error, default to fail-open so a broken limiter does not take
+// the site down; destructive anonymous endpoints pass { failClosed: true }.
+export async function allowed(
+  limiter: RateLimiter | undefined,
+  key: string | null,
+  options?: { failClosed?: boolean },
+): Promise<boolean> {
   if (!limiter || !key) return true;
   try {
     return (await limiter.limit({ key })).success;
   } catch {
-    return true;
+    return !options?.failClosed;
   }
 }
 

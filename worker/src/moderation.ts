@@ -106,6 +106,8 @@ const T = {
     sentBy: 'Enviada por',
     full: 'Ver a maior (a que vai para o Panoramax)',
     largest: 'a maior',
+    sizes: 'Tamanhos',
+    sizesConfirm: 'Confirmo que abri os outros tamanhos e são todos a mesma imagem.',
     mismatch: 'Os tamanhos desta foto não são todos a mesma imagem: abre cada um antes de decidir. Não entra na aprovação de várias.',
     unverified: 'Não foi possível verificar se os tamanhos desta foto são todos a mesma imagem (um não carregou): abre cada um antes de decidir. Não entra na aprovação de várias.',
     plates: {
@@ -151,6 +153,7 @@ const T = {
       duplicate: 'O Panoramax já tem este ficheiro, noutra foto. Recusa-a como duplicada.',
       bulk_none: 'Não escolheste nenhuma foto.',
       bulk_limit: `Escolhe no máximo ${BULK_LIMIT} fotos de cada vez. Nada mudou.`,
+      sizes: 'Confirma primeiro que todos os tamanhos são a mesma imagem. Nada mudou.',
     } as Record<string, string>,
     more: (n: number) => `Mostram-se só as ${n} mais antigas.`,
     bulk: {
@@ -203,6 +206,8 @@ const T = {
     sentBy: 'Sent by',
     full: 'Open the largest one (the one that goes to Panoramax)',
     largest: 'largest',
+    sizes: 'Sizes',
+    sizesConfirm: 'I confirm I opened the other sizes and they are all the same picture.',
     mismatch: 'The sizes of this photo are not all the same picture: open each one before deciding. It is left out of the bulk approval.',
     unverified: 'Could not check that the sizes of this photo are all the same picture (one did not load): open each one before deciding. It is left out of the bulk approval.',
     plates: {
@@ -248,6 +253,7 @@ const T = {
       duplicate: 'Panoramax already has this file, in another photo. Reject it as a duplicate.',
       bulk_none: 'You did not pick any photo.',
       bulk_limit: `Pick at most ${BULK_LIMIT} photos at a time. Nothing changed.`,
+      sizes: 'Confirm first that all sizes are the same picture. Nothing changed.',
     } as Record<string, string>,
     more: (n: number) => `Only the ${n} oldest are shown.`,
     bulk: {
@@ -364,12 +370,14 @@ function approveForm(lang: Lang, r: QueueRow, sockets: QueueSocket[], siblings: 
     `<input type="hidden" name="photo" value="${id}">` +
     `<input type="hidden" name="action" value="approve">` +
     `<input type="hidden" name="lang" value="${lang}">` +
+    `<input type="hidden" name="sizes_ok" value="" data-sizes-ok>` +
     `<fieldset class="queue-cat"><legend>${t.category}</legend><div class="choices cat-cards">${cards}</div></fieldset>` +
     stationSelect +
     (options.length ? `<p class="queue-socket"><label for="socket-${id}">${t.socketPick}</label> <select id="socket-${id}" name="socket">${options.join('')}</select></p>` : '') +
     (where ? `<p class="queue-socket queue-part"><label for="part-${id}">${t.partPick}</label> <select id="part-${id}" name="part">${parts}</select>` +
       ` <a href="${locationPath(lang, where)}" target="_blank" rel="noopener">${esc(r.location_name ?? where)}</a></p>` : '') +
     `<div class="target-summary"><p><strong>${t.effect}:</strong> <span data-effect>${t.keep} ${CATEGORY[cur].effect[lang]}</span></p></div>` +
+    `<p class="check" data-sizes-confirm><label><input type="checkbox" name="sizes_reviewed" value="1" required> ${t.sizesConfirm}</label></p>` +
     `<button type="submit" class="button" data-approve>${t.approve}</button></form>`;
 }
 
@@ -397,14 +405,16 @@ function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = [], siblings: Qu
   const cat = categoryOf(r);
   // tabindex: a click anywhere on the card gives it the focus the shortcuts act on.
   // Every size is published (main, thumb and full as the static links, the
-  // largest on Panoramax), so the click opens the largest and
-  // public/moderation.js checks that they are all the same picture
-  // (data-staged, data-mismatch, data-unverified).
+  // largest on Panoramax): the card previews main.jpg (1024 px), opens the
+  // largest on click, lists every size directly, and public/moderation.js
+  // checks that they are all the same picture before enabling one-click or
+  // bulk approval (data-staged, data-mismatch, data-unverified).
   const sizeLinks = `<a href="${img}thumb.jpg" target="_blank" rel="noopener">400 px</a> · <a href="${img}main.jpg" target="_blank" rel="noopener">1024 px</a> · <a href="${img}full.jpg" target="_blank" rel="noopener">2048 px</a> · <a href="${img}large.jpg" target="_blank" rel="noopener">${t.largest}</a>`;
   return `<article class="queue-item" tabindex="-1" data-staged="${img}" data-photo="${esc(r.id)}">
-<a href="${img}large.jpg" target="_blank" rel="noopener" title="${t.full}"><img src="${img}thumb.jpg" alt="" loading="lazy"></a>
+<a href="${img}large.jpg" target="_blank" rel="noopener" title="${t.full}"><img src="${img}main.jpg" alt="" loading="lazy"></a>
 <div>
 ${why}${(['mismatch', 'unverified'] as const).map((k) => `<p class="notice" role="alert" data-${k} hidden>${t[k]} ${sizeLinks}</p>`).join('\n')}
+<p class="hint"><strong>${t.sizes}:</strong> ${sizeLinks}</p>
 <p data-plates role="status" hidden></p>
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.station_id)}" target="_blank" rel="noopener">${esc(r.station_name ?? r.station_id)}</a> <span class="muted">${esc(r.station_id)}${r.operator ? ` · ${esc(r.operator)}` : ''}</span> · <a href="${lang === 'pt' ? '/admin/fotos' : '/en/admin/photos'}?${r.st_location ? `local=${encodeURIComponent(r.st_location)}` : `posto=${encodeURIComponent(r.station_id)}`}" target="_blank" rel="noopener">${t.allPhotos}</a></p>
 <p><span class="chip">${categoryIcon(cat)} ${CATEGORY[cat].name[lang]}${isPart(r.part) ? ` · ${PART_NAME[r.part][lang]}` : ''}</span>${r.evse_compact ? ` <strong>${t.socket}:</strong> ${esc(r.evse_compact)}` : ''}${r.location_id ? ` <strong>${t.location}:</strong> <a href="${locationPath(lang, r.location_id)}" target="_blank" rel="noopener">${esc(r.location_name ?? r.location_id)}</a>` : ''}</p>
@@ -671,6 +681,7 @@ export async function decide(request: Request, env: PhotoEnv, fetcher: Fetch = f
     const r = await rejectPhoto(env, fetcher, id, user.id, now, reason, cleanNote(form.get('note')));
     return back(r === true ? 'ok=reject' : `erro=${r}`);
   }
+  if (form.get('sizes_ok') !== '1' && form.get('sizes_reviewed') !== '1') return back('erro=sizes');
 
   // A new category or socket first (src/move.ts). A move that fails stops
   // here, before anything is approved.
@@ -738,6 +749,8 @@ export async function approveMany(request: Request, env: PhotoEnv, fetcher: Fetc
   const ids = [...new Set(raw)];
   if (ids.length === 0) return back('erro=bulk_none');
   if (ids.length > BULK_LIMIT) return back('erro=bulk_limit');
+  const verified = new Set(form.getAll('verified').filter((x): x is string => typeof x === 'string' && PHOTO_ID.test(x)));
+  if (!ids.every((id) => verified.has(id))) return back('erro=sizes');
   if (!env.PANORAMAX_TOKEN) return back('erro=closed');
 
   let approved = 0, mains = 0, unpublished = 0;

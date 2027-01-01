@@ -435,10 +435,11 @@ export async function submitPhoto(
   if (twin) return reply(409, { error: 'duplicate' });
 
   const dayStart = `${now.toISOString().slice(0, 10)}T00:00:00.000Z`;
+  const dailyLimit = DAILY_LIMIT[user.role] ?? DAILY_LIMIT_OTHERS;
   const count = await env.DB.prepare(
     'SELECT COUNT(*) AS n FROM photos WHERE uploader_id = ? AND created_at >= ?',
   ).bind(user.id, dayStart).first<{ n: number }>();
-  if ((count?.n ?? 0) >= (DAILY_LIMIT[user.role] ?? DAILY_LIMIT_OTHERS)) return reply(429, { error: 'daily_limit' });
+  if ((count?.n ?? 0) >= dailyLimit) return reply(429, { error: 'daily_limit' });
 
   const id = crypto.randomUUID();
   const createdAt = now.toISOString();
@@ -472,8 +473,9 @@ export async function submitPhoto(
           env.DB.prepare(
             `INSERT INTO stations (id, name, lat, lon, source, status, codes, added_by, added_at, updated_at)
              SELECT ?1, ?2, ?3, ?4, 'manual', 'uploading', ?5, ?6, ?7, ?7
-              WHERE (SELECT COUNT(*) FROM stations WHERE source = 'manual' AND added_by = ?6 AND added_at >= ?8 AND status != 'failed') < ?9`,
-          ).bind(sid, ns.name, ns.lat, ns.lon, ns.ref, user.id, createdAt, dayStart, DAILY_MANUAL_LIMIT),
+              WHERE (SELECT COUNT(*) FROM stations WHERE source = 'manual' AND added_by = ?6 AND added_at >= ?8 AND status != 'failed') < ?9
+                AND (SELECT COUNT(*) FROM photos WHERE uploader_id = ?6 AND created_at >= ?8) < ?10`,
+          ).bind(sid, ns.name, ns.lat, ns.lon, ns.ref, user.id, createdAt, dayStart, DAILY_MANUAL_LIMIT, dailyLimit),
           env.DB.prepare(
             `INSERT INTO photos (id, station_id, evse_compact, kind, location_id, part, uploader_id, taken_at, exif_lat, exif_lon, distance_m,
                credit, status, created_at, full_sha256, large_sha256)
@@ -482,7 +484,12 @@ export async function submitPhoto(
           ).bind(id, sid, meta.kind, user.id, meta.taken_at, meta.exif_lat, meta.exif_lon,
             distance, user.name, createdAt, sha, largeSha, sid),
         ]) as { meta?: { changes?: number } }[];
-        if ((stIns?.meta?.changes ?? 0) === 0) return reply(429, { error: 'station_daily_limit' });
+        if ((stIns?.meta?.changes ?? 0) === 0) {
+          const nowCount = await env.DB.prepare(
+            'SELECT COUNT(*) AS n FROM photos WHERE uploader_id = ? AND created_at >= ?',
+          ).bind(user.id, dayStart).first<{ n: number }>();
+          return reply(429, { error: (nowCount?.n ?? 0) >= dailyLimit ? 'daily_limit' : 'station_daily_limit' });
+        }
         if ((phIns?.meta?.changes ?? 0) < 1) return reply(503, { error: 'unavailable' });
         createdStationId = sid;
         break;
@@ -498,17 +505,25 @@ export async function submitPhoto(
     if (!createdStationId) return reply(503, { error: 'unavailable' });
   } else {
     try {
-      // The station was read above, but a merge or a rejection may have committed
-      // since: the row is only written while it is still public, in the same
-      // statement. Otherwise the photo would hang off a merged or rejected id.
+      // The station and daily cap were checked above, but a merge, rejection or
+      // concurrent upload may have committed since: re-check both atomically in
+      // the writing statement.
       const ins = await env.DB.prepare(
         `INSERT INTO photos (id, station_id, evse_compact, kind, location_id, part, uploader_id, taken_at, exif_lat, exif_lon, distance_m,
            credit, status, created_at, full_sha256, large_sha256)
          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?
-          WHERE EXISTS (SELECT 1 FROM stations WHERE id = ? AND status IN ${PUBLIC_SQL})`,
+          WHERE EXISTS (SELECT 1 FROM stations WHERE id = ? AND status IN ${PUBLIC_SQL})
+            AND (SELECT COUNT(*) FROM photos WHERE uploader_id = ? AND created_at >= ?) < ?`,
       ).bind(id, meta.station, evse, meta.kind, meta.location, meta.part, user.id, meta.taken_at, meta.exif_lat, meta.exif_lon,
-        distance, user.name, createdAt, sha, largeSha, meta.station).run() as { meta?: { changes?: number } };
-      if ((ins.meta?.changes ?? 0) < 1) return reply(400, { error: 'bad_target' });
+        distance, user.name, createdAt, sha, largeSha, meta.station, user.id, dayStart, dailyLimit).run() as { meta?: { changes?: number } };
+      if ((ins.meta?.changes ?? 0) < 1) {
+        const nowCount = await env.DB.prepare(
+          'SELECT COUNT(*) AS n FROM photos WHERE uploader_id = ? AND created_at >= ?',
+        ).bind(user.id, dayStart).first<{ n: number }>();
+        return (nowCount?.n ?? 0) >= dailyLimit
+          ? reply(429, { error: 'daily_limit' })
+          : reply(400, { error: 'bad_target' });
+      }
     } catch (err) {
       // The same file got in a moment ago, or the same larger one with another
       // 2048 px file (photos_full_sha256 and photos_large_sha256 are unique).

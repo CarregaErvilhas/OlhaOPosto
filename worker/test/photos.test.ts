@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { checkImage, parseMeta, sameShape, submitPhoto, sweepIncoming, sweepLarge, sweepStaging, uploadLarge, uploadsOpen, type PhotoEnv } from '../src/photos.ts';
+import { DAILY_LIMIT, checkImage, parseMeta, sameShape, submitPhoto, sweepIncoming, sweepLarge, sweepStaging, uploadLarge, uploadsOpen, type PhotoEnv } from '../src/photos.ts';
 import { tokenHash } from '../src/auth.ts';
 import { relocatePhotos } from '../src/relocate.ts';
 import { d1 } from './d1.ts';
@@ -889,6 +889,29 @@ test('submitPhoto: a large file of someone else, of another shape or gone is ref
     UPDATE sessions SET user_id = 'u2'`);
   assert.deepEqual(await send(mine), { status: 400, body: { error: 'bad_large' } });
   assert.equal(f.rows().size, 0);
+});
+
+test('submitPhoto: a concurrent upload racing at the daily cap cannot overshoot DAILY_LIMIT', async () => {
+  const f = await fakes();
+  const ins = f.db.sql.prepare(
+    `INSERT INTO photos (id, station_id, uploader_id, status, created_at) VALUES (?, 'EZC-AMD-00051', 'u1', 'pending', ?)`,
+  );
+  for (let i = 0; i < DAILY_LIMIT.contributor - 1; i++) {
+    ins.run(`00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, NOW.toISOString());
+  }
+  const origPrepare = f.db.prepare;
+  let raced = false;
+  f.db.prepare = ((q: string) => {
+    if (!raced && q.startsWith('INSERT INTO photos')) {
+      raced = true;
+      ins.run('00000000-0000-4000-8000-999999999999', NOW.toISOString());
+    }
+    return origPrepare(q);
+  }) as typeof origPrepare;
+  const res = await run(f, upload());
+  assert.deepEqual(res, { status: 429, body: { error: 'daily_limit' } });
+  const total = (f.db.sql.prepare(`SELECT COUNT(*) AS n FROM photos WHERE uploader_id = 'u1'`).get() as { n: number }).n;
+  assert.equal(total, DAILY_LIMIT.contributor);
 });
 
 test('sweepIncoming: deletes the large files whose photo never came, once an hour old', async () => {

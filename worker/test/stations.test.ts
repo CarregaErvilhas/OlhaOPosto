@@ -155,3 +155,43 @@ test('toSql batches inserts and keeps stations before points', () => {
   assert.ok(sql.indexOf(stations[2]) < sql.indexOf(evses[0]));
   assert.ok(sql.every((s) => s.length < 100_000));
 });
+
+test('oversized upstream text fields are bounded and multi-byte inserts stay under 100 KB', () => {
+  const huge = 'Á'.repeat(120_000);
+  const f = feed(
+    ...Array.from({ length: 120 }, (_, i) => site(`EZC-AMD-${String(i).padStart(5, '0')}`, {
+      name: huge, operator: huge, address: huge, city: huge,
+    })),
+    site('X'.repeat(200)), // oversized id skipped
+  );
+  const rows = toRows(f);
+  assert.equal(rows.stations.length, 120);
+  assert.equal(rows.skipped.length, 1);
+  assert.equal(rows.stations[0].name!.length, 200);
+  assert.equal(rows.stations[0].operator!.length, 200);
+  assert.equal(rows.stations[0].address!.length, 300);
+  assert.equal(rows.stations[0].municipality!.length, 200);
+
+  const enc = new TextEncoder();
+  const insertSql = toSql(diff(rows, { stations: [], evses: [] }), f.generatedAt);
+  assert.ok(insertSql.filter((s) => s.startsWith('INSERT INTO stations')).length >= 2);
+  assert.ok(insertSql.every((s) => enc.encode(s).length < 100_000));
+
+  const cur = asCurrent(feed(site('EZC-AMD-00000')));
+  const updateSql = toSql(diff(toRows(feed(site('EZC-AMD-00000', { operator: huge, address: huge }))), cur), f.generatedAt);
+  assert.ok(updateSql.some((s) => s.startsWith('UPDATE stations')));
+  assert.ok(updateSql.every((s) => enc.encode(s).length < 100_000));
+});
+
+test('toRows preserves surrogate pairs on truncation and normalizes NULs in private ids', () => {
+  const f = feed(
+    site('EZC-AMD-00001', { name: `${'A'.repeat(199)}😀x` }),
+    site('A\u0000BC'),
+  );
+  f.private = ['A\u0000BC'];
+  const rows = toRows(f);
+  assert.deepEqual(rows.stations.map((s) => s.id), ['EZC-AMD-00001']);
+  assert.equal(rows.stations[0].name, 'A'.repeat(199));
+  // Round-tripping UTF-8 produces no replacement character and no spurious diff.
+  assert.equal(new TextDecoder().decode(new TextEncoder().encode(rows.stations[0].name!)), rows.stations[0].name);
+});

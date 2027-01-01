@@ -144,7 +144,7 @@ test('own thumbnail: only the author’s, only while the photo exists', async ()
 test('decisions history: moderators only, with who, when and reason', async () => {
   const { db, env } = await setup();
   await decide(post({ photo: P1, action: 'reject', reason: 'quality' }), env, ok, NOW);
-  await decide(post({ photo: P2, action: 'approve' }), env, fakePanoramax().fetch, new Date('2026-11-25T11:00:00Z'));
+  await decide(post({ photo: P2, action: 'approve', sizes_ok: '1' }), env, fakePanoramax().fetch, new Date('2026-11-25T11:00:00Z'));
   const res = await decisionsHtml('pt', req('/admin/decisoes', 'mod-s'), env, {});
   const html = await res.text();
   assert.equal(res.status, 200);

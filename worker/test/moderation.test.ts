@@ -68,7 +68,9 @@ const fetcher = (w: World, status = 200) => async (url: string, init?: RequestIn
 
 const post = (fields: Record<string, string>, origin = 'https://olhaoposto.ocarroeletrico.com') =>
   new Request('https://olhaoposto.ocarroeletrico.com/admin/decidir', {
-    method: 'POST', headers: { origin, cookie: '__Host-oop_session=t' }, body: new URLSearchParams(fields),
+    method: 'POST', headers: { origin, cookie: '__Host-oop_session=t' },
+    body: new URLSearchParams(fields.action === 'approve' && !('sizes_ok' in fields) && !('sizes_reviewed' in fields)
+      ? { sizes_ok: '1', ...fields } : fields),
   });
 
 // --- approve and reject on the real SQL, with a fake Panoramax ---
@@ -114,6 +116,30 @@ async function real(opts: { location?: boolean; legacy?: boolean } = {}) {
     { status: string; approved_by: string | null; panoramax_set: string | null; panoramax_id: string | null };
   return { db, env, pano, staging, pictures, row };
 }
+
+test('approve: requires size verification or explicit review confirmation', async () => {
+  const w = await real();
+  const blocked = await decide(post({ photo: ID, action: 'approve', lang: 'pt', sizes_ok: '' }), w.env, w.pano.fetch, NOW);
+  assert.equal(blocked.status, 303);
+  assert.equal(blocked.headers.get('location'), '/admin/fila?erro=sizes');
+  assert.equal(w.row().status, 'pending');
+  assert.equal(w.pano.calls.length, 0);
+
+  const reviewed = await decide(post({ photo: ID, action: 'approve', lang: 'pt', sizes_ok: '', sizes_reviewed: '1' }), w.env, w.pano.fetch, NOW);
+  assert.equal(reviewed.status, 303);
+  assert.equal(reviewed.headers.get('location'), '/admin/fila?ok=main');
+  assert.equal(w.row().status, 'published');
+});
+
+test('queue card previews main.jpg with visible size links and review confirmation checkbox', () => {
+  const html = photosView('pt', [{
+    id: ID, station_id: 'EZC-AMD-00051', station_name: 'Posto', operator: null, evse_compact: null,
+    credit: 'Ana', taken_at: null, exif_lat: null, exif_lon: null, distance_m: 10, created_at: '2026-11-24T10:00:00Z',
+  }]);
+  assert.ok(html.includes(`<img src="/admin/staging/${ID}/main.jpg"`));
+  assert.ok(html.includes(`name="sizes_reviewed" value="1" required`));
+  assert.ok(html.includes(`<strong>Tamanhos:</strong>`));
+});
 
 test('approve: into the station\'s gallery, made on its first photo, then published with who and when', async () => {
   const w = await real();

@@ -13,7 +13,7 @@ import { currentUser, type SessionUser } from './auth.ts';
 import { canModerate } from './moderation.ts';
 import { BRAND, PANORAMAX_URL, PICTURES, SITE, photoPath, socketAnchor, stationPath } from './pages.ts';
 import { LICENSE, LICENSE_URL, SIZE_PX, reportPath } from './photolinks.ts';
-import { bearer, tokenUser, type TokenDb } from './tokens.ts';
+import { bearer, sendsOnly, tokenUser, type TokenDb } from './tokens.ts';
 import { cleanNote, isReason, type Reason } from './reasons.ts';
 import { removePhoto, type TakedownEnv } from './takedown.ts';
 import { isPublic, PUBLIC_SQL } from './types.ts';
@@ -140,11 +140,14 @@ export function publicPhoto(r: PhotoRow) {
 }
 
 // Who is asking, if anyone, for the reads that are open to all: a bearer
-// token (any scope) or the site's session cookie. Never an error: a bad
+// token (any scope but the app's) or the site's session cookie. Never an error: a bad
 // token only means the read stays public.
 export async function optionalCaller(request: Request, env: { DB: unknown }): Promise<SessionUser | null> {
   const token = bearer(request);
-  if (token) return (await tokenUser(env.DB as TokenDb, token).catch(() => null))?.user ?? null;
+  if (token) {
+    const auth = await tokenUser(env.DB as TokenDb, token).catch(() => null);
+    return auth && !sendsOnly(auth) ? auth.user : null;
+  }
   if (request.headers.has('authorization')) return null;
   return currentUser(request, env as never).catch(() => null);
 }

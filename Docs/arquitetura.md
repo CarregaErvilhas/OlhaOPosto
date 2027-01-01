@@ -144,7 +144,7 @@ A lista de postos válidos vem do NAP (fonte oficial): mais de 8 900 locais e 19
 | `station_aliases` | `old_id` (PK), `new_id` (FK), `created_by`, `created_at` | Re-keys do NAP: o link antigo responde `301` para o novo |
 | `points` | `id` (autoincrement), `user_id` (FK), `photo_id` (FK), `points`, `reason` (`approved`, `first_photo`, `refresh`), `month`, `created_at` | Gamificação (*Pontos e ranking*, abaixo). Uma linha por atribuição; só contam as de fotos `published` |
 | `api_tokens` | `id`, `user_id` (FK), `token_hash` (único, SHA-256), `prefix`, `name`, `scopes`, `created_at`, `expires_at`, `last_used_at`, `revoked_at` | *Tokens* de API: uma cópia da tabela não abre nada |
-| `app_codes` | `code_hash` (PK, SHA-256), `user_id` (FK), `redirect_uri`, `challenge`, `expires_at` | Códigos de uso único para entrar na app (*Entrar na app*). Saem quando se usam; os expirados, na entrada seguinte |
+| `app_codes` | `code_hash` (PK, SHA-256), `user_id` (FK), `redirect_uri`, `challenge`, `expires_at` | Códigos de uso único para entrar na app (*Entrar na app*). Saem quando se usam; os expirados, na primeira entrada depois disso |
 | `comments` | `id` (UUID), `station_id` (FK) ou `location_id` (FK), um e só um dos dois, `point_id` (a tomada do posto, opcional, sem FK), `user_id` (FK, `ON DELETE CASCADE`), `body` (até 1000), `status` (`pending`, `published`, `reported`, `hidden`, `deleted`), `created_at`, `decided_by` (FK), `decided_at` | Comentários dos postos, das tomadas e dos locais (*Comentários*, abaixo; migrações `0029` e `0043`) |
 | `comment_reports` | `comment_id` + `user_id` (PK, ambos FK com `ON DELETE CASCADE`), `reported_at` | Uma denúncia por conta e comentário; três escondem-no até um moderador decidir |
 | `station_ratings` | `station_id` + `user_id` (PK, ambos FK), `stars` (1–5), `updated_at` | Uma classificação atual por conta e posto (*Avaliações e relatos*, abaixo; migração `0041`) |
@@ -486,7 +486,7 @@ A app Android Cabo Solto envia fotos com um *token* de API como os outros, mas q
 3. Um «sim» volta à app com um código que vale 5 minutos e uma só vez. A tabela `app_codes` guarda só o hash.
 4. A app troca o código, com o verificador, por um *token* em `POST /auth/app/token`. Um código usado, com o verificador certo ou errado, já não serve.
 
-O *token* dura 365 dias e tem o âmbito `photos:send`: envia fotos (`POST /photos` e `/photos/large`), e não retira nem move nenhuma, nem sequer com a conta de um moderador. Não serve no MCP nem se pode escolher na conta. Aparece em «Tokens de API» como «Cabo Solto (Android)»: revoga-se aí, ou sai-se na app, que o revoga com `DELETE /auth/app/token`.
+O *token* dura 365 dias e tem o âmbito `photos:send`: envia fotos (`POST /photos` e `/photos/large`), e não retira nem move nenhuma, nem sequer com a conta de um moderador. Não serve no MCP nem se pode escolher na conta, e nas leituras conta como não haver *token*: não mostra a um moderador as fotos à espera de outras pessoas. Aparece em «Tokens de API» como «Cabo Solto (Android)»: revoga-se aí, ou sai-se na app, que o revoga com `DELETE /auth/app/token`.
 
 **Porque não o OAuth do MCP.** Os *tokens* dele só valem em `/mcp`, duram uma hora e vivem no KV, que não garante que um código se use só uma vez.
 

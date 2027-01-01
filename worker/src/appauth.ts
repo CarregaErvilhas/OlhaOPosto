@@ -117,7 +117,9 @@ export async function appAuthorize(request: Request, env: AuthEnv, headers: Reco
   const url = new URL(request.url);
   const post = request.method === 'POST';
   if (post && !sameOrigin(request)) return new Response('forbidden', { status: 403, headers: { 'cache-control': 'no-store' } });
-  const form = post ? await request.formData().catch(() => new FormData()) : null;
+  const text = post ? await readCappedText(request, MAX_FORM) : null;
+  if (post && text === null) return new Response('payload too large', { status: 413, headers: { 'cache-control': 'no-store' } });
+  const form = text === null ? null : new URLSearchParams(text);
   const req = parseAppRequest(form ?? url.searchParams);
   const say = (lang: Lang, status: number, text: string) => page(lang, sheet(lang, `<p>${text}</p>`), status, headers);
   if (!req) {

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { APP_NAME, REDIRECTS, appAuthorize, appToken, parseAppRequest } from '../src/appauth.ts';
 import { pkceChallenge, tokenHash, type AuthEnv } from '../src/auth.ts';
+import { optionalCaller } from '../src/photoapi.ts';
 import { MAX_ACTIVE, SENDING, apiCaller, createToken, listTokens, tokenUser } from '../src/tokens.ts';
 import { d1 } from './d1.ts';
 
@@ -94,8 +95,24 @@ test('a yes gives a code that works once, for a token that only sends photos', a
   assert.deepEqual(await call('photos:write'), { error: 'missing_scope', status: 403 });
   assert.deepEqual(await call('selections:write'), { error: 'missing_scope', status: 403 });
 
+  // Reading, it is no one: an admin's phone does not show what others have waiting.
+  assert.equal(await optionalCaller(new Request(SITE, { headers: { authorization: `Bearer ${made.token}` } }), env), null);
+
   assert.equal((await swap({ code })).status, 400);
   assert.equal((await listTokens(db, 'ana', NOW)).length, 1);
+});
+
+test('two exchanges of one code at once give one token', async () => {
+  const { db, swap, code } = await setup();
+  const c = await code();
+  assert.deepEqual((await Promise.all([swap({ code: c }), swap({ code: c })])).map((r) => r.status).sort(), [200, 400]);
+  assert.equal((await listTokens(db, 'ana', NOW)).length, 1);
+});
+
+test('a huge form is refused before it is read', async () => {
+  const { env } = await setup();
+  const huge = new Request(`${SITE}/auth/app`, { method: 'POST', headers: { origin: SITE, cookie: COOKIE }, body: 'a='.padEnd(5000, 'x') });
+  assert.equal((await appAuthorize(huge, env, HEADERS, NOW)).status, 413);
 });
 
 test('a no goes back to the app without a code', async () => {

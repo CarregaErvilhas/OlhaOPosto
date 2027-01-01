@@ -1064,3 +1064,13 @@ test('the page: the requests to read, or how it is going; nothing for a photo th
   assert.equal((await get('pt', '00000000-0000-0000-0000-000000000000')).status, 404);
   assert.equal((await get('pt', 'x')).status, 404);
 });
+
+test('the page may run the search for number plates, and talks to nobody but us', async () => {
+  const w = await world();
+  const r = await worker.fetch(new Request(`${SITE}/admin/desfocar/x`, { headers: { cookie: '__Host-oop_session=t' } }), w.env as never, { waitUntil() {}, passThroughOnException() {} } as never);
+  const csp = r.headers.get('content-security-policy')!.split(';').map((x) => x.trim());
+  assert.ok(csp.includes("script-src 'self' 'wasm-unsafe-eval'"));
+  assert.ok(csp.includes("connect-src 'self'"));
+  const html = await (await blurHtml('pt', new Request(`${SITE}/x`, { headers: { cookie: '__Host-oop_session=t' } }), w.env, P, {}, w.fetcher)).text();
+  for (const id of ['detect', 'detect-progress', 'detect-status']) assert.ok(html.includes(`id="${id}"`), id);
+});

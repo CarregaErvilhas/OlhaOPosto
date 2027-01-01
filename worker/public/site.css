@@ -631,6 +631,8 @@ label[for="photo"], .station-search label, .place-search label { font-weight: 60
 .zone.tag-below .tag { bottom: auto; top: 100%; margin: 4px 0 0; }
 .zone.tag-inside .tag { bottom: auto; top: 4px; margin-bottom: 0; }
 .zone.tag-end .tag { left: auto; right: -2px; }
+/* A suggestion nobody has touched yet (detect.js). */
+.zone.auto .tag { background: #F2B33D; color: #151B22; }
 .zone[aria-pressed="false"] .tag { background: #FFF1E6; color: #8A3A00; }
 .zone.ghost { pointer-events: none; border-style: dashed; }
 /* The chosen area, and a handle outside each of its corners (zones.js). */

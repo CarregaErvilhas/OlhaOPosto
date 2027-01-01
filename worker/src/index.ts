@@ -103,9 +103,9 @@ const HTML_HEADERS = {
 };
 
 // The upload page also asks our API for stations (connect-src; also the
-// HEIC decoder and face model files, fetched from /vendor/ and /models/),
+// HEIC decoder and the face and number plate models, fetched from /vendor/ and /models/),
 // shows the prepared photo from a blob: URL, loads Turnstile (its script and
-// its iframe), compiles WebAssembly (libheif for HEIC, MediaPipe for faces:
+// its iframe), compiles WebAssembly (libheif for HEIC, MediaPipe for faces and plates:
 // 'wasm-unsafe-eval' allows compiling wasm, not eval of JavaScript) and,
 // only when the person opens the map, shows OpenStreetMap tiles and, when
 // they search an address there, asks Nominatim. The photos a place already
@@ -120,6 +120,13 @@ const UPLOAD_HEADERS = {
     .replace("connect-src 'self'", "connect-src 'self' https://nominatim.openstreetmap.org")
     .replace("default-src 'none';", "default-src 'none'; frame-src https://challenges.cloudflare.com;")
     .replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com"),
+};
+
+// The page that blurs a published photo looks for number plates in it, with the
+// same library as the upload page and nothing else of it.
+const BLUR_HEADERS = {
+  ...HTML_HEADERS,
+  'content-security-policy': HTML_HEADERS['content-security-policy'].replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'"),
 };
 
 // The add-station page has the Leaflet map (OpenStreetMap tiles) and the
@@ -874,7 +881,7 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (pathname === '/admin/fotos') return placePhotosHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/photos') return placePhotosHtml('en', request, env, HTML_HEADERS);
     const blur = pathname.match(/^(?:\/admin\/desfocar|(\/en)\/admin\/blur)\/([^/]+)$/);
-    if (blur) return blurHtml(blur[1] ? 'en' : 'pt', request, env, param(blur[2]) ?? '', HTML_HEADERS);
+    if (blur) return blurHtml(blur[1] ? 'en' : 'pt', request, env, param(blur[2]) ?? '', BLUR_HEADERS);
     if (pathname === '/admin/locais-mudados') return changesHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/changed-locations') return changesHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/enviar') return uploadHtml('pt', request, env, UPLOAD_HEADERS);

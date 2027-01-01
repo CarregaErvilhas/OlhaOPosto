@@ -5,7 +5,7 @@
 // which is ignored by git, always matches the lockfile.
 //
 //   libheif-js       LGPL-3.0     HEIC photos (public/heic.js)
-//   @mediapipe/...   Apache-2.0   face detection (public/detect.js)
+//   @mediapipe/...   Apache-2.0   faces and number plates (public/detect.js)
 //   leaflet          BSD-2-Clause the station map (public/upload.js)
 //   maplibre-gl      BSD-3-Clause the home page map (public/homemap.js)
 //   pmtiles          BSD-3-Clause   its basemap file reader

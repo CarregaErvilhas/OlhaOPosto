@@ -58,6 +58,36 @@ async function follow(state) {
   end(state);
 }
 
+// Suggests the number plates (detect.js). Nothing waits for it: the moderator
+// marks areas and sends the photo with or without it.
+function lookForPlates(editor, base) {
+  const again = $('detect');
+  const bar = $('detect-progress');
+  const said = $('detect-status');
+  async function search() {
+    again.disabled = true;
+    bar.hidden = false;
+    said.textContent = M.detecting;
+    let text = `${M.search.failed.plate} ${M.search.detectCheck}`;
+    try {
+      const { detectPlates, foundText, suggest } = await import('./detect.js');
+      const found = await detectPlates(base).catch(() => null);
+      // Too late for a photo on its way: nobody would see what it hides.
+      if ($('blur').hidden) text = '';
+      else {
+        if (found) editor.set(suggest(editor.zones, 'plate', found));
+        text = foundText(M.search, { plate: found && found.length });
+      }
+    } catch { /* said below */ }
+    said.textContent = text;
+    bar.hidden = true;
+    again.disabled = false;
+  }
+  again.addEventListener('click', search);
+  // Saving data: no 17 MB download unless the person asks for it.
+  if (!navigator.connection?.saveData) search();
+}
+
 async function edit() {
   const form = $('blur');
   progress.hidden = false;
@@ -83,6 +113,7 @@ async function edit() {
     stage: $('stage'), zoom: $('zoom'), preview: $('preview'), zones: $('zones'), list: $('zone-list'), summary: $('zone-summary'), draw: $('draw'), add: $('add-zone'),
   }, { M, onChange: () => { error.hidden = true; } });
   editor.open(base);
+  lookForPlates(editor, base);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const { shot, hidden } = editor.shot();

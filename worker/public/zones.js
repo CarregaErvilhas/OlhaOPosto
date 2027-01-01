@@ -277,7 +277,7 @@ export async function sendLarge(large, refused = () => {}) {
 /** The areas over the photo and in a list, drawn, moved and turned on or off
  * by pointer or keyboard, and the photo enlarged to mark the small ones. `el`
  * holds the elements (`stage` and `zoom` come from zoneStage in src/upload.ts);
- * `M` the texts zone, zoneOn, zoneOff, zoneDelete, zoneDeleteName, zonesNone,
+ * `M` the texts zone, zoneFace, zonePlate, zoneOn, zoneOff, zoneDelete, zoneDeleteName, zonesNone,
  * zonesCount, drawing, zoomLevel, zoomSay and zoomWhole. `onChange` runs after
  * the areas change, never for the zoom, `onUncover` before anything hidden is
  * shown again. */
@@ -292,7 +292,8 @@ export function zoneEditor(
 
   /** The photo at up to SIZES[0]. */
   let base = null;
-  /** Fractions of the photo: { x, y, w, h, on }. */
+  /** Fractions of the photo: { x, y, w, h, on, auto }. `auto` is what a search
+   * took it for, 'face' or 'plate' (detect.js), until the person moves it. */
   let zones = [];
   /** 1: the whole photo. */
   let zoom = 1;
@@ -366,7 +367,15 @@ export function zoneEditor(
     b.append(content);
     return b;
   };
-  const label = (z, i) => `${fill(M.zone, { n: i + 1 })} · ${z.on ? M.zoneOn : M.zoneOff}`;
+  const label = (z, i) => `${fill({ face: M.zoneFace, plate: M.zonePlate }[z.auto] ?? M.zone, { n: i + 1 })} · ${z.on ? M.zoneOn : M.zoneOff}`;
+  /** An area the person moves is theirs: another search leaves it alone. */
+  function setAuto(z, auto) {
+    if (z.auto === auto) return;
+    z.auto = auto;
+    const i = zones.indexOf(z);
+    zonesEl.children[i]?.classList.toggle('auto', Boolean(auto));
+    for (const node of [zonesEl.children[i]?.querySelector('.tag'), list.children[i]?.querySelector('button')]) if (node) node.textContent = label(z, i);
+  }
 
   function toggle(i) {
     zones[i].on = !zones[i].on;
@@ -386,7 +395,7 @@ export function zoneEditor(
       const tag = document.createElement('span');
       tag.className = 'tag';
       tag.textContent = label(z, i);
-      const b = button('zone', tag);
+      const b = button(z.auto ? 'zone auto' : 'zone', tag);
       b.setAttribute('aria-pressed', String(z.on));
       b.dataset.i = String(i);
       place(b, z, size);
@@ -575,6 +584,7 @@ export function zoneEditor(
     if (!dx && !dy) return;
     e.preventDefault();
     if (z.on) onUncover();
+    setAuto(z, undefined);
     if (e.shiftKey) {
       // One marked closer in may already be smaller than the least for this zoom.
       z.w = clamp(z.w + dx, Math.min(z.w, minZone(zoom, base.width)), 1 - z.x);
@@ -673,6 +683,7 @@ export function zoneEditor(
       // From there on, so the area does not jump.
       if (!corner) edit.from = anywhere({ clientX: edit.x + (dx * SLOP) / far, clientY: edit.y + (dy * SLOP) / far });
       if (z.on) onUncover();
+      setAuto(z, undefined);
       frame.setPointerCapture(e.pointerId);
     }
     const p = anywhere(e);
@@ -687,6 +698,7 @@ export function zoneEditor(
   function dropEdit() {
     clearTimeout(hold);
     if (edit?.going) {
+      setAuto(edit.z, edit.was.auto);
       Object.assign(edit.z, edit.was);
       if (nodeOf(edit.z)) place(nodeOf(edit.z), edit.z);
       render();

@@ -228,7 +228,7 @@ function editor() {
   };
   let changes = 0;
   let uncovered = 0;
-  const M = { zone: '{n}', zoneOn: '', zoneOff: '', zoneDelete: '', zoneDeleteName: '', zonesNone: '', zonesCount: '', drawing: '', zoomLevel: '{n}×', zoomSay: '', zoomWhole: '' };
+  const M = { zone: '{n}', zoneFace: 'face {n}', zonePlate: 'plate {n}', zoneOn: '', zoneOff: '', zoneDelete: '', zoneDeleteName: '', zonesNone: '', zonesCount: '', drawing: '', zoomLevel: '{n}×', zoomSay: '', zoomWhole: '' };
   const ed = zoneEditor({ stage, zoom: tools, preview, zones, list, summary, draw, add }, { M, onChange: () => { changes++; }, onUncover: () => { uncovered++; } });
   const open = () => ed.open(Object.assign(new Canvas(), PHOTO, { log: ['photo'] }));
   open();
@@ -265,6 +265,56 @@ test('editor: the many small steps of a trackpad do not move the point under the
   const now = e.screen(p.clientX / SHOWN.w, p.clientY / SHOWN.h);
   near(now.clientX, p.clientX, 1);
   near(now.clientY, p.clientY, 1);
+});
+
+test('editor: a suggestion says so until the person moves it, not when they turn it off', () => {
+  const plate = { x: 0.45, y: 0.45, w: 0.1, h: 0.1, on: true, auto: 'plate' };
+  const now = (e: ReturnType<typeof editor>) => {
+    const node = e.zones.children[0];
+    return [e.ed.zones[0].auto, node.classes.has('auto'), node.children[0].textContent.startsWith('plate 1')];
+  };
+  const e = editor();
+  e.ed.set([{ ...plate }]);
+  e.swipe(e.zones.children[0], 0, 0);
+  assert.equal(e.ed.zones[0].on, false);
+  assert.deepEqual(now(e), ['plate', true, true]);
+  e.swipe(e.zones.children[0], 40, 30, 'mouse');
+  assert.deepEqual(now(e), [undefined, false, false]);
+  // By keyboard too.
+  const k = editor();
+  k.ed.set([{ ...plate }]);
+  k.zones.fire('keydown', { key: 'ArrowLeft', shiftKey: false, target: k.zones.children[0] });
+  assert.deepEqual(now(k), [undefined, false, false]);
+  // A second finger undoes the drag, and with it this.
+  const two = editor();
+  two.ed.set([{ ...plate }]);
+  const from = { clientX: 200, clientY: 150 };
+  two.pointer('pointerdown', 1, from, two.zones.children[0], 'mouse');
+  two.pointer('pointermove', 1, { clientX: 260, clientY: 150 }, two.zones.children[0], 'mouse');
+  assert.deepEqual(now(two), [undefined, false, false]);
+  two.pointer('pointerdown', 2, { clientX: 100, clientY: 100 });
+  assert.deepEqual(now(two), ['plate', true, true]);
+});
+
+test('editor: a search that ends under a finger leaves it the area it is on', () => {
+  const plate = { x: 0.45, y: 0.45, w: 0.1, h: 0.1, on: true, auto: 'plate' };
+  const mine = { x: 0.1, y: 0.1, w: 0.1, h: 0.1, on: true };
+  const e = editor();
+  e.ed.set([{ ...plate }, mine]);
+  const from = { clientX: 200, clientY: 150 };
+  e.pointer('pointerdown', 1, from, e.zones.children[0], 'mouse');
+  // The same plate again, and another one.
+  e.ed.set([mine, { ...plate }, { ...plate, x: 0.8 }]);
+  assert.equal(e.ed.zones.length, 3);
+  e.pointer('pointermove', 1, { clientX: 254, clientY: 150 }, e.zones, 'mouse');
+  e.pointer('pointerup', 1, { clientX: 254, clientY: 150 }, e.zones, 'mouse');
+  const moved = e.ed.zones.filter((z: { auto?: string }) => !z.auto);
+  assert.equal(moved.length, 2);
+  assert.ok(moved.includes(mine) && mine.x === 0.1);
+  assert.ok(moved.some((z: { x: number }) => z.x > 0.55));
+  // With no finger down, the search has the last word.
+  e.ed.set([mine]);
+  assert.deepEqual(e.ed.zones, [mine]);
 });
 
 test('editor: an area drawn over the same place is the same at any zoom', () => {

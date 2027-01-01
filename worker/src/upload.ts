@@ -31,6 +31,38 @@ const ZOOM = {
 export const zoomHint = (lang: Lang) => ZOOM[lang].hint;
 export const zoomMessages = (lang: Lang) => ZOOM[lang].js;
 
+// What the search for faces and number plates says (foundText in
+// public/detect.js) and what it calls the areas it suggests.
+const SEARCH = {
+  pt: {
+    zoneFace: 'Cara? {n}', zonePlate: 'Matrícula? {n}',
+    search: {
+      detected: 'Zonas sugeridas, já desfocadas: {what}.',
+      detectedNone: 'Sem zonas novas para sugerir.',
+      one: { face: '1 cara', plate: '1 matrícula' }, many: { face: '{n} caras', plate: '{n} matrículas' }, and: ' e ',
+      failed: {
+        face: 'A procura de caras não funcionou neste dispositivo: marca-as tu.',
+        plate: 'A procura de matrículas não funcionou neste dispositivo: marca-as tu.',
+      },
+      detectCheck: 'A procura pode falhar: confirma a foto toda, desliga o que não for cara nem matrícula e marca o que faltar.',
+    },
+  },
+  en: {
+    zoneFace: 'Face? {n}', zonePlate: 'Number plate? {n}',
+    search: {
+      detected: 'Suggested areas, already blurred: {what}.',
+      detectedNone: 'No new areas to suggest.',
+      one: { face: '1 face', plate: '1 number plate' }, many: { face: '{n} faces', plate: '{n} number plates' }, and: ' and ',
+      failed: {
+        face: 'The search for faces did not work on this device: mark them yourself.',
+        plate: 'The search for number plates did not work on this device: mark them yourself.',
+      },
+      detectCheck: 'The search can miss some: check the whole photo, turn off anything that is not a face or a number plate, and mark what is missing.',
+    },
+  },
+};
+export const searchMessages = (lang: Lang) => SEARCH[lang];
+
 /** The photo with its areas, and the buttons that enlarge it. */
 export function zoneStage(lang: Lang, preview: string): string {
   const t = ZOOM[lang];
@@ -125,10 +157,10 @@ const T = {
     preview: 'Pré-visualização da foto, com as zonas desfocadas',
     draw: 'Desenhar zona',
     add: 'Acrescentar zona',
-    detect: 'Procurar caras',
-    detectProgress: 'Progresso da procura de caras',
+    detect: 'Procurar caras e matrículas',
+    detectProgress: 'Progresso da procura de caras e matrículas',
     zoneListLabel: 'Zonas desfocadas',
-    blurHint: 'As caras são procuradas automaticamente no teu dispositivo; confirma cada zona. As matrículas tens de as marcar tu. Toca numa zona para a ligar ou desligar. Arrasta-a para a mover, e puxa as pegas dos cantos para mudar o tamanho; com o dedo, se não tiver pegas, mantém-no quieto em cima dela até aparecerem. A lista abaixo também as liga, desliga e apaga. Com o teclado: as setas movem a zona, Shift e setas mudam o tamanho, Delete apaga-a.',
+    blurHint: 'As caras e as matrículas são procuradas automaticamente no teu dispositivo, e as zonas sugeridas têm um ponto de interrogação. A procura pode falhar: confirma cada uma e marca as que faltarem. Toca numa zona para a ligar ou desligar. Arrasta-a para a mover, e puxa as pegas dos cantos para mudar o tamanho; com o dedo, se não tiver pegas, mantém-no quieto em cima dela até aparecerem. A lista abaixo também as liga, desliga e apaga. Com o teclado: as setas movem a zona, Shift e setas mudam o tamanho, Delete apaga-a.',
     stepSend: '5 · Enviar',
     checklist: 'Antes de enviar',
     check1: 'Sai da imagem todo o EXIF: GPS, data, câmara e número de série.',
@@ -167,9 +199,9 @@ const T = {
       itemFailed: 'não seguiu',
       missing: {
         open: 'por abrir', place: 'falta o sítio', category: 'falta o que mostra', socket: 'falta a tomada',
-        faces: 'a procurar caras', privacy: 'falta confirmar a privacidade',
+        faces: 'a procurar caras e matrículas', privacy: 'falta confirmar a privacidade',
       },
-      facesLater: 'abre-a para procurar caras',
+      facesLater: 'abre-a para procurar caras e matrículas',
       readyLast: 'A foto que falta enviar está pronta.',
       readyAll: 'As {n} fotos por enviar estão prontas.',
       readySome: '{n} de {all} prontas. As outras ficam na lista, com o que já preencheste.',
@@ -184,7 +216,7 @@ const T = {
       sentSome: '{n} de {all} enviadas.',
       waitPlace: 'O sítio que escolheste ainda está a carregar. Espera um pouco e volta a enviar.',
       notMade: 'Não foi possível preparar a foto neste dispositivo. Tenta outra vez.',
-      waitFaces: 'A procura de caras ainda não acabou. Espera um pouco e confirma a foto.',
+      waitFaces: 'A procura de caras e matrículas ainda não acabou. Espera um pouco e confirma a foto.',
       confirmPrivacy: 'Confirma que não há caras nem matrículas legíveis nesta foto (passo 4).',
       confirmLicense: 'Falta a confirmação de que tiraste as fotos e aceitas as condições.',
       openPhoto: 'Abrir {name}',
@@ -197,11 +229,7 @@ const T = {
       previous: 'O sítio da foto anterior: esta foi tirada perto.',
       previousPicked: 'O sítio da foto anterior.',
       anotherLocal: 'Enviar outra foto deste local →',
-      detecting: 'A procurar caras na foto…',
-      detected: '{n} caras encontradas e desfocadas. Confirma se não falta nenhuma, e marca as matrículas.',
-      detectedOne: '1 cara encontrada e desfocada. Confirma se não falta nenhuma, e marca as matrículas.',
-      detectedNone: 'Não foi encontrada nenhuma cara. Confirma tu, e marca as matrículas.',
-      detectFailed: 'A procura automática de caras não funcionou neste dispositivo. Marca tu cada cara e cada matrícula.',
+      detecting: 'A procurar caras e matrículas na foto…',
       mapLoading: 'A abrir o mapa…',
       mapFailed: 'Não foi possível abrir o mapa.',
       mapZoom: 'Aproxima o mapa para veres o que há.',
@@ -391,10 +419,10 @@ const T = {
     preview: 'Preview of the photo, with the blurred areas',
     draw: 'Draw an area',
     add: 'Add an area',
-    detect: 'Look for faces',
-    detectProgress: 'Face detection progress',
+    detect: 'Look for faces and number plates',
+    detectProgress: 'Progress of the search for faces and number plates',
     zoneListLabel: 'Blurred areas',
-    blurHint: 'Faces are looked for automatically on your device; check every area. Number plates you have to mark yourself. Tap an area to turn it on or off. Drag it to move it, and pull the handles at its corners to resize it; with a finger, if it has no handles, hold still on it until they appear. The list below also turns them on or off and deletes them. With a keyboard: the arrow keys move the area, Shift and arrows resize it, Delete removes it.',
+    blurHint: 'Faces and number plates are looked for automatically on your device, and the suggested areas have a question mark. The search can miss some: check every one and mark the ones it missed. Tap an area to turn it on or off. Drag it to move it, and pull the handles at its corners to resize it; with a finger, if it has no handles, hold still on it until they appear. The list below also turns them on or off and deletes them. With a keyboard: the arrow keys move the area, Shift and arrows resize it, Delete removes it.',
     stepSend: '5 · Send',
     checklist: 'Before sending',
     check1: 'All EXIF leaves the image: GPS, date, camera and serial number.',
@@ -432,9 +460,9 @@ const T = {
       itemFailed: 'not sent',
       missing: {
         open: 'not opened', place: 'needs a place', category: 'needs what it shows', socket: 'needs the socket',
-        faces: 'looking for faces', privacy: 'needs the privacy check',
+        faces: 'looking for faces and number plates', privacy: 'needs the privacy check',
       },
-      facesLater: 'open it to look for faces',
+      facesLater: 'open it to look for faces and number plates',
       readyLast: 'The last photo left to send is ready.',
       readyAll: 'The {n} photos left to send are ready.',
       readySome: '{n} of {all} ready. The others stay in the list, with what you have filled in.',
@@ -449,7 +477,7 @@ const T = {
       sentSome: '{n} of {all} sent.',
       waitPlace: 'The place you chose is still loading. Wait a moment and send again.',
       notMade: 'Couldn’t prepare the photo on this device. Try again.',
-      waitFaces: 'Still looking for faces. Wait a moment and check the photo.',
+      waitFaces: 'Still looking for faces and number plates. Wait a moment and check the photo.',
       confirmPrivacy: 'Confirm there are no readable faces or number plates in this photo (step 4).',
       confirmLicense: 'Confirm that you took the photos and accept the terms.',
       openPhoto: 'Open {name}',
@@ -462,11 +490,7 @@ const T = {
       previous: 'The previous photo’s place: this one was taken nearby.',
       previousPicked: 'The previous photo’s place.',
       anotherLocal: 'Send another photo of this location →',
-      detecting: 'Looking for faces in the photo…',
-      detected: '{n} faces found and blurred. Check that none is missing, and mark the number plates.',
-      detectedOne: '1 face found and blurred. Check that none is missing, and mark the number plates.',
-      detectedNone: 'No faces found. Check for yourself, and mark the number plates.',
-      detectFailed: 'Automatic face detection did not work on this device. Mark every face and number plate yourself.',
+      detecting: 'Looking for faces and number plates in the photo…',
       mapLoading: 'Opening the map…',
       mapFailed: 'Couldn’t open the map.',
       mapZoom: 'Zoom in to see what is there.',
@@ -670,7 +694,7 @@ function form(
     : role === 'trusted' ? t.moderatedTrusted : t.moderated;
   return `${sending ? `<p class="hint">${moderated}</p>` : `<p class="notice">${t.building}</p>`}
 <noscript><p class="notice">${t.noScript}</p></noscript>
-<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, another: t.another, stationPage: t.stationPage, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, newStation: newStation ?? null, effects, connectors: CONNECTORS[lang], farM: FAR_M, send: t.send, categories: names(lang, MOVABLE, (c) => CATEGORY[c].name), parts: names(lang, PARTS, (x) => PART_NAME[x]), ...zoomMessages(lang), ...t.js })}</script>
+<script type="application/json" id="upload-msg">${scriptJson({ lang, host: PICTURES_HOST, canSend: sending, another: t.another, stationPage: t.stationPage, station: station ?? null, presetSocket: socket ?? null, location: location ?? null, newStation: newStation ?? null, effects, connectors: CONNECTORS[lang], farM: FAR_M, send: t.send, categories: names(lang, MOVABLE, (c) => CATEGORY[c].name), parts: names(lang, PARTS, (x) => PART_NAME[x]), ...zoomMessages(lang), ...searchMessages(lang), ...t.js })}</script>
 <div id="upload-failed" class="notice" role="alert" hidden><p>${t.loadFailed}</p><p><a class="button" href="${esc(here)}">${t.retry}</a></p></div>
 <script src="/upload-guard.js" async></script>
 <div id="new-station-banner" class="notice" role="status"${newStation ? '' : ' hidden'}>

@@ -8,7 +8,6 @@ Este documento só tem o que ainda não existe. O que já está a funcionar (ser
 
 1. **Panoramax.** Feito (em produção e federado em `api.panoramax.xyz`, [`arquitetura.md`](arquitetura.md) e [`infra.md`](infra.md)). Falta apenas fechar a conta mensal ([`infra.md`](infra.md), secção 9).
 2. **O site para pessoas.** Falta:
-- detetor de matrículas no browser (ver *Desfocagem*);
 - confirmar num iPhone que o GPS de uma foto HEIC chega à página (o seletor do iOS pode converter para JPEG e tirar o GPS) e o tempo de CPU do envio em produção;
 3. **Bot e agentes.** Bot do OSM (depois da conversa e aprovação da comunidade OSM Portugal).
 4. **Desfocagem no servidor**, quando houver uma GPU a um custo razoável.
@@ -60,8 +59,6 @@ O pseudónimo já se escolhe na conta ([`arquitetura.md`](arquitetura.md), *Cré
 
 ## Desfocagem de caras e matrículas
 
-**No browser.** A deteção de caras já pré-desenha as zonas ([`arquitetura.md`](arquitetura.md), *Fluxo de envio*). Falta o detetor de **matrículas**: um modelo com pesos de licença permissiva que se possa distribuir no browser (os YOLO da Ultralytics são AGPL-3.0, por isso não servem). Matrículas de carros a carregar são o caso comum; é a prioridade seguinte da desfocagem.
-
 **Abuso:** um cliente alterado, ou um *token*, pode enviar fotos sem desfocar. A mitigação: só publicam direto os `trusted`, moderadores e administradores, todos promovidos à mão; o resto passa pela fila.
 
 **No servidor, mais tarde (fase 4).** O Panoramax liga-se a um serviço de desfocagem por `API_BLUR_URL` (hoje vazio); o de produção é o [sgblur](https://gitlab.com/panoramax/server/sgblur) (código MIT, modelo YOLOv11 para caras e matrículas). A deteção pede uma GPU NVIDIA (a CPU não é recomendada em produção) e a imagem Docker tem cerca de 7 GB. O Zerops não tem GPU. Falta encontrar uma forma barata de o correr em escala (GPU à hora, Cloudflare, ou outro fornecedor) antes de o ligar.
@@ -83,7 +80,6 @@ Orçamento: **10 €/mês** no total.
 
 - [ ] Lista de moderadores da comunidade.
 - [ ] Como correr a desfocagem no servidor com GPU de forma barata, em escala.
-- [ ] Modelo de deteção de matrículas para o browser, com pesos de licença permissiva.
 - [ ] Conversa com a comunidade OSM Portugal (bot `OlhaOPosto_bot` e, se fizer sentido, o nome).
 - [ ] Convenção do MapComplete para várias fotos no mesmo elemento (`panoramax:1=`?).
 - [ ] Os mosaicos do mapa vêm do `tile.openstreetmap.org`, cuja política de uso aceita sites pequenos com atribuição. Se o uso crescer, passar para um fornecedor próprio ou mosaicos servidos por nós. O mesmo para a pesquisa de moradas no mapa, que usa o Nominatim público (no máximo um pedido por segundo, só ao submeter): se crescer, um proxy no Worker com Cache API ou outro geocodificador.

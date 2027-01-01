@@ -4,7 +4,7 @@ O olh'o'posto tem duas licenças: uma para o código e outra para as fotos. O no
 
 ## Código: MIT
 
-O código deste repositório está sob a [licença MIT](../LICENSE), exceto a marca (ver abaixo). Qualquer pessoa pode usá-lo, alterá-lo e montar uma cópia do serviço, desde que mantenha o aviso de copyright e a licença.
+O código deste repositório está sob a [licença MIT](../LICENSE), exceto a marca e os modelos (ver abaixo). Qualquer pessoa pode usá-lo, alterá-lo e montar uma cópia do serviço, desde que mantenha o aviso de copyright e a licença.
 
 Porquê a MIT: é a mesma licença do Panoramax (GeoVisio), o servidor onde ficam as fotos, por isso não há conflito entre as duas peças, e é a licença com menos atrito para quem quiser reutilizar o código (outras comunidades, operadores, o NAP dashboard).
 
@@ -29,18 +29,21 @@ As pistas dos postos por confirmar (ids `CNF-…`: a posição, o nome e o texto
 
 O site usa a Inter, a Space Grotesk e a JetBrains Mono, alojadas no próprio Worker (`worker/public/fonts/`). Estão sob a [SIL Open Font License 1.1](https://openfontlicense.org/), e o texto da licença de cada uma vai ao lado dos ficheiros (`OFL-*.txt`), como a licença pede.
 
-## Bibliotecas e modelo das páginas
+## Bibliotecas e modelos das páginas
 
 A página de envio e o mapa da página inicial carregam bibliotecas de terceiros, que não estão no repositório: são `devDependencies` do `worker/` copiadas de `node_modules` para `worker/public/vendor/` no deploy (`worker/scripts/vendor.ts`), cada uma com a sua licença ao lado.
 
 - **libheif** (`libheif-js`), para abrir fotos HEIC: [LGPL-3.0](https://www.gnu.org/licenses/lgpl-3.0.html). É servida como ficheiros separados e sem alterações, por isso pode ser trocada por outra versão, como a LGPL pede.
-- **MediaPipe Tasks Vision** (`@mediapipe/tasks-vision`), para procurar caras: Apache-2.0.
+- **MediaPipe Tasks Vision** (`@mediapipe/tasks-vision`), para procurar caras e matrículas: Apache-2.0.
 - **Leaflet**, para o mapa: BSD-2-Clause. Os mosaicos do mapa são do OpenStreetMap (© contribuidores do OpenStreetMap, ODbL; mosaicos CC BY-SA 2.0), com a atribuição no próprio mapa.
 - **MapLibre GL JS** (`maplibre-gl`), o mapa da página inicial: BSD-3-Clause.
 - **PMTiles** (`pmtiles`), que lê o ficheiro do mapa base: BSD-3-Clause.
 - **Protomaps basemaps** (`@protomaps/basemaps`), o estilo do mapa base: BSD-3-Clause. Os pacotes `pmtiles` e `@protomaps/basemaps` não trazem ficheiro de licença: o texto está em `worker/scripts/licences/` e é copiado para o lado de cada um. O mapa base em si é um extrato de Portugal do OpenStreetMap (© contribuidores do OpenStreetMap, ODbL), feito com o Protomaps, no nosso `maptiles.ocarroeletrico.com`, com a atribuição no próprio mapa.
 
-O modelo de deteção de caras (BlazeFace, da Google) está em `worker/public/models/`, sob Apache-2.0, com a origem no `README.txt` ao lado.
+Os modelos estão em `worker/public/models/`, com a origem no `README.txt` ao lado:
+
+- o de **caras** (BlazeFace, da Google): Apache-2.0;
+- o de **matrículas** (`yolo-v9-t-640-license-plates`, de ankandrew, do projeto [open-image-models](https://github.com/ankandrew/open-image-models)): tratado como [GPL-3.0](../worker/public/models/GPL-3.0.txt). O autor dá-o sob MIT, mas treinou-o com código derivado do [YOLOv9](https://github.com/WongKinYiu/yolov9), que é GPL-3.0, e não é certo que essa licença não passe para os pesos. É um ficheiro à parte, que o nosso código só lê: o código continua MIT. Quem o redistribuir leva também a GPL-3.0, a origem e o `worker/scripts/plate-model.sh`, que o refaz a partir do ficheiro do autor.
 
 ## O nome e a imagem ficam de fora
 

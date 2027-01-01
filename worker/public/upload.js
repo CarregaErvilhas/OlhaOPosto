@@ -14,6 +14,7 @@ import { readExif } from './jpeg.js';
 import { isHeic, readHeicExif } from './heif.js';
 import { locationPreset, operatorCounts } from './codes.js';
 import { parseCoords } from './coords.js';
+import { detectFaces, detectPlates, foundText, suggest, suggested } from './detect.js';
 import { askedFor, errorCode, missing, nextToFinish, stopsAll } from './drafts.js';
 import { findPlace, mayAsk } from './nominatim.js';
 import { byDistance, carrierFor, metresBetween, placeQuery, publishedPhotos, rounded } from './place.js';
@@ -204,7 +205,7 @@ function init(form, M) {
   const editor = zoneEditor({
     stage: $('stage'), zoom: $('zoom'), preview: $('preview'), zones: $('zones'), list: $('zone-list'), summary: $('zone-summary'), draw: $('draw'), add: $('add-zone'),
   }, { M, onChange: () => { updateStrip(); keepDraft(); }, onUncover: unconfirm });
-  // The photo they belong to, and whether its faces were already looked for.
+  // The photo they belong to, and whether the search for faces and plates is over.
   let openFile = null;
   let detected = false;
   // Everything done to each photo opened (drafts.js): opening another one, or
@@ -567,7 +568,7 @@ function init(form, M) {
     // the same: nothing in the photo confirms the place.
     if (meta?.gpsWiped && (place || choosing)) say(photoSmall, [photoSmall.textContent, M.gpsWipedPlaced].filter(Boolean).join(' '));
     if (kept?.error) saySendError(kept.error);
-    // Saving data: no 15 MB download unless the person asks for it.
+    // Saving data: no 17 MB download unless the person asks for it.
     if (!detected && navigator.connection?.saveData) detected = true;
     keepDraft();
     // The steps appear at once: take the reader to the place or, once there is
@@ -1521,34 +1522,35 @@ function init(form, M) {
     result.hidden = false;
   }
 
-  // ---- Face detection (public/detect.js) ----
+  // ---- The search for faces and number plates (public/detect.js) ----
 
   let detectRun = 0;
 
   async function detect() {
     if (!base) return;
     const mine = ++detectRun;
+    // Also when asked for again: the photo does not go with areas on their way.
+    detected = false;
+    keepDraft();
     detectButton.disabled = true;
     detectProgress.removeAttribute('value');
     detectProgress.hidden = false;
     say(detectStatus, M.detecting);
     try {
-      const { detectFaces } = await import('./detect.js');
-      const faces = await detectFaces(base);
-      if (mine !== detectRun) return;
-      // Replace the earlier suggestions, keep what the person drew.
-      editor.set(editor.zones.filter((z) => !z.auto).concat(faces.map((f) => ({ ...f, on: true, auto: true }))));
-      detected = true;
-      keepDraft();
-      say(detectStatus, faces.length === 0 ? M.detectedNone : faces.length === 1 ? M.detectedOne : fill(M.detected, { n: faces.length }));
-    } catch {
-      if (mine !== detectRun) return;
-      // Over all the same: the person looks for them.
-      detected = true;
-      keepDraft();
-      say(detectStatus, M.detectFailed);
+      // One after the other, and one that fails leaves the other alone.
+      const count = {};
+      for (const [kind, search] of [['face', detectFaces], ['plate', detectPlates]]) {
+        const found = await search(base).catch(() => null);
+        if (mine !== detectRun) return;
+        if (found) editor.set(suggest(editor.zones, kind, found));
+        count[kind] = found && suggested(editor.zones, kind);
+      }
+      say(detectStatus, foundText(M.search, count));
     } finally {
       if (mine === detectRun) {
+        // Over, whatever came of it: the person looks at the photo.
+        detected = true;
+        keepDraft();
         detectButton.disabled = false;
         detectProgress.hidden = true;
       }

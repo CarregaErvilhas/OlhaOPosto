@@ -48,12 +48,12 @@ test('help: public, cached, indexed, in both languages, with no D1', async () =>
   }
 });
 
-test('help: the numbers come from the code, and plates are marked by hand', () => {
+test('help: the numbers come from the code, and the search may miss plates', () => {
   assert.ok(HELP.pt.body.includes(`${DAILY_LIMIT.contributor} fotos por dia`));
   assert.ok(HELP.pt.body.includes(`${DEADLINE_H} horas`));
   assert.ok(HELP.en.body.includes(`${DEADLINE_H} hours`));
-  assert.match(HELP.pt.body, /matrículas tens de as marcar tu/);
-  assert.match(HELP.en.body, /You must mark number plates yourself/);
+  assert.match(HELP.pt.body, /A procura pode falhar/);
+  assert.match(HELP.en.body, /The search can go wrong/);
   // Every in-page link has its target.
   for (const lang of ['pt', 'en'] as const) {
     const ids = new Set([...HELP[lang].body.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));

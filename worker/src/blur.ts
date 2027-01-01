@@ -42,7 +42,7 @@ import { MAX_BODY, oldFiles, readCappedBody, readSizes, sameShape, sentLarge, ty
 import { pictureUrls, publishMain, purgeUrls, queuePurge, unsettledMain } from './publish.ts';
 import { REPORTS_LIMIT, hideCopies, openReports, reportList, type Report, type TakedownEnv } from './takedown.ts';
 import { warn } from './tasks.ts';
-import { zoneStage, zoomHint, zoomMessages } from './upload.ts';
+import { searchMessages, zoneStage, zoomHint, zoomMessages } from './upload.ts';
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 interface Stmt {
@@ -478,14 +478,14 @@ const T = {
   pt: {
     title: 'Desfocar uma foto',
     of: (who: string, where: string) => `Foto de ${who}, em ${where}.`,
-    intro: 'Marca cada cara ou matrícula legível. O que vês na foto é o que fica publicado.',
+    intro: 'Confirma as matrículas sugeridas e marca cada cara ou matrícula legível que falte. O que vês na foto é o que fica publicado.',
     asked: 'Pedidos de remoção desta foto',
     askedHint: 'Ao desfocar respondes a estes pedidos: a foto volta a ficar pública, com as zonas desfocadas.',
     loading: 'A abrir a foto…',
     preview: 'A foto, com as zonas desfocadas',
-    draw: 'Desenhar zona', add: 'Acrescentar zona',
+    draw: 'Desenhar zona', add: 'Acrescentar zona', detect: 'Procurar matrículas', detectProgress: 'Progresso da procura de matrículas',
     listLabel: 'Zonas a desfocar',
-    hint: 'Toca numa zona para a ligar ou desligar. Arrasta-a para a mover, e puxa as pegas dos cantos para mudar o tamanho; com o dedo, se não tiver pegas, mantém-no quieto em cima dela até aparecerem. A lista também as liga, desliga e apaga. Com o teclado: as setas movem a zona, Shift e setas mudam o tamanho, Delete apaga-a.',
+    hint: 'As matrículas são procuradas no teu browser quando abres a foto, e as zonas sugeridas têm um ponto de interrogação. As caras marcas tu. Toca numa zona para a ligar ou desligar. Arrasta-a para a mover, e puxa as pegas dos cantos para mudar o tamanho; com o dedo, se não tiver pegas, mantém-no quieto em cima dela até aparecerem. A lista também as liga, desliga e apaga. Com o teclado: as setas movem a zona, Shift e setas mudam o tamanho, Delete apaga-a.',
     submit: 'Desfocar',
     small: 'Publicar só com 2048 px, sem o ficheiro grande. O original é apagado, por isso não se pode refazer depois.',
     what: 'Troca a foto no Panoramax, nos links estáticos e no armazenamento privado. O original é apagado de todos.',
@@ -502,6 +502,7 @@ const T = {
       zonesNone: 'Sem zonas. Desenha uma por cima de cada cara ou matrícula legível.',
       zonesCount: '{on} de {all} zonas desfocadas',
       drawing: 'Arrasta por cima da cara ou da matrícula.',
+      detecting: 'A procurar matrículas na foto… Podes começar já a marcar.',
       loadFailed: 'Não foi possível abrir a foto. Recarrega a página.',
       none: 'Marca pelo menos uma zona antes de desfocar.',
       preparing: 'A preparar a foto…', sending: 'A enviar a foto desfocada…',
@@ -529,14 +530,14 @@ const T = {
   en: {
     title: 'Blur a photo',
     of: (who: string, where: string) => `Photo by ${who}, at ${where}.`,
-    intro: 'Mark every readable face or number plate. What you see in the photo is what will be public.',
+    intro: 'Check the suggested number plates, and mark every readable face or number plate that is missing. What you see in the photo is what will be public.',
     asked: 'Removal requests on this photo',
     askedHint: 'Blurring answers these requests: the photo becomes public again, with the areas blurred.',
     loading: 'Opening the photo…',
     preview: 'The photo, with the areas blurred',
-    draw: 'Draw an area', add: 'Add an area',
+    draw: 'Draw an area', add: 'Add an area', detect: 'Look for number plates', detectProgress: 'Progress of the search for number plates',
     listLabel: 'Areas to blur',
-    hint: 'Tap an area to turn it on or off. Drag it to move it, and pull the handles at its corners to resize it; with a finger, if it has no handles, hold still on it until they appear. The list also turns them on or off and deletes them. With the keyboard: the arrows move it, Shift and the arrows resize it, Delete removes it.',
+    hint: 'Number plates are looked for in your browser when you open the photo, and the suggested areas have a question mark. Faces you mark yourself. Tap an area to turn it on or off. Drag it to move it, and pull the handles at its corners to resize it; with a finger, if it has no handles, hold still on it until they appear. The list also turns them on or off and deletes them. With the keyboard: the arrows move it, Shift and the arrows resize it, Delete removes it.',
     submit: 'Blur',
     small: 'Publish at 2048 px only, without the large file. The original is deleted, so it cannot be made later.',
     what: 'Replaces the photo on Panoramax, on the static links and in the private storage. The original is deleted from all of them.',
@@ -553,6 +554,7 @@ const T = {
       zonesNone: 'No areas. Draw one over every readable face or number plate.',
       zonesCount: '{on} of {all} areas blurred',
       drawing: 'Drag over the face or the number plate.',
+      detecting: 'Looking for number plates in the photo… You can start marking now.',
       loadFailed: 'The photo could not be opened. Reload the page.',
       none: 'Mark at least one area before blurring.',
       preparing: 'Preparing the photo…', sending: 'Sending the blurred photo…',
@@ -590,7 +592,7 @@ export function blurPage(lang: Lang, row: Row, reports: Report[]): string {
   const where = `<span lang="pt-PT">${esc(row.station_name ?? row.station_id)}</span>`;
   const msg = {
     id: row.id, version: row.version, action, finishing, image: `${STAGING_PREFIX}${encodeURIComponent(row.id)}/large.jpg`,
-    reports: reports.map((r) => r.id), ...t.js, ...zoomMessages(lang),
+    reports: reports.map((r) => r.id), ...t.js, ...zoomMessages(lang), ...searchMessages(lang),
   };
   const links = `<ul class="plain-list" id="blur-links"${finishing ? '' : ' hidden'}>
   <li><a href="${photoPath(lang, row.id)}">${t.photoPage}</a></li>
@@ -603,7 +605,10 @@ ${zoneStage(lang, t.preview)}
 <div class="zone-tools">
   <button type="button" id="draw" class="button secondary" aria-pressed="false">${t.draw}</button>
   <button type="button" id="add-zone" class="button secondary">${t.add}</button>
+  <button type="button" id="detect" class="button secondary">${t.detect}</button>
 </div>
+<progress id="detect-progress" class="upload-progress" aria-label="${esc(t.detectProgress)}" hidden></progress>
+<p id="detect-status" class="status" role="status"></p>
 <p id="zone-summary" class="status" role="status"></p>
 <ul id="zone-list" class="zone-list" role="list" aria-label="${esc(t.listLabel)}" hidden></ul>
 <p class="hint">${t.hint}</p>

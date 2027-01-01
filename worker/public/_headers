@@ -51,7 +51,7 @@
 # across versions, so revalidate. The wasm files are large; a 304 is cheap.
 /vendor/*
   Cache-Control: public, no-cache
-# The face model never changes in place: a new model gets a new name.
+# The models never change in place: a new one gets a new name.
 /models/*.tflite
   Cache-Control: public, max-age=31536000, immutable
   Content-Type: application/octet-stream

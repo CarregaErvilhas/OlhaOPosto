@@ -264,7 +264,7 @@ ${reasons('pt')}
 <p>Quando uma cara ou uma matrícula escapou. A foto fica com o mesmo autor, os mesmos pontos e os mesmos links.</p>
 <ol>
 <li>Carrega em «Desfocar», por baixo da foto em «Gerir um sítio» ou no pedido de remoção, ou em «Desfocar esta foto» na página da foto (só aparece a moderadores).</li>
-<li>Marca cada cara e cada matrícula com «Desenhar zona». Aqui não há procura automática de caras. O que vês é o que fica publicado.</li>
+<li>As matrículas são procuradas no teu browser quando a foto abre. As zonas sugeridas têm um ponto de interrogação, como «Matrícula? 1», e já estão desfocadas. <strong>A procura pode falhar</strong>: vê a foto toda, desliga com um toque o que não for uma matrícula e marca as que faltarem com «Desenhar zona». As caras marcas tu: aqui não são procuradas. O que vês é o que fica publicado.</li>
 <li>Para as matrículas pequenas, ao fundo, amplia a foto: com os botões + e −, com dois dedos ou com Ctrl (ou Cmd) e a roda do rato. Ampliada, arrasta-a para a mover; enquanto desenhas uma zona, move-a com dois dedos. Quanto mais ampliada, mais pequena pode ser a zona. Cobre a matrícula toda com uma só zona e, no fim, vê a «Foto inteira» para confirmares que não escapou nenhuma.</li>
 <li>Para acertar uma zona, arrasta-a, ou puxa as pegas dos cantos para mudar o tamanho. A zona que acabaste de desenhar já as tem; noutra, com o dedo, mantém-no quieto em cima dela até aparecerem. Um toque liga-a ou desliga-a.</li>
 <li>Carrega em «Desfocar…» e confirma. Não se desfaz: o original é apagado do Panoramax, dos links estáticos e do armazenamento privado.</li>
@@ -491,7 +491,7 @@ ${reasons('en')}
 <p>For a face or a number plate that was missed. The photo keeps its author, its points and its links.</p>
 <ol>
 <li>Press “Blur”, under the photo in “Manage a place” or on the removal request, or “Blur this photo” on the photo’s page (moderators only).</li>
-<li>Mark every face and number plate with “Draw an area”. There is no automatic search for faces here. What you see is what will be public.</li>
+<li>Number plates are looked for in your browser when the photo opens. The suggested areas have a question mark, as in “Number plate? 1”, and are already blurred. <strong>The search can go wrong</strong>: look at the whole photo, turn off with a tap anything that is not a number plate, and mark the missing ones with “Draw an area”. Faces you mark yourself: they are not looked for here. What you see is what will be public.</li>
 <li>For small number plates in the background, enlarge the photo: with the + and − buttons, with two fingers, or with Ctrl (or Cmd) and the mouse wheel. When enlarged, drag it to move it; while you are drawing an area, move it with two fingers. The closer in, the smaller an area can be. Cover the whole plate with a single area and, at the end, look at the “Whole photo” to check none was missed.</li>
 <li>To adjust an area, drag it, or pull the handles at its corners to resize it. The one you just drew already has them; on another one, with a finger, hold still on it until they appear. A tap turns it on or off.</li>
 <li>Press “Blur…” and confirm. It cannot be undone: the original is deleted from Panoramax, from the static links and from the private storage.</li>

@@ -12,7 +12,7 @@ import { nextUnsent } from './queue.js';
  * @property {string | null} category posto, tomada, chapa or local
  * @property {string | null} socket
  * @property {string} part
- * @property {boolean} faces the search for faces is over (or was not wanted)
+ * @property {boolean} faces the search for faces and number plates is over (or was not wanted)
  * @property {boolean} noPeople «no readable faces or number plates», said of this photo
  */
 

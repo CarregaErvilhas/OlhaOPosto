@@ -10,6 +10,11 @@
 // Also checks that the sizes of each photo are the same picture
 // (public/samepicture.js): only the thumb shows on the card, but all of them
 // are published.
+// Also looks for number plates in a photo (public/detect.js), on this device,
+// when its card opens or it is ticked for the bulk approval. It only points at
+// them: whoever sent the photo, by the page, the app, the API or the MCP, said
+// there were none, and the moderator decides.
+import { detectPlates } from './detect.js';
 import { GRID, verdict } from './samepicture.js';
 
 // Before init: the bulk boxes start held (data-hold) and only become
@@ -105,7 +110,7 @@ function init(M) {
       : M.approve;
   }
 
-  bulk(M.bulk, fill);
+  bulk(M.bulk, fill, plates(M.plates, fill));
 
   for (const form of document.querySelectorAll('form.approve-form')) {
     form.addEventListener('change', () => update(form));
@@ -129,7 +134,89 @@ function init(M) {
   });
 }
 
-function bulk(B, fill) {
+// Each photo once, one at a time. Returns what the bulk approval needs: `ask`
+// looks at the photos with these ids, `note` is what to say about them.
+function plates(M, fill) {
+  const cards = new Map([...document.querySelectorAll('.queue-item[data-staged]')].map((c) => [c.dataset.photo, c]));
+  /** id → 'looking', 'found' or 'over' */
+  const state = new Map();
+  let turn = Promise.resolve();
+  let changed = () => {};
+
+  async function look(id, card) {
+    const said = card.querySelector('[data-plates]');
+    try {
+      const r = await fetch(`${card.dataset.staged}full.jpg`, { signal: AbortSignal.timeout(30_000) });
+      if (!r.ok) throw new Error(String(r.status));
+      const photo = await createImageBitmap(await r.blob());
+      const found = await detectPlates(photo);
+      state.set(id, found.length ? 'found' : 'over');
+      said.textContent = found.length ? M.found : M.none;
+      if (found.length) {
+        said.classList.add('notice');
+        said.after(crops(photo, found));
+        const mark = document.createElement('span');
+        mark.className = 'chip warn';
+        mark.textContent = M.mark;
+        card.closest('.inbox-row')?.querySelector('.inbox-what')?.append(' ', mark);
+      }
+      photo.close();
+    } catch {
+      state.set(id, 'over');
+      said.textContent = M.failed;
+    }
+    changed();
+  }
+
+  // Large enough to tell a readable plate from a hidden one at a glance.
+  function crops(photo, found) {
+    const box = document.createElement('div');
+    box.className = 'plate-crops';
+    found.forEach((b, i) => {
+      const [w, h] = [b.w * photo.width, b.h * photo.height];
+      const c = document.createElement('canvas');
+      const scale = Math.min(280 / w, 160 / h);
+      c.width = Math.max(1, Math.round(w * scale));
+      c.height = Math.max(1, Math.round(h * scale));
+      c.setAttribute('role', 'img');
+      c.setAttribute('aria-label', fill(M.crop, { n: i + 1 }));
+      c.getContext('2d').drawImage(photo, b.x * photo.width, b.y * photo.height, w, h, 0, 0, c.width, c.height);
+      box.append(c);
+    });
+    return box;
+  }
+
+  function ask(ids) {
+    // Saving data: no 17 MB download.
+    if (navigator.connection?.saveData) return;
+    for (const id of ids) {
+      const card = cards.get(id);
+      if (!card || state.has(id)) continue;
+      state.set(id, 'looking');
+      const said = card.querySelector('[data-plates]');
+      said.hidden = false;
+      said.textContent = M.looking;
+      turn = turn.then(() => look(id, card));
+    }
+  }
+
+  for (const [id, card] of cards) {
+    const row = card.closest('details');
+    const opened = () => { if (!row || row.open) ask([id]); };
+    row?.addEventListener('toggle', opened);
+    opened();
+  }
+  return {
+    ask,
+    onChange(f) { changed = f; },
+    note(ids) {
+      const n = ids.filter((id) => state.get(id) === 'found').length;
+      return [n ? fill(M.bulkFound, { n }) : '', ids.some((id) => state.get(id) === 'looking') ? M.bulkLooking : ''].filter(Boolean).join(' ');
+    },
+  };
+}
+
+function bulk(B, fill, search) {
   const form = document.getElementById('bulk-approve');
   const dialog = document.getElementById('bulk-confirm');
   if (!form || !dialog || !B) return;
@@ -137,6 +224,7 @@ function bulk(B, fill) {
   const all = form.querySelector('[data-bulk-all]');
   const open = form.querySelector('[data-bulk-open]');
   const confirm = form.querySelector('[data-bulk-confirm]');
+  const note = form.querySelector('[data-bulk-plates]');
   const room = () => Math.min(B.limit, boxes.filter((b) => !('hold' in b.dataset)).length);
 
   function sync() {
@@ -147,6 +235,10 @@ function bulk(B, fill) {
     all.indeterminate = n > 0 && n < room();
     open.disabled = n === 0;
     open.textContent = fill(B.button, { n });
+    const ids = boxes.filter((b) => b.checked).map((b) => b.value);
+    search.ask(ids);
+    note.textContent = search.note(ids);
+    note.hidden = !note.textContent;
     return n;
   }
 
@@ -161,6 +253,7 @@ function bulk(B, fill) {
     sync();
   });
   for (const b of boxes) b.addEventListener('change', sync);
+  search.onChange(sync);
 
   open.addEventListener('click', () => {
     const n = sync();

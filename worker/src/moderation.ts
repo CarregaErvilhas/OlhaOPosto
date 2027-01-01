@@ -27,7 +27,7 @@ import {
 import { FAR_M, unconfirmed, underConstruction } from './types.ts';
 import { publishMain } from './publish.ts';
 import { awardApproval, type PointsDb } from './points.ts';
-import { cleanNote, isReason, reasonOptions, type Reason } from './reasons.ts';
+import { REASON_TEXT, cleanNote, isReason, reasonOptions, type Reason } from './reasons.ts';
 import { CATEGORY, MOVABLE, PARTS, PART_NAME, categoryIcon, categoryOf, categorySql, isMovable, isPart, type Movable } from './categories.ts';
 import { locationPath } from './locations.ts';
 import { EXPORT_GEN_IF_CHANGED_SQL } from './exports.ts';
@@ -108,6 +108,16 @@ const T = {
     largest: 'a maior',
     mismatch: 'Os tamanhos desta foto não são todos a mesma imagem: abre cada um antes de decidir. Não entra na aprovação de várias.',
     unverified: 'Não foi possível verificar se os tamanhos desta foto são todos a mesma imagem (um não carregou): abre cada um antes de decidir. Não entra na aprovação de várias.',
+    plates: {
+      looking: 'A procurar matrículas na foto…',
+      found: `Pode haver matrículas nesta foto: estão aqui ampliadas. Se alguma se conseguir ler, recusa a foto com «${REASON_TEXT.pt.privacy}». Se já estiverem tapadas, ou não forem matrículas, segue.`,
+      none: 'Não foram encontradas matrículas. A procura pode falhar: vê tu a foto.',
+      failed: 'A procura de matrículas não funcionou: vê tu a foto.',
+      crop: 'Zona {n}, ampliada',
+      mark: 'Matrícula?',
+      bulkFound: 'Pode haver matrículas em {n} destas fotos: abre os cartões antes de aprovares.',
+      bulkLooking: 'A procura de matrículas nas escolhidas ainda não acabou.',
+    },
     sentAt: 'Enviada em',
     takenAt: 'Tirada em',
     gps: 'GPS da foto',
@@ -195,6 +205,16 @@ const T = {
     largest: 'largest',
     mismatch: 'The sizes of this photo are not all the same picture: open each one before deciding. It is left out of the bulk approval.',
     unverified: 'Could not check that the sizes of this photo are all the same picture (one did not load): open each one before deciding. It is left out of the bulk approval.',
+    plates: {
+      looking: 'Looking for number plates in the photo…',
+      found: `There may be number plates in this photo: here they are, enlarged. If any can be read, reject the photo with “${REASON_TEXT.en.privacy}”. If they are already hidden, or are not number plates, go on.`,
+      none: 'No number plates found. The search can miss some: look at the photo yourself.',
+      failed: 'The search for number plates did not work: look at the photo yourself.',
+      crop: 'Area {n}, enlarged',
+      mark: 'Number plate?',
+      bulkFound: 'There may be number plates in {n} of these photos: open their cards before you approve.',
+      bulkLooking: 'The search for number plates in the chosen ones is not over yet.',
+    },
     sentAt: 'Sent on',
     takenAt: 'Taken on',
     gps: 'Photo GPS',
@@ -385,6 +405,7 @@ function card(lang: Lang, r: QueueRow, sockets: QueueSocket[] = [], siblings: Qu
 <a href="${img}large.jpg" target="_blank" rel="noopener" title="${t.full}"><img src="${img}thumb.jpg" alt="" loading="lazy"></a>
 <div>
 ${why}${(['mismatch', 'unverified'] as const).map((k) => `<p class="notice" role="alert" data-${k} hidden>${t[k]} ${sizeLinks}</p>`).join('\n')}
+<p data-plates role="status" hidden></p>
 <p><strong>${t.station}:</strong> <a href="${stationPath(lang, r.station_id)}" target="_blank" rel="noopener">${esc(r.station_name ?? r.station_id)}</a> <span class="muted">${esc(r.station_id)}${r.operator ? ` · ${esc(r.operator)}` : ''}</span> · <a href="${lang === 'pt' ? '/admin/fotos' : '/en/admin/photos'}?${r.st_location ? `local=${encodeURIComponent(r.st_location)}` : `posto=${encodeURIComponent(r.station_id)}`}" target="_blank" rel="noopener">${t.allPhotos}</a></p>
 <p><span class="chip">${categoryIcon(cat)} ${CATEGORY[cat].name[lang]}${isPart(r.part) ? ` · ${PART_NAME[r.part][lang]}` : ''}</span>${r.evse_compact ? ` <strong>${t.socket}:</strong> ${esc(r.evse_compact)}` : ''}${r.location_id ? ` <strong>${t.location}:</strong> <a href="${locationPath(lang, r.location_id)}" target="_blank" rel="noopener">${esc(r.location_name ?? r.location_id)}</a>` : ''}</p>
 <p><strong>${t.sentBy}:</strong> <span lang="">${esc(r.credit ?? '—')}</span> · <strong>${t.sentAt}:</strong> ${esc(r.created_at.slice(0, 16).replace('T', ' '))}</p>
@@ -429,7 +450,7 @@ function bulkBar(lang: Lang, filter: Movable | null): string {
     `<button type="button" class="button" data-bulk-open disabled>${fill(t.button, { n: '0' })}</button>` +
     `<p class="hint">${t.note}</p>` +
     `<dialog class="bulk-dlg" id="bulk-confirm" aria-labelledby="bulk-title" aria-describedby="bulk-text">` +
-    `<h1 id="bulk-title"></h1><p id="bulk-text">${t.text}</p>` +
+    `<h1 id="bulk-title"></h1><p id="bulk-text">${t.text}</p><p class="notice" data-bulk-plates role="status" hidden></p>` +
     `<p class="bulk-actions"><button type="button" class="button secondary" data-bulk-cancel autofocus>${t.cancel}</button>` +
     ` <button type="submit" class="button" data-bulk-confirm></button></p>` +
     `</dialog></form>`;
@@ -516,6 +537,7 @@ export function queueScript(lang: Lang): string {
     effects: Object.fromEntries(MOVABLE.map((c) => [c, CATEGORY[c].effect[lang]])),
     keep: t.keep, change: t.change, socketChange: t.socketChange, partChange: t.partChange, stationChange: t.stationChange, approve: t.approve, approveAs: t.approveAs,
     bulk: { limit: BULK_LIMIT, button: t.bulk.button, title: t.bulk.title, confirm: t.bulk.confirm },
+    plates: t.plates,
   };
   return `<script type="application/json" id="queue-msg">${JSON.stringify(msg).replace(/</g, '\\u003c')}</script>`;
 }

@@ -228,6 +228,11 @@ test('the photos filter: the bulk form, a checkbox per line, the outcome', () =>
   assert.ok(html.includes('<dialog class="bulk-dlg" id="bulk-confirm"'));
   // The single approve and reject forms are as they were.
   assert.equal(html.match(/action="\/admin\/decidir\?v=fotos"/g)?.length, 4);
+  // Where public/moderation.js warns about number plates: on each card, and before the bulk approve.
+  assert.equal(html.match(/<p data-plates role="status" hidden>/g)?.length, 2);
+  assert.equal(html.match(/data-bulk-plates role="status" hidden/g)?.length, 1);
+  const words = JSON.parse(html.split('id="queue-msg">')[1].split('</script>')[0]).plates;
+  assert.deepEqual(Object.keys(words).sort(), ['bulkFound', 'bulkLooking', 'crop', 'failed', 'found', 'looking', 'mark', 'none']);
   // Among everything else there is no bulk approve.
   assert.ok(!photosView('pt', [row(1)], '', null).includes('bulk-approve'));
   assert.deepEqual([...bulkFailures(`${id(2)}:panoramax,nope:stale,${id(9)}:weird`)], [[id(2), 'panoramax']]);

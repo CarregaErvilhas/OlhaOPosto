@@ -73,6 +73,8 @@ test('overlapping areas never bring detail back, whatever their shape and order'
     const preview = hidden(photo, [face, ...later]);
     for (let y = 60; y < 180; y++) for (let x = 70; x < 220; x++) assert.equal(large[y * 2 * W * 2 + x * 2], preview[y * W + x]);
   }
+  // Blocks that cross, taller on one and wider on the other, also the other way round.
+  assert.deepEqual(hidden(photo, [wide, face]), hidden(hidden(photo, [wide]), [face]));
   assert.deepEqual(hidden(photo, []), photo);
   // Two of the smallest, half over each other: the second has one value, made from what the first left.
   const two = hidden(photo, [least, { ...least, x: 132 / W }]);

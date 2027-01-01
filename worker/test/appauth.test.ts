@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { APP_NAME, REDIRECTS, appAuthorize, appToken, parseAppRequest } from '../src/appauth.ts';
-import { langOf, pkceChallenge, tokenHash, type AuthEnv } from '../src/auth.ts';
+import { langOf, packOAuth, pkceChallenge, tokenHash, unpackOAuth, type AuthEnv } from '../src/auth.ts';
 import { optionalCaller } from '../src/photoapi.ts';
 import { appLimit } from '../src/ratelimit.ts';
-import { MAX_ACTIVE, SENDING, apiCaller, createToken, listTokens, sendsOnly, tokenUser } from '../src/tokens.ts';
+import { COMMENT_SCOPE, MAX_ACTIVE, SENDING, apiCaller, createToken, listTokens, sendsOnly, tokenUser } from '../src/tokens.ts';
 import { d1 } from './d1.ts';
 
 const NOW = new Date('2026-11-25T10:00:00Z');
@@ -25,16 +25,17 @@ async function setup(role = 'contributor') {
   const asked = {
     redirect_uri: APP, state: STATE, code_challenge: await pkceChallenge(VERIFIER), code_challenge_method: 'S256', lang: 'en',
   };
+  const wider = { ...asked, scope: 'photos:send comments:send' };
   const open = (cookie = COOKIE, q: Record<string, string> = asked) =>
     appAuthorize(new Request(`${SITE}/auth/app?${new URLSearchParams(q)}`, { headers: { cookie } }), env, HEADERS, NOW);
-  const answer = (decision: string, headers: Record<string, string> = { origin: SITE, cookie: COOKIE }, account = 'ana') =>
-    appAuthorize(new Request(`${SITE}/auth/app`, { method: 'POST', headers, body: new URLSearchParams({ ...asked, account, decision }) }), env, HEADERS, NOW);
+  const answer = (decision: string, headers: Record<string, string> = { origin: SITE, cookie: COOKIE }, account = 'ana', fields: Record<string, string> = asked) =>
+    appAuthorize(new Request(`${SITE}/auth/app`, { method: 'POST', headers, body: new URLSearchParams({ ...fields, account, decision }) }), env, HEADERS, NOW);
   const swap = (fields: Record<string, string>, now = NOW) =>
     appToken(new Request(`${SITE}/auth/app/token`, {
       method: 'POST', body: new URLSearchParams({ code_verifier: VERIFIER, redirect_uri: APP, ...fields }),
     }), env, now);
   const code = async () => new URL((await answer('approve')).headers.get('location')!).searchParams.get('code')!;
-  return { db, env, asked, open, answer, swap, code };
+  return { db, env, asked, wider, open, answer, swap, code };
 }
 
 test('parseAppRequest: only our own app, with PKCE', async () => {
@@ -92,6 +93,7 @@ test('a yes gives a code that works once, for a token that only sends photos', a
   assert.equal(made.name, 'Ana <3');
   assert.equal(made.expires_at, '2027-11-25T10:00:00.000Z');
   assert.deepEqual((await tokenUser(db, made.token, NOW))?.scopes, ['photos:send']);
+  assert.ok(!('user' in await apiCaller(new Request(SITE, { method: 'POST', headers: { authorization: `Bearer ${made.token}` } }), env, COMMENT_SCOPE, NOW)));
   assert.deepEqual((await listTokens(db, 'ana', NOW)).map((t) => t.name), [APP_NAME]);
 
   const call = (scope: Parameters<typeof apiCaller>[2]) =>
@@ -106,6 +108,43 @@ test('a yes gives a code that works once, for a token that only sends photos', a
 
   assert.equal((await swap({ code })).status, 400);
   assert.equal((await listTokens(db, 'ana', NOW)).length, 1);
+});
+
+test('an app that also asks to comment: the page says so, and the token gets what the page said', async () => {
+  const { db, env, asked, wider, open, answer, swap } = await setup('admin');
+  for (const scope of ['comments:send', 'photos:send photos:write', 'photos:send  comments:send', 'photos:send photos:send', 'selections:write']) {
+    assert.equal(parseAppRequest(new URLSearchParams({ ...asked, scope })), null, scope);
+  }
+  // It goes with the request through OpenStreetMap's sign-in, and in the page's form.
+  const next = new URL((await open('', wider)).headers.get('location')!, SITE).searchParams.get('next')!;
+  assert.equal(new URL(next, SITE).searchParams.get('scope'), wider.scope);
+  // As the cookie keeps it, whole even with the longest request there can be.
+  const long = `/auth/app?${new URLSearchParams({ ...wider, redirect_uri: REDIRECTS[1], state: 's'.repeat(128) })}`;
+  const cookie = packOAuth('s', 'v'.repeat(43), long);
+  assert.equal(unpackOAuth(cookie)?.next, long);
+  assert.ok(cookie.length < 2000);
+  const before = await (await open()).text();
+  const html = await (await open(COOKIE, wider)).text();
+  assert.ok(html.includes('name="scope" value="photos:send comments:send"') && html.includes('comment on stations'));
+  assert.ok(!before.includes('name="scope"') && !before.includes('comment on stations'));
+
+  const back = await answer('approve', undefined, 'ana', wider);
+  const res = await swap({ code: new URL(back.headers.get('location')!).searchParams.get('code')!, scope: 'photos:write' });
+  const made = await res.json() as { token: string; scope: string };
+  assert.equal(made.scope, 'photos:send comments:send');
+  assert.deepEqual((await tokenUser(db, made.token, NOW))?.scopes, ['photos:send', 'comments:send']);
+  const request = new Request(SITE, { headers: { authorization: `Bearer ${made.token}` } });
+  assert.ok('user' in await apiCaller(request, env, COMMENT_SCOPE, NOW));
+  assert.deepEqual(await apiCaller(request, env, 'photos:write', NOW), { error: 'missing_scope', status: 403 });
+  // Still no one for reading, though it has two scopes now.
+  assert.equal(await optionalCaller(request, env), null);
+});
+
+test('a code from before the scopes were kept gives a token that only sends photos', async () => {
+  const { db, swap } = await setup();
+  db.sql.prepare(`INSERT INTO app_codes (code_hash, user_id, redirect_uri, challenge, expires_at) VALUES (?, 'ana', ?, ?, '2026-11-25T10:04:00.000Z')`)
+    .run(await tokenHash('old'), APP, await pkceChallenge(VERIFIER));
+  assert.equal((await (await swap({ code: 'old' })).json() as { scope: string }).scope, 'photos:send');
 });
 
 test('two exchanges of one code at once give one token', async () => {
@@ -140,6 +179,8 @@ test('each step of the sign-in has its own count', async () => {
 
 test('only the app\'s token is for sending only', () => {
   assert.equal(sendsOnly({ scopes: ['photos:send'] }), true);
+  assert.equal(sendsOnly({ scopes: ['photos:send', 'comments:send'] }), true);
+  assert.equal(sendsOnly({ scopes: ['comments:send'] }), true);
   assert.equal(sendsOnly({ scopes: ['photos:write', 'photos:send'] }), false);
   // A demoted moderator's, with nothing left: still that person, for reading.
   assert.equal(sendsOnly({ scopes: [] }), false);
@@ -195,7 +236,7 @@ test('signing out in the app revokes its token, and expired codes go with the ne
   assert.equal((await out(token)).status, 204);
   assert.equal((await appToken(new Request(`${SITE}/auth/app/token`, { method: 'DELETE' }), env, NOW)).status, 401);
 
-  db.sql.exec(`INSERT INTO app_codes VALUES ('old', 'ana', 'x', 'x', '2026-11-25T09:00:00.000Z')`);
+  db.sql.exec(`INSERT INTO app_codes (code_hash, user_id, redirect_uri, challenge, expires_at) VALUES ('old', 'ana', 'x', 'x', '2026-11-25T09:00:00.000Z')`);
   await code();
   assert.equal(db.sql.prepare(`SELECT 1 FROM app_codes WHERE code_hash = 'old'`).get(), undefined);
 });

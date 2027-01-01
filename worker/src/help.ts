@@ -160,6 +160,7 @@ ${reasons('pt')}
 <li><strong>Local:</strong> na página do local, para o que vale para o sítio todo. Um local que deixou de existir mostra os comentários que tem, mas não aceita novos.</li>
 </ul>
 <p>Até ${COMMENT_MAX} caracteres e ${COMMENTS_PER_DAY} comentários por dia. Enquanto não tiveres um comentário publicado, o que escreves espera por um moderador; com um publicado, ou numa conta de confiança, aparece logo. Vês o estado de todos, e apagas os teus, em <a href="${myCommentsPath('pt')}">«Os meus comentários»</a>. «Denunciar» avisa os moderadores de um comentário que não cumpre as <a href="${termsPath('pt')}#comentarios">condições</a>.</p>
+<p>Num posto com perguntas por responder, a resposta é um comentário nesse posto. Também podes responder na app <a href="${androidAppPath('pt')}">Cabo Solto para Android</a>, com a mesma conta, as mesmas regras e o mesmo limite.</p>
 
 <h2 id="conta">A tua conta: envios, pontos e nome</h2>
 <p>Na <a href="${accountPath('pt')}">conta</a>:</p>
@@ -226,7 +227,7 @@ ${reasons('pt')}
 
 <h2 id="tokens">Tokens de API</h2>
 <p>Para enviar fotos a partir de um programa. Na conta, em «Tokens de API», dás um nome, escolhes o que o token pode fazer e a validade (${TTL_DAYS.join(', ')} dias) e carregas em «Criar token». O token aparece uma vez: copia-o logo. Até ${MAX_ACTIVE} ativos; «Revogar» desliga um. Age em teu nome, com o teu papel e os teus limites. Ler a API não precisa de token.</p>
-<p>«Cabo Solto (Android)» nessa lista é a app Cabo Solto, onde entraste com a tua conta. Só pode enviar fotos. Revogá-lo é o mesmo que sair na app.</p>
+<p>«Cabo Solto (Android)» nessa lista é a app Cabo Solto, onde entraste com a tua conta. Só pode enviar fotos e, desde a versão 0.8, comentar postos, que é como lá se responde às perguntas. Revogá-lo é o mesmo que sair na app.</p>
 
 <h2 id="errada">Uma foto na categoria errada</h2>
 <p>Viste uma foto de tomada marcada como posto, ou uma chapa na galeria errada? Abre a página da foto (carrega na foto) e carrega em «Categoria errada?». Escolhe a categoria certa e envia. Não precisas de conta e não guardamos quem enviou. Um moderador vê a marca e corrige a foto.</p>
@@ -337,6 +338,7 @@ ${reasons('en')}
 <li><strong>Location:</strong> on the location page, for what applies to the whole place. A location that no longer exists shows the comments it has but takes no new ones.</li>
 </ul>
 <p>Up to ${COMMENT_MAX} characters and ${COMMENTS_PER_DAY} comments a day. Until you have a published comment, what you write waits for a moderator; with one published, or on a trusted account, it shows at once. You see the state of them all, and delete your own, in <a href="${myCommentsPath('en')}">“My comments”</a>. “Report” tells the moderators about a comment that breaks the <a href="${termsPath('en')}#comentarios">terms</a>.</p>
+<p>On a station with open questions, the answer is a comment on that station. You can also answer in the <a href="${androidAppPath('en')}">Cabo Solto app for Android</a>, with the same account, the same rules and the same limit.</p>
 
 <h2 id="account">Your account: uploads, points and name</h2>
 <p>On your <a href="${accountPath('en')}">account</a> page:</p>
@@ -403,7 +405,7 @@ ${reasons('en')}
 
 <h2 id="tokens">API tokens</h2>
 <p>To send photos from a program. On your account page, under “API tokens”, give it a name, choose what it may do and how long it lasts (${TTL_DAYS.join(', ')} days) and press “Create token”. The token shows once: copy it straight away. Up to ${MAX_ACTIVE} active; “Revoke” switches one off. It acts as you, with your role and limits. Reading the API needs no token.</p>
-<p>“Cabo Solto (Android)” in that list is the Cabo Solto app, where you signed in with your account. It can only send photos. Revoking it is the same as signing out in the app.</p>
+<p>“Cabo Solto (Android)” in that list is the Cabo Solto app, where you signed in with your account. It can only send photos and, since version 0.8, comment on stations, which is how questions are answered there. Revoking it is the same as signing out in the app.</p>
 
 <h2 id="wrong">A photo in the wrong category</h2>
 <p>Seen a socket photo marked as a station, or a plate in the wrong gallery? Open the photo’s page (press the photo) and press “Wrong category?”. Pick the right category and send. You need no account and we keep nothing about who sent it. A moderator sees the flag and fixes the photo.</p>

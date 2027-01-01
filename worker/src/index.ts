@@ -45,7 +45,7 @@ import { FILL_ACTION, PROMOTE_ACTION, fillMissing, promoteMain } from './mains.t
 import { changesHtml } from './locationchanges.ts';
 import {
   COMMENT_ACCEPT, COMMENT_DECIDE, COMMENT_DELETE, COMMENT_REPORT, COMMENT_SUBMIT, PAGE_COMMENTS, cachedComments, commentsAdminHtml, commentsBody, commentsSection,
-  acceptCommentAnswer, decideComment, deleteComment, myCommentsHtml, purgeDeleted, reportComment, submitComment,
+  acceptCommentAnswer, commentByApi, decideComment, deleteComment, myCommentsHtml, purgeDeleted, reportComment, submitComment,
 } from './comments.ts';
 import {
   FEEDBACK_DELETE, FEEDBACK_SUBMIT, cachedStationFeedback, deleteFeedback, feedbackBody, feedbackChip, feedbackSection,
@@ -732,6 +732,13 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (request.method === 'POST' && pathname === DISSOLVED_ACTION) return moveDissolved(request, env);
     if (request.method === 'POST' && pathname === REDRAWN_ACTION) return confirmRedrawn(request, env);
     if (request.method === 'POST' && pathname === COMMENT_SUBMIT) return submitComment(request, env, new Date());
+    if (request.method === 'POST') {
+      const m = pathname.match(/^\/api\/v1\/stations\/([^/]+)\/comments$/);
+      if (m) {
+        const value = param(m[1]);
+        return value === null ? notFound() : commentByApi(request, env, value);
+      }
+    }
     if (request.method === 'POST' && pathname === COMMENT_REPORT) return reportComment(request, env);
     if (request.method === 'POST' && pathname === COMMENT_DELETE) return deleteComment(request, env);
     if (request.method === 'POST' && pathname === COMMENT_DECIDE) return decideComment(request, env, new Date());

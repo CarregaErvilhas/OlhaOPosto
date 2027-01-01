@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { tokenHash } from '../src/auth.ts';
 import {
   COMMENTS_PER_DAY, COMMENT_MAX, OPEN_SQL, RECENT_SQL, cleanBody, commentUrls, commentsAdminHtml, commentsBody, commentsSection,
-  acceptCommentAnswer, decideComment, deleteComment, myCommentsHtml, purgeDeleted, reportComment, submitComment, targetComments, type CommentTarget,
+  acceptCommentAnswer, commentByApi, decideComment, deleteComment, myCommentsHtml, purgeDeleted, reportComment, submitComment, targetComments, type CommentTarget,
 } from '../src/comments.ts';
 import worker from '../src/index.ts';
 import { confirmRedrawn } from '../src/locationaliases.ts';
@@ -18,6 +18,7 @@ import { rejectManualStation } from '../src/manualqueue.ts';
 import { MERGE_SQL, mergeBinds } from '../src/merge.ts';
 import { myPoints, ranking } from '../src/points.ts';
 import { getInbox } from './inbox.ts';
+import { createToken, type TokenScope } from '../src/tokens.ts';
 import { d1 } from './d1.ts';
 
 const SITE = 'https://olhaoposto.ocarroeletrico.com';
@@ -109,6 +110,54 @@ test('posting: sign-in first; an account’s first comment waits, the next publi
   assert.deepEqual(w.rows().map((r) => [r.body, r.status]), [['Primeiro', 'published'], ['Segundo', 'pending'], ['Terceiro', 'published']]);
   // Trusted and above publish at once.
   assert.match(where(await w.post('tru', 'Confiável')), /comentario=ok/);
+});
+
+test('the API: a token that may comment does what the form does, and says it in JSON', async () => {
+  const w = await world();
+  const tokenOf = async (who: string, scopes: TokenScope[]) => (await createToken(w.db as never, who, { name: 'x', scopes, days: 30 }, NOW) as { token: string }).token;
+  const ana = await tokenOf('ana', ['photos:send', 'comments:send']);
+  const call = async (token: string | null, body: unknown, id = S, now = NOW) => {
+    const r = await commentByApi(new Request(`${SITE}/api/v1/stations/${id}/comments`, {
+      method: 'POST', headers: { ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: typeof body === 'string' ? body : JSON.stringify(body),
+    }), w.env, id, now);
+    return [r.status, await r.json()] as [number, { id?: string; status?: string; station?: string; error?: string }];
+  };
+  assert.deepEqual(await call(null, { text: 'x' }), [403, { error: 'cross_site' }]);
+  assert.deepEqual(await call('oop_wrong', { text: 'x' }), [401, { error: 'sign_in_required' }]);
+  assert.deepEqual(await call(await tokenOf('ana', ['photos:send']), { text: 'x' }), [403, { error: 'missing_scope' }]);
+  assert.deepEqual(await call(await tokenOf('ana', ['photos:write']), { text: 'x' }), [403, { error: 'missing_scope' }]);
+  for (const bad of ['', '{', '[]', 'null', '"x"']) assert.deepEqual(await call(ana, bad), [400, { error: 'bad_body' }], bad);
+  for (const text of ['  ', 7, undefined, 'x'.repeat(COMMENT_MAX + 1)]) assert.deepEqual(await call(ana, { text }), [400, { error: 'bad_text' }]);
+  assert.deepEqual(await call(ana, JSON.stringify({ text: 'x'.repeat(20_000) })), [413, { error: 'payload_too_large' }]);
+  for (const id of ['NOPE', 'OSM-w3', L]) assert.deepEqual(await call(ana, { text: 'x' }, id), [404, { error: 'bad_target' }], id);
+  assert.deepEqual(w.rows(), []);
+
+  // The first one waits; sent again, by a phone that did not hear back, it is the same one.
+  const [status, first] = await call(ana, { text: ' Aceita \r\n' });
+  assert.deepEqual([status, first.status, first.station], [201, 'pending', S]);
+  assert.deepEqual(await call(ana, { text: 'Aceita' }), [200, first]);
+  assert.deepEqual(w.rows().map((r) => [r.user_id, r.body, r.status]), [['ana', 'Aceita', 'pending']]);
+  await w.decide('mod', first.id!, 'published');
+  assert.equal((await call(ana, { text: 'Outra' }))[1].status, 'published');
+  // The cap is the account's, wherever it writes from, and a repeat still hears back.
+  for (let i = 0; i < COMMENTS_PER_DAY - 2; i++) await w.post('ana', `c${i}`);
+  assert.deepEqual(await call(ana, { text: 'mais uma' }), [429, { error: 'daily_limit' }]);
+  assert.equal((await call(ana, { text: 'Aceita' }))[0], 200);
+
+  // On a station that became another one, it goes there.
+  w.db.sql.exec(`INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('${S}', 'NEW-AMD-00001', 'x')`);
+  const tru = await tokenOf('tru', ['photos:send', 'comments:send']);
+  const [, moved] = await call(tru, { text: 'No novo' });
+  assert.deepEqual([moved.station, moved.status], ['NEW-AMD-00001', 'published']);
+  assert.deepEqual(await call(tru, { text: 'No novo' }), [200, moved]);
+
+  // The route itself.
+  const today = (await createToken(w.db as never, 'mod', { name: 'x', scopes: ['comments:send'], days: 30 }) as { token: string }).token;
+  const routed = await worker.fetch(new Request(`${SITE}/api/v1/stations/OSM-w1/comments`, {
+    method: 'POST', headers: { authorization: `Bearer ${today}` }, body: JSON.stringify({ text: 'Pela rota' }),
+  }), w.env, {} as never);
+  assert.equal(routed.status, 201);
+  assert.ok(w.targets().some((t) => t.station_id === 'OSM-w1'));
 });
 
 test('posting: empty, over the daily cap, or on a station with no page is refused', async () => {

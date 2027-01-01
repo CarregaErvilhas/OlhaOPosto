@@ -88,7 +88,7 @@ export function openApiSpec() {
           tags: ['Stations'],
           operationId: 'getStationComments',
           summary: 'The published comments on a station',
-          description: 'Any station with a page: from the NAP, from OpenStreetMap or added by hand. Free text from signed-in accounts, newest first, already moderated. Plain text: show it escaped, with its line breaks. Comments are written on the station page (`url`), not through the API.',
+          description: 'Any station with a page: from the NAP, from OpenStreetMap or added by hand. Free text from signed-in accounts, newest first, already moderated. Plain text: show it escaped, with its line breaks. Written on the station page (`url`), or by the Android app.',
           parameters: [
             idParam('id', 'Station id, e.g. `EZC-AMD-00051`.', 'EZC-AMD-00051'),
             { name: 'limit', in: 'query', required: false, description: 'How many, 1 to 50 (default 20).', schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } },
@@ -114,6 +114,27 @@ export function openApiSpec() {
             }, 'The comments.'),
             301: { description: 'The station was renamed: follow `Location`.' },
             404: err('`not_found`.'),
+          },
+        },
+        post: {
+          tags: ['Write'],
+          operationId: 'commentOnStation',
+          summary: 'Comment on a station, which is how its questions are answered',
+          description:
+            'Scope `comments:send`, which only the Android app\'s token has. Public, under the account\'s name, with the page\'s rules: `pending` until a moderator publishes it, while the account has no published comment; 10 a day per account. ' +
+            'The same text again on the same station within a day answers `200` with the comment already there, so it is safe to repeat after a lost answer.',
+          security: AUTH,
+          parameters: [idParam('id', 'Station id: the `id` of the question in `/missions`.', 'EZC-AMD-00051')],
+          requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['text'], properties: { text: { type: 'string', description: 'Plain text, 1 to 1000 characters.' } } } } } },
+          responses: {
+            200: json(ref('NewComment'), 'Already there.'),
+            201: json(ref('NewComment'), 'Received.'),
+            400: err('`bad_body` or `bad_text` (empty or too long).'),
+            404: err('`bad_target`: no such station, or it takes no comments.'),
+            413: err('`payload_too_large`.'),
+            429: err('`daily_limit`.'),
+            503: err('`unavailable`: the database refuses writes for now; nothing was stored.'),
+            ...FORBIDDEN_TOKEN,
           },
         },
       },
@@ -462,6 +483,7 @@ export function openApiSpec() {
       },
       schemas: {
         Error: { type: 'object', required: ['error'], properties: { error: { type: 'string' }, detail: str } },
+        NewComment: { type: 'object', properties: { id: str, status: { enum: ['pending', 'published'] }, station: { type: 'string', description: 'Where it went: another id when the station became another one.' } } },
         Operator: { type: 'object', properties: { id: nstr, name: nstr } },
         SearchRow: {
           type: 'object',

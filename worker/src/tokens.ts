@@ -24,12 +24,17 @@ export const TOKEN_PREFIX = 'oop_';
 export const SCOPES = ['photos:write', 'selections:write'] as const;
 export type Scope = (typeof SCOPES)[number];
 // What the Android app's token may do (src/appauth.ts): send photos, and neither
-// remove nor move them, as photos:write does. Not on the account page's form, nor
-// for the MCP server.
+// remove nor move them, as photos:write does; and comment on a station, which is how
+// its questions are answered, without reporting, deleting or deciding on comments.
+// Not on the account page's form, nor for the MCP server.
 export const SEND_SCOPE = 'photos:send';
-export type TokenScope = Scope | typeof SEND_SCOPE;
+export const COMMENT_SCOPE = 'comments:send';
+export const APP_SCOPES = [SEND_SCOPE, COMMENT_SCOPE] as const;
+export type AppScope = (typeof APP_SCOPES)[number];
+export type TokenScope = Scope | AppScope;
 /** The app's token: only for sending. Anywhere else it is as good as none, whoever's it is. */
-export const sendsOnly = (auth: { scopes: readonly TokenScope[] }) => auth.scopes.length > 0 && auth.scopes.every((s) => s === SEND_SCOPE);
+export const sendsOnly = (auth: { scopes: readonly TokenScope[] }) =>
+  auth.scopes.length > 0 && auth.scopes.every((s) => (APP_SCOPES as readonly string[]).includes(s));
 /** Either lets a photo in. */
 export const SENDING = ['photos:write', SEND_SCOPE] as const;
 // selections:write only makes sense for the roles that may choose main photos:
@@ -146,7 +151,7 @@ export async function tokenUser(db: TokenDb, token: string, now = new Date()): P
       .catch(() => undefined);
   }
   // A scope the role lost (a trusted account demoted) stops working at once.
-  const allowed: string[] = [...scopesFor(row.role), SEND_SCOPE];
+  const allowed: string[] = [...scopesFor(row.role), ...APP_SCOPES];
   const scopes = row.scopes.split(' ').filter((s) => allowed.includes(s)) as TokenScope[];
   return { user: { id: row.id, name: row.name, role: row.role }, scopes };
 }

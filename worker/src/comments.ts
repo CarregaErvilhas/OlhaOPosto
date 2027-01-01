@@ -25,7 +25,8 @@
 // (comments_station, comments_location), through memo; the moderation list and
 // the bell read only the open ones (partial index comments_open).
 
-import { currentUser, page, sameOrigin, type AuthEnv } from './auth.ts';
+import { currentUser, page, sameOrigin, type AuthEnv, type SessionUser } from './auth.ts';
+import { readCappedText } from './http.ts';
 import { canModerate } from './moderation.ts';
 import { dangerDrawer, modLabels, modNav, type InboxRow } from './modnav.ts';
 import { memo, memoUrl } from './memo.ts';
@@ -33,6 +34,7 @@ import { locationPath } from './locations.ts';
 import { BRAND, SITE, accountPath, esc, layout, socketAnchor, socketOptionLabel, stationPath, termsPath, type Lang } from './pages.ts';
 import { awardAnswer, type PointsDb } from './points.ts';
 import { openQuestions } from './questions.ts';
+import { COMMENT_SCOPE, apiCaller } from './tokens.ts';
 import { PUBLIC_SQL, isPublic, type PointRow } from './types.ts';
 
 interface Stmt {
@@ -386,32 +388,26 @@ const INSERT_SQL = {
      RETURNING status`,
 };
 
-// POST /comentarios: `posto` (and `tomada`, one of its sockets) or `local`.
-// A comment never earns answer points here: only a moderator accepting it as
-// an answer does (acceptCommentAnswer).
-export async function submitComment(request: Request, env: AuthEnv, now = new Date()): Promise<Response> {
-  if (!sameOrigin(request)) return noStore('forbidden', 403);
-  const form = await formOf(request);
-  if (!form) return noStore('bad request', 400);
-  const lang: Lang = form.get('lang') === 'en' ? 'en' : 'pt';
-  const field = (name: string) => String(form.get(name) ?? '').trim().slice(0, 128);
-  const [station, location] = [field('posto'), field('local')];
-  if (Boolean(station) === Boolean(location)) return noStore('bad request', 400);
-  const asked: CommentTarget = location ? { kind: 'location', id: location } : { kind: 'station', id: station };
-  const socket = asked.kind === 'station' ? field('tomada') : '';
-  const user = await currentUser(request, env).catch(() => null);
-  if (!user) return loginTo(`${targetPath(lang, asked)}${socket ? `?tomada=${encodeURIComponent(socket)}` : ''}${anchor}`);
-  const refused = asked.kind === 'location' ? 'local' : 'station';
+// What became of a new comment. `target`: where it went, or would have gone.
+export type Posted =
+  | { id: string; status: 'published' | 'pending'; target: CommentTarget }
+  | { error: 'target' | 'empty' | 'socket' | 'limit'; target: CommentTarget };
+
+// Everything after who is writing, the same for the page's form and the API: the
+// target, the text, the daily cap, and whether a moderator sees it first.
+async function postComment(
+  env: { DB: unknown }, origin: string, user: SessionUser, asked: CommentTarget, text: unknown, socket: string, now: Date,
+): Promise<Posted> {
   const target = await openTarget(env, asked);
-  if (!target) return redirect(backTo(lang, asked, refused));
-  const body = cleanBody(form.get('texto'));
-  if (!body) return redirect(backTo(lang, target, 'empty'));
+  if (!target) return { error: 'target', target: asked };
+  const body = cleanBody(text);
+  if (!body) return { error: 'empty', target };
   let pointId: string | null = null;
   if (socket) {
     const has = await db(env).prepare(`SELECT 1 AS ok FROM evses WHERE station_id = ? AND point_id = ?`)
       .bind(target.id, socket).first<{ ok: number }>();
     if (has) pointId = socket;
-    else if (target.id === asked.id) return redirect(backTo(lang, target, 'socket'));
+    else if (target.id === asked.id) return { error: 'socket', target };
     // On a station that merged meanwhile the socket may have another id: the
     // one there with the same EVSE code, or else no socket, as the merge does
     // with the older comments (src/merge.ts).
@@ -427,14 +423,79 @@ export async function submitComment(request: Request, env: AuthEnv, now = new Da
   const mine = await db(env).prepare(
     `SELECT COUNT(*) AS today FROM comments WHERE user_id = ? AND created_at > ?`,
   ).bind(user.id, since).first<{ today: number }>();
-  if (Number(mine?.today ?? 0) >= COMMENTS_PER_DAY) return redirect(backTo(lang, target, 'limit'));
+  if (Number(mine?.today ?? 0) >= COMMENTS_PER_DAY) return { error: 'limit', target };
   const id = crypto.randomUUID();
   const done = await db(env).prepare(INSERT_SQL[target.kind])
     .bind(id, target.id, pointId, user.id, body, user.role !== 'contributor' ? 1 : 0, now.toISOString()).first<{ status: string }>();
-  if (!done) return redirect(backTo(lang, target, refused));
-  const published = done.status === 'published';
-  if (published) await purge(new URL(request.url).origin, target);
-  return redirect(backTo(lang, target, published ? 'ok' : 'pendente'));
+  if (!done) return { error: 'target', target };
+  const status = done.status === 'published' ? 'published' : 'pending';
+  if (status === 'published') await purge(origin, target);
+  return { id, status, target };
+}
+
+// POST /comentarios: `posto` (and `tomada`, one of its sockets) or `local`.
+// A comment never earns answer points here: only a moderator accepting it as
+// an answer does (acceptCommentAnswer).
+export async function submitComment(request: Request, env: AuthEnv, now = new Date()): Promise<Response> {
+  if (!sameOrigin(request)) return noStore('forbidden', 403);
+  const form = await formOf(request);
+  if (!form) return noStore('bad request', 400);
+  const lang: Lang = form.get('lang') === 'en' ? 'en' : 'pt';
+  const field = (name: string) => String(form.get(name) ?? '').trim().slice(0, 128);
+  const [station, location] = [field('posto'), field('local')];
+  if (Boolean(station) === Boolean(location)) return noStore('bad request', 400);
+  const asked: CommentTarget = location ? { kind: 'location', id: location } : { kind: 'station', id: station };
+  const socket = asked.kind === 'station' ? field('tomada') : '';
+  const user = await currentUser(request, env).catch(() => null);
+  if (!user) return loginTo(`${targetPath(lang, asked)}${socket ? `?tomada=${encodeURIComponent(socket)}` : ''}${anchor}`);
+  const r = await postComment(env, new URL(request.url).origin, user, asked, form.get('texto'), socket, now);
+  if (!('error' in r)) return redirect(backTo(lang, r.target, r.status === 'published' ? 'ok' : 'pendente'));
+  return redirect(backTo(lang, r.target, r.error !== 'target' ? r.error : asked.kind === 'location' ? 'local' : 'station'));
+}
+
+// POST /api/v1/stations/{id}/comments { text }: how the Android app answers a
+// question, with a token that may (src/tokens.ts). The same as the form, but for
+// a repeat: a phone that lost the answer on the way sends the text again, and
+// gets the comment it had already made.
+const MAX_JSON = 16 * 1024; // COMMENT_MAX characters, escaped
+const API_ERRORS = {
+  target: [404, 'bad_target'], empty: [400, 'bad_text'], socket: [400, 'bad_target'], limit: [429, 'daily_limit'],
+} as const;
+export async function commentByApi(request: Request, env: AuthEnv, id: string, now = new Date()): Promise<Response> {
+  const answer = (status: number, body: Record<string, unknown>) => new Response(JSON.stringify(body), {
+    status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
+  });
+  const caller = await apiCaller(request, env, COMMENT_SCOPE, now);
+  if ('error' in caller) return answer(caller.status, { error: caller.error });
+  const { user } = caller;
+  let sent: unknown;
+  try {
+    const raw = await readCappedText(request, MAX_JSON);
+    if (raw === null) return answer(413, { error: 'payload_too_large' });
+    sent = JSON.parse(raw);
+  } catch { return answer(400, { error: 'bad_body' }); }
+  if (sent === null || typeof sent !== 'object' || Array.isArray(sent)) return answer(400, { error: 'bad_body' });
+  const { text } = sent as { text?: unknown };
+  const asked: CommentTarget = { kind: 'station', id };
+  try {
+    const body = cleanBody(text);
+    const again = body && await db(env).prepare(
+      `SELECT id, status, station_id FROM comments
+        WHERE user_id = ?1 AND created_at > ?2 AND body = ?3 AND status IN ('pending', 'published')
+          AND station_id = COALESCE((SELECT new_id FROM station_aliases WHERE old_id = ?4), ?4)
+        LIMIT 1`,
+    ).bind(user.id, new Date(now.getTime() - 24 * 3600 * 1000).toISOString(), body, id)
+      .first<{ id: string; status: string; station_id: string }>();
+    if (again) return answer(200, { id: again.id, status: again.status, station: again.station_id });
+    const r = await postComment(env, new URL(request.url).origin, user, asked, text, '', now);
+    if (!('error' in r)) return answer(201, { id: r.id, status: r.status, station: r.target.id });
+    const [status, error] = API_ERRORS[r.error];
+    return answer(status, { error });
+  } catch (e) {
+    // The database refused: its daily limit, most likely. Nothing was kept.
+    console.error('comment:', e instanceof Error ? e.message : e);
+    return answer(503, { error: 'unavailable' });
+  }
 }
 
 // POST /comentarios/denunciar

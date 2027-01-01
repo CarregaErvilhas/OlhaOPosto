@@ -114,6 +114,7 @@ ${toc('Índice', PT_TOC)}
 <li>«Posto adicionado manualmente»: confirma no mapa que o posto existe no sítio indicado antes de aprovar.</li>
 <li>«Fotos publicadas aqui» abre as fotos já publicadas do local ou do posto, para comparar e evitar duplicados.</li>
 </ul></li>
+<li>Ao abrires uma foto, o teu browser procura matrículas nela e mostra, ampliadas, as que lhe parecem ser. É só uma ajuda: deixa escapar algumas, e também mostra matrículas já tapadas e, às vezes, sinais. Com a poupança de dados ligada no browser, não procura.</li>
 <li>Confirma que não há caras nem matrículas legíveis. Se houver, recusa com «${REASON_TEXT.pt.privacy}»: uma foto à espera não se desfoca aqui, só <a href="#desfocar">uma já publicada</a>.</li>
 <li>Confirma a categoria e, se for preciso, corrige-a (<a href="#corrigir">abaixo</a>).</li>
 <li>Carrega em «Aprovar» (ou «Mudar para … e aprovar», se mudaste alguma coisa).</li>
@@ -125,7 +126,7 @@ ${toc('Índice', PT_TOC)}
 <ol>
 <li>Abre o filtro «Fotos» e verifica cada foto como acima. Só as que podem ser aprovadas tal como estão: na aprovação em lote, cada foto fica na categoria em que está e o que mudares no cartão dela não conta.</li>
 <li>Marca a caixa à esquerda de cada linha, ou «Escolher as primeiras ${BULK_LIMIT}» na barra por cima da lista. São no máximo ${BULK_LIMIT} de cada vez.</li>
-<li>Carrega em «Aprovar selecionadas (n)» e confirma.</li>
+<li>Carrega em «Aprovar selecionadas (n)» e confirma. Se em alguma puder haver uma matrícula, a linha dela e a confirmação dizem-no: abre o cartão antes de aprovares.</li>
 </ol>
 <p>Cada foto é aprovada como se carregasses no «Aprovar» dela. A mensagem diz quantas foram aprovadas e quantas passaram a principal. Uma foto que falhe (o Panoramax não respondeu ou já tem o mesmo ficheiro noutra foto, ou outro moderador decidiu primeiro) continua na fila, com o motivo na linha dela (ou na mensagem, se não estiver na página); as outras ficam aprovadas. Recusar não se faz em lote: cada recusa leva o seu motivo e não se desfaz.</p>
 
@@ -342,6 +343,7 @@ ${toc('Contents', EN_TOC)}
 <li>“Manually added station”: check on the map that the station exists where it says before approving.</li>
 <li>“Published photos here” opens the photos already published of the location or station, to compare and avoid duplicates.</li>
 </ul></li>
+<li>When you open a photo, your browser looks for number plates in it and shows, enlarged, what look like ones. It is only a help: it misses some, and it also shows plates that are already hidden and, sometimes, signs. With data saver on in the browser, it does not look.</li>
 <li>Check there are no readable faces or number plates. If there are, reject with “${REASON_TEXT.en.privacy}”: a waiting photo is not blurred here, only <a href="#blur">one already published</a>.</li>
 <li>Check the category and, if needed, fix it (<a href="#fix">below</a>).</li>
 <li>Press “Approve” (or “Change to … and approve”, if you changed something).</li>
@@ -353,7 +355,7 @@ ${toc('Contents', EN_TOC)}
 <ol>
 <li>Open the “Photos” filter and check each photo as above. Only the ones that can be approved as they are: in a bulk approve, each photo stays in the category it is in, and changes on its card do not count.</li>
 <li>Tick the box to the left of each line, or “Pick the first ${BULK_LIMIT}” in the bar above the list. At most ${BULK_LIMIT} at a time.</li>
-<li>Press “Approve selected (n)” and confirm.</li>
+<li>Press “Approve selected (n)” and confirm. If any of them may have a number plate, its line and the confirmation say so: open the card before you approve.</li>
 </ol>
 <p>Each photo is approved as if you pressed its own “Approve”. The message says how many were approved and how many became the main photo. A photo that fails (Panoramax did not answer or already has the same file in another photo, or another moderator decided first) stays in the queue, with the reason on its line (or in the message, if it is not on the page); the others stay approved. There is no bulk reject: each rejection takes its own reason and cannot be undone.</p>
 

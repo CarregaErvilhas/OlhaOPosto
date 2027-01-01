@@ -122,9 +122,10 @@ const UPLOAD_HEADERS = {
     .replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com"),
 };
 
-// The page that blurs a published photo looks for number plates in it, with the
-// same library as the upload page and nothing else of it.
-const BLUR_HEADERS = {
+// The page that blurs a published photo and the one with the waiting photos look
+// for number plates in them, with the same library as the upload page and
+// nothing else of it.
+const PLATES_HEADERS = {
   ...HTML_HEADERS,
   'content-security-policy': HTML_HEADERS['content-security-policy'].replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'"),
 };
@@ -857,8 +858,8 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (pathname === '/en/admin/decisions') return decisionsHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/admin/manual') return manualHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/manual') return manualHtml('en', request, env, HTML_HEADERS);
-    if (pathname === '/admin/fila') return inboxHtml('pt', request, env, HTML_HEADERS);
-    if (pathname === '/en/admin/queue') return inboxHtml('en', request, env, HTML_HEADERS);
+    if (pathname === '/admin/fila') return inboxHtml('pt', request, env, PLATES_HEADERS);
+    if (pathname === '/en/admin/queue') return inboxHtml('en', request, env, PLATES_HEADERS);
     // The pages «Por tratar» and «Gerir um sítio» took over: old links.
     const inbox = movedToInbox(url);
     if (inbox) return new Response(null, { status: 302, headers: { location: inbox, 'cache-control': 'no-store' } });
@@ -881,7 +882,7 @@ async function handleFetch(request: Request, env: Env & TakedownEnv & RateEnv & 
     if (pathname === '/admin/fotos') return placePhotosHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/photos') return placePhotosHtml('en', request, env, HTML_HEADERS);
     const blur = pathname.match(/^(?:\/admin\/desfocar|(\/en)\/admin\/blur)\/([^/]+)$/);
-    if (blur) return blurHtml(blur[1] ? 'en' : 'pt', request, env, param(blur[2]) ?? '', BLUR_HEADERS);
+    if (blur) return blurHtml(blur[1] ? 'en' : 'pt', request, env, param(blur[2]) ?? '', PLATES_HEADERS);
     if (pathname === '/admin/locais-mudados') return changesHtml('pt', request, env, HTML_HEADERS);
     if (pathname === '/en/admin/changed-locations') return changesHtml('en', request, env, HTML_HEADERS);
     if (pathname === '/enviar') return uploadHtml('pt', request, env, UPLOAD_HEADERS);

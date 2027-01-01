@@ -369,6 +369,7 @@ A categoria **não é uma coluna**: vem das que já dizem onde a foto está. Um 
 - Atalhos (`public/moderation.js`), na foto que tem o foco: 1 Posto, 2 Tomada, 3 Chapa, 4 Local.
 - Num posto que faz parte de um local, a foto pode ir para outro posto do mesmo local: «Posto» para uma foto de posto ou de chapa, e as tomadas dos outros postos aparecem agrupadas por posto. O `movePhoto` recusa um posto de outro sítio (`other_place`).
 - O `wrong_station` passa a ser só para fotos de outro sítio.
+- **Aviso de matrículas** (`public/moderation.js`): ao abrir o cartão de uma foto, ou ao escolhê-la para a aprovação de várias, o browser do moderador procura matrículas nela (`detect.js`) e mostra-as ampliadas. Só avisa, na linha, no cartão e na confirmação da aprovação de várias; quem decide é o moderador. Cobre as fotos que chegam pela página, pela app, pela API e pelo MCP, sem trabalho no Worker. As que se publicam logo não passam por aqui. Com a poupança de dados ligada no browser, não procura.
 - A fila lê da D1 só as fotos à espera (o índice `photos_status_created`), os outros postos dos locais delas (o índice `stations_location`) e as tomadas desses postos (a chave primária de `evses` começa no `station_id`).
 
 ## Moderação

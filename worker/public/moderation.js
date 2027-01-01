@@ -145,10 +145,11 @@ function plates(M, fill) {
 
   async function look(id, card) {
     const said = card.querySelector('[data-plates]');
+    let photo = null;
     try {
       const r = await fetch(`${card.dataset.staged}full.jpg`, { signal: AbortSignal.timeout(30_000) });
       if (!r.ok) throw new Error(String(r.status));
-      const photo = await createImageBitmap(await r.blob());
+      photo = await createImageBitmap(await r.blob());
       const found = await detectPlates(photo);
       state.set(id, found.length ? 'found' : 'over');
       said.textContent = found.length ? M.found : M.none;
@@ -160,10 +161,11 @@ function plates(M, fill) {
         mark.textContent = M.mark;
         card.closest('.inbox-row')?.querySelector('.inbox-what')?.append(' ', mark);
       }
-      photo.close();
     } catch {
       state.set(id, 'over');
       said.textContent = M.failed;
+    } finally {
+      photo?.close();
     }
     changed();
   }

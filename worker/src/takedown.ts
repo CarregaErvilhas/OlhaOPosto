@@ -658,7 +658,7 @@ export async function submitTakedown(request: Request, env: TakedownEnv, fetcher
   if (!hold) return back('erro=blurring');
   const { fetcher: ask, unsure } = bounded(fetcher);
   try {
-    return await fileRequest(env, found.id, { asked, reason, details: str('detalhes', MAX_DETAILS) }, ask, now, back);
+    return await fileRequest(env, found.id, { asked, reason, details: str('detalhes', MAX_DETAILS) }, ask, unsure, now, back);
   } finally {
     if (!unsure()) await releaseHold(env, hold);
   }
@@ -667,7 +667,7 @@ export async function submitTakedown(request: Request, env: TakedownEnv, fetcher
 // The report on Panoramax and our copies hidden, under the hold of submitTakedown.
 async function fileRequest(
   env: TakedownEnv, id: string, { asked, reason, details }: { asked: string; reason: Reason; details: string }, fetcher: Fetch,
-  now: Date, back: (q: string) => Response,
+  unsure: () => boolean, now: Date, back: (q: string) => Response,
 ): Promise<Response> {
   // Read again: a blurring that ended just before may have given it a new id.
   const found = await resolvePhoto(env, { picture: id });
@@ -696,10 +696,11 @@ async function fileRequest(
     }),
   }).catch(() => null);
   if (!r?.ok) {
-    // Refund only on a confirmed HTTP rejection from Panoramax; a thrown /
-    // lost response (r === null) is an uncertain completion where Panoramax
-    // may already have recorded the auto-hide report.
-    if (autoHide && r) await refundAutoHide(env, now);
+    // Refund only on a confirmed rejection from Panoramax; a thrown / lost
+    // response (r === null) or gateway timeout/error (unsure()) is an
+    // uncertain completion where Panoramax may already have recorded the
+    // auto-hide report.
+    if (autoHide && r && !unsure()) await refundAutoHide(env, now);
     return back('erro=panoramax');
   }
   if (!autoHide) return back('ok=3');

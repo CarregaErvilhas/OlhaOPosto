@@ -182,3 +182,16 @@ test('oversized upstream text fields are bounded and multi-byte inserts stay und
   assert.ok(updateSql.some((s) => s.startsWith('UPDATE stations')));
   assert.ok(updateSql.every((s) => enc.encode(s).length < 100_000));
 });
+
+test('toRows preserves surrogate pairs on truncation and normalizes NULs in private ids', () => {
+  const f = feed(
+    site('EZC-AMD-00001', { name: `${'A'.repeat(199)}😀x` }),
+    site('A\u0000BC'),
+  );
+  f.private = ['A\u0000BC'];
+  const rows = toRows(f);
+  assert.deepEqual(rows.stations.map((s) => s.id), ['EZC-AMD-00001']);
+  assert.equal(rows.stations[0].name, 'A'.repeat(199));
+  // Round-tripping UTF-8 produces no replacement character and no spurious diff.
+  assert.equal(new TextDecoder().decode(new TextEncoder().encode(rows.stations[0].name!)), rows.stations[0].name);
+});

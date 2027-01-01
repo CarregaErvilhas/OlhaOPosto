@@ -657,6 +657,21 @@ test('takedown: uncertain network failure retains auto-hide slot and earlier UTC
   const kept = (w.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'takedown_hides'`).get() as { value: string }).value;
   assert.equal(kept, `${day}:1`);
 
+  // Uncertain gateway status (HTTP 504) after Panoramax records the report also retains the slot.
+  const w504 = await world();
+  const gateway504: typeof w504.fetcher = async (url, init) => {
+    if (url.endsWith('/api/reports') && init?.method === 'POST') {
+      await w504.fetcher(url, init);
+      return new Response('gateway timeout', { status: 504 });
+    }
+    return w504.fetcher(url, init);
+  };
+  const timedOut = await submitTakedown(ask('EZC-AMD-00051', { motivo: 'property' }), w504.env, gateway504, NOW);
+  assert.equal(timedOut.headers.get('location'), '/report?erro=panoramax');
+  assert.equal(w504.reports.size, 1);
+  const kept504 = (w504.db.sql.prepare(`SELECT value FROM import_state WHERE key = 'takedown_hides'`).get() as { value: string }).value;
+  assert.equal(kept504, `${day}:1`);
+
   // A request whose timestamp is from an earlier UTC day cannot reset a newer day's counter.
   const w2 = await world();
   const nextDay = new Date(NOW.getTime() + 24 * 3_600_000).toISOString().slice(0, 10);

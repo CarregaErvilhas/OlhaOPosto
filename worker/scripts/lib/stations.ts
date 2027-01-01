@@ -105,7 +105,11 @@ const str = (v: unknown, max?: number): string | null => {
   if (typeof v !== 'string') return null;
   const s = v.replace(/\u0000/g, '').trim();
   if (!s) return null;
-  return max !== undefined && s.length > max ? s.slice(0, max).trimEnd() || null : s;
+  if (max === undefined || s.length <= max) return s;
+  let cut = s.slice(0, max);
+  const last = cut.charCodeAt(cut.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
+  return cut.trimEnd() || null;
 };
 
 // The EVSE code without the `*` (PTEDPELSB9005001), for links. Nothing else is
@@ -132,7 +136,11 @@ export function validateFeed(feed: unknown): Feed {
 // The ids nobody may see: the feed's `private`, and any station whose own
 // `access` says so (a feed from before that array).
 export function privateIds(feed: Feed): Set<string> {
-  const ids = new Set((feed.private ?? []).filter((id): id is string => typeof id === 'string' && id !== ''));
+  const ids = new Set<string>();
+  for (const raw of feed.private ?? []) {
+    const id = str(raw);
+    if (id) ids.add(id);
+  }
   for (const s of feed.sites) if (s.osm?.access === 'private' && str(s.id)) ids.add(str(s.id)!);
   for (const p of [...(feed.planned ?? []), ...(feed.operating ?? []), ...(feed.toConfirm ?? [])]) {
     if (p.access === 'private' && str(p.id)) ids.add(str(p.id)!);

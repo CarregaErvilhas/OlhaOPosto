@@ -9,7 +9,8 @@
   let saved = null;
   try { saved = localStorage.getItem(KEY); } catch { /* storage blocked */ }
   if (valid(saved)) root.dataset.theme = saved;
-  // The CSS shows the game's Android app only where it can be installed.
+  // The CSS shows the game's Android app only where it can be installed: in the
+  // map's card, the footer and the banner, where it replaces «Instalar».
   if (/Android/.test(navigator.userAgent)) root.dataset.os = 'android';
 
   // «Voltar ao topo»: shown once the header is more than one screen above the

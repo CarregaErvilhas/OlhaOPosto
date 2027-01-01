@@ -101,6 +101,10 @@ const T = {
     installBarText: 'No ecrã principal, sem lojas nem downloads.',
     installBarAdd: 'Instalar',
     installLater: 'Agora não',
+    appBarTitle: 'Envia fotos com a app',
+    appBarText: 'Cabo Solto, grátis: também te avisa de postos sem foto por perto.',
+    appBarOpen: 'Ver a app',
+    footerApp: 'App Cabo Solto para Android',
     installTitle: 'Instalar o olh\'o\'posto',
     installLede: 'Não há nada para descarregar: fica um ícone no ecrã principal e o site abre em ecrã inteiro, como as outras apps. Dá jeito para fotografar um posto quando estás lá.',
     installCopy: 'Copiar link',
@@ -318,6 +322,10 @@ const T = {
     installBarText: 'On your home screen, no app store, no download.',
     installBarAdd: 'Install',
     installLater: 'Not now',
+    appBarTitle: 'Send photos with the app',
+    appBarText: 'Cabo Solto, free: it also tells you about stations nearby that have no photo.',
+    appBarOpen: 'See the app',
+    footerApp: 'Cabo Solto app for Android',
     installTitle: 'Install olh\'o\'posto',
     installLede: 'Nothing to download: you get an icon on your home screen and the site opens full screen, like your other apps. Handy for photographing a charger while you are there.',
     installCopy: 'Copy link',
@@ -611,8 +619,11 @@ interface Layout {
 }
 
 // "Instalar app" (public/install.js shows what fits): a footer button, a banner
-// for phones and the dialog with the steps for each kind of browser.
-function installMarkup(t: typeof T.pt, defer = false): string {
+// for phones and the dialog with the steps for each kind of browser. On Android
+// the banner is about the game's app instead, which sends photos here: both are
+// in the page, and the CSS shows one (data-os, public/theme.js). Its link also
+// dismisses the banner, like the button that installs the site.
+function installMarkup(t: typeof T.pt, lang: Lang, defer = false): string {
   const blocks = Object.entries(t.installSteps).map(([hint, b]) => {
     const tag = hint === 'desktop' ? 'ul' : 'ol';
     const list = `<${tag} class="${hint === 'desktop' ? 'install-list' : 'install-steps'}">${b.steps.map((x) => `<li>${x}</li>`).join('')}</${tag}>`;
@@ -624,9 +635,12 @@ function installMarkup(t: typeof T.pt, defer = false): string {
     return `  <div data-install-hint="${hint}" hidden>${before}${list}${after}${copy}</div>`;
   });
   return `<div class="install-bar" id="install-bar" data-install-key="oop-install"${defer ? ' data-install-defer' : ''} hidden>
-  <img src="/icon-192.png" alt="" width="44" height="44">
-  <p><strong>${t.installBarTitle}</strong> <span>${t.installBarText}</span></p>
-  <button class="install-btn primary" type="button" data-install-open>${t.installBarAdd}</button>
+  <img class="not-android" src="/icon-192.png" alt="" width="44" height="44">
+  <p class="not-android"><strong>${t.installBarTitle}</strong> <span>${t.installBarText}</span></p>
+  <button class="install-btn primary not-android" type="button" data-install-open>${t.installBarAdd}</button>
+  <img class="only-android" src="/grupo/cabosolto.svg" alt="" width="44" height="44" loading="lazy">
+  <p class="only-android"><strong>${t.appBarTitle}</strong> <span>${t.appBarText}</span></p>
+  <a class="install-btn primary only-android" href="${androidAppPath(lang)}" target="_blank" rel="noopener" data-install-dismiss>${t.appBarOpen}</a>
   <button class="install-x" type="button" data-install-dismiss aria-label="${esc(t.installLater)}">×</button>
 </div>
 <dialog class="install-dlg" id="install-dialog" closedby="any" aria-labelledby="install-title">
@@ -727,12 +741,13 @@ ${p.body}
       <a href="${termsPath(p.lang)}">${t.footerTerms}</a>
       <a href="${groupPath(p.lang)}">${t.footerGroup}</a>
       <a target="_blank" rel="noopener" href="https://github.com/CarregaErvilhas/OlhaOPosto">${t.footerCode}</a>
+      <a class="only-android" target="_blank" rel="noopener" href="${androidAppPath(p.lang)}">${t.footerApp}</a>
     </nav>
     <button class="linkbtn" type="button" data-install-open>${t.installOpen}</button>
   </div>
 </footer>
 <a class="to-top" href="#top" aria-label="${esc(t.toTop)}">${ICON_UP}</a>
-${installMarkup(t, p.installDefer)}
+${installMarkup(t, p.lang, p.installDefer)}
 </body>
 </html>
 `;

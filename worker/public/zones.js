@@ -2,7 +2,6 @@
 // page (upload.js) and the page that blurs a published photo (blur.js) share.
 // The canvas the person sees is what gets sent.
 import { isCleanJpeg, stripMetadata } from './jpeg.js';
-import { blockSize, drawOrder } from './mosaic.js';
 import { GRID, lumaDiff } from './samepicture.js';
 
 export const SIZES = [2048, 1024, 400];
@@ -80,8 +79,8 @@ export async function encodeSizes(shot, onSize = () => {}) {
 
 const scratch = document.createElement('canvas');
 
-// A coarse mosaic (mosaic.js). Always made from `base`, also on the larger
-// file: it hides exactly what the preview hides.
+// A coarse mosaic, about 8 blocks across the longer side of the area: a
+// number plate ends up with roughly one block per character. Only hide() calls it.
 function pixelate(ctx, base, z) {
   const W = base.width;
   const H = base.height;
@@ -89,7 +88,7 @@ function pixelate(ctx, base, z) {
   const y = Math.round(z.y * H);
   const w = Math.max(1, Math.round(z.w * W));
   const h = Math.max(1, Math.round(z.h * H));
-  const block = blockSize(z, W, H);
+  const block = Math.max(6, Math.round(Math.max(w, h) / 8));
   scratch.width = Math.max(1, Math.ceil(w / block));
   scratch.height = Math.max(1, Math.ceil(h / block));
   const s = scratch.getContext('2d');
@@ -106,9 +105,24 @@ function pixelate(ctx, base, z) {
   ctx.restore();
 }
 
-/** Every area in `areas`, hidden on `ctx`. */
-function hide(ctx, base, areas) {
-  for (const z of drawOrder(areas, base.width, base.height)) pixelate(ctx, base, z);
+/** Hides the `areas` on `ctx`, the photo `base` at its size or larger: the same
+ * blocks on both, so the larger file hides exactly what the preview hides. Each
+ * area is made from the photo with the ones before it already hidden, never
+ * from the photo as it was: where two overlap, neither brings back what the
+ * other hid, whatever their shape and order. */
+export function hide(ctx, base, areas) {
+  if (!areas.length) return;
+  const soFar = document.createElement('canvas');
+  soFar.width = base.width;
+  soFar.height = base.height;
+  const own = soFar.getContext('2d');
+  own.drawImage(base, 0, 0);
+  for (const z of areas) {
+    pixelate(ctx, soFar, z);
+    pixelate(own, soFar, z);
+  }
+  // Safari frees a canvas's memory late unless it is emptied.
+  soFar.width = soFar.height = 0;
 }
 
 const gridOf = (c) => {

@@ -144,7 +144,7 @@ A lista de postos válidos vem do NAP (fonte oficial): mais de 8 900 locais e 19
 | `station_aliases` | `old_id` (PK), `new_id` (FK), `created_by`, `created_at` | Re-keys do NAP: o link antigo responde `301` para o novo |
 | `points` | `id` (autoincrement), `user_id` (FK), `photo_id` (FK), `points`, `reason` (`approved`, `first_photo`, `refresh`), `month`, `created_at` | Gamificação (*Pontos e ranking*, abaixo). Uma linha por atribuição; só contam as de fotos `published` |
 | `api_tokens` | `id`, `user_id` (FK), `token_hash` (único, SHA-256), `prefix`, `name`, `scopes`, `created_at`, `expires_at`, `last_used_at`, `revoked_at` | *Tokens* de API: uma cópia da tabela não abre nada |
-| `app_codes` | `code_hash` (PK, SHA-256), `user_id` (FK), `redirect_uri`, `challenge`, `expires_at` | Códigos de uso único para entrar na app (*Entrar na app*). Saem quando se usam; os expirados, na primeira entrada depois disso |
+| `app_codes` | `code_hash` (PK, SHA-256), `user_id` (FK), `redirect_uri`, `challenge`, `expires_at`, `scopes` | Códigos de uso único para entrar na app (*Entrar na app*). Saem quando se usam; os expirados, na primeira entrada depois disso |
 | `comments` | `id` (UUID), `station_id` (FK) ou `location_id` (FK), um e só um dos dois, `point_id` (a tomada do posto, opcional, sem FK), `user_id` (FK, `ON DELETE CASCADE`), `body` (até 1000), `status` (`pending`, `published`, `reported`, `hidden`, `deleted`), `created_at`, `decided_by` (FK), `decided_at` | Comentários dos postos, das tomadas e dos locais (*Comentários*, abaixo; migrações `0029` e `0043`) |
 | `comment_reports` | `comment_id` + `user_id` (PK, ambos FK com `ON DELETE CASCADE`), `reported_at` | Uma denúncia por conta e comentário; três escondem-no até um moderador decidir |
 | `station_ratings` | `station_id` + `user_id` (PK, ambos FK), `stars` (1–5), `updated_at` | Uma classificação atual por conta e posto (*Avaliações e relatos*, abaixo; migração `0041`) |
@@ -433,7 +433,7 @@ Texto livre de quem tem conta, sobre um posto, uma tomada ou um local (`src/comm
 - **Tomadas:** um comentário pode dizer de que tomada do posto fala (`comments.point_id`, como em `station_checkins`: o código EVSE não é garantidamente único). Escolhe-se no formulário, ou com «Comentar esta tomada» na lista de tomadas (`?tomada=<point_id ou código EVSE compacto>#comentarios`). Fica na página do posto, com a tomada ao lado da data. Os postos do OSM e os manuais não têm tomadas na D1, por isso não mostram a escolha.
 - **Locais** (hubs e estações): os ativos aceitam. Um local `dissolved` sem alias mostra os que tem e não aceita novos; se voltar ao modelo, volta a aceitar. Um local redesenhado (com alias) passa-os para o novo, e aí ficam mesmo que o antigo volte, como as fotos. A página de um local não mostra os comentários dos postos dele.
 
-- **Escrever** (`POST /comentarios`): só com sessão. Um visitante sem sessão vai para o login e volta à página. Texto simples até 1000 caracteres, escapado na página e com as quebras de linha pelo CSS. Nunca há links clicáveis. Até 10 por conta em 24 horas. Se o posto ou o local passou a outro com a página aberta, o comentário vai para o novo. O `INSERT` volta a confirmar o alvo, para uma fusão a meio não deixar um comentário num posto sem página.
+- **Escrever** (`POST /comentarios`; na app Android, `POST /api/v1/stations/{id}/comments`, com o *token* dela): só com conta. Um visitante sem sessão vai para o login e volta à página. Texto simples até 1000 caracteres, escapado na página e com as quebras de linha pelo CSS. Nunca há links clicáveis. Até 10 por conta em 24 horas. Se o posto ou o local passou a outro com a página aberta, o comentário vai para o novo. O `INSERT` volta a confirmar o alvo, para uma fusão a meio não deixar um comentário num posto sem página.
 - **Moderação**: o que uma conta escreve fica `pending` até um moderador o publicar, enquanto ela não tiver um comentário publicado. Com um publicado, ou numa conta `trusted` ou acima, publicam logo. Os que esperam estão em «Por tratar», cada um com o posto ou o local (e a tomada); os últimos publicados, em «Administração» (`/admin/comentarios`).
 - **Denúncias** (`POST /comentarios/denunciar`): uma por conta e comentário. Com três de contas diferentes, o comentário fica `reported` (escondido) até um moderador o manter (apaga as denúncias) ou o esconder (`hidden`, definitivo). A denúncia de um moderador esconde logo.
 - **Do autor**: «Os meus comentários» (`/conta/comentarios`) mostra todos, com o estado, e apaga-os: o texto sai logo (`deleted`), a linha um dia depois (o *cron* de 6 em 6 horas), para apagar não abrir lugar no limite diário. Apagar a conta apaga os comentários e as denúncias (`ON DELETE CASCADE`). Não se editam: apaga-se e escreve-se de novo, para um texto publicado não mudar depois de moderado.
@@ -490,14 +490,18 @@ Na conta, cada pessoa cria *tokens* (até 5 ativos) com um nome, os âmbitos (`p
 
 ## Entrar na app
 
-A app Android Cabo Solto envia fotos com um *token* de API como os outros, mas quem entra nela nunca o vê nem o copia (`src/appauth.ts`):
+A app Android Cabo Solto envia fotos e respostas com um *token* de API como os outros, mas quem entra nela nunca o vê nem o copia (`src/appauth.ts`):
 
 1. A app abre `/auth/app` no browser do telemóvel, com o desafio PKCE (S256) e um `state`. Sem sessão, passa primeiro pelo login OSM, como em qualquer página.
-2. A página diz sempre quem pede e o que a app pode fazer, mesmo a quem já tem sessão. Com os 5 *tokens* ocupados, diz logo para revogar um.
-3. Um «sim» volta à app com um código que vale 5 minutos e uma só vez. A tabela `app_codes` guarda só o hash.
-4. A app troca o código, com o verificador, por um *token* em `POST /auth/app/token`. Um código usado, com o verificador certo ou errado, já não serve.
+2. A página diz sempre quem pede e o que a app pode fazer, mesmo a quem já tem sessão. O que a app pede vem em `scope`: sem ele, como na app até à versão 0.7.0, só fotos; com `photos:send comments:send`, também comentar postos. Com os 5 *tokens* ocupados, diz logo para revogar um.
+3. Um «sim» volta à app com um código que vale 5 minutos e uma só vez. A tabela `app_codes` guarda só o hash e o que a página disse que a app podia fazer.
+4. A app troca o código, com o verificador, por um *token* em `POST /auth/app/token`, que diz também os âmbitos dados (`scope`). Um código usado, com o verificador certo ou errado, já não serve.
 
-O *token* dura 365 dias e tem o âmbito `photos:send`: envia fotos (`POST /api/v1/photos` e `/api/v1/photos/large`), e não retira nem move nenhuma, nem sequer com a conta de um moderador. Não serve no MCP nem se pode escolher na conta, e nas leituras conta como não haver *token*: não mostra a um moderador as fotos à espera de outras pessoas. Aparece em «Tokens de API» como «Cabo Solto (Android)»: revoga-se aí, ou sai-se na app, que o revoga com `DELETE /auth/app/token`.
+O *token* dura 365 dias. Com `photos:send` envia fotos (`POST /api/v1/photos` e `/api/v1/photos/large`), e não retira nem move nenhuma. Com `comments:send` comenta postos, que é como se responde às perguntas (`commentByApi` em `src/comments.ts`, o mesmo `postComment` do formulário), e não apaga, denuncia nem decide nada. É assim também com a conta de um moderador.
+
+Um *token* da versão 0.7.0 continua a enviar fotos e recebe `403 missing_scope` se tentar responder: a app pede então para entrar outra vez, guarda o *token* novo e revoga o antigo.
+
+O *token* da app não serve no MCP nem os seus âmbitos se podem escolher na conta, e nas leituras conta como não haver *token*: não mostra a um moderador as fotos à espera de outras pessoas. Aparece em «Tokens de API» como «Cabo Solto (Android)»: revoga-se aí, ou sai-se na app, que o revoga com `DELETE /auth/app/token`.
 
 **Porque não o OAuth do MCP.** Os *tokens* dele só valem em `/mcp`, duram uma hora e vivem no KV, que não garante que um código se use só uma vez.
 

@@ -3,7 +3,8 @@
 // The app opens APP_AUTH in the phone's browser, where the person signs in with
 // OpenStreetMap as on the site, and always sees who is asking and for what. A yes
 // sends the browser back to the app with a one-time code, and the app swaps it for
-// an API token (src/tokens.ts) that can only send photos. It is listed on the
+// an API token (src/tokens.ts) that can only send photos and, if the app asked for
+// it, comments on stations, which is how questions are answered. It is listed on the
 // account page with the others and is revoked there, or by the app when the person
 // signs out.
 //
@@ -14,7 +15,7 @@
 import { currentUser, loginEnabled, page, pkceChallenge, randomToken, sameOrigin, tokenHash, type AuthEnv, type SessionUser } from './auth.ts';
 import { readCappedText } from './http.ts';
 import { accountPath, BRAND, esc, layout, privacyPath, termsPath, type Lang } from './pages.ts';
-import { MAX_ACTIVE, SEND_SCOPE, bearer, createToken, listTokens, revokeTokenItself, type TokenDb } from './tokens.ts';
+import { APP_SCOPES, COMMENT_SCOPE, MAX_ACTIVE, SEND_SCOPE, bearer, createToken, listTokens, revokeTokenItself, type AppScope, type TokenDb } from './tokens.ts';
 
 export const APP_AUTH = '/auth/app';
 export const APP_TOKEN = '/auth/app/token';
@@ -34,7 +35,17 @@ export interface AppRequest {
   redirectUri: string;
   state: string;
   challenge: string;
+  scopes: AppScope[];
   lang: Lang;
+}
+
+// Up to 0.7.0 the app asks for nothing in particular, and gets what it always got.
+function parseScopes(raw: string): AppScope[] | null {
+  if (!raw) return [SEND_SCOPE];
+  const asked = raw.split(' ');
+  // In our order, whatever theirs: always the photos, and nothing unknown.
+  const scopes = APP_SCOPES.filter((s) => asked.includes(s));
+  return scopes.length === asked.length && scopes.includes(SEND_SCOPE) ? scopes : null;
 }
 
 // What the app asked for, from the URL or from our own form. Null for anything else.
@@ -46,15 +57,19 @@ export function parseAppRequest(q: { get(name: string): unknown }): AppRequest |
   if (!REDIRECTS.includes(redirectUri) || !/^[A-Za-z0-9_-]{16,128}$/.test(state)) return null;
   // SHA-256 in base64url, always 43 characters.
   if (text('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) return null;
-  return { redirectUri, state, challenge, lang: text('lang') === 'en' ? 'en' : 'pt' };
+  const scopes = parseScopes(text('scope'));
+  if (!scopes) return null;
+  return { redirectUri, state, challenge, scopes, lang: text('lang') === 'en' ? 'en' : 'pt' };
 }
 
 const T = {
   pt: {
     title: 'Entrar na app Cabo Solto',
     intro: `A app <strong>Cabo Solto</strong> quer enviar fotos para o ${BRAND} em teu nome.`,
+    introAnswers: `A app <strong>Cabo Solto</strong> quer enviar fotos e respostas para o ${BRAND} em teu nome.`,
     signedIn: (n: string) => `Entraste como <strong lang="">${n}</strong>.`,
     can: 'Só pode enviar fotos, que passam pela moderação como as que envias aqui. Não vê a tua palavra-passe, nem retira fotos ou muda a tua conta.',
+    canAnswers: 'Só pode enviar fotos, que passam pela moderação como as que envias aqui, e comentar postos, que é como se responde às perguntas. Os comentários são públicos, com o teu nome, e têm as regras e os limites dos que fazes aqui. Não vê a tua palavra-passe, nem retira fotos, apaga comentários ou muda a tua conta.',
     careful: 'Continua só se acabaste de carregar em «Entrar» na app.',
     rules: `O que enviares segue as <a href="${termsPath('pt')}">condições de utilização</a>. Podes sair na própria app ou na <a href="${accountPath('pt')}#h-tokens">tua conta</a>, em «Tokens de API». O que guardamos está na <a href="${privacyPath('pt')}">política de privacidade</a>.`,
     approve: 'Continuar na app',
@@ -67,8 +82,10 @@ const T = {
   en: {
     title: 'Sign in to the Cabo Solto app',
     intro: `The <strong>Cabo Solto</strong> app wants to send photos to ${BRAND} on your behalf.`,
+    introAnswers: `The <strong>Cabo Solto</strong> app wants to send photos and answers to ${BRAND} on your behalf.`,
     signedIn: (n: string) => `Signed in as <strong lang="">${n}</strong>.`,
     can: 'It can only send photos, which are moderated like the ones you send here. It never sees your password, and cannot remove photos or change your account.',
+    canAnswers: 'It can only send photos, which are moderated like the ones you send here, and comment on stations, which is how questions are answered. Comments are public, under your name, with the same rules and limits as the ones you write here. It never sees your password, and cannot remove photos, delete comments or change your account.',
     careful: 'Go on only if you have just pressed “Sign in” in the app.',
     rules: `What you send follows the <a href="${termsPath('en')}">terms of use</a>. You can sign out in the app itself or on <a href="${accountPath('en')}#h-tokens">your account</a>, under “API tokens”. What we keep is in the <a href="${privacyPath('en')}">privacy policy</a>.`,
     approve: 'Continue in the app',
@@ -86,14 +103,17 @@ const sheet = (lang: Lang, inner: string) =>
 // The request again, and nothing else that came with it.
 const fieldsOf = (req: AppRequest) => ({
   redirect_uri: req.redirectUri, state: req.state, code_challenge: req.challenge, code_challenge_method: 'S256', lang: req.lang,
+  // Not when it is what they all get: the address goes in a cookie.
+  ...(req.scopes.length > 1 ? { scope: req.scopes.join(' ') } : {}),
 });
 
 function consent(req: AppRequest, user: SessionUser): string {
   const t = T[req.lang];
+  const answers = req.scopes.includes(COMMENT_SCOPE);
   const hidden = Object.entries({ ...fieldsOf(req), account: user.id }).map(([name, value]) => `<input type="hidden" name="${name}" value="${esc(value)}">`).join('');
-  return sheet(req.lang, `<p>${t.intro}</p>
+  return sheet(req.lang, `<p>${answers ? t.introAnswers : t.intro}</p>
 <p>${t.signedIn(esc(user.name))}</p>
-<p>${t.can}</p>
+<p>${answers ? t.canAnswers : t.can}</p>
 <p class="notice">${t.careful}</p>
 <form method="post" action="${APP_AUTH}">${hidden}
 <p><button type="submit" name="decision" value="approve" class="button">${t.approve}</button>
@@ -148,8 +168,8 @@ export async function appAuthorize(request: Request, env: AuthEnv, headers: Reco
   const code = randomToken(32);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM app_codes WHERE expires_at <= ?').bind(now.toISOString()),
-    env.DB.prepare('INSERT INTO app_codes (code_hash, user_id, redirect_uri, challenge, expires_at) VALUES (?, ?, ?, ?, ?)')
-      .bind(await tokenHash(code), user.id, req.redirectUri, req.challenge, new Date(now.getTime() + CODE_MS).toISOString()),
+    env.DB.prepare('INSERT INTO app_codes (code_hash, user_id, redirect_uri, challenge, expires_at, scopes) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(await tokenHash(code), user.id, req.redirectUri, req.challenge, new Date(now.getTime() + CODE_MS).toISOString(), req.scopes.join(' ')),
   ]);
   return backToApp(req, { code });
 }
@@ -177,14 +197,16 @@ export async function appToken(request: Request, env: AuthEnv, now = new Date())
   const verifier = form.get('code_verifier') ?? '';
   if (!code || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) return json(400, { error: 'invalid_request' });
   // Gone with the first try, right or wrong: a stolen code gets no second guess.
-  const row = await env.DB.prepare('DELETE FROM app_codes WHERE code_hash = ? RETURNING user_id, redirect_uri, challenge, expires_at')
-    .bind(await tokenHash(code)).first<{ user_id: string; redirect_uri: string; challenge: string; expires_at: string }>();
+  const row = await env.DB.prepare('DELETE FROM app_codes WHERE code_hash = ? RETURNING user_id, redirect_uri, challenge, expires_at, scopes')
+    .bind(await tokenHash(code)).first<{ user_id: string; redirect_uri: string; challenge: string; expires_at: string; scopes: string }>();
   if (!row || row.expires_at <= now.toISOString() || row.redirect_uri !== form.get('redirect_uri')
     || row.challenge !== await pkceChallenge(verifier)) return json(400, { error: 'invalid_grant' });
   const user = await env.DB.prepare('SELECT COALESCE(pseudonym, osm_name) AS name FROM users WHERE id = ?')
     .bind(row.user_id).first<{ name: string }>();
   if (!user) return json(400, { error: 'invalid_grant' });
-  const made = await createToken(db, row.user_id, { name: APP_NAME, scopes: [SEND_SCOPE], days: APP_DAYS }, now);
+  // What the page said, whatever this request asks for.
+  const scopes = parseScopes(row.scopes) ?? [SEND_SCOPE];
+  const made = await createToken(db, row.user_id, { name: APP_NAME, scopes, days: APP_DAYS }, now);
   if (made === 'too_many') return json(409, { error: 'too_many' });
-  return json(200, { token: made.token, name: user.name, expires_at: made.expiresAt });
+  return json(200, { token: made.token, name: user.name, expires_at: made.expiresAt, scope: scopes.join(' ') });
 }

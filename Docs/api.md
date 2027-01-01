@@ -80,7 +80,7 @@ O Worker guarda a resposta 5 minutos em cada centro de dados (a do local também
 
 ### `GET /stations/{id}/comments`
 
-Os comentários publicados de um posto, o mais recente primeiro. Vale para qualquer posto com página: do NAP, do OpenStreetMap (`OSM-…`) ou adicionado manualmente (`MAN-…`). `limit` de 1 a 50 (por omissão 20). Escrevem-se na página do posto, não pela API.
+Os comentários publicados de um posto, o mais recente primeiro. Vale para qualquer posto com página: do NAP, do OpenStreetMap (`OSM-…`) ou adicionado manualmente (`MAN-…`). `limit` de 1 a 50 (por omissão 20). Escrevem-se na página do posto; pela API, só a app Android (abaixo, [`POST /stations/{id}/comments`](#post-stationsidcomments)).
 
 ```bash
 curl 'https://olhaoposto.ocarroeletrico.com/api/v1/stations/EZC-AMD-00051/comments?limit=3'
@@ -279,8 +279,21 @@ Quem tem sessão cria *tokens* na conta (`/conta`, `/en/account`): um nome, os �
 | `photos:write` | `POST /photos`, `POST /photos/large`, `PATCH /photos/{id}`, `DELETE /photos/{id}` | Todas as contas (`PATCH` só moderadores/admins) |
 | `selections:write` | `PUT /selections/{target}` | `moderator`, `admin` |
 | `photos:send` | `POST /photos`, `POST /photos/large` | Só a app Android Cabo Solto, quando alguém entra nela; não se escolhe na conta |
+| `comments:send` | `POST /stations/{id}/comments` | Como o anterior, e só se a app o pedir: a página de entrada di-lo |
 
-O *token* age como a conta, com o papel e os limites dela, lidos em cada pedido. Erros: `401 sign_in_required` (*token* desconhecido, expirado ou revogado), `403 missing_scope`. Sem *token*, a sessão só vale a partir do próprio site (`403 cross_site`).
+O *token* age como a conta, com o papel e os limites dela, lidos em cada pedido. Erros: `401 sign_in_required` (*token* desconhecido, expirado ou revogado), `403 missing_scope`, `503 unavailable` (a base de dados não respondeu: o *token* continua bom, tenta mais tarde). Sem *token*, a sessão só vale a partir do próprio site (`403 cross_site`).
+
+### `POST /stations/{id}/comments`
+
+Um comentário num posto, que é como se responde às perguntas dele. O `{id}` é o da pergunta (`asks[].id` em `/missions`), não o do sítio. O *token* precisa de `comments:send`, que só o da app Android tem.
+
+```bash
+curl -X POST 'https://olhaoposto.ocarroeletrico.com/api/v1/stations/EZC-AMD-00051/comments' \
+  -H 'authorization: Bearer oop_...' -H 'content-type: application/json' \
+  -d '{"text":"Aceita cartão, no ecrã da direita."}'
+```
+
+Responde `201 { "id", "status": "pending"|"published", "station" }`, com as regras da página: texto simples até 1000 caracteres, 10 por conta em 24 horas, e à espera de um moderador enquanto uma conta de contribuidor não tiver um comentário publicado (as `trusted` e os moderadores publicam logo). `station` é o posto onde ficou, que é outro se o pedido mudou de id. O mesmo texto no mesmo posto, nas 24 horas seguintes, responde `200` com o comentário que já lá está: depois de uma resposta perdida, repete-se sem risco. Erros: `400 bad_body`, `400 bad_text` (vazio ou comprido demais), `404 bad_target` (não existe ou não aceita comentários), `413 payload_too_large`, `429 daily_limit`, `429 too_fast` (mais de 10 pedidos por minuto), `503 unavailable` (não se guardou nada).
 
 ### `POST /photos`
 

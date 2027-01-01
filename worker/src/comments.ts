@@ -34,6 +34,7 @@ import { locationPath } from './locations.ts';
 import { BRAND, SITE, accountPath, esc, layout, socketAnchor, socketOptionLabel, stationPath, termsPath, type Lang } from './pages.ts';
 import { awardAnswer, type PointsDb } from './points.ts';
 import { openQuestions } from './questions.ts';
+import { allowed, clientIp, type RateEnv } from './ratelimit.ts';
 import { COMMENT_SCOPE, apiCaller } from './tokens.ts';
 import { PUBLIC_SQL, isPublic, type PointRow } from './types.ts';
 
@@ -371,7 +372,8 @@ async function openTarget(env: { DB: unknown }, t: CommentTarget): Promise<Comme
 // may land before the write, and a comment on a station without a page would
 // be lost. The INSERT checks the target again, and decides there whether the
 // account publishes directly (?6: its role does; otherwise a published
-// comment), so hiding its last one meanwhile counts.
+// comment), so hiding its last one meanwhile counts. With ?8, a time, not when the
+// account has said the same there since: two requests at once are one comment.
 const STATUS_SQL =
   `CASE WHEN ?6 OR EXISTS (SELECT 1 FROM comments WHERE user_id = ?4 AND status = 'published') THEN 'published' ELSE 'pending' END`;
 const INSERT_SQL = {
@@ -380,6 +382,8 @@ const INSERT_SQL = {
      SELECT ?1, ?2, ?3, ?4, ?5, ${STATUS_SQL}, ?7
       WHERE EXISTS (SELECT 1 FROM stations WHERE id = ?2 AND status IN ${PUBLIC_SQL})
         AND NOT EXISTS (SELECT 1 FROM station_aliases WHERE old_id = ?2)
+        AND (?8 IS NULL OR NOT EXISTS (
+          SELECT 1 FROM comments WHERE user_id = ?4 AND created_at > ?8 AND body = ?5 AND station_id = ?2 AND status IN ('pending', 'published')))
      RETURNING status`,
   location:
     `INSERT INTO comments (id, location_id, point_id, user_id, body, status, created_at)
@@ -394,9 +398,10 @@ export type Posted =
   | { error: 'target' | 'empty' | 'socket' | 'limit'; target: CommentTarget };
 
 // Everything after who is writing, the same for the page's form and the API: the
-// target, the text, the daily cap, and whether a moderator sees it first.
+// target, the text, the daily cap, and whether a moderator sees it first. `once`:
+// the same text again on the same station within a day is not another comment.
 async function postComment(
-  env: { DB: unknown }, origin: string, user: SessionUser, asked: CommentTarget, text: unknown, socket: string, now: Date,
+  env: { DB: unknown }, origin: string, user: SessionUser, asked: CommentTarget, text: unknown, socket: string, now: Date, once = false,
 ): Promise<Posted> {
   const target = await openTarget(env, asked);
   if (!target) return { error: 'target', target: asked };
@@ -426,7 +431,8 @@ async function postComment(
   if (Number(mine?.today ?? 0) >= COMMENTS_PER_DAY) return { error: 'limit', target };
   const id = crypto.randomUUID();
   const done = await db(env).prepare(INSERT_SQL[target.kind])
-    .bind(id, target.id, pointId, user.id, body, user.role !== 'contributor' ? 1 : 0, now.toISOString()).first<{ status: string }>();
+    .bind(id, target.id, pointId, user.id, body, user.role !== 'contributor' ? 1 : 0, now.toISOString(), ...(target.kind === 'station' ? [once ? since : null] : []))
+    .first<{ status: string }>();
   if (!done) return { error: 'target', target };
   const status = done.status === 'published' ? 'published' : 'pending';
   if (status === 'published') await purge(origin, target);
@@ -457,17 +463,21 @@ export async function submitComment(request: Request, env: AuthEnv, now = new Da
 // question, with a token that may (src/tokens.ts). The same as the form, but for
 // a repeat: a phone that lost the answer on the way sends the text again, and
 // gets the comment it had already made.
+const commentKey = (who: string | null) => who && `comment:${who}`;
 const MAX_JSON = 16 * 1024; // COMMENT_MAX characters, escaped
 const API_ERRORS = {
   target: [404, 'bad_target'], empty: [400, 'bad_text'], socket: [400, 'bad_target'], limit: [429, 'daily_limit'],
 } as const;
-export async function commentByApi(request: Request, env: AuthEnv, id: string, now = new Date()): Promise<Response> {
+export async function commentByApi(request: Request, env: AuthEnv & RateEnv, id: string, now = new Date()): Promise<Response> {
   const answer = (status: number, body: Record<string, unknown>) => new Response(JSON.stringify(body), {
     status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
   });
+  // Before anything is read: a token that is no good costs a query too.
+  if (!(await allowed(env.FEEDBACK_LIMIT, commentKey(clientIp(request))))) return answer(429, { error: 'too_fast' });
   const caller = await apiCaller(request, env, COMMENT_SCOPE, now);
   if ('error' in caller) return answer(caller.status, { error: caller.error });
   const { user } = caller;
+  if (!(await allowed(env.FEEDBACK_LIMIT, commentKey(user.id)))) return answer(429, { error: 'too_fast' });
   let sent: unknown;
   try {
     const raw = await readCappedText(request, MAX_JSON);
@@ -477,18 +487,26 @@ export async function commentByApi(request: Request, env: AuthEnv, id: string, n
   if (sent === null || typeof sent !== 'object' || Array.isArray(sent)) return answer(400, { error: 'bad_body' });
   const { text } = sent as { text?: unknown };
   const asked: CommentTarget = { kind: 'station', id };
+  const body = cleanBody(text);
+  if (!body) return answer(400, { error: 'bad_text' });
   try {
-    const body = cleanBody(text);
-    const again = body && await db(env).prepare(
-      `SELECT id, status, station_id FROM comments
-        WHERE user_id = ?1 AND created_at > ?2 AND body = ?3 AND status IN ('pending', 'published')
-          AND station_id = COALESCE((SELECT new_id FROM station_aliases WHERE old_id = ?4), ?4)
-        LIMIT 1`,
-    ).bind(user.id, new Date(now.getTime() - 24 * 3600 * 1000).toISOString(), body, id)
-      .first<{ id: string; status: string; station_id: string }>();
-    if (again) return answer(200, { id: again.id, status: again.status, station: again.station_id });
-    const r = await postComment(env, new URL(request.url).origin, user, asked, text, '', now);
+    const repeated = async () => {
+      const c = await db(env).prepare(
+        `SELECT id, status, station_id FROM comments
+          WHERE user_id = ?1 AND created_at > ?2 AND body = ?3 AND status IN ('pending', 'published')
+            AND station_id = COALESCE((SELECT new_id FROM station_aliases WHERE old_id = ?4), ?4)
+          LIMIT 1`,
+      ).bind(user.id, new Date(now.getTime() - 24 * 3600 * 1000).toISOString(), body, id)
+        .first<{ id: string; status: string; station_id: string }>();
+      return c && answer(200, { id: c.id, status: c.status, station: c.station_id });
+    };
+    const before = await repeated();
+    if (before) return before;
+    const r = await postComment(env, new URL(request.url).origin, user, asked, body, '', now, true);
     if (!('error' in r)) return answer(201, { id: r.id, status: r.status, station: r.target.id });
+    // The same one may have got there first, sent twice at once.
+    const meanwhile = await repeated();
+    if (meanwhile) return meanwhile;
     const [status, error] = API_ERRORS[r.error];
     return answer(status, { error });
   } catch (e) {

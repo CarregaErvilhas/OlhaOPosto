@@ -139,10 +139,49 @@ test('the API: a token that may comment does what the form does, and says it in 
   assert.deepEqual(w.rows().map((r) => [r.user_id, r.body, r.status]), [['ana', 'Aceita', 'pending']]);
   await w.decide('mod', first.id!, 'published');
   assert.equal((await call(ana, { text: 'Outra' }))[1].status, 'published');
+  // Only a repeat is the same one: not what somebody else said, nor on another station, nor one that was hidden.
+  const bea = await tokenOf('bea', ['photos:send', 'comments:send']);
+  const theirs = await call(bea, { text: 'Aceita' });
+  assert.deepEqual([theirs[0], theirs[1].id === first.id], [201, false]);
+  const there = await call(bea, { text: 'Aceita' }, 'OSM-w1');
+  assert.deepEqual([there[0], there[1].station], [201, 'OSM-w1']);
+  await w.decide('mod', theirs[1].id!, 'hidden');
+  assert.equal((await call(bea, { text: 'Aceita' }))[0], 201);
+  // Sent twice at once: another one gets there after the look for a repeat, and before the INSERT.
+  const real = w.db as unknown as { prepare(sql: string): unknown };
+  let twin: Awaited<ReturnType<typeof call>> | undefined;
+  const slow = Object.create(w.db as object, {
+    prepare: {
+      value: (sql: string) => {
+        const st = real.prepare(sql) as { bind(...v: unknown[]): { first(): Promise<unknown> } };
+        if (twin || !sql.includes('INSERT INTO comments')) return st;
+        return { bind: (...v: unknown[]) => ({ first: async () => { twin = await call(bea, { text: 'Ao mesmo tempo' }); return st.bind(...v).first(); } }) };
+      },
+    },
+  });
+  const late = await commentByApi(new Request(`${SITE}/api/v1/stations/${S}/comments`, {
+    method: 'POST', headers: { authorization: `Bearer ${bea}` }, body: '{"text":"Ao mesmo tempo"}',
+  }), { DB: slow } as never, S, NOW);
+  assert.equal(twin?.[0], 201);
+  assert.deepEqual([late.status, await late.json()], [200, twin?.[1]]);
+
   // The cap is the account's, wherever it writes from, and a repeat still hears back.
   for (let i = 0; i < COMMENTS_PER_DAY - 2; i++) await w.post('ana', `c${i}`);
   assert.deepEqual(await call(ana, { text: 'mais uma' }), [429, { error: 'daily_limit' }]);
   assert.equal((await call(ana, { text: 'Aceita' }))[0], 200);
+
+  // Too many at once, from an address or an account, stop before the database; when it is down, the token is still good.
+  const asks = async (env: object) => {
+    const r = await commentByApi(new Request(`${SITE}/api/v1/stations/${S}/comments`, {
+      method: 'POST', headers: { authorization: `Bearer ${ana}`, 'cf-connecting-ip': '192.0.2.1' }, body: '{"text":"x"}',
+    }), env as never, S, NOW);
+    return [r.status, await r.json()];
+  };
+  const down = { prepare: () => { throw new Error('D1 down'); } };
+  const only = (no: string) => ({ limit: async ({ key }: { key: string }) => ({ success: key !== no }) });
+  assert.deepEqual(await asks({ DB: down, FEEDBACK_LIMIT: only('comment:192.0.2.1') }), [429, { error: 'too_fast' }]);
+  assert.deepEqual(await asks({ DB: w.db, FEEDBACK_LIMIT: only('comment:ana') }), [429, { error: 'too_fast' }]);
+  assert.deepEqual(await asks({ DB: down }), [503, { error: 'unavailable' }]);
 
   // On a station that became another one, it goes there.
   w.db.sql.exec(`INSERT INTO station_aliases (old_id, new_id, created_at) VALUES ('${S}', 'NEW-AMD-00001', 'x')`);

@@ -121,7 +121,7 @@ export function openApiSpec() {
           operationId: 'commentOnStation',
           summary: 'Comment on a station, which is how its questions are answered',
           description:
-            'Scope `comments:send`, which only the Android app\'s token has. Public, under the account\'s name, with the page\'s rules: `pending` until a moderator publishes it, while the account has no published comment; 10 a day per account. ' +
+            'A token needs the scope `comments:send`, which only the Android app\'s has. Public, under the account\'s name, with the page\'s rules: `pending` until a moderator publishes it, while a contributor\'s account has no published comment (trusted accounts and moderators publish at once); 10 a day per account. ' +
             'The same text again on the same station within a day answers `200` with the comment already there, so it is safe to repeat after a lost answer.',
           security: AUTH,
           parameters: [idParam('id', 'Station id: the `id` of the question in `/missions`.', 'EZC-AMD-00051')],
@@ -132,8 +132,8 @@ export function openApiSpec() {
             400: err('`bad_body` or `bad_text` (empty or too long).'),
             404: err('`bad_target`: no such station, or it takes no comments.'),
             413: err('`payload_too_large`.'),
-            429: err('`daily_limit`.'),
-            503: err('`unavailable`: the database refuses writes for now; nothing was stored.'),
+            429: err('`daily_limit`, or `too_fast` (over 10 requests a minute).'),
+            503: err('`unavailable`: the database does not answer for now; nothing was stored.'),
             ...FORBIDDEN_TOKEN,
           },
         },

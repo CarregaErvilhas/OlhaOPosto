@@ -212,7 +212,7 @@ Se o Panoramax falhar, nada muda. `approved_by` e `approved_at` guardam quem dec
 | `MCP_LIMIT` | IP | 300 por minuto | `/mcp` e, contado à parte (`token:<endereço>`), `/oauth/token`. É mais alto porque um assistente (Claude, ChatGPT) chama dos servidores dele: um IP são muitas pessoas |
 | `TAKEDOWN_LIMIT` | IP | 5 por minuto | `POST /report`; volta ao formulário com `erro=limit` |
 | `FLAG_LIMIT` | IP | 5 por minuto | `POST /categoria-errada` («Categoria errada?»); volta ao formulário com `erro=limit` |
-| `FEEDBACK_LIMIT` | IP | 10 por minuto | `POST /avaliacoes` (avaliações e relatos); volta à página do posto com `avaliacao=rate` |
+| `FEEDBACK_LIMIT` | IP | 10 por minuto | `POST /avaliacoes` (avaliações e relatos); volta à página do posto com `avaliacao=rate`. Contados à parte, por IP e por conta (`comment:<endereço ou conta>`), os `POST /api/v1/stations/{id}/comments`; `429` `too_fast` |
 
 Acima do limite: `429` com `Retry-After: 60` (JSON na API, uma linha em pt e en nas páginas). Os contadores são por localização da Cloudflare e aproximados: travam scripts e enxurradas, não um ataque espalhado por muitas localizações. O limite exato continua a ser o diário da D1 (50 envios por dia para contribuidores). Se o *binding* faltar ou falhar, o pedido passa. As páginas dos postos não têm limite, para não travar os motores de busca.
 

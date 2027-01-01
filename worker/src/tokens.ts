@@ -159,22 +159,30 @@ export async function tokenUser(db: TokenDb, token: string, now = new Date()): P
 // Who is calling a write endpoint of the API. A bearer token must carry one of
 // the scopes; without one, the session cookie works only from our own pages
 // (the same-origin check that /auth/logout uses). viaToken tells the caller
-// to skip what only a browser can do (Turnstile).
+// to skip what only a browser can do (Turnstile). When the database does not
+// answer, nobody knows whose token it is: `unavailable`, never
+// `sign_in_required`, on which the app throws its token away.
 export type ApiSigner = { user: SessionUser; viaToken: boolean };
 export type ApiCaller =
   | ApiSigner
-  | { error: 'sign_in_required' | 'missing_scope' | 'cross_site'; status: 401 | 403 };
+  | { error: 'sign_in_required' | 'missing_scope' | 'cross_site' | 'unavailable'; status: 401 | 403 | 503 };
 
 export async function apiCaller(request: Request, env: AuthEnv, scope: TokenScope | readonly TokenScope[], now = new Date()): Promise<ApiCaller> {
+  const down = (e: unknown) => {
+    console.error('caller:', e instanceof Error ? e.message : e);
+    return { error: 'unavailable', status: 503 } as const;
+  };
   const token = bearer(request);
   if (token) {
-    const auth = await tokenUser(env.DB as unknown as TokenDb, token, now).catch(() => null);
+    const auth = await tokenUser(env.DB as unknown as TokenDb, token, now).catch(down);
+    if (auth && 'error' in auth) return auth;
     if (!auth) return { error: 'sign_in_required', status: 401 };
     if (![scope].flat().some((s) => auth.scopes.includes(s))) return { error: 'missing_scope', status: 403 };
     return { user: auth.user, viaToken: true };
   }
   if (request.headers.has('authorization')) return { error: 'sign_in_required', status: 401 };
   if (!sameOrigin(request)) return { error: 'cross_site', status: 403 };
-  const user = await currentUser(request, env).catch(() => null);
+  const user = await currentUser(request, env).catch(down);
+  if (user && 'error' in user) return user;
   return user ? { user, viaToken: false } : { error: 'sign_in_required', status: 401 };
 }

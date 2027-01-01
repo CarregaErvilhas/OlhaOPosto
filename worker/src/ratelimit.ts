@@ -17,7 +17,7 @@ export interface RateEnv {
   MCP_LIMIT?: RateLimiter;      // per IP, /mcp and /oauth/token (`token:<addr>`)
   TAKEDOWN_LIMIT?: RateLimiter; // per IP, the public removal form
   FLAG_LIMIT?: RateLimiter;     // per IP, «Categoria errada?»
-  FEEDBACK_LIMIT?: RateLimiter; // per IP, station ratings and check-ins
+  FEEDBACK_LIMIT?: RateLimiter; // per IP, station ratings and check-ins; comments by the API, per IP and per user (`comment:<either>`)
 }
 
 // Missing binding (tests, local dev without it) or a limiter error: let the
